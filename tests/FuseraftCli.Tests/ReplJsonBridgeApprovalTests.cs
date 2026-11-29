@@ -13,6 +13,8 @@ namespace FuseraftCli.Tests;
 /// stdout, and stdin only ever carries the extension's JSON messages) and every shell command
 /// silently resolved as denied.
 /// </summary>
+// Its prompts emit through the process-wide ReplJsonBridge.Writer, which other tests in the collection swap.
+[Collection("FuseraftHomeEnv")]
 public sealed class ReplJsonBridgeApprovalTests
 {
     [Fact]
