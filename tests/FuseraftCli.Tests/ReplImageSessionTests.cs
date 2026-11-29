@@ -65,7 +65,9 @@ public sealed class ReplImageSessionTests : IDisposable
 
         Assert.NotEqual(a, b);
         Assert.EndsWith(".jpg", b);
-        Assert.DoesNotContain(Directory.GetFiles(ReplImageStore.Root), f => f.EndsWith(".tmp"));
+        // Only this test's images: an earlier test's fire-and-forget snapshot can be mid-write in this home.
+        Assert.DoesNotContain(Directory.GetFiles(ReplImageStore.Root), f =>
+            f.EndsWith(".tmp") && (Path.GetFileName(f).StartsWith(a![..24]) || Path.GetFileName(f).StartsWith(b![..24])));
     }
 
     [Theory]
