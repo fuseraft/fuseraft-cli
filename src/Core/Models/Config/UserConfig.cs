@@ -29,6 +29,10 @@ public sealed class UserConfig
     [JsonPropertyName("maxRetries")]
     public int? MaxRetries { get; set; }
 
+    /// <summary>The context window (<c>num_ctx</c>) asked of an Ollama server, in tokens. Null uses the model's own <c>num_ctx</c>, else its trained window capped at 32768.</summary>
+    [JsonPropertyName("ollamaContextLength")]
+    public int? OllamaContextLength { get; set; }
+
     [JsonPropertyName("skillCuration")]
     public SkillCurationConfig? SkillCuration { get; set; }
 

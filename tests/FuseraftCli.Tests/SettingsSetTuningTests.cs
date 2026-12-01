@@ -56,6 +56,20 @@ public sealed class SettingsSetTuningTests : IDisposable
     }
 
     [Fact]
+    public async Task OllamaContextLength_PersistsInTheProviderSection_AndClears()
+    {
+        Assert.Equal(0, await SetAsync("provider.ollamaContextLength", "16384"));
+
+        Assert.Equal(16_384, Saved().OllamaContextLength);
+        Assert.Contains("\"ollamaContextLength\": 16384", File.ReadAllText(UserConfigStore.ConfigPath));
+
+        await SetAsync("provider.ollamaContextLength", "");
+
+        Assert.Null(Saved().OllamaContextLength);
+        Assert.DoesNotContain("ollamaContextLength", File.ReadAllText(UserConfigStore.ConfigPath));
+    }
+
+    [Fact]
     public async Task ZeroRetries_IsAValidValueNotTheSameAsUnset()
     {
         await SetAsync("provider.maxRetries", "0");
@@ -71,6 +85,7 @@ public sealed class SettingsSetTuningTests : IDisposable
     [InlineData("provider.maxRetries", "-1")]
     [InlineData("provider.maxRetries", "11")]
     [InlineData("provider.maxRetries", "lots")]
+    [InlineData("provider.ollamaContextLength", "1024")]
     public async Task TransportOutOfRange_IsRejectedAndNothingIsSaved(string key, string value)
     {
         Assert.Equal(1, await SetAsync(key, value));

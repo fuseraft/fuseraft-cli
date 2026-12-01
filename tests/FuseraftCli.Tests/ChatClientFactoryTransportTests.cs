@@ -6,8 +6,8 @@ using fuseraft.Infrastructure.Chat;
 namespace FuseraftCli.Tests;
 
 /// <summary>
-/// Ollama is built on its own HttpClient (OllamaSharp's, 100 s by default), so the shared client's
-/// request timeout never reached it — a slow local model timed out with no way to raise the limit.
+/// Ollama is built on its own HttpClient, so the shared client's request timeout has to be applied to it
+/// separately — otherwise OllamaSharp's 100 s default times out a slow local model.
 /// </summary>
 public sealed class ChatClientFactoryTransportTests
 {
@@ -28,14 +28,25 @@ public sealed class ChatClientFactoryTransportTests
         Assert.Equal(new Uri("http://localhost:11434"), client.BaseAddress);
     }
 
+    // OllamaSharp's own 100 s can run out while Ollama reads a long prompt on a CPU, before it sends anything back.
     [Fact]
-    public void Ollama_UnsetRequestTimeout_KeepsItsExistingDefault()
+    public void Ollama_UnsetRequestTimeout_UsesTheSameDefaultAsEveryProvider()
     {
         using var factory = new ChatClientFactory();
 
         using var _ = factory.Create(Ollama) as IDisposable;
 
-        Assert.Equal(TimeSpan.FromSeconds(100), Assert.Single(factory.OllamaHttpClients).Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(TransportOptions.DefaultRequestTimeoutSeconds), Assert.Single(factory.OllamaHttpClients).Timeout);
+    }
+
+    [Fact]
+    public void Ollama_EndpointWithV1_IsCalledAtItsRoot()
+    {
+        using var factory = new ChatClientFactory();
+
+        using var _ = factory.Create(Ollama with { Endpoint = "http://localhost:11434/v1/" }) as IDisposable;
+
+        Assert.Equal(new Uri("http://localhost:11434"), Assert.Single(factory.OllamaHttpClients).BaseAddress);
     }
 
     [Fact]

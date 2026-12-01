@@ -79,6 +79,7 @@ public static class UserConfigStore
                         RequestTimeoutSeconds    = onDisk.Provider?.RequestTimeoutSeconds,
                         StreamIdleTimeoutSeconds = onDisk.Provider?.StreamIdleTimeoutSeconds,
                         MaxRetries               = onDisk.Provider?.MaxRetries,
+                        OllamaContextLength      = onDisk.Provider?.OllamaContextLength,
                         Sampling      = onDisk.Sampling      ?? new SamplingDefaultsConfig(),
                         Repl          = onDisk.Repl          ?? new ReplDefaultsConfig(),
                         McpServers    = onDisk.McpServers    ?? [],
@@ -161,6 +162,7 @@ public static class UserConfigStore
                 RequestTimeoutSeconds    = config.RequestTimeoutSeconds,
                 StreamIdleTimeoutSeconds = config.StreamIdleTimeoutSeconds,
                 MaxRetries               = config.MaxRetries,
+                OllamaContextLength      = config.OllamaContextLength,
             },
             Sampling      = config.Sampling,
             Repl          = config.Repl,
@@ -237,6 +239,10 @@ public static class UserConfigStore
         [JsonPropertyName("maxRetries")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? MaxRetries { get; set; }
+
+        [JsonPropertyName("ollamaContextLength")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? OllamaContextLength { get; set; }
     }
 
     // Mirrors the pre-sectioning flat file exactly. Used only to migrate an existing config on

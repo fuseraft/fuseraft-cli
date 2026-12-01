@@ -29,7 +29,7 @@ public static class SettingsCatalog
         new("provider.type",         SettingKind.Text, "Provider identifier, e.g. openai, anthropic or ollama. Detected when empty.", c => Blank(c.Provider)),
         new("provider.apiKeyEnvVar", SettingKind.Text, "Environment variable to read the API key from, instead of the keychain.", c => Blank(c.ApiKeyEnvVar)),
         new("provider.requestTimeoutSeconds", SettingKind.Integer,
-            "Whole-request timeout for model calls, in seconds. Ollama keeps its own 100 s unless this is set.",
+            "Whole-request timeout for model calls, in seconds.",
             c => Int(c.RequestTimeoutSeconds), Int(TransportOptions.DefaultRequestTimeoutSeconds),
             TransportOptions.MinRequestTimeoutSeconds, TransportOptions.MaxRequestTimeoutSeconds),
         new("provider.streamIdleTimeoutSeconds", SettingKind.Integer,
@@ -39,6 +39,9 @@ public static class SettingsCatalog
         new("provider.maxRetries", SettingKind.Integer,
             "Retries of a transient HTTP failure (429, 5xx or network) per model call. Setting it also turns off the SDK's own retries, so 0 means one attempt.",
             c => Int(c.MaxRetries), Int(TransportOptions.DefaultMaxRetries), 0, TransportOptions.MaxRetriesLimit),
+        new("provider.ollamaContextLength", SettingKind.Integer,
+            "Context window in tokens (num_ctx) to ask an Ollama server for. Leave empty to use the model's own num_ctx, else its trained window up to 32768.",
+            c => Int(c.OllamaContextLength), Min: TransportOptions.MinOllamaContextLength, Max: TransportOptions.MaxOllamaContextLength),
 
         new("sampling.temperature",     SettingKind.Number,  "Sampling temperature. Unset uses the provider's default.", c => Num(c.Sampling.Temperature), Min: 0, Max: 2),
         new("sampling.topP",            SettingKind.Number,  "Nucleus sampling cutoff. Unset uses the provider's default.", c => Num(c.Sampling.TopP), Min: 0, Max: 1),
