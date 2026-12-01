@@ -146,7 +146,7 @@ Each accepts `""` to go back to the default.
 
 **Retries don't stack.** The OpenAI and Azure SDKs' own retry is switched off, so `provider.maxRetries` is exact whether you set it or not: *N* retries, *N* + 1 attempts (4 by default). Behind a gateway this matters for cost as well as time — a gateway that times out (504) after the model behind it has already answered can bill every retry.
 
-**Ollama** is built on OllamaSharp's own HTTP client, whose built-in timeout is 100 s rather than 20 minutes — so a slow local model can time out before the first token. `provider.requestTimeoutSeconds` applies to it too; left unset, Ollama keeps its 100 s. Ollama streams NDJSON rather than SSE, so `streamIdleTimeoutSeconds` and `maxRetries` don't apply to it.
+**Ollama** is built on its own HTTP client, with the same `provider.requestTimeoutSeconds` (20 minutes by default) rather than OllamaSharp's built-in 100 s, which a slow local model reading a long prompt could run out of before the first token. Ollama streams NDJSON rather than SSE, so `streamIdleTimeoutSeconds` and `maxRetries` don't apply to it.
 
 In the REPL a stream that drops mid-reply is also retried automatically, separately from the above — see `repl.maxStreamRetries` under [`fuseraft settings`](cli-reference.md#fuseraft-settings). A stall that trips the idle timeout counts as such a drop, so with the defaults a fully stalled model costs up to `5 min × (1 + 2 retries)` before the turn fails.
 
@@ -255,6 +255,16 @@ model:
   modelId: llama3.2
   endpoint: http://192.168.1.50:11434
 ```
+
+**Context window.** Ollama runs a model with its server's default window (a few thousand tokens) unless a request asks for more, and when a prompt doesn't fit it drops the start of it without an error. fuseraft's system prompt and tool definitions alone take about 3K tokens, so on the default window a model loses its instructions and the request it was given, and answers something else. fuseraft therefore sends every chat a `num_ctx`:
+
+1. `provider.ollamaContextLength` in `~/.fuseraft/config`, when set;
+2. else the model's own `num_ctx` parameter (from its Modelfile), when it has one;
+3. else the model's trained window, up to 32768 tokens.
+
+The window is asked once per model with `POST /api/show`, and the REPL's context budget is 90% of it (see `/context`), so compaction runs before a prompt outgrows it. A larger window takes more memory: on a machine that can't hold 32K, lower it with `fuseraft settings set provider.ollamaContextLength 8192`, or raise it for a model and machine that can take more.
+
+Ollama's OpenAI-compatible `/v1` endpoint takes no `num_ctx`, so a connection saved as `openai` that points at a local server's `/v1` (the VS Code extension saves Ollama this way) is checked once with `GET /api/version`: when Ollama answers, its chats go through the native API instead. A server with an API key configured, or one that isn't on this machine or the local network, is never checked.
 
 ---
 

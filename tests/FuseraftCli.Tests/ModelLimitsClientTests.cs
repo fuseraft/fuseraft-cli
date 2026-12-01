@@ -21,12 +21,17 @@ public class ModelLimitsClientTests
     }
 
     private static async Task<(ModelInputLimit? Limit, Routes Http)> FetchAsync(
-        string provider, string endpoint, string model, Dictionary<string, string> bodies)
+        string provider, string endpoint, string model, Dictionary<string, string> bodies,
+        string apiKey = "test-key", int? ollamaContextLength = null)
     {
         var routes = new Routes(bodies);
         using var invoker = new HttpMessageInvoker(routes);
-        return (await ModelLimitsClient.FetchAsync(provider, endpoint, model, "test-key", CancellationToken.None, invoker), routes);
+        return (await ModelLimitsClient.FetchAsync(
+            provider, endpoint, model, apiKey, CancellationToken.None, invoker, ollamaContextLength), routes);
     }
+
+    // A host no other test uses: OllamaServer keeps what each server answered for the life of the process.
+    private static string OllamaHost() => $"http://ollama-{Guid.NewGuid():N}:11434";
 
     [Fact]
     public async Task Anthropic_UsesMaxInputTokens_WithItsOwnAuth()
@@ -91,12 +96,58 @@ public class ModelLimitsClientTests
     }
 
     [Fact]
-    public async Task Ollama_IsNotAsked()
+    public async Task Ollama_CountsNinetyPercentOfTheWindowItsChatsRequest()
     {
-        var (limit, http) = await FetchAsync("ollama", "http://localhost:11434", "qwen3:8b", []);
+        var host = OllamaHost();
+        var (limit, http) = await FetchAsync("ollama", host, "qwen3:8b", new()
+        {
+            [$"{host}/api/show"] = """{"parameters":"top_k 20","model_info":{"qwen3.context_length":40960}}""",
+        }, apiKey: "");
 
-        Assert.Null(limit);
+        Assert.Equal(new ModelInputLimit(29_491, "90% of the num_ctx fuseraft requests from Ollama"), limit);
+        Assert.Equal(HttpMethod.Post, Assert.Single(http.Seen).Method);
+    }
+
+    [Fact]
+    public async Task Ollama_ConfiguredContextLength_IsUsedWithoutAsking()
+    {
+        var (limit, http) = await FetchAsync("ollama", OllamaHost(), "qwen3:8b", [], apiKey: "", ollamaContextLength: 8192);
+
+        Assert.Equal(new ModelInputLimit(7_372, "90% of provider.ollamaContextLength"), limit);
         Assert.Empty(http.Seen);
+    }
+
+    [Fact]
+    public async Task OllamaThroughItsOpenAiEndpoint_IsAskedNatively()
+    {
+        var host = OllamaHost();
+        var (limit, _) = await FetchAsync("openai", $"{host}/v1", "qwen3:8b", new()
+        {
+            [$"{host}/api/version"] = """{"version":"0.13.0"}""",
+            [$"{host}/api/show"]    = """{"parameters":"num_ctx 16384","model_info":{"qwen3.context_length":40960}}""",
+        }, apiKey: "");
+
+        Assert.Equal(14_745, limit!.Tokens);
+    }
+
+    [Fact]
+    public async Task LocalOpenAiServerThatIsNotOllama_KeepsTheModelListLookup()
+    {
+        var host = OllamaHost();
+        var (limit, _) = await FetchAsync("openai", $"{host}/v1", "local-model", new()
+        {
+            [$"{host}/v1/models"] = """{"data":[{"id":"local-model","max_context_length":8000}]}""",
+        }, apiKey: "");
+
+        Assert.Equal(7_200, limit!.Tokens);
+    }
+
+    [Fact]
+    public async Task CloudOpenAiEndpoint_NeverProbesForOllama()
+    {
+        var (_, http) = await FetchAsync("openai", "https://api.openai.com/v1", "gpt-5", [], apiKey: "");
+
+        Assert.DoesNotContain(http.Seen, r => r.RequestUri!.AbsolutePath.StartsWith("/api/"));
     }
 
     [Fact]

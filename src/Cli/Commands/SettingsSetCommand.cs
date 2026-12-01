@@ -86,6 +86,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "provider.requesttimeoutseconds"    => AssignIntRange(v => config.RequestTimeoutSeconds = v, value, TransportOptions.MinRequestTimeoutSeconds, TransportOptions.MaxRequestTimeoutSeconds),
             "provider.streamidletimeoutseconds" => AssignIntRange(v => config.StreamIdleTimeoutSeconds = v, value, TransportOptions.MinStreamIdleTimeoutSeconds, TransportOptions.MaxStreamIdleTimeoutSeconds),
             "provider.maxretries"      => AssignIntRange(v => config.MaxRetries = v, value, 0, TransportOptions.MaxRetriesLimit),
+            "provider.ollamacontextlength" => AssignIntRange(v => config.OllamaContextLength = v, value, TransportOptions.MinOllamaContextLength, TransportOptions.MaxOllamaContextLength),
 
             "sampling.temperature"     => AssignNullableDouble(v => config.Sampling.Temperature = v, value),
             "sampling.topp"            => AssignNullableDouble(v => config.Sampling.TopP = v, value),

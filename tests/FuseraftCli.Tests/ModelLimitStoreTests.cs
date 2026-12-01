@@ -80,6 +80,23 @@ public sealed class ModelLimitStoreTests : IDisposable
     }
 
     [Fact]
+    public void LocalServer_IsAskedEverySession_NotCachedOnDisk()
+    {
+        ModelLimitStore.Enable((_, _) => { Interlocked.Increment(ref _lookups); return Task.FromResult<ModelInputLimit?>(null); },
+            _ => "http://localhost:11434");
+        ModelLimitStore.Learn(Config);
+        ModelLimitStore.Disable();
+        ModelLimitStore.Enable((_, _) => { Interlocked.Increment(ref _lookups); return Task.FromResult<ModelInputLimit?>(new(29_491, "ollama")); },
+            _ => "http://localhost:11434");
+
+        var limit = ModelLimitStore.Learn(Config);
+
+        Assert.Equal(2, _lookups);
+        Assert.Equal(29_491, limit!.Tokens);
+        Assert.False(File.Exists(ModelLimitStore.CachePath));
+    }
+
+    [Fact]
     public void UnknownLimit_IsRememberedToo()
     {
         Enable(null);

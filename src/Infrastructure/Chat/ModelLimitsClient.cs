@@ -14,8 +14,9 @@ public sealed record ModelInputLimit(int Tokens, string Source);
 ///     Groq (<c>context_window</c>), Mistral and LM Studio (<c>max_context_length</c>), vLLM (<c>max_model_len</c>).</item>
 ///   <item>A LiteLLM gateway: <c>GET /model_group/info?model_group={id}</c>, <c>max_input_tokens</c>, which any key
 ///     may read.</item>
+///   <item>Ollama, natively or through its <c>/v1</c>: 90% of the window its chats request (see <see cref="OllamaServer"/>).</item>
 /// </list>
-/// Returns null when the provider reports neither (OpenAI, Ollama) or can't be reached.
+/// Returns null when the provider reports neither (OpenAI) or can't be reached.
 /// </summary>
 internal static class ModelLimitsClient
 {
@@ -29,14 +30,20 @@ internal static class ModelLimitsClient
     private static readonly string[] WindowFields = ["context_length", "context_window", "max_context_length", "max_model_len"];
 
     public static async Task<ModelInputLimit?> FetchAsync(
-        string provider, string endpoint, string modelId, string apiKey, CancellationToken ct, HttpMessageInvoker? http = null)
+        string provider, string endpoint, string modelId, string apiKey, CancellationToken ct, HttpMessageInvoker? http = null,
+        int? ollamaContextLength = null)
     {
         http ??= Http;
         endpoint = endpoint.TrimEnd('/');
         try
         {
             if (provider.Equals("ollama", StringComparison.OrdinalIgnoreCase))
-                return null;
+                return await FromOllamaAsync(http, endpoint, modelId, ollamaContextLength, ct);
+
+            // Ollama's OpenAI-compatible /v1, which ChatClientFactory sends to the native API (see OllamaServer.MayBeOllama).
+            if (OllamaServer.MayBeOllama(endpoint, apiKey)
+                && await OllamaServer.IsOllamaAsync(http, OllamaServer.RootOf(endpoint), ct))
+                return await FromOllamaAsync(http, endpoint, modelId, ollamaContextLength, ct);
 
             if (provider.Equals("anthropic", StringComparison.OrdinalIgnoreCase))
             {
@@ -66,6 +73,14 @@ internal static class ModelLimitsClient
             return null;
         }
     }
+
+    // The window its chats request as num_ctx (see OllamaContextChatClient), less room for the reply.
+    private static async Task<ModelInputLimit?> FromOllamaAsync(
+        HttpMessageInvoker http, string endpoint, string modelId, int? configured, CancellationToken ct) =>
+        await OllamaServer.ContextLengthAsync(http, OllamaServer.RootOf(endpoint), modelId, configured, ct) is { } window
+            ? new ModelInputLimit((int)(window * ContextWindowInputShare),
+                configured is > 0 ? "90% of provider.ollamaContextLength" : "90% of the num_ctx fuseraft requests from Ollama")
+            : null;
 
     /// <summary>The limit one model entry states: its <c>max_input_tokens</c>, else 90% of its context window.</summary>
     internal static ModelInputLimit? FromModel(JsonElement model, string where)

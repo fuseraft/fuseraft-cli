@@ -82,6 +82,7 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("provider.requestTimeoutSeconds",    Tuned(config.RequestTimeoutSeconds,    TransportOptions.DefaultRequestTimeoutSeconds,    v => $"{v}s"));
         Row("provider.streamIdleTimeoutSeconds", Tuned(config.StreamIdleTimeoutSeconds, TransportOptions.DefaultStreamIdleTimeoutSeconds, v => $"{v}s"));
         Row("provider.maxRetries",               Tuned(config.MaxRetries,               TransportOptions.DefaultMaxRetries,               v => v.ToString()));
+        Row("provider.ollamaContextLength",      config.OllamaContextLength?.ToString() ?? Dim("(from the model, up to 32768)"));
 
         Section("Sampling");
         Row("sampling.temperature",     config.Sampling.Temperature?.ToString("0.00") ?? Dim("(provider default)"));

@@ -55,7 +55,17 @@ public static class ModelLimitStore
         if (Known(config.ModelId) is { } known)
             return known;
 
-        var key = $"{ProviderKeys.Origin(endpointOf(config))}|{config.ModelId}";
+        // A local server (Ollama, llama.cpp) answers at once, and its window changes with the model's settings or
+        // whether it was even running, so it is asked at every start rather than kept on disk.
+        var endpoint = endpointOf(config);
+        if (LocalEndpoint.IsLocal(endpoint))
+        {
+            var local = Ask(lookup, config);
+            if (local is not null) ByModel[config.ModelId] = local;
+            return local;
+        }
+
+        var key = $"{ProviderKeys.Origin(endpoint)}|{config.ModelId}";
         var cache = Load();
         ModelInputLimit? limit;
         if (cache.TryGetValue(key, out var entry)
@@ -65,14 +75,7 @@ public static class ModelLimitStore
         }
         else
         {
-            try
-            {
-                limit = Task.Run(() => lookup(config, CancellationToken.None)).GetAwaiter().GetResult();
-            }
-            catch (Exception)
-            {
-                limit = null;
-            }
+            limit = Ask(lookup, config);
             cache[key] = new Entry(limit?.Tokens, limit?.Source, DateTimeOffset.UtcNow);
             Save(cache);
         }
@@ -80,6 +83,18 @@ public static class ModelLimitStore
         if (limit is not null)
             ByModel[config.ModelId] = limit;
         return limit;
+    }
+
+    private static ModelInputLimit? Ask(Func<ModelConfig, CancellationToken, Task<ModelInputLimit?>> lookup, ModelConfig config)
+    {
+        try
+        {
+            return Task.Run(() => lookup(config, CancellationToken.None)).GetAwaiter().GetResult();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private sealed record Entry(int? Tokens, string? Source, DateTimeOffset At);

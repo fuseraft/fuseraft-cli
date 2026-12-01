@@ -303,7 +303,8 @@ public sealed class ChatClientFactory(
         var endpoint = EndpointFor(resolved.ModelId, resolved.Provider, resolved.Endpoint);
         return string.IsNullOrEmpty(endpoint)
             ? null
-            : await ModelLimitsClient.FetchAsync(resolved.Provider, endpoint, resolved.ModelId, key, cancellationToken);
+            : await ModelLimitsClient.FetchAsync(
+                resolved.Provider, endpoint, resolved.ModelId, key, cancellationToken, ollamaContextLength: _transport.OllamaContextLength);
     }
 
     // Collects all unique API keys from the config (primary + ApiKeys list + ApiKeyEnvVars list).
@@ -361,11 +362,7 @@ public sealed class ChatClientFactory(
                     .AsIChatClient());
 
             case "ollama":
-                return new OllamaApiClient(
-                    BuildOllamaHttpClient(string.IsNullOrEmpty(config.Endpoint)
-                        ? new Uri(OllamaEndpoint)
-                        : new Uri(config.Endpoint)),
-                    config.ModelId);
+                return CreateOllama(string.IsNullOrEmpty(config.Endpoint) ? OllamaEndpoint : config.Endpoint, config.ModelId);
 
             case "anthropic":
                 if (string.IsNullOrEmpty(apiKey))
@@ -382,6 +379,8 @@ public sealed class ChatClientFactory(
                     throw new InvalidOperationException(
                         $"Provider '{provider}' requires Endpoint to be set (model: '{config.ModelId}'). " +
                         $"This should have been filled in by auto-detection — check the model ID prefix.");
+                // Ollama's /v1 takes no num_ctx, so a keyless local server that turns out to be Ollama is asked natively.
+                var mayBeOllama = OllamaServer.MayBeOllama(config.Endpoint, apiKey);
                 // A server on this machine or the local network (Ollama's /v1, llama.cpp) usually needs no key, but the SDK insists on one.
                 if (string.IsNullOrEmpty(apiKey) && LocalEndpoint.IsLocal(config.Endpoint))
                     apiKey = LocalServerPlaceholderKey;
@@ -390,11 +389,16 @@ public sealed class ChatClientFactory(
                         $"No API key available for model '{config.ModelId}' at '{config.Endpoint}'. " +
                         $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
                 var openAiOptions = new OpenAIClientOptions { Transport = transport, Endpoint = new Uri(config.Endpoint), NetworkTimeout = _transport.RequestTimeout, RetryPolicy = NoSdkRetries };
-                return new CacheUsageBackfillChatClient(new OpenAIClient(
+                IChatClient openAiClient = new CacheUsageBackfillChatClient(new OpenAIClient(
                     new ApiKeyCredential(apiKey),
                     openAiOptions)
                     .GetChatClient(config.ModelId)
                     .AsIChatClient());
+                if (!mayBeOllama) return openAiClient;
+                var root    = OllamaServer.RootOf(config.Endpoint);
+                var modelId = config.ModelId;
+                return new LocalOllamaRoutingChatClient(
+                    openAiClient, () => CreateOllama(root, modelId), ct => OllamaServer.IsOllamaAsync(null, root, ct));
         }
     }
 
@@ -440,14 +444,22 @@ public sealed class ChatClientFactory(
     // billed. TransientRetryHandler is the only retry layer, so provider.maxRetries is always exact.
     private static readonly System.ClientModel.Primitives.ClientRetryPolicy NoSdkRetries = new(maxRetries: 0);
 
+    // A native Ollama client that requests the model's context window (see OllamaContextChatClient).
+    private IChatClient CreateOllama(string endpoint, string modelId)
+    {
+        var root = OllamaServer.RootOf(endpoint);
+        return new OllamaContextChatClient(
+            new OllamaApiClient(BuildOllamaHttpClient(new Uri(root)), modelId),
+            root, modelId, _transport.OllamaContextLength);
+    }
+
     // Deliberately a plain HttpClient, not the resilient one: Ollama streams NDJSON rather than SSE,
     // so TransientRetryHandler's SSE idle-timeout wrapper would mistake every stream for a stalled one.
-    // OllamaSharp's own default is 100 s, so a configured timeout applies here but an unset one leaves
-    // that default alone rather than silently raising it.
+    // It takes the same request timeout as every other provider rather than OllamaSharp's 100 s: Ollama may send
+    // nothing until it has read the whole prompt, which on a CPU with a full context window can take minutes.
     internal HttpClient BuildOllamaHttpClient(Uri endpoint)
     {
-        var client = new HttpClient { BaseAddress = endpoint };
-        if (_transport.RequestTimeoutConfigured) client.Timeout = _transport.RequestTimeout;
+        var client = new HttpClient { BaseAddress = endpoint, Timeout = _transport.RequestTimeout };
         _ollamaClients.Add(client);
         return client;
     }

@@ -13,7 +13,14 @@ public sealed class TransportOptionsTests
         Assert.Equal(TimeSpan.FromMinutes(20), t.RequestTimeout);
         Assert.Equal(TimeSpan.FromMinutes(5), t.StreamIdleTimeout);
         Assert.Equal(3, t.MaxRetries);
-        Assert.False(t.RequestTimeoutConfigured);
+        Assert.Null(t.OllamaContextLength);
+    }
+
+    [Fact]
+    public void From_OllamaContextLength_IsClamped()
+    {
+        Assert.Equal(16_384, TransportOptions.From(new UserConfig { OllamaContextLength = 16_384 }).OllamaContextLength);
+        Assert.Equal(TransportOptions.MinOllamaContextLength, TransportOptions.From(new UserConfig { OllamaContextLength = 10 }).OllamaContextLength);
     }
 
     [Fact]
@@ -27,7 +34,6 @@ public sealed class TransportOptionsTests
         Assert.Equal(TimeSpan.FromSeconds(90), t.RequestTimeout);
         Assert.Equal(TimeSpan.FromSeconds(45), t.StreamIdleTimeout);
         Assert.Equal(7, t.MaxRetries);
-        Assert.True(t.RequestTimeoutConfigured);
     }
 
     [Fact]
