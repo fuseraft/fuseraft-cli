@@ -316,7 +316,9 @@ internal static class FileSystemSandbox
             return null;
         }
 
-        resolved = Path.GetFullPath(directory ?? sandboxRoot);
+        // A relative directory is relative to the sandbox root, as in ResolveSafe, not to wherever this
+        // process happens to be running.
+        resolved = directory is null ? Path.GetFullPath(sandboxRoot) : ResolveAgainstRoot(directory, sandboxRoot);
 
         if (IsOutsideSandbox(resolved, sandboxRoot, additionalRoots: additionalRoots))
             return PluginResult.Denied($"Directory '{resolved}' is outside the configured sandbox {RootsNote(sandboxRoot, additionalRoots)}.");
