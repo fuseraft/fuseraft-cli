@@ -166,6 +166,21 @@ public sealed class ServeA2AHostTests
         Assert.False(chat.Called);
     }
 
+    // A browser can't send the token unless it was given it, so with one a browser-based client is a real caller.
+    [Fact]
+    public async Task Build_WithAToken_ABrowserCallerHoldingItIsServed()
+    {
+        await using var app = await StartAsync(new ReplyingChatClient("pong"), NoGate);
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, BaseUrl(app) + "/Helper/.well-known/agent-card.json");
+        request.Headers.Add("Authorization", "Bearer " + Token);
+        request.Headers.Add("Origin", "https://inspector.example");
+
+        var response = await http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
     [Fact]
     public async Task Build_ACallThatIsNotJson_DoesNotRunTheAgent()
     {

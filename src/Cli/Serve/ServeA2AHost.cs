@@ -86,12 +86,15 @@ public static class ServeA2AHost
         }
 
         var app = builder.Build();
-        // With no token, the Host check is what stops a web page that rebinds its own domain to 127.0.0.1 from
-        // calling the agents (as ServeHttpHost does). It runs before the forwarded headers, which such a page,
-        // being same-origin by then, could set itself.
-        if (IsLoopback(options.Bind) && string.IsNullOrEmpty(options.Token))
+        // With no token (loopback only, see Validate), nothing else stops a web page: the Host check refuses one
+        // that rebinds its own domain to 127.0.0.1 (as ServeHttpHost does), and RefuseBrowserCalls a cross-site
+        // call. They run before the forwarded headers, which such a page, being same-origin by then, could set
+        // itself. With a token a page can't call at all, so a browser client that holds the token may.
+        if (string.IsNullOrEmpty(options.Token))
+        {
             app.Use(ServeHttpHost.RequireLoopbackHost);
-        app.Use(RefuseBrowserCalls);
+            app.Use(RefuseBrowserCalls);
+        }
         // A TLS proxy in front would otherwise get cards naming its plain-HTTP hop. Only proxies
         // on loopback are believed (the default), so a remote caller can't rewrite the URL.
         app.UseForwardedHeaders(new ForwardedHeadersOptions
