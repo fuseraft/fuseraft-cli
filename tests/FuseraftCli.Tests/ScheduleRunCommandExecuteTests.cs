@@ -74,14 +74,16 @@ public sealed class ScheduleRunCommandExecuteTests : IDisposable
     }
 
     [Fact]
-    public async Task Cancelling_StopsTheRunningJob_AndStillSavesItsRun()
+    public async Task Cancelling_StopsTheRunningJob_SavesItsOutput_AndLeavesItDue()
     {
         if (OperatingSystem.IsWindows()) return;
-        Save(new ScheduledJob { Name = "slow", Cron = "* * * * *", Task = "t", NextRun = DateTimeOffset.UtcNow.AddMinutes(-1) });
+        var dueAt   = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var logPath = Path.Combine(_home, "slow.log");
+        Save(new ScheduledJob { Name = "slow", Cron = "* * * * *", Task = "t", NextRun = dueAt, OutputPath = logPath });
         var pidFile = Path.Combine(_home, "slow.pid");
         using var cts = new CancellationTokenSource();
 
-        var run = new ScheduleRunCommand(Script($"echo $$ > '{pidFile}'; exec sleep 60"))
+        var run = new ScheduleRunCommand(Script($"echo partial-output; echo $$ > '{pidFile}'; exec sleep 60"))
             .ExecuteAsync(null!, new ScheduleRunSettings(), cts.Token);
         var pid = await WaitForPidAsync(pidFile);
         cts.Cancel();
@@ -93,7 +95,9 @@ public sealed class ScheduleRunCommandExecuteTests : IDisposable
         var job = Load("slow");
         Assert.NotNull(job.LastRun);
         Assert.Equal(1, job.LastExitCode);
-        Assert.True(job.NextRun > DateTimeOffset.UtcNow);
+        // It never finished, so the next tick runs it again rather than waiting for its next cron time.
+        Assert.True(job.NextRun < DateTimeOffset.UtcNow, $"NextRun moved on to {job.NextRun:O}");
+        Assert.Contains("partial-output", File.ReadAllText(logPath));
     }
 
     private static async Task<int> WaitForPidAsync(string pidFile)

@@ -142,8 +142,11 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             AnsiConsole.MarkupLine($"[yellow]⚠ Could not write lock file for {Markup.Escape(job.Name)} — concurrent runs are not protected:[/] {Markup.Escape(ex.Message)}");
         }
 
-        var exitCode = 0;
+        var exitCode  = 0;
+        var cancelled = false;
         Process? process = null;
+        string? resolvedOutput = null;
+        Task<string>? stdoutTask = null, stderrTask = null;
         try
         {
             var exePath = executable ?? Environment.ProcessPath ?? "fuseraft";
@@ -152,7 +155,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             var psi     = new ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true };
             foreach (var arg in args) psi.ArgumentList.Add(arg);
 
-            var resolvedOutput = ResolveOutputPath(job, now);
+            resolvedOutput = ResolveOutputPath(job, now);
             if (resolvedOutput is not null)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(resolvedOutput)!);
@@ -164,17 +167,12 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 
             if (resolvedOutput is not null)
             {
-                await using var writer = new StreamWriter(resolvedOutput, append: false);
-                var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-                var stderrTask = process.StandardError.ReadToEndAsync(ct);
-                await process.WaitForExitAsync(ct);
-                await writer.WriteAsync(await stdoutTask);
-                await writer.WriteAsync(await stderrTask);
+                // Not cancellable: once the job is stopped its streams close, and what it wrote still belongs in the log.
+                stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
             }
-            else
-            {
-                await process.WaitForExitAsync(ct);
-            }
+            await process.WaitForExitAsync(ct);
+            await WriteOutputAsync(resolvedOutput, stdoutTask, stderrTask);
 
             exitCode = process.ExitCode;
         }
@@ -184,7 +182,13 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             // would carry on without its lock, and the next tick would start it a second time.
             Stop(process);
             AnsiConsole.MarkupLine($"[yellow]  Cancelled; stopped {Markup.Escape(job.Name)}.[/]");
-            exitCode = 1;
+            exitCode  = 1;
+            cancelled = true;
+            try { await WriteOutputAsync(resolvedOutput, stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (Exception ex)
+            {
+                AnsiConsole.MarkupLine($"[yellow]⚠ Could not save the output of {Markup.Escape(job.Name)}:[/] {Markup.Escape(ex.Message)}");
+            }
         }
         catch (Exception ex)
         {
@@ -201,8 +205,8 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             }
         }
 
-        // Update job state regardless of exit code, and even once cancelled: the run happened, and NextRun
-        // has to move on or the job is due again at once.
+        // Update job state regardless of exit code. A cancelled run never finished, so NextRun stays where it
+        // was and the next tick runs the job again instead of skipping it until its next cron time.
         try
         {
             var text     = await File.ReadAllTextAsync(jobFilePath, CancellationToken.None);
@@ -218,7 +222,8 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 
                 reloaded.LastRun      = DateTimeOffset.UtcNow;
                 reloaded.LastExitCode = exitCode;
-                reloaded.NextRun = cronExpr?.GetNextOccurrence(DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+                if (!cancelled)
+                    reloaded.NextRun = cronExpr?.GetNextOccurrence(DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
                 await File.WriteAllTextAsync(jobFilePath, ScheduleUtil.Serialize(reloaded), CancellationToken.None);
             }
         }
@@ -228,6 +233,14 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         }
 
         return exitCode;
+    }
+
+    private static async Task WriteOutputAsync(string? path, Task<string>? stdout, Task<string>? stderr)
+    {
+        if (path is null || stdout is null || stderr is null) return;
+        await using var writer = new StreamWriter(path, append: false);
+        await writer.WriteAsync(await stdout);
+        await writer.WriteAsync(await stderr);
     }
 
     private static void Stop(Process? process)
