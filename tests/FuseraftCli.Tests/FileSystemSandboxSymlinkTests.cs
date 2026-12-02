@@ -61,6 +61,40 @@ public sealed class FileSystemSandboxSymlinkTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_outside, "new.txt")));
     }
 
+    // Taken as text, `a/../secret.txt` is the sandbox's own secret.txt; the kernel follows `a` first and then `..`.
+    [Fact]
+    public async Task ReadFile_ALinkWhoseTargetStepsUpOutOfAnotherLink_IsDenied()
+    {
+        Directory.CreateDirectory(Path.Combine(_outside, "dir"));
+        if (!TryLink(Path.Combine(_sandbox, "a"), Path.Combine(_outside, "dir"), directory: true)) return;
+        if (!TryLink(Path.Combine(_sandbox, "L"), Path.Combine("a", "..", "secret.txt"), directory: false)) return;
+
+        var result = await Plugin().ReadFileAsync("L");
+
+        Assert.StartsWith("[DENIED]", result);
+        Assert.DoesNotContain("OUTSIDE-SECRET", result);
+    }
+
+    [Fact]
+    public void TryGetRealPath_AppliesDotDotAfterFollowingTheLink()
+    {
+        Directory.CreateDirectory(Path.Combine(_outside, "dir"));
+        if (!TryLink(Path.Combine(_sandbox, "a"), Path.Combine(_outside, "dir"), directory: true)) return;
+        if (!TryLink(Path.Combine(_sandbox, "L"), Path.Combine("a", "..", "secret.txt"), directory: false)) return;
+
+        Assert.True(FileSystemSandbox.TryGetRealPath(Path.Combine(_sandbox, "L"), out var real));
+        Assert.Equal(FileSystemSandbox.TryGetRealPath(Path.Combine(_outside, "secret.txt"), out var expected) ? expected : null, real);
+    }
+
+    [Fact]
+    public async Task ReadFile_ALinkWithDotDotThatStaysInside_IsAllowed()
+    {
+        Directory.CreateDirectory(Path.Combine(_sandbox, "sub"));
+        if (!TryLink(Path.Combine(_sandbox, "L"), Path.Combine("sub", "..", "readme.md"), directory: false)) return;
+
+        Assert.Contains("inside", await Plugin().ReadFileAsync("L"));
+    }
+
     [Fact]
     public async Task ReadFile_ALinkToADenyRuledFile_IsDenied()
     {

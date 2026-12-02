@@ -264,6 +264,14 @@ internal static class FileSystemSandbox
         var current = root;
         for (var i = 0; i < parts.Length; i++)
         {
+            // `current` is always a real path, so `..` steps up from where the links led, as the kernel does.
+            if (parts[i] == ".") continue;
+            if (parts[i] == "..")
+            {
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
+
             var next = Path.Combine(current, parts[i]);
             string? target;
             try { target = new FileInfo(next).LinkTarget; }
@@ -272,20 +280,30 @@ internal static class FileSystemSandbox
             if (target is not null)
             {
                 if (++hops > MaxSymlinkHops) return false;
-                // A relative target is relative to the directory holding the link.
-                if (!TryGetRealPath(Path.GetFullPath(target, current), ref hops, out current)) return false;
+                // Not GetFullPath: that folds `..` into the text before the links in the target are followed.
+                if (!TryGetRealPath(LinkTargetPath(target, current), ref hops, out current)) return false;
                 continue;
             }
 
             if (!Path.Exists(next))
             {
-                real = Path.Combine([current, .. parts[i..]]);
+                // Path.GetFullPath is safe here: nothing past this point exists, so no link in it can redirect `..`.
+                real = Path.GetFullPath(Path.Combine([current, .. parts[i..]]));
                 return true;
             }
             current = next;
         }
         real = current;
         return true;
+    }
+
+    // A relative target is relative to the directory holding the link; `..` in it is left for the walk to resolve.
+    private static string LinkTargetPath(string target, string linkDirectory)
+    {
+        if (Path.IsPathFullyQualified(target)) return target;
+        if (Path.IsPathRooted(target))
+            return Path.Combine(Path.GetPathRoot(linkDirectory)!, target.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return Path.Combine(linkDirectory, target);
     }
 
     private static string RealPathOrSelf(string fullPath) =>
