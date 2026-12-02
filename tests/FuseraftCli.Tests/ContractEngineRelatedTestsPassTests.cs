@@ -14,10 +14,65 @@ public sealed class ContractEngineRelatedTestsPassTests : IDisposable
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
 
-    private ContractEngine Engine(string fullSuiteCommand) => new(
+    private ContractEngine Engine(string fullSuiteCommand, string findRelatedCommand = "true", string? changeLog = null) => new(
         [new ContractConfig { Name = "C", Requires = [new ContractPredicate { Type = "RelatedTestsPass" }] }],
-        testSelector: new TestSelectorConfig { FindRelatedCommand = "true", FullSuiteCommand = fullSuiteCommand },
+        validationConfig: changeLog is null ? null : new ValidationConfig { ChangeLogPath = changeLog },
+        testSelector: new TestSelectorConfig { FindRelatedCommand = findRelatedCommand, FullSuiteCommand = fullSuiteCommand },
         sandboxRoot: _dir);
+
+    private string ChangeLog(params string[] filesWritten)
+    {
+        var path = Path.Combine(_dir, "changes.json");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            entries = new[] { new { sessionId = "s", turnIndex = 1, filesWritten } },
+        }));
+        return path;
+    }
+
+    // File names come from what the agent wrote, so they must reach the shell as data, never as code.
+    [Theory]
+    [InlineData("x;touch pwned;.cs")]
+    [InlineData("$(touch pwned).cs")]
+    [InlineData("`touch pwned`.cs")]
+    [InlineData("it's.cs")]
+    public async Task AChangedFileName_IsOneShellWord_NotCode(string file)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var (ok, error) = await Engine("true", findRelatedCommand: "printf '%s\\n' {file} > seen.txt", changeLog: ChangeLog(file))
+            .EvaluateAsync("C");
+
+        Assert.True(ok, error);
+        Assert.False(File.Exists(Path.Combine(_dir, "pwned")));
+        Assert.Equal(file, File.ReadAllText(Path.Combine(_dir, "seen.txt")).TrimEnd('\n'));
+    }
+
+    [Fact]
+    public async Task ATargetTheSelectorPrints_IsOneShellWord_NotCode()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var (ok, error) = await Engine(
+                "printf '%s\\n' > args.txt",
+                findRelatedCommand: "echo 'a;touch pwned'; echo 'b c'",
+                changeLog: ChangeLog("src/Foo.cs"))
+            .EvaluateAsync("C");
+
+        Assert.True(ok, error);
+        Assert.False(File.Exists(Path.Combine(_dir, "pwned")));
+        Assert.Equal(["a;touch pwned", "b c"], File.ReadAllLines(Path.Combine(_dir, "args.txt")).Order());
+    }
+
+    [Theory]
+    [InlineData("plain.cs", "'plain.cs'")]
+    [InlineData("it's.cs", "'it'\\''s.cs'")]
+    [InlineData("a\nb.cs", null)]
+    public void QuoteShellArg_OnPosix(string value, string? expected)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Assert.Equal(expected, ContractEngine.QuoteShellArg(value));
+    }
 
     [Fact]
     public async Task AFailingTestCommand_FailsTheContract()

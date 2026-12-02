@@ -627,11 +627,14 @@ public sealed class ContractEngine
         // Resolve changed files for the current session.
         var changedFiles = await LoadChangedFilesAsync(ct);
 
-        // Discover related test targets for each changed file.
-        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Discover related test targets for each changed file. File names and targets are agent-controlled, so
+        // each reaches the shell quoted as one word; one that can't be quoted safely runs the full suite instead.
+        var targets  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unsafeArg = false;
         foreach (var file in changedFiles)
         {
-            var cmd    = _testSelector.FindRelatedCommand.Replace("{file}", file, StringComparison.Ordinal);
+            if (QuoteShellArg(file) is not { } quotedFile) { unsafeArg = true; break; }
+            var cmd    = _testSelector.FindRelatedCommand.Replace("{file}", quotedFile, StringComparison.Ordinal);
             var result = await RunShellAsync(cmd, ct);
             if (!result.Succeeded) continue;
             foreach (var line in result.Stdout.Split('\n'))
@@ -641,9 +644,9 @@ public sealed class ContractEngine
             }
         }
 
-        string testCommand = targets.Count > 0
-            ? _testSelector.FullSuiteCommand.TrimEnd() + " " +
-              string.Join(" ", targets.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))
+        var quotedTargets = targets.Select(QuoteShellArg).ToList();
+        string testCommand = !unsafeArg && quotedTargets.Count > 0 && quotedTargets.All(t => t is not null)
+            ? _testSelector.FullSuiteCommand.TrimEnd() + " " + string.Join(" ", quotedTargets)
             : _testSelector.FullSuiteCommand;
 
         var testResult = await RunShellAsync(testCommand, ct);
@@ -682,6 +685,16 @@ public sealed class ContractEngine
             return entry?.FilesWritten ?? [];
         }
         catch { return []; }
+    }
+
+    /// <summary>One shell word that stands for exactly <paramref name="value"/>, or null when cmd.exe can't be made to.</summary>
+    internal static string? QuoteShellArg(string value)
+    {
+        if (value.Any(char.IsControl)) return null;
+        if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
+            // Inside double quotes cmd.exe takes & | < > ^ literally; % and ! still expand and " ends the quote.
+            return value.IndexOfAny(['"', '%', '!']) >= 0 ? null : $"\"{value}\"";
+        return "'" + value.Replace("'", "'\\''") + "'";
     }
 
     private async Task<ProcessResult> RunShellAsync(string command, CancellationToken ct) =>
