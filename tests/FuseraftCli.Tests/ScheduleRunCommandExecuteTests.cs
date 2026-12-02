@@ -73,6 +73,49 @@ public sealed class ScheduleRunCommandExecuteTests : IDisposable
         Assert.Equal(0, Load("passing").LastExitCode);
     }
 
+    [Fact]
+    public async Task Cancelling_StopsTheRunningJob_AndStillSavesItsRun()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Save(new ScheduledJob { Name = "slow", Cron = "* * * * *", Task = "t", NextRun = DateTimeOffset.UtcNow.AddMinutes(-1) });
+        var pidFile = Path.Combine(_home, "slow.pid");
+        using var cts = new CancellationTokenSource();
+
+        var run = new ScheduleRunCommand(Script($"echo $$ > '{pidFile}'; exec sleep 60"))
+            .ExecuteAsync(null!, new ScheduleRunSettings(), cts.Token);
+        var pid = await WaitForPidAsync(pidFile);
+        cts.Cancel();
+        var exit = await run.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(1, exit);
+        Assert.False(IsRunning(pid), "the job's process outlived the cancelled tick");
+        Assert.False(File.Exists(Path.ChangeExtension(JobPath("slow"), ".lock")));
+        var job = Load("slow");
+        Assert.NotNull(job.LastRun);
+        Assert.Equal(1, job.LastExitCode);
+        Assert.True(job.NextRun > DateTimeOffset.UtcNow);
+    }
+
+    private static async Task<int> WaitForPidAsync(string pidFile)
+    {
+        for (var i = 0; i < 200; i++)
+        {
+            if (File.Exists(pidFile) && int.TryParse((await File.ReadAllTextAsync(pidFile)).Trim(), out var pid)) return pid;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("The job never started.");
+    }
+
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException) { return false; }
+    }
+
     private static ScheduledJob Load(string name) => ScheduleUtil.Deserialize(File.ReadAllText(JobPath(name)))!;
 
     // A stand-in for fuseraft: a shell script that gets the job's `run <task> ...` arguments.

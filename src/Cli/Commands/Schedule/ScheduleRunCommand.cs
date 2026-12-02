@@ -117,6 +117,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
                 : $"[red]✗ Failed (exit {exitCode}):[/] [bold]{Markup.Escape(job.Name)}[/]");
             ran++;
             if (exitCode != 0) failed++;
+            if (cancellationToken.IsCancellationRequested) break;
         }
 
         if (settings.DryRun)
@@ -142,6 +143,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         }
 
         var exitCode = 0;
+        Process? process = null;
         try
         {
             var exePath = executable ?? Environment.ProcessPath ?? "fuseraft";
@@ -158,7 +160,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
                 psi.RedirectStandardError  = true;
             }
 
-            using var process = Process.Start(psi)!;
+            process = Process.Start(psi)!;
 
             if (resolvedOutput is not null)
             {
@@ -176,6 +178,14 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 
             exitCode = process.ExitCode;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Stopped (Ctrl+C, or a service manager stopping the tick): stop the job too. Left running, it
+            // would carry on without its lock, and the next tick would start it a second time.
+            Stop(process);
+            AnsiConsole.MarkupLine($"[yellow]  Cancelled; stopped {Markup.Escape(job.Name)}.[/]");
+            exitCode = 1;
+        }
         catch (Exception ex)
         {
             AnsiConsole.MarkupLine($"[red]  Execution error:[/] {Markup.Escape(ex.Message)}");
@@ -183,6 +193,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         }
         finally
         {
+            process?.Dispose();
             try { if (File.Exists(lockPath)) File.Delete(lockPath); }
             catch (Exception ex)
             {
@@ -190,10 +201,11 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             }
         }
 
-        // Update job state regardless of exit code
+        // Update job state regardless of exit code, and even once cancelled: the run happened, and NextRun
+        // has to move on or the job is due again at once.
         try
         {
-            var text     = await File.ReadAllTextAsync(jobFilePath, ct);
+            var text     = await File.ReadAllTextAsync(jobFilePath, CancellationToken.None);
             var reloaded = ScheduleUtil.Deserialize(text);
             if (reloaded is not null)
             {
@@ -207,7 +219,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
                 reloaded.LastRun      = DateTimeOffset.UtcNow;
                 reloaded.LastExitCode = exitCode;
                 reloaded.NextRun = cronExpr?.GetNextOccurrence(DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
-                await File.WriteAllTextAsync(jobFilePath, ScheduleUtil.Serialize(reloaded), ct);
+                await File.WriteAllTextAsync(jobFilePath, ScheduleUtil.Serialize(reloaded), CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -216,6 +228,21 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         }
 
         return exitCode;
+    }
+
+    private static void Stop(Process? process)
+    {
+        if (process is null) return;
+        try
+        {
+            if (process.HasExited) return;
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It exited on its own in the meantime.
+        }
     }
 
     internal static List<string> BuildArgs(ScheduledJob job)
