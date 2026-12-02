@@ -50,11 +50,17 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
                 return 1;
             }
 
-            ScheduledJob job;
-            try { job = ScheduleUtil.Deserialize(await File.ReadAllTextAsync(file, cancellationToken))!; }
+            ScheduledJob? job;
+            try { job = ScheduleUtil.Deserialize(await File.ReadAllTextAsync(file, cancellationToken)); }
             catch (Exception ex)
             {
                 AnsiConsole.MarkupLine($"[red]✗ Cannot parse {Markup.Escape(file)}:[/] {Markup.Escape(ex.Message)}");
+                continue;
+            }
+            // An empty file (or a bare `~`) reads as no job at all; it mustn't stop the jobs after it.
+            if (job is null)
+            {
+                AnsiConsole.MarkupLine($"[red]✗ Job file is empty:[/] {Markup.Escape(file)}");
                 continue;
             }
 
