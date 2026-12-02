@@ -684,16 +684,15 @@ public sealed class ContractEngine
         catch { return []; }
     }
 
-    private async Task<ProcessResult> RunShellAsync(string command, CancellationToken ct)
-    {
-        var (shell, flag) = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-            ? ("cmd.exe", "/c") : ("bash", "-c");
-        return await ProcessHelper.RunAsync(
-            shell, $"{flag} {command}",
-            workingDirectory: _sandboxRoot,
-            timeoutSeconds:   120,
-            cancellationToken: ct);
-    }
+    private async Task<ProcessResult> RunShellAsync(string command, CancellationToken ct) =>
+        RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            // cmd.exe re-parses its own command line, so it gets the raw string (see ShellPlugin).
+            ? await ProcessHelper.RunAsync(
+                "cmd.exe", $"/c {command}", workingDirectory: _sandboxRoot, timeoutSeconds: 120, cancellationToken: ct)
+            // bash takes the whole command as the one argument after -c. As a raw string it was split
+            // into words, and bash ran only the first: `npm test` ran `npm`.
+            : await ProcessHelper.RunAsync(
+                "bash", ["-c", command], workingDirectory: _sandboxRoot, timeoutSeconds: 120, cancellationToken: ct);
 
     // Path helpers
 
