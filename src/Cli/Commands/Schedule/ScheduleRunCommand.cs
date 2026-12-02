@@ -23,6 +23,13 @@ public sealed class ScheduleRunSettings : CommandSettings
 
 public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 {
+    private readonly string? _executable;
+
+    public ScheduleRunCommand() : this(null) { }
+
+    /// <param name="executable">What runs each job; null for this fuseraft. Tests pass a stand-in.</param>
+    internal ScheduleRunCommand(string? executable) => _executable = executable;
+
     public override async Task<int> ExecuteAsync(
         CommandContext context,
         ScheduleRunSettings settings,
@@ -41,6 +48,9 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 
         var ran     = 0;
         var skipped = 0;
+        // Jobs that failed, and job files that couldn't be read: either makes the tick exit 1, so cron's
+        // mail or a CI step sees it.
+        var failed  = 0;
 
         foreach (var file in files)
         {
@@ -55,12 +65,14 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             catch (Exception ex)
             {
                 AnsiConsole.MarkupLine($"[red]✗ Cannot parse {Markup.Escape(file)}:[/] {Markup.Escape(ex.Message)}");
+                failed++;
                 continue;
             }
             // An empty file (or a bare `~`) reads as no job at all; it mustn't stop the jobs after it.
             if (job is null)
             {
                 AnsiConsole.MarkupLine($"[red]✗ Job file is empty:[/] {Markup.Escape(file)}");
+                failed++;
                 continue;
             }
 
@@ -98,12 +110,13 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             }
 
             AnsiConsole.MarkupLine($"[dim]→ Running:[/] [bold]{Markup.Escape(job.Name)}[/]  [dim]{Markup.Escape(job.Cron)}[/]");
-            var exitCode = await ExecuteJobAsync(job, lockPath, file, cancellationToken);
+            var exitCode = await ExecuteJobAsync(job, lockPath, file, _executable, cancellationToken);
 
             AnsiConsole.MarkupLine(exitCode == 0
                 ? $"[green]✓ Completed:[/] [bold]{Markup.Escape(job.Name)}[/]"
                 : $"[red]✗ Failed (exit {exitCode}):[/] [bold]{Markup.Escape(job.Name)}[/]");
             ran++;
+            if (exitCode != 0) failed++;
         }
 
         if (settings.DryRun)
@@ -111,13 +124,14 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         else if (ran == 0 && skipped > 0)
             AnsiConsole.MarkupLine("[dim]No jobs were due. Use --dry-run to preview.[/]");
 
-        return 0;
+        return failed > 0 ? 1 : 0;
     }
 
     private static async Task<int> ExecuteJobAsync(
         ScheduledJob job,
         string lockPath,
         string jobFilePath,
+        string? executable,
         CancellationToken ct)
     {
         // Acquire lock
@@ -130,7 +144,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         var exitCode = 0;
         try
         {
-            var exePath = Environment.ProcessPath ?? "fuseraft";
+            var exePath = executable ?? Environment.ProcessPath ?? "fuseraft";
             var now     = DateTimeOffset.UtcNow;
             var args    = BuildArgs(job);
             var psi     = new ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true };

@@ -35,12 +35,53 @@ public sealed class ScheduleRunCommandExecuteTests : IDisposable
     [InlineData("~\n")]
     public async Task AnEmptyJobFile_IsSkipped_AndTheOtherJobsStillRun(string content)
     {
+        if (OperatingSystem.IsWindows()) return;
         File.WriteAllText(JobPath("aaa-empty"), content);
         Save(new ScheduledJob { Name = "zzz-real", Cron = "* * * * *", Task = "t", NextRun = DateTimeOffset.UtcNow.AddMinutes(-1) });
 
         // Used to throw a NullReferenceException before reaching zzz-real.
-        var exit = await RunAsync(new ScheduleRunSettings { DryRun = true });
+        var exit = await new ScheduleRunCommand(Script("exit 0")).ExecuteAsync(null!, new ScheduleRunSettings(), CancellationToken.None);
+
+        // zzz-real ran; the file that isn't a job still makes the tick report a failure.
+        Assert.NotNull(Load("zzz-real").LastRun);
+        Assert.Equal(1, exit);
+    }
+
+    [Fact]
+    public async Task AJobThatFails_MakesTheTickExitNonZero()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Save(new ScheduledJob { Name = "failing", Cron = "* * * * *", Task = "please fail", NextRun = DateTimeOffset.UtcNow.AddMinutes(-1) });
+        Save(new ScheduledJob { Name = "passing", Cron = "* * * * *", Task = "t", NextRun = DateTimeOffset.UtcNow.AddMinutes(-1) });
+
+        var exit = await new ScheduleRunCommand(Script("""case "$2" in *fail*) exit 3;; esac""")).ExecuteAsync(null!, new ScheduleRunSettings(), CancellationToken.None);
+
+        Assert.Equal(1, exit);
+        Assert.Equal(3, Load("failing").LastExitCode);
+        Assert.Equal(0, Load("passing").LastExitCode);
+    }
+
+    [Fact]
+    public async Task JobsThatAllSucceed_ExitZero()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        Save(new ScheduledJob { Name = "passing", Cron = "* * * * *", Task = "t", NextRun = DateTimeOffset.UtcNow.AddMinutes(-1) });
+
+        var exit = await new ScheduleRunCommand(Script("exit 0")).ExecuteAsync(null!, new ScheduleRunSettings(), CancellationToken.None);
 
         Assert.Equal(0, exit);
+        Assert.Equal(0, Load("passing").LastExitCode);
+    }
+
+    private static ScheduledJob Load(string name) => ScheduleUtil.Deserialize(File.ReadAllText(JobPath(name)))!;
+
+    // A stand-in for fuseraft: a shell script that gets the job's `run <task> ...` arguments.
+    private string Script(string body)
+    {
+        var path = Path.Combine(_home, $"job-{Guid.NewGuid():N}.sh");
+        File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return path;
     }
 }
