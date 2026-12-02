@@ -136,7 +136,7 @@ public static class ServeHttpHost
         catch (OperationCanceledException) { }
     }
 
-    private static async Task RequireLoopbackHost(HttpContext ctx, RequestDelegate next)
+    internal static async Task RequireLoopbackHost(HttpContext ctx, RequestDelegate next)
     {
         if (!LoopbackHosts.Contains(ctx.Request.Host.Host))
         {

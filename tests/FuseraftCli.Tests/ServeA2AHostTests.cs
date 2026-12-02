@@ -136,12 +136,78 @@ public sealed class ServeA2AHostTests
         Assert.False(gate.Held);
     }
 
+    // A loopback daemon with no token is the setup a web page can reach: through DNS rebinding (its own
+    // domain resolving to 127.0.0.1) or a plain cross-site form post.
+    [Fact]
+    public async Task Build_LoopbackWithoutAToken_RefusesAnotherHostName()
+    {
+        await using var app = await StartAsync(new ReplyingChatClient("pong"), NoGate, token: null);
+        using var http = new HttpClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, BaseUrl(app) + "/Helper/.well-known/agent-card.json");
+        request.Headers.Host = "rebind.evil.example:" + new Uri(BaseUrl(app)).Port;
+
+        var response = await http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Build_LoopbackWithoutAToken_ACallFromAWebPageDoesNotRunTheAgent()
+    {
+        var chat = new ReplyingChatClient("pong");
+        await using var app = await StartAsync(chat, NoGate, token: null);
+        using var http = new HttpClient();
+        using var request = SendMessageRequest(BaseUrl(app) + "/Helper", "application/json");
+        request.Headers.Add("Origin", "https://evil.example");
+
+        var response = await http.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.False(chat.Called);
+    }
+
+    [Fact]
+    public async Task Build_ACallThatIsNotJson_DoesNotRunTheAgent()
+    {
+        // text/plain is what a cross-site form or no-cors fetch can send without a preflight.
+        var chat = new ReplyingChatClient("pong");
+        await using var app = await StartAsync(chat, NoGate, token: null);
+        using var http = new HttpClient();
+
+        var response = await http.SendAsync(SendMessageRequest(BaseUrl(app) + "/Helper", "text/plain"));
+
+        Assert.Equal(HttpStatusCode.UnsupportedMediaType, response.StatusCode);
+        Assert.False(chat.Called);
+    }
+
+    [Fact]
+    public async Task Build_LoopbackWithoutAToken_StillServesALocalClient()
+    {
+        await using var app = await StartAsync(new ReplyingChatClient("pong"), NoGate, token: null);
+        var remote = new RemoteAgentConfig { Url = BaseUrl(app) + "/Helper" };
+        using var http = RemoteAgentHttpClient.Create(remote);
+        var resolver = new A2ACardResolver(RemoteAgentHttpClient.CardBaseUri(remote.Url), http);
+
+        var agent = await resolver.GetAIAgentAsync(new Microsoft.Agents.AI.A2A.A2AAgentOptions { Name = "Helper" }, http);
+
+        Assert.Equal("pong", (await agent.RunAsync("ping")).Text);
+    }
+
+    private static Task<IAsyncDisposable> NoGate(string _, CancellationToken __) => Task.FromResult<IAsyncDisposable>(new Noop());
+
+    private static HttpRequestMessage SendMessageRequest(string url, string contentType) => new(HttpMethod.Post, url)
+    {
+        Content = new StringContent(
+            """{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"hi"}]}}}""",
+            System.Text.Encoding.UTF8, contentType),
+    };
+
     private static async Task<Microsoft.AspNetCore.Builder.WebApplication> StartAsync(
-        IChatClient chat, Func<string, CancellationToken, Task<IAsyncDisposable>> runGate)
+        IChatClient chat, Func<string, CancellationToken, Task<IAsyncDisposable>> runGate, string? token = Token)
     {
         var config = Agent("Helper");
         AIAgent agent = new ChatClientAgent(chat, instructions: "help", name: config.Name);
-        var app = ServeA2AHost.Build(new ServeA2AOptions("127.0.0.1", 0, Token, []), [(config, agent)], runGate);
+        var app = ServeA2AHost.Build(new ServeA2AOptions("127.0.0.1", 0, token, []), [(config, agent)], runGate);
         await app.StartAsync();
         return app;
     }
@@ -181,8 +247,11 @@ public sealed class ServeA2AHostTests
         public Func<bool>? WhileRunning { get; init; }
         public bool SawGateHeld { get; private set; }
 
+        public bool Called { get; private set; }
+
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
+            Called = true;
             SawGateHeld = WhileRunning?.Invoke() ?? false;
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, reply)));
         }
