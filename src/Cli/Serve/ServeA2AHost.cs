@@ -86,6 +86,15 @@ public static class ServeA2AHost
         }
 
         var app = builder.Build();
+        // With no token (loopback only, see Validate), nothing else stops a web page: the Host check refuses one
+        // that rebinds its own domain to 127.0.0.1 (as ServeHttpHost does), and RefuseBrowserCalls a cross-site
+        // call. They run before the forwarded headers, which such a page, being same-origin by then, could set
+        // itself. With a token a page can't call at all, so a browser client that holds the token may.
+        if (string.IsNullOrEmpty(options.Token))
+        {
+            app.Use(ServeHttpHost.RequireLoopbackHost);
+            app.Use(RefuseBrowserCalls);
+        }
         // A TLS proxy in front would otherwise get cards naming its plain-HTTP hop. Only proxies
         // on loopback are believed (the default), so a remote caller can't rewrite the URL.
         app.UseForwardedHeaders(new ForwardedHeadersOptions
@@ -143,6 +152,31 @@ public static class ServeA2AHost
             await next(ctx);
         };
     }
+
+    /// <summary>
+    /// A2A callers are programs. A browser marks every cross-site call with <c>Origin</c>, and a call it can send
+    /// without asking first (a form post, a <c>text/plain</c> fetch) is never JSON, so neither runs an agent.
+    /// </summary>
+    internal static async Task RefuseBrowserCalls(HttpContext ctx, RequestDelegate next)
+    {
+        if (ctx.Request.Headers.Origin.Count > 0)
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        if (HttpMethods.IsPost(ctx.Request.Method) && !IsJson(ctx.Request.ContentType))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status415UnsupportedMediaType;
+            return;
+        }
+        await next(ctx);
+    }
+
+    private static bool IsJson(string? contentType) =>
+        System.Net.Http.Headers.MediaTypeHeaderValue.TryParse(contentType, out var media)
+        && media.MediaType is { } type
+        && (type.Equals("application/json", StringComparison.OrdinalIgnoreCase)
+            || type.EndsWith("+json", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsAnyAddress(string bind) =>
         bind is "*" or "+" || (IPAddress.TryParse(bind.Trim('[', ']'), out var ip) && (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)));

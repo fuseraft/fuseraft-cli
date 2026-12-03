@@ -208,17 +208,106 @@ internal static class FileSystemSandbox
         if (MatchesDenyRule(denyMatcher, resolved, sandboxRoot))
             return DenyRuleDenial(resolved);
 
-        if (sandboxRoot is null)
+        if (sandboxRoot is not null && IsOutsideSandbox(resolved, sandboxRoot, exemptedPrefixes, additionalRoots))
+            return PluginResult.Denied($"Path '{resolved}' is outside the configured sandbox {RootsNote(sandboxRoot, additionalRoots)}.");
+
+        if (denyMatcher is null && sandboxRoot is null)
             return null;
 
-        if (!IsOutsideSandbox(resolved, sandboxRoot, exemptedPrefixes, additionalRoots))
+        // Spelled inside the sandbox, a path can still lead out of it through a symlink (one a cloned repo
+        // carries, or one an agent made with the shell), or reach a deny-ruled file under another name.
+        // So check where it really leads too, against where the roots really are.
+        if (!TryGetRealPath(resolved, out var real))
+            return PluginResult.Denied($"Path '{resolved}' goes through too many symlinks to tell where it leads.");
+        if (string.Equals(real, resolved, RootComparison))
             return null;
 
-        var rootsNote = additionalRoots.Count > 0
+        var realRoot = sandboxRoot is null ? null : RealPathOrSelf(sandboxRoot);
+        if (MatchesDenyRule(denyMatcher, real, realRoot))
+            return DenyRuleDenial(resolved);
+        if (realRoot is not null && IsOutsideSandbox(
+                real, realRoot,
+                [.. exemptedPrefixes.Select(p => RealPathOrSelf(p.TrimEnd(Path.DirectorySeparatorChar)) + Path.DirectorySeparatorChar)],
+                [.. additionalRoots.Select(RealPathOrSelf)]))
+            return PluginResult.Denied(
+                $"Path '{resolved}' leads to '{real}' through a symlink, which is outside the configured sandbox {RootsNote(sandboxRoot!, additionalRoots)}.");
+        return null;
+    }
+
+    private static string RootsNote(string sandboxRoot, IReadOnlyList<string> additionalRoots) =>
+        additionalRoots.Count > 0
             ? $"'{sandboxRoot}' (+ {additionalRoots.Count} included root(s))"
             : $"'{sandboxRoot}'";
-        return PluginResult.Denied($"Path '{resolved}' is outside the configured sandbox {rootsNote}.");
+
+    // Linux gives up on a path after 40 links (ELOOP); a cycle never ends at all.
+    private const int MaxSymlinkHops = 40;
+
+    /// <summary>
+    /// Where the absolute path <paramref name="fullPath"/> really leads: every symlink (or junction) along it
+    /// followed. The part past the last existing directory, such as a file about to be created, is kept as spelled.
+    /// False when the links go round in a cycle or nest too deep to follow.
+    /// </summary>
+    internal static bool TryGetRealPath(string fullPath, out string real)
+    {
+        var hops = 0;
+        return TryGetRealPath(fullPath, ref hops, out real);
     }
+
+    private static bool TryGetRealPath(string fullPath, ref int hops, out string real)
+    {
+        real = fullPath;
+        var root = Path.GetPathRoot(fullPath);
+        if (string.IsNullOrEmpty(root)) return true;
+
+        var parts = fullPath[root.Length..].Split(
+            [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+        var current = root;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            // `current` is always a real path, so `..` steps up from where the links led, as the kernel does.
+            if (parts[i] == ".") continue;
+            if (parts[i] == "..")
+            {
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
+
+            var next = Path.Combine(current, parts[i]);
+            string? target;
+            try { target = new FileInfo(next).LinkTarget; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { target = null; }
+
+            if (target is not null)
+            {
+                if (++hops > MaxSymlinkHops) return false;
+                // Not GetFullPath: that folds `..` into the text before the links in the target are followed.
+                if (!TryGetRealPath(LinkTargetPath(target, current), ref hops, out current)) return false;
+                continue;
+            }
+
+            if (!Path.Exists(next))
+            {
+                // Path.GetFullPath is safe here: nothing past this point exists, so no link in it can redirect `..`.
+                real = Path.GetFullPath(Path.Combine([current, .. parts[i..]]));
+                return true;
+            }
+            current = next;
+        }
+        real = current;
+        return true;
+    }
+
+    // A relative target is relative to the directory holding the link; `..` in it is left for the walk to resolve.
+    private static string LinkTargetPath(string target, string linkDirectory)
+    {
+        if (Path.IsPathFullyQualified(target)) return target;
+        if (Path.IsPathRooted(target))
+            return Path.Combine(Path.GetPathRoot(linkDirectory)!, target.TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        return Path.Combine(linkDirectory, target);
+    }
+
+    private static string RealPathOrSelf(string fullPath) =>
+        TryGetRealPath(Path.GetFullPath(fullPath), out var real) ? real : fullPath;
 
     // Validates that a directory argument (a shell working directory, a git repo path) stays
     // within the sandbox: the primary root or any additional (--include) root. When a sandbox
@@ -245,14 +334,20 @@ internal static class FileSystemSandbox
             return null;
         }
 
-        resolved = Path.GetFullPath(directory ?? sandboxRoot);
+        // A relative directory is relative to the sandbox root, as in ResolveSafe, not to wherever this
+        // process happens to be running.
+        resolved = directory is null ? Path.GetFullPath(sandboxRoot) : ResolveAgainstRoot(directory, sandboxRoot);
 
-        if (!IsOutsideSandbox(resolved, sandboxRoot, additionalRoots: additionalRoots))
-            return null;
+        if (IsOutsideSandbox(resolved, sandboxRoot, additionalRoots: additionalRoots))
+            return PluginResult.Denied($"Directory '{resolved}' is outside the configured sandbox {RootsNote(sandboxRoot, additionalRoots)}.");
 
-        var rootsNote = additionalRoots.Count > 0
-            ? $"'{sandboxRoot}' (+ {additionalRoots.Count} included root(s))"
-            : $"'{sandboxRoot}'";
-        return PluginResult.Denied($"Directory '{resolved}' is outside the configured sandbox {rootsNote}.");
+        // As in ResolveSafe: a directory spelled inside the sandbox can be a symlink out of it.
+        if (!TryGetRealPath(resolved, out var real))
+            return PluginResult.Denied($"Directory '{resolved}' goes through too many symlinks to tell where it leads.");
+        if (!string.Equals(real, resolved, RootComparison)
+            && IsOutsideSandbox(real, RealPathOrSelf(sandboxRoot), additionalRoots: [.. additionalRoots.Select(RealPathOrSelf)]))
+            return PluginResult.Denied(
+                $"Directory '{resolved}' leads to '{real}' through a symlink, which is outside the configured sandbox {RootsNote(sandboxRoot, additionalRoots)}.");
+        return null;
     }
 }
