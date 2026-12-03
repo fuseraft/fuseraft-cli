@@ -289,7 +289,8 @@ app.Configure(cfg =>
         .WithExample(["sessions", "--delete", "all"])
         .WithExample(["sessions", "--prune"])
         .WithExample(["sessions", "--cleanup", "--older-than", "30d"])
-        .WithExample(["sessions", "--cleanup", "--older-than", "2w", "--project", "brewer"]);
+        .WithExample(["sessions", "--cleanup", "--older-than", "2w", "--project", "brewer"])
+        .WithExample(["sessions", "--export", "3b264d9f", "--output", "chat.md"]);
 
     cfg.AddCommand<InitCommand>("init")
         .WithDescription("Generate a ready-to-run team file from an interactive wizard.")

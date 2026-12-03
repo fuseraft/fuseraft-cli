@@ -1159,6 +1159,8 @@ fuseraft sessions [options]
 | `--older-than <age>` | `30d` | Age threshold for `--cleanup`. Accepts `Nd` (days), `Nw` (weeks), `Nh` (hours). |
 | `--show <id>` | — | Show one orchestration session's messages. With `--json`, prints the session and its messages as one JSON object. |
 | `--repl` | off | List REPL chats instead of orchestration sessions. Can't be combined with `--prune`, `--cleanup` or `--delete`. |
+| `--export <id>` | — | Write one REPL chat as Markdown, the same transcript `/save` writes: every message, and each tool call with its arguments and the start of its result. Editor context the VS Code chat panel sent with a message is shown after it, labelled. To stdout as UTF-8, unless `--output` is given; errors go to stderr with exit code 1. Can't be combined with the other options. |
+| `-o`, `--output <file>` | — | With `--export`: write the transcript to this file (its directory is created) instead of stdout. |
 | `--json` | off | Print the listing as one JSON object (see [Wire Protocol](protocol.md#resource-queries)). Listing only. |
 
 The listing is read from `~/.fuseraft/sessions/index.json` — a lightweight per-session metadata file kept in sync by the session store. No checkpoint files are opened, so listing is fast regardless of message history size.
@@ -1193,6 +1195,9 @@ fuseraft sessions --cleanup
 
 # Delete sessions older than 2 weeks, scoped to one project
 fuseraft sessions --cleanup --older-than 2w --project brewer
+
+# Save a REPL chat as Markdown (IDs are listed by --repl)
+fuseraft sessions --export 3b264d9f --output chat.md
 ```
 
 Session files are stored in `~/.fuseraft/sessions/` with owner-only permissions.
