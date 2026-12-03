@@ -42,7 +42,7 @@ public class ValidateConfigCommandTests : IDisposable
 
     private string Yaml(string content)
     {
-        var path = Path.ChangeExtension(Path.GetTempFileName(), ".yaml");
+        var path = Path.Combine(Path.GetTempPath(), $"fuseraft-validate-test-{Guid.NewGuid():N}.yaml");
         File.WriteAllText(path, content);
         _tempFiles.Add(path);
         return path;
@@ -50,7 +50,7 @@ public class ValidateConfigCommandTests : IDisposable
 
     private string Json(string content)
     {
-        var path = Path.ChangeExtension(Path.GetTempFileName(), ".json");
+        var path = Path.Combine(Path.GetTempPath(), $"fuseraft-validate-test-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, content);
         _tempFiles.Add(path);
         return path;
@@ -141,7 +141,7 @@ public class ValidateConfigCommandTests : IDisposable
     [Fact]
     public async Task YmlExtension_Accepted()
     {
-        var path = Path.ChangeExtension(Path.GetTempFileName(), ".yml");
+        var path = Path.Combine(Path.GetTempPath(), $"fuseraft-validate-test-{Guid.NewGuid():N}.yml");
         File.WriteAllText(path, Team());
         _tempFiles.Add(path);
 

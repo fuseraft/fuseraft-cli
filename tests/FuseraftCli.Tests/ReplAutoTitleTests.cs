@@ -25,15 +25,15 @@ public sealed class ReplAutoTitleTests : IDisposable
         if (Directory.Exists(_tempHome)) Directory.Delete(_tempHome, recursive: true);
     }
 
-    private static ReplSessionContext NewContext(UserConfig? userCfg = null, bool withExchange = true)
+    private ReplSessionContext NewContext(UserConfig? userCfg = null, bool withExchange = true)
     {
         var ctx = new ReplSessionContext(
             cwd: "/tmp", sessionId: "auto-session", startedAt: DateTime.UtcNow,
             modelId: "test-model", modelConfig: new() { ModelId = "test-model" },
             userCfg: userCfg, client: new FakeClient("unused"), factory: new ChatClientFactory(),
             keyStore: new UnavailableKeyStore(),
-            emitter: new EventEmitter(Path.Combine(Path.GetTempPath(), $"fuseraft-test-events-{Guid.NewGuid():N}.jsonl")),
-            eventsPath: "unused", memoryStore: MemoryStore.CreateForTest(Path.Combine(Path.GetTempPath(), $"fuseraft-test-mem-{Guid.NewGuid():N}")),
+            emitter: new EventEmitter(Path.Combine(_tempHome, $"events-{Guid.NewGuid():N}.jsonl")),
+            eventsPath: "unused", memoryStore: MemoryStore.CreateForTest(Path.Combine(_tempHome, $"mem-{Guid.NewGuid():N}")),
             toolsByCategory: [], systemPrompt: "test system prompt", pendingSave: false,
             adaptiveTrimTracker: new()) { NoBanner = true };
         if (withExchange)

@@ -10,8 +10,12 @@ namespace FuseraftCli.Tests;
 /// These exercise the internal static helpers on EvalCommand directly,
 /// without spinning up an orchestrator or hitting any LLM API.
 /// </summary>
-public sealed class EvalCommandTests
+public sealed class EvalCommandTests : IDisposable
 {
+    private readonly string _dir = Directory.CreateTempSubdirectory("fuseraft-eval-test-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
     // ── Score — must_succeed ──────────────────────────────────────────────────
 
     [Fact]
@@ -524,9 +528,9 @@ public sealed class EvalCommandTests
     private static List<EvalCase> MakeCases(params string[] ids) =>
         ids.Select(id => new EvalCase { Id = id }).ToList();
 
-    private static string WriteTempFile(string content, string extension)
+    private string WriteTempFile(string content, string extension)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"eval_test_{Guid.NewGuid():N}{extension}");
+        var path = Path.Combine(_dir, $"suite-{Guid.NewGuid():N}{extension}");
         File.WriteAllText(path, content);
         return path;
     }
