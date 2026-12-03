@@ -178,6 +178,7 @@ internal sealed partial class ReplTui : IReplScreen
         using (var app = Application.Create())
         {
             app.Init();
+            using var onTerminate = TerminalRestore.OnTerminate();
             tui = new ReplTui(app, colors, settings);
             AnsiConsole.Console = tui._console;
             Console.SetError(tui._transcript);
