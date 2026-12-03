@@ -182,7 +182,7 @@ internal sealed class Transcript : TextWriter
             _live = null;
     }
 
-    /// <summary>Takes every line out, for /clear. Call it through <see cref="Renderer.Clear"/>, so no output is cut in half.</summary>
+    /// <summary>Takes every line out.</summary>
     public void Clear()
     {
         lock (_lines)
@@ -213,7 +213,7 @@ internal sealed class Transcript : TextWriter
 
     /// <summary>
     /// Runs <paramref name="write"/>, which must write whole lines, and returns an action that takes those lines back
-    /// out. Call it through <see cref="Renderer.Section"/>, whose lock keeps other output from landing among them.
+    /// out. Nothing else may write meanwhile: what lands among them is taken out with them.
     /// </summary>
     public Action Section(Action write)
     {
