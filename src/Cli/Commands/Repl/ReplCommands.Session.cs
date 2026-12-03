@@ -154,38 +154,14 @@ internal static partial class ReplCommands
         var path = string.IsNullOrWhiteSpace(arg)
             ? Path.Combine(ctx.Cwd, $"repl-{ctx.SessionId}.md")
             : arg;
-        SaveTranscript(ctx.History, ctx.ModelId, path);
+        SaveTranscript(ctx, path);
         AnsiConsole.MarkupLine($"[dim]Transcript saved to[/] {Markup.Escape(path)}");
         await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/save", path });
         return CommandResult.Continue;
     }
 
-    private static void SaveTranscript(List<ChatMessage> history, string modelId, string path)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("# REPL Transcript");
-        sb.AppendLine($"Model: {modelId}  ");
-        sb.AppendLine($"Saved: {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
-        sb.AppendLine();
-
-        foreach (var msg in history)
-        {
-            string? label = null;
-            if      (msg.Role == ChatRole.System)    label = "**System**";
-            else if (msg.Role == ChatRole.User)      label = "**User**";
-            else if (msg.Role == ChatRole.Assistant) label = "**Assistant**";
-            if (label is null) continue;
-            sb.AppendLine("---");
-            sb.AppendLine(label);
-            sb.AppendLine();
-            sb.AppendLine(msg.Text);
-            sb.AppendLine();
-        }
-
-        var dir = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllText(path, sb.ToString(), System.Text.Encoding.UTF8);
-    }
+    private static void SaveTranscript(ReplSessionContext ctx, string path) =>
+        ReplTranscriptExport.Save(path, ReplTranscriptExport.Render(ctx.History, ctx.ModelId, ctx.SessionId, ctx.Cwd, DateTimeOffset.Now));
 
     // -------------------------------------------------------------------------
     // /history
