@@ -76,7 +76,7 @@ public sealed class ReplAdaptiveTrimForcedCompactionTests : IDisposable
 
     private ReplSessionContext NewContext()
     {
-        var eventsPath = Path.Combine(Path.GetTempPath(), $"fuseraft-test-events-{Guid.NewGuid():N}.jsonl");
+        var eventsPath = Path.Combine(_tempHome, $"events-{Guid.NewGuid():N}.jsonl");
         var ctx = new ReplSessionContext(
             cwd: "/tmp", sessionId: "adaptive-trim-session", startedAt: DateTime.UtcNow,
             modelId: "test-model", modelConfig: new() { ModelId = "test-model" },
@@ -84,7 +84,7 @@ public sealed class ReplAdaptiveTrimForcedCompactionTests : IDisposable
             keyStore: new UnavailableKeyStore(),
             emitter: new EventEmitter(eventsPath),
             eventsPath: eventsPath,
-            memoryStore: MemoryStore.CreateForTest(Path.Combine(Path.GetTempPath(), $"fuseraft-test-mem-{Guid.NewGuid():N}")),
+            memoryStore: MemoryStore.CreateForTest(Path.Combine(_tempHome, $"mem-{Guid.NewGuid():N}")),
             toolsByCategory: [], systemPrompt: "test system prompt", pendingSave: false,
             adaptiveTrimTracker: new());
         ctx.JsonMode = true; // skip Ansi/spinner rendering paths — irrelevant to this test

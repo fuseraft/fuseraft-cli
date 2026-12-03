@@ -11,7 +11,7 @@ namespace FuseraftCli.Tests;
 
 /// <summary>Covers the <c>memory.autoSave</c> gate on <see cref="ReplTurn.SaveMemoriesBeforeDiscardAsync"/>.</summary>
 [Collection("FuseraftHomeEnv")]
-public sealed class ReplMemoryAutoSaveTests : IAsyncDisposable
+public sealed class ReplMemoryAutoSaveTests : IAsyncLifetime
 {
     private const string Completion =
         """{"id":"x","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"[]"},"finish_reason":"stop"}]}""";
@@ -29,7 +29,10 @@ public sealed class ReplMemoryAutoSaveTests : IAsyncDisposable
     public ReplMemoryAutoSaveTests() =>
         Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _tempHome);
 
-    public async ValueTask DisposeAsync()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    // xUnit v2 ignores IAsyncDisposable on test classes; IAsyncLifetime is what makes this run.
+    public async Task DisposeAsync()
     {
         await _server.DisposeAsync();
         _ctx?.Emitter.Dispose();
