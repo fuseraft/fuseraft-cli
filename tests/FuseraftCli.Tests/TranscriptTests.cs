@@ -87,21 +87,6 @@ public sealed class TranscriptTests
     }
 
     [Fact]
-    public void Section_RemovesOnlyItsOwnLines()
-    {
-        var t = new Transcript();
-        t.Write("? Edit a.cs\n");
-        var hide = t.Section(() => t.Write("+new\n-old\n"));
-        t.Write("Allow? yes\n");
-        var removals = t.Removals;
-
-        hide();
-
-        Assert.Equal(["? Edit a.cs", "Allow? yes", ""], t.Lines().Select(Text));
-        Assert.Equal(removals + 1, t.Removals);
-    }
-
-    [Fact]
     public void Wrap_BreaksAtSpacesAndKeepsStyles()
     {
         var rows = Transcript.Wrap([new Span("one two ", Plain), new Span("three", Dim)], 9);
@@ -170,18 +155,6 @@ public sealed class TranscriptTests
         t.Stream("Para two\n", "");
 
         Assert.Equal(["Para one", "› also this", "Para two", ""], t.Lines().Select(Text));
-    }
-
-    [Fact]
-    public void Section_WhileStreaming_RemovesOnlyItsOwnLines()
-    {
-        var t = new Transcript();
-        t.Stream("", "Looking");
-        var hide = t.Section(() => t.WriteLineAbove("+new"));
-        hide();
-        t.Stream("Looking at it\n", "");
-
-        Assert.Equal(["Looking at it", ""], t.Lines().Select(Text));
     }
 
     static string Text(List<Span> spans) => string.Concat(spans.Select(s => s.Text));

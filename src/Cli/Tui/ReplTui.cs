@@ -64,7 +64,7 @@ internal sealed partial class ReplTui : IReplScreen
     readonly bool _bell;
     Dock _dock;
     ReplStatus? _shown;
-    int _redrawQueued;
+    readonly RedrawRequest _redraw;
 
     static bool Colored => Environment.GetEnvironmentVariable("NO_COLOR") is null;
 
@@ -101,6 +101,7 @@ internal sealed partial class ReplTui : IReplScreen
 
         _top = new Runnable { Width = Dim.Fill(), Height = Dim.Fill() };
         _view = new TranscriptView(_transcript) { X = 0, Y = 0, Width = Dim.Fill() };
+        _redraw = new RedrawRequest(_app.Invoke, _view.SetNeedsDraw);
         _outputView = new TranscriptView(_outputText) { X = 0, Y = 0, Width = Dim.Fill(), Visible = false };
         _rule = new RuleView { X = 0, Width = Dim.Fill(), Height = 1 };
         _caret = new Label { X = 0, Text = "›", Width = 2, Height = 1 };
@@ -134,7 +135,7 @@ internal sealed partial class ReplTui : IReplScreen
             _suggest.Show(_prompt.Suggestions, _prompt.Selected);
             Layout();
         };
-        _transcript.Changed += Redraw;
+        _transcript.Changed += _redraw.Request;
         _outputText.Changed += () => Ui(_outputView.SetNeedsDraw);
         _app.Keyboard.KeyDown += OnKey;
         _app.Paste += (_, e) =>
@@ -177,6 +178,7 @@ internal sealed partial class ReplTui : IReplScreen
         using (var app = Application.Create())
         {
             app.Init();
+            using var onTerminate = TerminalRestore.OnTerminate();
             tui = new ReplTui(app, colors, settings);
             AnsiConsole.Console = tui._console;
             Console.SetError(tui._transcript);
@@ -605,16 +607,6 @@ internal sealed partial class ReplTui : IReplScreen
         return dock == Tui.Dock.Top
             ? new(rows + 2 + suggested + queued, transcript, rows + 2 + suggested, rows + 2, rows + 1, 1, 0)
             : new(0, transcript, transcript, transcript + queued, transcript + queued + suggested, transcript + queued + suggested + 1, height - 1);
-    }
-
-    void Redraw()
-    {
-        if (Interlocked.Exchange(ref _redrawQueued, 1) == 0)
-            _app.Invoke(() =>
-            {
-                _redrawQueued = 0;
-                _view.SetNeedsDraw();
-            });
     }
 
     void Ui(Action action) => _app.Invoke(action);
