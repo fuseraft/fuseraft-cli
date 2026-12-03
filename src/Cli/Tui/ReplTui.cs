@@ -100,7 +100,15 @@ internal sealed partial class ReplTui : IReplScreen
         _console.Profile.Capabilities.Unicode = true;
 
         _top = new Runnable { Width = Dim.Fill(), Height = Dim.Fill() };
-        _view = new TranscriptView(_transcript) { X = 0, Y = 0, Width = Dim.Fill() };
+        _view = new TranscriptView(_transcript)
+        {
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            MousePositionTracking = true,
+            // A tool's line or the thinking's opens its output, however far back, so nobody has to catch it with Ctrl+O.
+            Opener = line => _renderer.OutputOf(line) is int output ? () => ShowOutput(output) : null,
+        };
         _redraw = new RedrawRequest(_app.Invoke, _view.SetNeedsDraw);
         _outputView = new TranscriptView(_outputText) { X = 0, Y = 0, Width = Dim.Fill(), Visible = false };
         _rule = new RuleView { X = 0, Width = Dim.Fill(), Height = 1 };

@@ -214,4 +214,54 @@ public sealed class TuiRendererTests
 
         Assert.Equal(["  ↳ read_file a.txt ✓", "◆ Reading it."], Texts());
     }
+
+    // The transcript line itself (not a copy) whose text starts with <paramref name="start"/>.
+    private List<Span> LineStarting(string start)
+    {
+        for (var i = 0; _transcript.LineAt(i) is { } line; i++)
+            if (string.Concat(line.Select(s => s.Text)).StartsWith(start, StringComparison.Ordinal))
+                return line;
+        throw new InvalidOperationException($"No line starts with '{start}'");
+    }
+
+    [Fact]
+    public void A_tool_line_and_a_thought_line_each_stand_for_their_own_output()
+    {
+        _renderer.ToolStarted("c1", "shell_run", "make");
+        _renderer.ToolFinished("c1", "shell_run", ok: true, "built");
+        _renderer.Thinking("Check the tests next.");
+        _renderer.ToolStarted("c2", "read_file", "a.txt");
+        _renderer.ToolFinished("c2", "read_file", ok: true, "text");
+
+        Assert.Equal("built", _renderer.Outputs[_renderer.OutputOf(LineStarting("  ↳ shell_run"))!.Value].Text);
+        Assert.Equal("Check the tests next.", _renderer.Outputs[_renderer.OutputOf(LineStarting("  ∴ thought"))!.Value].Text);
+        Assert.Equal("text", _renderer.Outputs[_renderer.OutputOf(LineStarting("  ↳ read_file"))!.Value].Text);
+    }
+
+    [Fact]
+    public void A_line_stands_for_no_output_while_its_call_runs_or_once_its_output_is_dropped()
+    {
+        _renderer.ToolStarted("c0", "shell_run", "make");
+        var first = LineStarting("  ↳ shell_run");
+        Assert.Null(_renderer.OutputOf(first));
+
+        _renderer.ToolFinished("c0", "shell_run", ok: true, "built");
+        Assert.NotNull(_renderer.OutputOf(first));
+
+        for (var i = 1; i <= TuiRenderer.KeptOutputs; i++)
+        {
+            _renderer.ToolStarted($"c{i}", "read_file", $"f{i}");
+            _renderer.ToolFinished($"c{i}", "read_file", ok: true, "x");
+        }
+        Assert.Null(_renderer.OutputOf(first));
+    }
+
+    [Fact]
+    public void Text_that_is_not_a_tool_or_thought_line_stands_for_no_output()
+    {
+        _renderer.Text("Done.\n");
+        _renderer.End(turn: true);
+
+        Assert.Null(_renderer.OutputOf(LineStarting("◆ Done.")));
+    }
 }

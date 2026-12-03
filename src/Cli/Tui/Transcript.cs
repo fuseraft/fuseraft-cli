@@ -225,6 +225,13 @@ internal sealed class Transcript : TextWriter
         }
     }
 
+    /// <summary>Line <paramref name="index"/> itself, not a copy, to tell which line it is; null past the end.</summary>
+    public List<Span>? LineAt(int index)
+    {
+        lock (_lines)
+            return index >= 0 && index < _lines.Count ? _lines[index] : null;
+    }
+
     /// <summary>A copy of lines <paramref name="from"/> onward, safe to use while writes continue.</summary>
     public List<List<Span>> Lines(int from = 0)
     {
