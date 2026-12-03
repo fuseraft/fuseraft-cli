@@ -53,7 +53,7 @@ public sealed class RedrawRequestTests
         request.Request();
         Assert.True(invoked.TryTake(out var first, Patience));
         await Task.Delay(50);
-        Assert.Equal(0, invoked.Count);
+        Assert.Empty(invoked);
 
         first();
         Assert.Equal(1, redraws);
