@@ -2711,7 +2711,7 @@ internal static class ReplTurn
     private static readonly string[] ToolFailurePrefixes =
         ["[ERROR]", "[FAIL]", "[DENIED]", "[NOT FOUND]", "[TIMEOUT]", "[EXIT "];
 
-    private static bool IsToolFailure(FunctionResultContent funcResult) =>
+    internal static bool IsToolFailure(FunctionResultContent funcResult) =>
         funcResult.Exception is not null || IsToolFailureText(funcResult.Result?.ToString());
 
     // Shared with ReplToolLoopGuard so its "one failure from the cutoff" notice and this class's

@@ -104,7 +104,7 @@ internal static class ReplReplay
 
     // Covers both the "[Step N of M complete]" and "[Step N of M complete — findings below]"
     // forms ExecuteAsync leaves behind for /execute steps.
-    private static bool IsStepMessage(string t) =>
+    internal static bool IsStepMessage(string t) =>
         t.StartsWith("[Step ", StringComparison.Ordinal) &&
         t.Contains(" complete", StringComparison.Ordinal);
 
