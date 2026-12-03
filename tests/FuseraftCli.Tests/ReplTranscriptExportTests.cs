@@ -152,4 +152,19 @@ public sealed class ReplTranscriptExportTests
                 Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void Editor_context_shows_after_what_the_user_wrote_and_is_labelled()
+    {
+        var md = Render(new ChatMessage(ChatRole.User, "The file open in the user's editor: src/a.cs.\n\nWhy does this fail?")).ReplaceLineEndings("\n");
+
+        Assert.Contains("## You\n\nWhy does this fail?\n\n_Sent with it from the editor:_\n\n> The file open in the user's editor: src/a.cs.\n", md);
+    }
+
+    [Fact]
+    public void The_chat_title_heads_the_transcript_when_there_is_one()
+    {
+        Assert.StartsWith("# Check VLC plays H.264\n", ReplTranscriptExport.Render([], "m", "id", "/w", Saved, "Check VLC\nplays H.264").ReplaceLineEndings("\n"));
+        Assert.StartsWith("# fuseraft REPL transcript\n", ReplTranscriptExport.Render([], "m", "id", "/w", Saved, "  ").ReplaceLineEndings("\n"));
+    }
 }

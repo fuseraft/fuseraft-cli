@@ -20,11 +20,13 @@ internal static class ReplTranscriptExport
 
     internal readonly record struct Limit(int Lines, int Chars);
 
-    /// <summary>The transcript of <paramref name="history"/>, without the system prompt.</summary>
-    internal static string Render(IReadOnlyList<ChatMessage> history, string modelId, string sessionId, string cwd, DateTimeOffset saved)
+    /// <summary>The transcript of <paramref name="history"/>, without the system prompt, headed by the chat's title when it has one.</summary>
+    internal static string Render(IReadOnlyList<ChatMessage> history, string modelId, string sessionId, string cwd, DateTimeOffset saved,
+        string? title = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine("# fuseraft REPL transcript").AppendLine();
+        var heading = title?.ReplaceLineEndings(" ").Trim();
+        sb.AppendLine($"# {(string.IsNullOrEmpty(heading) ? "fuseraft REPL transcript" : heading)}").AppendLine();
         sb.AppendLine($"- **Session:** {sessionId}");
         sb.AppendLine($"- **Model when saved:** {modelId}");
         sb.AppendLine($"- **Directory:** {cwd}");
@@ -78,8 +80,18 @@ internal static class ReplTranscriptExport
             {
                 section = null;
                 Section("You");
+                var (said, context) = ReplEditorContext.Split(text);
                 var images = message.Contents.Count(ImageAttachments.IsImage);
-                sb.AppendLine().AppendLine(images > 0 ? $"{text}\n\n{ImageAttachments.TranscriptMarker(images)}" : text);
+                if (said.Trim().Length > 0)
+                    sb.AppendLine().AppendLine(said.Trim());
+                if (images > 0)
+                    sb.AppendLine().AppendLine(ImageAttachments.TranscriptMarker(images));
+                if (context.Count > 0)
+                {
+                    // Labelled rather than dropped: the model read it as part of the message.
+                    sb.AppendLine().AppendLine("_Sent with it from the editor:_");
+                    sb.AppendLine().AppendLine(Quote(string.Join("\n\n", context)));
+                }
             }
         }
 
