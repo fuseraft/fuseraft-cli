@@ -212,35 +212,6 @@ internal sealed class Transcript : TextWriter
     public int Removals { get; private set; }
 
     /// <summary>
-    /// Runs <paramref name="write"/>, which must write whole lines, and returns an action that takes those lines back
-    /// out. Nothing else may write meanwhile: what lands among them is taken out with them.
-    /// </summary>
-    public Action Section(Action write)
-    {
-        int from;
-        lock (_lines)
-            from = _live ?? _lines.Count - 1;
-        write();
-        HashSet<List<Span>> written;
-        lock (_lines)
-            written = new(_lines[from..(_live ?? _lines.Count - 1)], ReferenceEqualityComparer.Instance);
-        return () =>
-        {
-            lock (_lines)
-            {
-                var live = _live is int l ? _lines[l] : null;
-                if (_lines.RemoveAll(written.Contains) == 0)
-                    return;
-                if (live is not null)
-                    _live = _lines.IndexOf(live);
-                Version++;
-                Removals++;
-            }
-            Changed?.Invoke();
-        };
-    }
-
-    /// <summary>
     /// What a view that has seen <paramref name="seen"/> lines needs to catch up: the first line that may have changed (the
     /// last one it saw, or earlier when the message being streamed was redrawn) and copies of the lines from there on.
     /// </summary>
