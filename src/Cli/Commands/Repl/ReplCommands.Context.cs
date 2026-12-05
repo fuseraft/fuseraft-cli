@@ -40,7 +40,12 @@ internal static partial class ReplCommands
         var sysTok      = ctx.History.Where(m => m.Role == ChatRole.System).Sum(EstMsg);
         var userTok     = ctx.History.Where(m => m.Role == ChatRole.User).Sum(EstMsg);
         var asstTok     = ctx.History.Where(m => m.Role == ChatRole.Assistant).Sum(EstMsg);
-        var toolResTok  = ctx.History.Where(m => m.Role == ChatRole.Tool).Sum(EstMsg);
+        var pins        = ctx.AdaptiveTrimTracker.Pins;
+        // A dropped result goes out as a short note, so it isn't counted as in context.
+        var toolResTok  = ctx.History.Where(m => m.Role == ChatRole.Tool).Sum(m => TokenEstimator.EstimateTokens(m.Contents.Sum(c =>
+                              c is FunctionResultContent r && pins.IsDropped(r.CallId)
+                                  ? ContextPins.DroppedNote.Length
+                                  : AgentContextCompactionFilters.EstimateContentChars(c))));
         var toolTok     = active.Sum(t => TokenEstimator.EstimateTokens(t.JsonSchema.GetRawText().Length));
         // The composition is estimated, so its rows sum to ~100%; the headline prefers the provider's count of the last
         // turn's opening request, falling back to the estimate for a fresh chat or a provider that reports no usage.
@@ -51,7 +56,7 @@ internal static partial class ReplCommands
         var efficiency  = tracker.Meter.Snapshot();
         var compactAt   = (ctx.UserCfg?.Repl?.AutoCompact ?? true) ? ctx.Limits.AutoCompactThreshold : (double?)null;
         var used        = ctx.ContextTokenBudget > 0 ? (double)total / ctx.ContextTokenBudget : 0;
-        var items       = ContextOverview.Items(ctx.History, tracker.Pins);
+        var items       = ContextOverview.Items(ctx.History, tracker.Pins, outOfRequest: tracker.Meter.OutOfLastRequest());
         var rate        = ctx.TurnTokenDeltas.Count >= 1 ? (int)Math.Round(ctx.TurnTokenDeltas.Average()) : 0;
 
         var overview = new ContextOverview

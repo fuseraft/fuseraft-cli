@@ -400,4 +400,25 @@ public sealed class ContextMeterTests
         }
         Assert.Null(lifetimes.For("m").ColdAfter);
     }
+
+    [Fact]
+    public void OutOfLastRequest_TracksTheLatestRequest_MainConversationsOnly()
+    {
+        var meter = new ContextMeter();
+        var history = new List<ChatMessage> { Call("c1", "read_file", "src/A.cs"), Result("c1", new string('a', 400)) };
+        Request(meter, history);
+        Assert.Empty(meter.OutOfLastRequest());
+
+        meter.ObserveStored(Main, history);
+        meter.ObserveSent(Main, [history[0], Result("c1", "[shortened]")]);
+        Assert.Contains("c1", meter.OutOfLastRequest());
+
+        Request(meter, history);
+        Assert.Empty(meter.OutOfLastRequest());
+
+        var sub = new List<ChatMessage> { Call("s1", "read_file", "src/B.cs"), Result("s1", new string('b', 400)) };
+        meter.ObserveStored("repl/run1", sub);
+        meter.ObserveSent("repl/run1", [sub[0]]);
+        Assert.Empty(meter.OutOfLastRequest());
+    }
 }

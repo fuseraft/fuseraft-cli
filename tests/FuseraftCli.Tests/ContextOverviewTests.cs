@@ -93,6 +93,16 @@ public sealed class ContextOverviewTests
     }
 
     [Fact]
+    public void Suggest_SkipsResultsAlreadyCutFromRequests()
+    {
+        var items = ContextOverview.Items(Chat(), new ContextPins(), outOfRequest: new HashSet<string> { "c1" });
+        Assert.True(items[0].Shortened);
+        Assert.Contains("shortened in requests", new ContextOverview { Budget = 1, Largest = items }.ToMarkdown());
+        Assert.Empty(ContextOverview.Suggest(items, used: 0.5, compactAt: 0.75, budget: 200_000,
+            new Dictionary<string, int>(), new ContextPins(), new ContextEfficiency()));
+    }
+
+    [Fact]
     public void Suggest_PinsWhatKeepsBeingRefetched_UnlessPinned()
     {
         var pins = new ContextPins();
@@ -130,6 +140,7 @@ public sealed class ContextOverviewTests
         var o = new ContextOverview { Tokens = 50_000, Budget = 100_000, CompactAt = 0.75, TokensPerTurn = 5_000 };
         Assert.Equal(5, o.TurnsLeft);
         Assert.Equal(10, (o with { CompactAt = null }).TurnsLeft);
+        Assert.Contains("likely reached next turn", (o with { Tokens = 72_000 }).ToMarkdown());
     }
 
     [Fact]

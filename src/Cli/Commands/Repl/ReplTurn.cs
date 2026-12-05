@@ -2565,22 +2565,25 @@ internal static class ReplTurn
     private static async Task CompactWhileColdAsync(ReplSessionContext ctx, CancellationToken cancellationToken)
     {
         if (!(ctx.UserCfg?.Repl?.AutoCompact ?? true) || ctx.ContextTokenBudget <= 0) return;
-        var used = (double)Math.Max(ctx.LastActualContextTokens ?? 0, ctx.EstimateTokens()) / ctx.ContextTokenBudget;
+        var tokens = Math.Max(ctx.LastActualContextTokens ?? 0, ctx.EstimateTokens());
+        var used = (double)tokens / ctx.ContextTokenBudget;
         var meter = ctx.AdaptiveTrimTracker.Meter;
         var ttl = meter.Lifetimes?.TtlFor(ctx.ModelId);
-        if (!ctx.AdaptiveTrimTracker.Policy.CompactWhileCold(used, ctx.Limits.AutoCompactThreshold, meter.Idle, ttl)) return;
+        // Read before compacting: the summary call is a request of its own and resets the idle clock.
+        var idle = meter.Idle;
+        if (!ctx.AdaptiveTrimTracker.Policy.CompactWhileCold(used, ctx.Limits.AutoCompactThreshold, idle, ttl)) return;
 
         if (!ctx.JsonMode) AnsiConsole.Markup($"[dim]  ⚡ context is {used:P0} full and the prompt cache has expired — compacting now…[/]");
         var (compacted, error, beforeTok, afterTok) = await ReplCommands.CompactHistoryAsync(ctx, focus: null, cancellationToken, source: "cold_cache");
         if (!ctx.JsonMode) ReplConsole.ClearLine(120);
         await ctx.Emitter.EmitAsync(EventTypes.ContextWarning, turn: ctx.TurnIndex, payload: new
         {
-            estimated_tokens = Math.Max(ctx.LastActualContextTokens ?? 0, ctx.EstimateTokens()),
+            estimated_tokens = tokens,
             budget           = ctx.ContextTokenBudget,
             pct              = Math.Round(used, 3),
             auto_compact     = true,
             cold_cache       = true,
-            idle_seconds     = (int)(meter.Idle?.TotalSeconds ?? 0),
+            idle_seconds     = (int)(idle?.TotalSeconds ?? 0),
             cache_ttl_seconds = (int)(ttl ?? ContextPolicy.DefaultCacheTtl).TotalSeconds,
             compacted,
             error,

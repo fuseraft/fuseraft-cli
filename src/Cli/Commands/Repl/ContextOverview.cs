@@ -7,7 +7,7 @@ using fuseraft.Infrastructure.Context;
 namespace fuseraft.Cli.Commands.Repl;
 
 /// <summary>One tool result as <c>/context</c> lists it.</summary>
-internal sealed record ContextResult(string Label, string Target, int Tokens, bool Pinned, bool Dropped, bool Unused);
+internal sealed record ContextResult(string Label, string Target, int Tokens, bool Pinned, bool Dropped, bool Unused, bool Shortened = false);
 
 /// <summary>A command <c>/context</c> suggests, and why.</summary>
 internal sealed record ContextSuggestion(string Command, string Why);
@@ -46,7 +46,8 @@ internal sealed record ContextOverview
     private const double DropWhenUsed = 0.4;
 
     /// <summary>The chat's largest tool results, biggest first, with whether each is pinned, dropped, or named since.</summary>
-    public static List<ContextResult> Items(IReadOnlyList<ChatMessage> history, ContextPins pins, int count = 5)
+    public static List<ContextResult> Items(IReadOnlyList<ChatMessage> history, ContextPins pins, int count = 5,
+        IReadOnlySet<string>? outOfRequest = null)
     {
         var list = history as IList<ChatMessage> ?? [.. history];
         var calls = new Dictionary<string, FunctionCallContent>(StringComparer.Ordinal);
@@ -68,7 +69,8 @@ internal sealed record ContextOverview
                 var anchors = call is null ? [] : ContextMeter.AnchorsOf(call);
                 var label = call is null ? x.Result.CallId : $"{call.Name}({anchors.FirstOrDefault() ?? FirstArg(call)})";
                 return new ContextResult(label, ShortTarget(anchors, calls.Values), x.Tokens,
-                    Pinned: pins.IsPinned(anchors), Dropped: pins.IsDropped(x.Result.CallId), Unused: unused.Contains(x.Result.CallId));
+                    Pinned: pins.IsPinned(anchors), Dropped: pins.IsDropped(x.Result.CallId), Unused: unused.Contains(x.Result.CallId),
+                    Shortened: outOfRequest?.Contains(x.Result.CallId) ?? false);
             })];
     }
 
@@ -79,7 +81,7 @@ internal sealed record ContextOverview
     {
         var suggestions = new List<ContextSuggestion>();
 
-        foreach (var item in items.Where(i => i.Unused && !i.Pinned && !i.Dropped && i.Target.Length > 0
+        foreach (var item in items.Where(i => i.Unused && !i.Pinned && !i.Dropped && !i.Shortened && i.Target.Length > 0
                                               && i.Tokens >= DropWorthTokens
                                               && (used >= DropWhenUsed || i.Tokens >= budget / 10)).Take(2))
             suggestions.Add(new($"/context drop {item.Target}",
@@ -206,7 +208,9 @@ internal sealed record ContextOverview
         var parts = new List<string>();
         if (CompactAt is { } at) parts.Add($"auto-compacts at {at:P0}");
         if (TurnsLeft is { } left && TokensPerTurn is { } rate)
-            parts.Add($"~{left:N0} turn{(left == 1 ? "" : "s")} to go at +{Compact(rate)} a turn");
+            parts.Add(left == 0
+                ? $"likely reached next turn at +{Compact(rate)} a turn"
+                : $"~{left:N0} turn{(left == 1 ? "" : "s")} to go at +{Compact(rate)} a turn");
         return string.Join(" · ", parts);
     }
 
@@ -230,10 +234,12 @@ internal sealed record ContextOverview
     }
 
     private static string State(ContextResult item) =>
-        item.Dropped ? "dropped" : item.Pinned ? "pinned" : item.Unused ? "not named since" : "";
+        item.Dropped ? "dropped" : item.Pinned ? "pinned" : item.Shortened ? "shortened in requests"
+        : item.Unused ? "not named since" : "";
 
     private static string StateMarkup(ContextResult item) =>
-        item.Dropped ? "[red]dropped[/]" : item.Pinned ? "[green]pinned[/]" : item.Unused ? "[dim]not named since[/]" : "";
+        item.Dropped ? "[red]dropped[/]" : item.Pinned ? "[green]pinned[/]" : item.Shortened ? "[dim]shortened in requests[/]"
+        : item.Unused ? "[dim]not named since[/]" : "";
 
     // The shortest of a call's path anchors that no call for another path also contains, so /context drop takes only it.
     private static string ShortTarget(string[] anchors, IEnumerable<FunctionCallContent> calls)

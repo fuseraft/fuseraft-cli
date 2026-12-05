@@ -870,7 +870,7 @@ The meter above shows the trade-off; the context policy acts on it. `fuseraft se
 | `/context unpin <path>` | Removes a pin |
 | `/context drop <path>` | The tool results already in the chat for paths containing that text are replaced by a note in every request from now on. The history keeps them (`/save` and `sessions --export` still show them). The next request is served from the cache only up to the first dropped result |
 
-`/context` also lists the chat's largest tool results, with whether each is pinned, dropped, or not named since, and suggests which to drop or pin.
+`/context` also lists the chat's largest tool results, with whether each is pinned, dropped, already shortened in requests by trimming, or not named since, and suggests which to drop or pin.
 
 ### The /context view
 
@@ -898,7 +898,7 @@ The meter above shows the trade-off; the context policy acts on it. `fuseraft se
 
 - **The bar** marks the auto-compaction threshold (`┃`). The turns-to-go figure divides what's left before it by the chat's average growth per turn.
 - **Try** appears only when something is worth doing:
-  - `/context drop` for a result of at least 2,000 tokens that nothing has named since, once the chat is 40% full (or the result alone is a tenth of the budget).
+  - `/context drop` for a result of at least 2,000 tokens that nothing has named since and that requests still carry whole, once the chat is 40% full (or the result alone is a tenth of the budget).
   - `/context pin` for a path that was cut and then read again unchanged.
   - `/compact` when auto-compaction is off and the chat is 75% full.
   - `fuseraft log cache` when the cache hit rate is under half and one cause accounts for most misses.

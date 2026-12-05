@@ -118,6 +118,7 @@ public sealed partial class ContextMeter(TimeProvider? time = null)
         public long   ResentChars;
         public string? CutKind;
         public bool   Referenced;
+        public bool   OutOfLastRequest;
     }
 
     private sealed class Conversation
@@ -214,7 +215,8 @@ public sealed partial class ContextMeter(TimeProvider? time = null)
             {
                 if (!conv.Results.TryGetValue(result.CallId, out var entry)) continue;
                 inRequest.Add(result.CallId);
-                if (Hash(ToolResultText.ToStringOrDefault(result.Result)) != entry.Hash)
+                entry.OutOfLastRequest = Hash(ToolResultText.ToStringOrDefault(result.Result)) != entry.Hash;
+                if (entry.OutOfLastRequest)
                 {
                     if (entry.CutKind is null) Cut(conv, entry, ContextCutKind.Shortened);
                     continue;
@@ -228,8 +230,11 @@ public sealed partial class ContextMeter(TimeProvider? time = null)
             }
 
             foreach (var id in conv.LastStoredResults)
-                if (!inRequest.Contains(id) && conv.Results.TryGetValue(id, out var left) && left.CutKind is null)
-                    Cut(conv, left, ContextCutKind.Omitted);
+                if (!inRequest.Contains(id) && conv.Results.TryGetValue(id, out var left))
+                {
+                    left.OutOfLastRequest = true;
+                    if (left.CutKind is null) Cut(conv, left, ContextCutKind.Omitted);
+                }
 
             _requests++;
             var now = _time.GetUtcNow();
@@ -294,6 +299,17 @@ public sealed partial class ContextMeter(TimeProvider? time = null)
                 PrefixBreaks             = new Dictionary<string, int>(_prefixBreaks),
             };
         }
+    }
+
+    /// <summary>Call ids of results the last request of a main (not subagent) conversation left out or sent shortened.</summary>
+    public IReadOnlySet<string> OutOfLastRequest()
+    {
+        lock (_lock)
+            return _conversations.Where(kv => !kv.Key.Contains('/'))
+                .SelectMany(kv => kv.Value.Results.Values)
+                .Where(e => e.OutOfLastRequest)
+                .Select(e => e.CallId)
+                .ToHashSet(StringComparer.Ordinal);
     }
 
     /// <summary>Paths whose results were cut and then fetched again unchanged, with how many times.</summary>
