@@ -15,8 +15,14 @@ public sealed class ToolResultArtifactStore
     private string?                 _artifactsDir;
     private readonly EventEmitter?  _emitter;
 
-    /// <summary>Results larger than this are offloaded. Default: 40,000 chars (~10k tokens).</summary>
+    /// <summary>Results larger than this are offloaded, unless <see cref="ThresholdProvider"/> says otherwise. Default: 40,000 chars (~10k tokens).</summary>
     public int ThresholdChars { get; init; } = 40_000;
+
+    /// <summary>When set, the threshold to use instead of <see cref="ThresholdChars"/>: the session's, which follows its model's window.</summary>
+    public Func<int>? ThresholdProvider { get; set; }
+
+    /// <summary>The threshold in force now.</summary>
+    public int EffectiveThresholdChars => ThresholdProvider?.Invoke() ?? ThresholdChars;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -44,15 +50,19 @@ public sealed class ToolResultArtifactStore
     /// and returns <c>true</c> with a compact reference <paramref name="stub"/>. Otherwise
     /// returns <c>false</c> and <paramref name="stub"/> is set to <paramref name="content"/>.
     /// </summary>
-    public bool TryOffload(string toolName, string hint, string content, out string stub)
+    public bool TryOffload(string toolName, string hint, string content, out string stub) =>
+        TryOffload(toolName, hint, content, EffectiveThresholdChars, out stub);
+
+    /// <summary>As <see cref="TryOffload(string, string, string, out string)"/>, against <paramref name="thresholdChars"/>.</summary>
+    public bool TryOffload(string toolName, string hint, string content, int thresholdChars, out string stub)
     {
-        if (content.Length <= ThresholdChars || Save(toolName, hint, content) is not { } saved)
+        if (content.Length <= thresholdChars || Save(toolName, hint, content) is not { } saved)
         {
             stub = content;
             return false;
         }
 
-        stub = BuildStub(toolName, hint, content.Length, saved.Id, saved.TextPath);
+        stub = BuildStub(toolName, hint, content, saved.Id, saved.TextPath);
         return true;
     }
 
@@ -112,12 +122,16 @@ public sealed class ToolResultArtifactStore
         catch { return null; }
     }
 
-    private static string BuildStub(string toolName, string hint, int chars, string id, string textPath) =>
-        $"[result offloaded — {chars:N0} chars stored to artifact store]\n" +
+    private static string BuildStub(string toolName, string hint, string content, string id, string textPath) =>
+        $"[result offloaded — {content.Length:N0} chars stored to artifact store]\n" +
         $"Tool: {toolName} | {hint}\n" +
         $"Artifact: {id}\n" +
         $"Full result: {textPath}\n" +
+        ToolResultOutline.Build(content) +
         "Read sections of that file with read_file (startLine/maxLines), or search it with grep_file, rather than running the tool again.";
+
+    /// <summary>Whether this store can save anything: it has a directory to save to.</summary>
+    public bool CanSave => _artifactsDir is not null;
 }
 
 internal sealed record ToolResultArtifact

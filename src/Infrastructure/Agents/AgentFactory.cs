@@ -212,7 +212,9 @@ public sealed class AgentFactory(
             tools.AddRange(PluginRegistry.GetFunctionsFromObject(new SelfPlugin(toolNames)));
         }
 
-        tools     = AgentToolResolver.BuildCachingMiddleware(tools, toolArtifactStore);
+        var policy = adaptiveTrimTracker?.Policy;
+        tools     = AgentToolResolver.BuildCachingMiddleware(tools, toolArtifactStore,
+            policy is null ? null : () => policy.OffloadThresholdChars(resolvedModel.MaxContextTokens));
         tools     = AgentToolResolver.WrapWithNotifications(tools, config.Name, onToolCalling, _toolCounts);
 
         // Build ChatOptions (temperature, max tokens, tool mode).

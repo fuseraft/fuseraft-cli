@@ -189,6 +189,10 @@ public static class OrchestratorBuilder
         // only survived via adaptive context-trim can force a real compaction before the next
         // turn — see AgentMiddlewareBuilder's adaptive-retry loop and CompactionCoordinator.
         var adaptiveTrimTracker = new AdaptiveTrimTracker();
+        adaptiveTrimTracker.Meter.Lifetimes = new fuseraft.Infrastructure.Context.CacheLifetimes(fuseraft.Infrastructure.Context.CacheLifetimes.DefaultPath);
+        adaptiveTrimTracker.Policy.Mode = UserConfigStore.Load().Config?.Context?.IsFixed == true
+            ? fuseraft.Infrastructure.Context.ContextPolicyMode.Fixed
+            : fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive;
 
         var infraServices = new OrchestratorInfraServices(
             loggerFactory, chatClientFactory, pluginRegistry, governanceKernel,
@@ -1074,7 +1078,11 @@ public static class OrchestratorBuilder
         }
         else
         {
-            orchestrator = new AgentOrchestrator(config, agentFactory, strategyFactory, aoLogger, changeTracker, eventEmitter, governanceKernel, memoryManager, contextAssembler, contextPipeline, knowledgeStore);
+            orchestrator = new AgentOrchestrator(config, agentFactory, strategyFactory, aoLogger, changeTracker, eventEmitter, governanceKernel, memoryManager, contextAssembler, contextPipeline, knowledgeStore)
+            {
+                ContextPolicy = infra.AdaptiveTrimTracker?.Policy,
+                ContextPins   = infra.AdaptiveTrimTracker?.Pins,
+            };
         }
 
         // Repository memory extractor — runs after the session to generate candidates.

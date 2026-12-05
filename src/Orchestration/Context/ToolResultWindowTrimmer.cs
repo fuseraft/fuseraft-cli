@@ -57,11 +57,15 @@ public static class ToolResultWindowTrimmer
     /// it lists active tool results and superseded (evicted) ones so the model knows
     /// which reads are still available and which must be re-issued with targeted ranges.
     /// </summary>
+    /// <param name="pins">Results the person pinned, which are never evicted.</param>
+    /// <param name="byUse">Evict by use (see <see cref="fuseraft.Infrastructure.Context.ContextUse.CutOrder"/>) rather than oldest first.</param>
     public static (IList<ChatMessage> Messages, string? Manifest) ApplyWithManifest(
         IList<ChatMessage> context,
-        ContextBudgetConfig budget)
+        ContextBudgetConfig budget,
+        fuseraft.Infrastructure.Context.ContextPins? pins = null,
+        bool byUse = false)
     {
-        var (trimmed, callLabels, evicted) = ApplyCore(context, budget);
+        var (trimmed, callLabels, evicted) = ApplyCore(context, budget, pins, byUse);
         if (!evicted) return (trimmed, null);
 
         var activeCount = 0;
@@ -111,7 +115,8 @@ public static class ToolResultWindowTrimmer
     // When evicted is false, trimmed is the same reference as context and callLabels holds
     // the map built during the scan (useful to ApplyWithManifest without a second pass).
     private static (IList<ChatMessage> Trimmed, Dictionary<string, string> CallLabels, bool Evicted)
-        ApplyCore(IList<ChatMessage> context, ContextBudgetConfig budget)
+        ApplyCore(IList<ChatMessage> context, ContextBudgetConfig budget,
+            fuseraft.Infrastructure.Context.ContextPins? pins = null, bool byUse = false)
     {
         if (budget.MaxToolResultTokens <= 0) return (context, [], false);
 
@@ -147,10 +152,20 @@ public static class ToolResultWindowTrimmer
         int retainCount = Math.Max(0, budget.InTurnToolWindow);
         int protectedStart = Math.Max(0, resultMessages.Count - retainCount);
 
+        var order = Enumerable.Range(0, protectedStart).ToList();
+        if (pins is not null || byUse)
+        {
+            var byIndex = Enumerable.Range(0, protectedStart).ToDictionary(i => resultMessages[i].MsgIdx);
+            order = [.. fuseraft.Infrastructure.Context.ContextUse
+                .CutOrder(context, [.. byIndex.Keys], pins, byUse)
+                .Select(msgIdx => byIndex[msgIdx])];
+        }
+
         var evictIndices = new HashSet<int>();
         int runningTokens = totalEstTokens;
-        for (int i = 0; i < protectedStart && runningTokens > budget.MaxToolResultTokens; i++)
+        foreach (var i in order)
         {
+            if (runningTokens <= budget.MaxToolResultTokens) break;
             evictIndices.Add(resultMessages[i].MsgIdx);
             runningTokens -= resultMessages[i].EstTokens;
         }

@@ -90,6 +90,9 @@ public static class SettingsCatalog
         new("skillCuration.enabled", SettingKind.Bool, "After a successful orchestration session, save reusable procedures from it as skills.", c => Bool(c.SkillCuration?.Enabled), "false"),
         new("files.trackedFiles", SettingKind.Integer, "Recently read or written files checked for changes around each tool call. Lower it on a slow network share; 0 turns change tracking off.",
             c => Int(c.Files?.TrackedFiles), Int(FilesConfig.DefaultTrackedFiles), 0, FilesConfig.MaxTrackedFiles),
+        new("context.policy", SettingKind.Choice,
+            "adaptive scales limits to the model's window, trims by use and when the cache is cold, and tunes itself as the chat goes; fixed keeps the old constant limits.",
+            c => c.Context?.Policy, ContextConfig.Adaptive, Choices: [ContextConfig.Adaptive, ContextConfig.Fixed]),
         new("skills.searchDepth", SettingKind.Integer, "Directory levels scanned inside each skill for resources and scripts.",
             c => Int(c.Skills?.SearchDepth), Int(SkillsConfig.DefaultSearchDepth), 1, SkillsConfig.MaxSearchDepth),
 

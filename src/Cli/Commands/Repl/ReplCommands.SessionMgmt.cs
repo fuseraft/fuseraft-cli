@@ -292,6 +292,7 @@ internal static partial class ReplCommands
             restored[0] = currentSys;
         ctx.History.Clear();
         FileLedger.Shared.Clear();
+        ctx.AdaptiveTrimTracker.ResetContext();
         ctx.History.AddRange(restored);
 
         ctx.TurnIndex              = snapshot.TurnIndex;

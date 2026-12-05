@@ -44,6 +44,10 @@ public sealed class UserConfig
     [JsonPropertyName("files")]
     public FilesConfig? Files { get; set; }
 
+    /// <summary>Context management settings (adaptive or fixed limits).</summary>
+    [JsonPropertyName("context")]
+    public ContextConfig? Context { get; set; }
+
     /// <summary>Model override for the REPL's end-of-session memory-extraction call.</summary>
     [JsonPropertyName("memory")]
     public MemoryExtractionConfig? Memory { get; set; }

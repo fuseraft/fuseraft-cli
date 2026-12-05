@@ -11,6 +11,7 @@ using fuseraft.Cli.Protocol;
 using fuseraft.Cli.Telemetry;
 using fuseraft.Cli.Tui;
 using fuseraft.Core;
+using fuseraft.Infrastructure.Context;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
 using fuseraft.Core.Subagents;
@@ -524,6 +525,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // any later /provider or /model rebuild) so adaptive-trim signals from any of them are
         // visible to ReplTurn's post-turn forced-compaction check — see ReplSessionContext.
         var adaptiveTrimTracker = new AdaptiveTrimTracker();
+        adaptiveTrimTracker.Meter.Lifetimes = new CacheLifetimes(CacheLifetimes.DefaultPath);
+        adaptiveTrimTracker.Policy.Mode = userCfg?.Context?.IsFixed == true ? ContextPolicyMode.Fixed : ContextPolicyMode.Adaptive;
 
         var startedAt  = snapshot?.StartedAt  ?? DateTime.UtcNow;
         var eventsPath = FuseraftPaths.ExpandSessionPaths(
@@ -772,6 +775,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             Connection     = connection,
             FlagPlugins    = settings.EnabledPlugins,
         };
+        toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
         ctx.DisabledCategories.UnionWith(startOffCategories);
         ctx.DisabledTools.UnionWith(startOffTools);
         ctx.ChatOptions = ctx.BuildChatOptions();

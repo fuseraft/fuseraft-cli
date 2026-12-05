@@ -2058,6 +2058,26 @@ CONTEXT — reference material imported for this session (use read_file to acces
     .fuseraft/context/db-schema/schema.sql  (12.4 KB, imported 2026-04-12)
 ```
 
+### `fuseraft context replay`
+
+Replays a saved REPL chat's requests under each [context policy](context-management.md#adaptive-context-policy), without calling a model, and compares what each would have sent: tokens, the share a warm cache would serve, tool results cut, and how many of those a later reply needed again.
+
+```
+fuseraft context replay <chat-id> [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--budget <tokens>` | Context budget to replay with. Default: the chat model's window, as the REPL would use it |
+| `--json` | One JSON object per policy on stdout |
+
+```bash
+fuseraft context replay 8af2106f
+fuseraft context replay 8af2106f --budget 32000   # as if on a 32K model
+```
+
+See [Replaying a chat under each policy](context-management.md#replaying-a-chat-under-each-policy).
+
 ### `fuseraft context list`
 
 List all imported context items.
@@ -3036,6 +3056,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `telemetry.otlpEndpoint` | OTLP endpoint URL, or `""` to disable |
 | `telemetry.serviceName` | Requires `telemetry.otlpEndpoint` to already be set |
 | `skillCuration.enabled` | `true`/`false` |
+| `context.policy` | `adaptive` (default) or `fixed` — `adaptive` scales the offload threshold to the model's window, trims by use and when the cache has gone cold, and tunes itself as the chat goes; `fixed` keeps the old constant limits. Applies to the REPL and `fuseraft run`. See [Adaptive context policy](context-management.md#adaptive-context-policy); `""` resets |
 | `files.trackedFiles` | Integer 0–5000 — how many recently read or written files are checked for changes around each tool call, in the REPL and in `fuseraft run` (default `50`; lower it on a slow network share, `0` turns change tracking off); `""` resets |
 | `skills.searchDepth` | Directory levels scanned inside each skill for resources and scripts, 1–10 (default `5`; `3` reaches `references/components/x.md`), or `""` to reset |
 | `memory.autoSave` | `true`/`false` — extract memories automatically on exit and before `/clear`, `/switch`, `/provider setup` or compaction discards the conversation (default `false`; `/memory save` always works) |

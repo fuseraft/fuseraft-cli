@@ -13,6 +13,7 @@ using fuseraft.Cli.Display;
 using ContextAddCommand    = fuseraft.Cli.Commands.Context.ContextAddCommand;
 using ContextListCommand   = fuseraft.Cli.Commands.Context.ContextListCommand;
 using ContextRemoveCommand = fuseraft.Cli.Commands.Context.ContextRemoveCommand;
+using ContextReplayCommand = fuseraft.Cli.Commands.Context.ContextReplayCommand;
 using fuseraft.Cli.Commands.Log;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Cli.Commands.Schedule;
@@ -141,6 +142,7 @@ services.AddTransient<InitCommand>();
 services.AddTransient<ContextAddCommand>();
 services.AddTransient<ContextListCommand>();
 services.AddTransient<ContextRemoveCommand>();
+services.AddTransient<ContextReplayCommand>();
 services.AddTransient<ReplCommand>();
 services.AddTransient<ScheduleAddCommand>();
 services.AddTransient<ScheduleListCommand>();
@@ -324,6 +326,11 @@ app.Configure(cfg =>
         branch.AddCommand<ContextRemoveCommand>("remove")
             .WithDescription("Remove a context item and delete its copied files.")
             .WithExample(["context", "remove", "db-schema"]);
+
+        branch.AddCommand<ContextReplayCommand>("replay")
+            .WithDescription("Replay a saved REPL chat under each context policy, without calling a model, and compare what each would send.")
+            .WithExample(["context", "replay", "8af2106f"])
+            .WithExample(["context", "replay", "8af2106f", "--budget", "32000"]);
     });
 
     cfg.AddBranch("schedule", branch =>

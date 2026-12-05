@@ -147,10 +147,11 @@ internal sealed class AgentToolResolver(
     /// </summary>
     public static List<AIFunction> BuildCachingMiddleware(
         List<AIFunction> tools,
-        ToolResultArtifactStore? store)
+        ToolResultArtifactStore? store,
+        Func<int>? thresholdChars = null)
     {
         if (store is not null)
-            tools = tools.Select(f => (AIFunction)new ToolResultOffloadFilter(f, store)).ToList();
+            tools = tools.Select(f => (AIFunction)new ToolResultOffloadFilter(f, store, thresholdChars)).ToList();
 
         return tools;
     }

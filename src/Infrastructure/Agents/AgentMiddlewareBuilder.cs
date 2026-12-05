@@ -70,11 +70,18 @@ internal sealed class AgentMiddlewareBuilder(
         // Requests under a quarter of the trigger are too small to judge by (see InputTokenCalibration).
         var calibration = new InputTokenCalibration(minSampleChars: triggerChars / 4);
         var rewrites = new RequestRewriteTracker();
+        var meter = adaptiveTrimTracker?.Meter;
+        string MeterKey(string? run) => run is null ? config.Name : $"{config.Name}/{run}";
         // A trim drops superseded content, collapses old tool rounds and shortens old results, all at once, down to
         // the view's low-water mark; between trims requests only grow.
+        var policy = adaptiveTrimTracker?.Policy;
+        var pins = adaptiveTrimTracker?.Pins;
+        var dropState = new System.Collections.Concurrent.ConcurrentDictionary<string, (int Version, int Dropped)>(StringComparer.Ordinal);
         var requestView = new CacheStableRequestView((stored, target, ct) => AgentContextCompactionFilters.TrimNearBudget(
             AgentContextCompactionFilters.DropSupersededContent(stored), maxInTurnToolPairs,
-            maxInTurnChars > 0 ? target : 0, triggerChars: 0, ct));
+            maxInTurnChars > 0 ? target : 0, triggerChars: 0, ct,
+            pins: pins, byUse: policy?.Mode == fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive), policy: policy,
+            cacheTtl: () => meter?.Lifetimes?.TtlFor(config.Model.ModelId) ?? fuseraft.Infrastructure.Context.ContextPolicy.DefaultCacheTtl);
         // The pre-flight checks count the tool schemas as well as the messages. With the view's budget above theirs, every
         // request in between was cut by the streaming pre-trim (or failed the context check and was retried trimmed),
         // shortening older tool results again on each one, so none of them matched the request before.
@@ -147,7 +154,10 @@ internal sealed class AgentMiddlewareBuilder(
                                     });
 
                             var change = rewrites.ObserveSent(run, ctx, merged?.Tools, attempt);
+                            if (attempt == 0) meter?.ObserveSent(MeterKey(run), ctx, change.Cause);
                             var response = await inner.GetResponseAsync(ctx, merged, ct);
+                            meter?.ObserveUsage(response.Usage.PromptTokens(), response.Usage.CacheReadTokens(), response.Usage.CacheWriteTokens(),
+                                attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
                             calibration.Record(
                                 AgentContextCompactionFilters.EstimateTotalChars(ctx) + toolSchemaChars,
                                 response.Usage.PromptTokens());
@@ -222,7 +232,17 @@ internal sealed class AgentMiddlewareBuilder(
         {
             var stored = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
             rewrites.ObserveInputs(run, stored, stored);
-            return await requestView.RenderAsync(run, stored, calibration.Scale(viewChars), ct);
+            meter?.ObserveStored(MeterKey(run), stored);
+            var rendered = await requestView.RenderAsync(run, stored, calibration.Scale(viewChars), ct);
+            if (pins is null) return rendered;
+            var now = (pins.Version, Dropped: pins.DroppedCount > 0
+                ? rendered.SelectMany(m => m.Contents).OfType<FunctionResultContent>().Count(r => pins.IsDropped(r.CallId))
+                : 0);
+            // Only a drop (or undrop) that changed a result in this run's request is what rewrote its prefix.
+            if (dropState.TryGetValue(run ?? "", out var seen) && seen.Version != now.Version && seen.Dropped != now.Dropped)
+                rewrites.ObserveUserDrop(run);
+            dropState[run ?? ""] = now;
+            return now.Dropped > 0 ? WithoutDropped(rendered, pins) : rendered;
         }
 
         void RecordForcedToolChoiceRejected(Exception ex)
@@ -291,6 +311,7 @@ internal sealed class AgentMiddlewareBuilder(
                         });
 
                 var change = rewrites.ObserveSent(run, ctxMsgs, merged?.Tools, attempt);
+                if (attempt == 0) meter?.ObserveSent(MeterKey(run), ctxMsgs, change.Cause);
                 var enumerator = inner.GetStreamingResponseAsync(ctxMsgs, merged, ct).GetAsyncEnumerator(ct);
                 try
                 {
@@ -337,6 +358,8 @@ internal sealed class AgentMiddlewareBuilder(
                         yield return enumerator.Current;
                     }
                     calibration.Record(AgentContextCompactionFilters.EstimateTotalChars(ctxMsgs) + toolSchemaChars, usage.PromptTokens());
+                    meter?.ObserveUsage(usage.PromptTokens(), usage.CacheReadTokens(), usage.CacheWriteTokens(),
+                        attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
 
                     if (emitter is not null)
                         _ = emitter.EmitAsync(EventTypes.ModelResponse,
@@ -716,6 +739,28 @@ internal sealed class AgentMiddlewareBuilder(
             // Provider tokens per estimated token on the previous request; the in-turn budgets were divided by it.
             calibration,
         };
+    }
+
+    /// <summary>The request with each result the person dropped replaced by a note; the same every time, so it breaks the cache once.</summary>
+    internal static IReadOnlyList<ChatMessage> WithoutDropped(IReadOnlyList<ChatMessage> messages, fuseraft.Infrastructure.Context.ContextPins pins)
+    {
+        List<ChatMessage>? rewritten = null;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var message = messages[i];
+            if (!message.Contents.Any(c => c is FunctionResultContent r && pins.IsDropped(r.CallId)))
+            {
+                rewritten?.Add(message);
+                continue;
+            }
+            rewritten ??= [.. messages.Take(i)];
+            var copy = message.Clone();
+            copy.Contents = [.. message.Contents.Select(c => c is FunctionResultContent r && pins.IsDropped(r.CallId)
+                ? new FunctionResultContent(r.CallId, fuseraft.Infrastructure.Context.ContextPins.DroppedNote)
+                : c)];
+            rewritten.Add(copy);
+        }
+        return rewritten ?? messages;
     }
 
     /// <summary>
