@@ -169,6 +169,12 @@ public sealed class AgentOrchestrator(
     public void SetResumeSnapshot(StateMachineCheckpointState? snap) => _resumeSnapshot = snap;
 
 
+    /// <summary>The session's context policy; adaptive mode evicts old tool results by use rather than age.</summary>
+    public fuseraft.Infrastructure.Context.ContextPolicy? ContextPolicy { get; set; }
+
+    /// <summary>Results the person pinned, which are never evicted.</summary>
+    public fuseraft.Infrastructure.Context.ContextPins? ContextPins { get; set; }
+
     /// <summary>
     /// Fires synchronously when an agent is selected but before its <c>RunAsync</c> is called.
     /// Useful for updating UI status before a potentially long-running turn begins.
@@ -866,7 +872,8 @@ public sealed class AgentOrchestrator(
         var contextList = context as IList<ChatMessage> ?? context.ToList();
         if (config.ContextBudget is { MaxToolResultTokens: > 0 } toolBudget)
         {
-            var (trimmed, manifest) = ToolResultWindowTrimmer.ApplyWithManifest(contextList, toolBudget);
+            var (trimmed, manifest) = ToolResultWindowTrimmer.ApplyWithManifest(contextList, toolBudget,
+                ContextPins, ContextPolicy?.Mode == fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive);
             if (manifest is not null)
             {
                 var withManifest = new List<ChatMessage>(trimmed)

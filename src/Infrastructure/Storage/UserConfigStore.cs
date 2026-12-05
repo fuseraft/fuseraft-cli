@@ -87,6 +87,7 @@ public static class UserConfigStore
                         SkillCuration = onDisk.SkillCuration,
                         Skills        = onDisk.Skills,
                         Files         = onDisk.Files,
+                        Context       = onDisk.Context,
                         Memory        = onDisk.Memory,
                         Subagent      = onDisk.Subagent,
                     };
@@ -171,6 +172,7 @@ public static class UserConfigStore
             SkillCuration = config.SkillCuration,
             Skills        = config.Skills,
             Files         = config.Files,
+            Context       = config.Context,
             Memory        = config.Memory,
             Subagent      = config.Subagent,
         };
@@ -206,6 +208,10 @@ public static class UserConfigStore
         [JsonPropertyName("files")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FilesConfig? Files { get; set; }
+
+        [JsonPropertyName("context")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ContextConfig? Context { get; set; }
 
         [JsonPropertyName("memory")]
         public MemoryExtractionConfig? Memory { get; set; }

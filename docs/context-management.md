@@ -669,7 +669,7 @@ When evictions occur, a `[Context Manifest]` message is also appended at the end
 
 ## Tool-result artifact offloading
 
-When a tool returns a result that exceeds 40,000 characters (~10k tokens), fuseraft offloads the full content to disk and replaces the inline result with a compact reference stub before it enters the conversation history.
+When a tool returns a result too large to keep in context (see **Threshold** below; 40,000 characters, about 10k tokens, on most models), fuseraft offloads the full content to disk and replaces the inline result with a compact reference stub before it enters the conversation history.
 
 **Why this matters:** a large result injected once is replayed on every subsequent agent turn. In a long session with many tool calls, that compounds quadratically. Offloading prevents the payload from ever landing in history — the stub is what all future turns replay, not the raw content.
 
@@ -680,16 +680,27 @@ When a tool returns a result that exceeds 40,000 characters (~10k tokens), fuser
 Tool: read_file | path=src/LargeService.cs
 Artifact: a3f9c20b1d7e
 Full result: /home/you/.fuseraft/sessions/my-project/1a2b3c4d/tool-results/a3f9c20b1d7e.txt
+Outline: 1,412 lines
+First lines:
+  1: using System;
+  …
+Last lines:
+  1412: }
+Errors and warnings (2 lines):
+  873: // TODO: this throws an exception when the cache is empty
+  …
 Read sections of that file with read_file (startLine/maxLines), or search it with grep_file, rather than running the tool again.
 ```
 
-The stub is actionable: it tells the agent what happened, which tool produced the result, and where the full result is, so it can read or search just the part it needs without pulling the whole payload back into context.
+The stub is actionable: it tells the agent what happened, which tool produced the result, where the full result is, and what's in it, so it can read or search just the part it needs without pulling the whole payload back into context. The outline (at most about 1,500 characters) depends on the content: the line count; the first and last lines; up to ten error and warning lines with their line numbers; for search results, the number of matches in each file; for JSON, the top-level keys or the array's length and item keys.
+
+**Searches that hit their limit.** `search_content`, `search_callers` and `search_symbol` show at most `maxResults` matches. When more exist, they keep looking (up to 20 times the limit, at most 10,000 matches), save every match they found to the same directory, and say where: `(showing the first 100 of 1,840; all 1,840 are saved at …/tool-results/9c1e….txt — read or grep that file rather than searching again)`. The agent reads the rest from that file instead of searching again with a bigger limit. Without a session directory to save to, they keep the old advice to raise `maxResults`.
 
 **Storage:** the full content is written to `~/.fuseraft/sessions/{project_slug}/{session_id}/tool-results/`, as `{id}.txt` (the text itself, which the stub names) and `{id}.json` (the same content with the tool name and arguments). The file tools may read that directory even when they're sandboxed to the project: in `fuseraft repl` only this session's `tool-results` directory is allowed, in `fuseraft run` all of `~/.fuseraft/`. An MCP server's JSON answer is stored indented, a value per line, so `grep_file` finds one row of a large query result instead of returning the whole answer as one line.
 
 **Coverage:** applies to all tools in both `fuseraft run` sessions and `fuseraft repl` sessions, including MCP servers' tools and servers connected mid-session with `/mcp add`. No configuration is required.
 
-**Threshold:** 40,000 characters (approximately 10,000 tokens at 4 chars/token). Results below this threshold are passed through unchanged.
+**Threshold:** scales with the model's context window: 8% of the window (in characters, at 4 a token), never more than 40,000 characters and never less than 4,000 (or a quarter of a very small window). A model with a 32K-token window offloads results over about 10,000 characters; any model with a window of 125K tokens or more offloads at 40,000. With `context.policy` set to `fixed` (see [Adaptive context policy](#adaptive-context-policy)) it's 40,000 characters whatever the model. In `fuseraft run` each agent's threshold follows its own model. Results below the threshold are passed through unchanged.
 
 **Relationship to `maxToolResultChars`:** these two mechanisms are complementary and both may be active simultaneously. Artifact offloading fires at production time — large results never enter history. `maxToolResultChars` fires at replay time — medium-sized results already in history are truncated before being sent to the model. Together they form a two-stage defence against context inflation from tool outputs.
 
@@ -781,6 +792,141 @@ explicit limits, provider errors on the streaming path surface normally.
 
 No configuration is required — the retry logic fires automatically on every classifiable
 context error.
+
+---
+
+## Measuring context efficiency
+
+Every layer above trades two costs against each other. Cut too much, and the agent fetches
+again what it already had. Keep too much, and every request resends content the agent no
+longer uses. On top of both, every rewrite of an earlier message costs the provider's prompt
+cache from that point on. fuseraft measures all three, for the REPL and for orchestrated runs,
+so you can see which way a session leans.
+
+The meter watches each request as stored and as sent. It never changes a request.
+
+| Figure | Meaning |
+|---|---|
+| Cache hit rate | Share of prompt tokens the provider served from its cache |
+| Resent | Tool-result tokens sent again in later requests: the cost of keeping |
+| Resent, never named again | The part of that for results whose file or path no later call or reply mentioned. A heuristic: results without a path argument (a shell command's output, say) aren't scored |
+| Kept on disk / read back | Tokens [offloading](#tool-result-artifact-offloading) kept out of context, and what the agent read back from those files |
+| Cut | Tool results trimmed from what the model sees: `shortened` (replaced by a placeholder or truncated), `omitted` (in the history but left out of the request), `dropped` (removed from the history by trimming or compaction) |
+| Re-fetched | A tool call that brought back the same content as a result that was cut, with the same arguments: the cost of cutting too much. Changed content (the file was edited in between) doesn't count |
+
+Token figures for tool results are estimates (about 4 characters per token, as `/context` uses); prompt and cache
+figures are the provider's own.
+
+**Where to see it**
+
+- `/context` in the REPL shows the cache figures and the rest of these for the chat so far, and suggests what to do about them (see [The /context view](#the-context-view)).
+- A `context_efficiency` event is written to the session's event log at the end of every
+  turn, with the turn's figures and the session's totals. See [Sessions](sessions.md).
+
+**Reading it**
+
+- Many re-fetches: trimming is cutting what the agent still needs. The adaptive policy keeps
+  more after each trim when it sees them; you can also `/context pin` what the agent keeps
+  coming back to, or give the model a larger context budget.
+- A large share resent but never named again: the agent is carrying results it's done with.
+  `/context drop` them, or compact sooner.
+- A low cache hit rate with many prefix breaks: see `fuseraft log cache` for what changed the
+  prefix.
+
+---
+
+## Adaptive context policy
+
+The meter above shows the trade-off; the context policy acts on it. `fuseraft settings set context.policy adaptive` (the default) or `fixed` chooses it, for the REPL and for `fuseraft run`.
+
+| | `adaptive` | `fixed` |
+|---|---|---|
+| Offload threshold | Scales with the model's window (see [offloading](#tool-result-artifact-offloading)) | 40,000 characters |
+| What a trim cuts first | Results nothing named again, then those named longest ago. Results from the last three model calls go last, since the model may not have used them yet | The oldest results |
+| How far a trim cuts | Starts at 60% of the budget and moves (below) | 60% of the budget |
+| Trim when the cache is cold | Yes (below) | No |
+
+**Trimming by use.** A result counts as used when a later reply or tool call names its file: the path, the file name, or the file's name without its extension (`ContextMeter` for `ContextMeter.cs`). In the REPL the char-budget trim does the cutting. The sliding window of recent tool calls, which collapses whole rounds oldest first and can't tell a result in use from one that isn't, runs only when shortening results can't get the request under its budget on its own (a very long turn whose tool calls alone fill it). In `fuseraft run`, the cross-turn trimmer (`maxToolResultTokens`) evicts by use as well.
+
+**Cold-cache trims and compaction.** A provider keeps a prompt cache warm for a while after the last request that used it: five minutes on Anthropic by default, an hour with its extended cache, and it varies elsewhere. Once a conversation has been idle that long, its next request misses the cache anyway, so a cut that's coming soon costs nothing extra if it's made then:
+
+- In the REPL, when you send a message after the cache has expired and the chat is within 10 points of its auto-compaction threshold (`repl.autoCompactThreshold`, 75% by default), it's compacted before your message goes out. Compacting rewrites the history, so the request after it always misses the cache; done now, that miss is one the cold cache was going to cost anyway. Off when `repl.autoCompact` is off.
+- Within a turn, and for `fuseraft run` agents, a request sent after the cache expired that's past 85% of its budget is trimmed then rather than a few requests later.
+
+**Learning how long the cache lasts.** fuseraft starts from five minutes for every model and learns from what the provider reports. When a request whose prefix hasn't changed is sent after a pause, the cached-token count says whether the cache survived it: at least half the prompt served from the cache is a hit, none of it a miss. Two hits after pauses longer than the current figure raise it; two complete misses after shorter pauses (a minute or more) lower it. Newer evidence wins, so a miss sets aside earlier hits at that pause or longer, and one unusual hit or miss doesn't change the figure for every later chat. A prompt under 4,096 tokens (possibly below the provider's minimum for caching), a partial hit, and a retry after an oversized request teach nothing, and neither does a provider that has never reported a cached token, so one that doesn't report caching isn't taken to have a cold cache. What's learned is kept per model in `~/.fuseraft/state/cache-lifetimes.json`, so it carries over to the next chat; delete the file to start over. `/context` shows the figure in use and whether it was learned.
+
+**Adapting.** At the end of each turn the policy moves at most one step on each of two settings, within bounds, and logs a `context_policy` event saying what it changed and why:
+
+- **How far a trim cuts**: a trim cuts down to a low-water mark, which starts at 60% of the budget and stays between 45% and 80%. A re-fetch of an unchanged cut result means the trim cut something still needed, so the mark rises by 5 points and later trims keep more. A turn that trimmed and re-fetched nothing lowers it by 5 points when most of the tool-result tokens resent this chat were for results nobody named again.
+- **The offload threshold** (0.5× to 2× its window-scaled value): when the agent has read back more than half of what was offloaded this session, offloading is costing reads, so the threshold rises by a quarter. When offloaded results are never read back, offloading more is free, so it falls by a tenth.
+
+`/clear`, switching chats, and each `fuseraft run` start the policy over.
+
+**Steering it yourself (REPL).**
+
+| Command | Effect |
+|---|---|
+| `/context pin <path>` | Tool results for paths containing that text are never trimmed from requests (compaction can still summarize them). `/context pin` alone lists the pins |
+| `/context unpin <path>` | Removes a pin |
+| `/context drop <path>` | The tool results already in the chat for paths containing that text are replaced by a note in every request from now on. The history keeps them (`/save` and `sessions --export` still show them). The next request is served from the cache only up to the first dropped result |
+
+`/context` also lists the chat's largest tool results, with whether each is pinned, dropped, or not named since, and suggests which to drop or pin.
+
+### The /context view
+
+```
+  Context  ████████████████████░░┃░░░░░░░  68%  9,964 / 14,500 tokens
+           auto-compacts at 75% · ~2 turns to go at +700 a turn
+           budget: repl.contextBudget · 4 turns, 19 messages · 61K in / 1.2K out this chat
+
+  Try
+    /context drop Big.cs     frees ~10K tokens; nothing has named it since it was read
+    /context pin Router.cs   cut and then read again unchanged twice; a pin keeps it in
+
+  In context (estimated)
+    system prompt      6.4K   45%  ▪▪▪▪▪▪▪▪▪
+    tools (36)         2.2K   16%  ▪▪▪ every request
+    ...
+
+  Largest tool results
+     ~10K  read_file(src/Big.cs)       not named since
+      ~5K  read_file(src/Router.cs)    pinned
+
+  Cache    69% of 35K prompt tokens served from cache over 3 requests · assumed warm for 5 min after the last request
+           ~667 tool-result tokens resent, ~667 of them for results never named again
+```
+
+- **The bar** marks the auto-compaction threshold (`┃`). The turns-to-go figure divides what's left before it by the chat's average growth per turn.
+- **Try** appears only when something is worth doing:
+  - `/context drop` for a result of at least 2,000 tokens that nothing has named since, once the chat is 40% full (or the result alone is a tenth of the budget).
+  - `/context pin` for a path that was cut and then read again unchanged.
+  - `/compact` when auto-compaction is off and the chat is 75% full.
+  - `fuseraft log cache` when the cache hit rate is under half and one cause accounts for most misses.
+- **Cache** is the share of prompt tokens the provider served from its cache, and how long the cache is taken to stay warm (see [learning how long the cache lasts](#adaptive-context-policy)).
+
+In VS Code and the web app, `/context` shows the same view as Markdown tables.
+
+## Replaying a chat under each policy
+
+`fuseraft context replay <chat-id>` runs a saved REPL chat's requests (everything recorded before each model reply) through the real trimming under each policy, without calling a model, and compares them:
+
+```
+$ fuseraft context replay 8af2106f --budget 20000
+╭──────────┬──────────┬────────┬───────────┬────────────┬────────────┬────────────╮
+│ policy   │ requests │   sent │ cacheable │        cut │     needed │ re-fetched │
+├──────────┼──────────┼────────┼───────────┼────────────┼────────────┼────────────┤
+│ fixed    │       30 │ 416K   │       93% │ 23 (9.3K)  │ 14 (5.2K)  │      0 (0) │
+│ adaptive │       30 │ 417.2K │       93% │ 22 (9.7K)  │  9 (5.4K)  │      0 (0) │
+╰──────────┴──────────┴────────┴───────────┴────────────┴────────────┴────────────╯
+```
+
+- **sent**: tokens across every request.
+- **cacheable**: the share each request shared, message for message, with the one before it: what a warm cache would serve.
+- **cut**: tool results trimmed at some point.
+- **needed**: cut results whose path a later reply or call in the recording named. Fewer is better.
+- **re-fetched**: re-reads in the recording whose earlier copy the policy had cut.
+
+`--budget <tokens>` replays as if the model had a smaller (or larger) window, to see how a chat would fare on a different model. `--json` prints one object per policy. Recordings carry no timing, so replay never trims for a cold cache.
 
 ---
 

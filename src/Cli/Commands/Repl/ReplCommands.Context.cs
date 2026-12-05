@@ -5,6 +5,7 @@ using Spectre.Console;
 using fuseraft.Core;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Chat;
+using fuseraft.Infrastructure.Context;
 
 namespace fuseraft.Cli.Commands.Repl;
 
@@ -14,8 +15,24 @@ internal static partial class ReplCommands
     // /context
     // -------------------------------------------------------------------------
 
-    private static async Task CmdContextAsync(ReplSessionContext ctx)
+    private static async Task CmdContextAsync(ReplSessionContext ctx, string arg = "")
     {
+        var (verb, target) = SplitVerb(arg);
+        switch (verb)
+        {
+            case "":     break;
+            case "pin":
+            case "unpin":
+            case "drop":
+                var message = ContextSteer(ctx.AdaptiveTrimTracker.Pins, ctx.History, verb, target);
+                await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = $"/context {verb}", target });
+                Say(ctx, message);
+                return;
+            default:
+                Say(ctx, $"Unknown /context option '{verb}'. Use /context, /context pin <path>, /context unpin <path>, or /context drop <path>.");
+                return;
+        }
+
         static int EstMsg(ChatMessage m) =>
             TokenEstimator.EstimateTokens(m.Contents.Sum(AgentContextCompactionFilters.EstimateContentChars));
 
@@ -25,125 +42,48 @@ internal static partial class ReplCommands
         var asstTok     = ctx.History.Where(m => m.Role == ChatRole.Assistant).Sum(EstMsg);
         var toolResTok  = ctx.History.Where(m => m.Role == ChatRole.Tool).Sum(EstMsg);
         var toolTok     = active.Sum(t => TokenEstimator.EstimateTokens(t.JsonSchema.GetRawText().Length));
-        // estTotal drives the per-category breakdown below (so its rows always sum to ~100%).
-        // The headline number instead prefers the real provider-reported size of the most
-        // recently completed turn's opening request, when available — falling back to the
-        // char-based estimate for a fresh session or a provider that never reports usage.
+        // The composition is estimated, so its rows sum to ~100%; the headline prefers the provider's count of the last
+        // turn's opening request, falling back to the estimate for a fresh chat or a provider that reports no usage.
         var estTotal    = sysTok + userTok + asstTok + toolResTok + toolTok;
         var actualTotal = ctx.LastActualContextTokens;
-        var isActual    = actualTotal.HasValue;
         var total       = actualTotal ?? estTotal;
-        var pct      = (double)total / ctx.ContextTokenBudget * 100;
+        var tracker     = ctx.AdaptiveTrimTracker;
+        var efficiency  = tracker.Meter.Snapshot();
+        var compactAt   = (ctx.UserCfg?.Repl?.AutoCompact ?? true) ? ctx.Limits.AutoCompactThreshold : (double?)null;
+        var used        = ctx.ContextTokenBudget > 0 ? (double)total / ctx.ContextTokenBudget : 0;
+        var items       = ContextOverview.Items(ctx.History, tracker.Pins);
+        var rate        = ctx.TurnTokenDeltas.Count >= 1 ? (int)Math.Round(ctx.TurnTokenDeltas.Average()) : 0;
 
-        if (ctx.JsonMode)
+        var overview = new ContextOverview
         {
-            var sb = new StringBuilder();
-            sb.AppendLine("## Context Usage\n");
-            var deltaNote = ctx.PrevCtxEstimate > 0
-                ? (total - ctx.PrevCtxEstimate is var d and >= 0
-                    ? $" *(+{d:N0} since last check)*"
-                    : $" *({total - ctx.PrevCtxEstimate:N0} since last check)*")
-                : string.Empty;
-            sb.AppendLine($"**~{total:N0} / {ctx.ContextTokenBudget:N0} tokens** " +
-                $"({(isActual ? "actual, as of last turn" : "estimated")}) — {pct:F1}%{deltaNote}");
-            sb.AppendLine();
-            sb.AppendLine($"**{ctx.TurnIndex} turn{(ctx.TurnIndex != 1 ? "s" : "")}** " +
-                $"({ctx.History.Count} messages — " +
-                $"system: {ctx.History.Count(m => m.Role == ChatRole.System)}, " +
-                $"user: {ctx.History.Count(m => m.Role == ChatRole.User)}, " +
-                $"assistant: {ctx.History.Count(m => m.Role == ChatRole.Assistant)})");
-            if (ctx.CumulativeInputTokens > 0 || ctx.CumulativeOutputTokens > 0)
-                sb.AppendLine($"**Session usage (actual):** {ctx.CumulativeInputTokens:N0} in / " +
-                    $"{ctx.CumulativeOutputTokens:N0} out / {ctx.CumulativeInputTokens + ctx.CumulativeOutputTokens:N0} total tok" +
-                    (ctx.CumulativeCacheReadTokens > 0 ? $" ({ctx.CumulativeCacheReadTokens:N0} cached)" : string.Empty));
-            sb.AppendLine();
-            sb.AppendLine("**Breakdown (estimated composition)**");
-            if (sysTok > 0)
-                sb.AppendLine($"- System prompt: {sysTok:N0} tok ({(double)sysTok / estTotal * 100:F1}%)");
-            if (active.Count > 0)
-                sb.AppendLine($"- Tools ({active.Count}): {toolTok:N0} tok ({(double)toolTok / estTotal * 100:F1}%) *(per request)*");
-            sb.AppendLine($"- User messages: {userTok:N0} tok ({(double)userTok / estTotal * 100:F1}%)");
-            sb.AppendLine($"- Assistant messages: {asstTok:N0} tok ({(double)asstTok / estTotal * 100:F1}%)");
-            if (toolResTok > 0)
-                sb.AppendLine($"- Tool results: {toolResTok:N0} tok ({(double)toolResTok / estTotal * 100:F1}%)");
-            if (ctx.TurnTokenDeltas.Count >= 1)
-            {
-                var avg = (int)Math.Round(ctx.TurnTokenDeltas.Average());
-                if (avg > 0)
-                {
-                    var proj = (ctx.ContextTokenBudget - total) / avg;
-                    sb.AppendLine();
-                    sb.AppendLine($"*~{proj:N0} turns remaining (avg +{avg:N0} tok/turn)*");
-                }
-            }
-            ReplJsonBridge.Emit(new { type = "text", text = sb.ToString() });
-            ctx.PrevCtxEstimate = total;
-            await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new
-            {
-                command = "/context",
-                estimated_tokens = estTotal,
-                actual_context_tokens = actualTotal,
-                displayed_tokens = total,
-                is_actual = isActual,
-                token_budget = ctx.ContextTokenBudget,
-                turns = ctx.TurnIndex,
-                breakdown = new { system = sysTok, tools = toolTok, user = userTok, assistant = asstTok, tool_results = toolResTok },
-                cumulative_input_tokens = ctx.CumulativeInputTokens,
-                cumulative_output_tokens = ctx.CumulativeOutputTokens,
-                cumulative_cache_read_tokens = ctx.CumulativeCacheReadTokens,
-            });
-            return;
-        }
+            Tokens        = total,
+            Budget        = ctx.ContextTokenBudget,
+            IsActual      = actualTotal.HasValue,
+            BudgetSource  = ModelContextWindow.Describe(ctx.ModelId, ctx.UserCfg?.Repl?.ContextBudget).Source,
+            CompactAt     = compactAt,
+            Turns         = ctx.TurnIndex,
+            Messages      = ctx.History.Count,
+            Delta         = ctx.PrevCtxEstimate > 0 ? total - ctx.PrevCtxEstimate : null,
+            TokensPerTurn = rate > 0 ? rate : null,
+            SessionIn     = ctx.CumulativeInputTokens,
+            SessionOut    = ctx.CumulativeOutputTokens,
+            Composition   =
+            [
+                ("system prompt", sysTok, null),
+                ($"tools ({active.Count})", toolTok, "every request"),
+                ("your messages", userTok, null),
+                ("replies", asstTok, null),
+                ("tool results", toolResTok, null),
+            ],
+            Largest     = items,
+            Efficiency  = EfficiencyLines(efficiency),
+            Cache       = tracker.Meter.Lifetimes?.For(ctx.ModelId) ?? new CacheLifetime(),
+            Suggestions = ContextOverview.Suggest(items, used, compactAt, ctx.ContextTokenBudget,
+                              tracker.Meter.RefetchedPaths(), tracker.Pins, efficiency),
+        };
 
-        var bar      = new string('█', (int)(pct / 5)).PadRight(20, '░');
-        var deltaStr = ctx.PrevCtxEstimate > 0
-            ? (total - ctx.PrevCtxEstimate is var d2 and >= 0
-                ? $"  [dim](+{d2:N0} since last check)[/]"
-                : $"  [dim]({total - ctx.PrevCtxEstimate:N0} since last check)[/]")
-            : string.Empty;
-
-        var totalLabel = isActual ? "Tokens (actual):" : "Tokens (est.):";
-        AnsiConsole.MarkupLine(
-            $"  [dim]{totalLabel}[/] [bold]{total:N0}[/] / {ctx.ContextTokenBudget:N0}  " +
-            $"[{(pct >= 90 ? "red" : pct >= 70 ? "yellow" : "green")}]{Markup.Escape(bar)}[/]  " +
-            $"[dim]{pct:F1}%[/]{deltaStr}" +
-            (isActual ? "  [dim](as of last turn's request)[/]" : string.Empty));
-        AnsiConsole.MarkupLine(
-            $"  [dim]Budget:[/]       [bold]{ctx.ContextTokenBudget:N0}[/]  " +
-            $"[dim]({Markup.Escape(ModelContextWindow.Describe(ctx.ModelId, ctx.UserCfg?.Repl?.ContextBudget).Source)})[/]");
-        AnsiConsole.MarkupLine(
-            $"  [dim]Turns:[/]        [bold]{ctx.TurnIndex}[/]  " +
-            $"[dim](messages: {ctx.History.Count} — " +
-            $"system: {ctx.History.Count(m => m.Role == ChatRole.System)}, " +
-            $"user: {ctx.History.Count(m => m.Role == ChatRole.User)}, " +
-            $"assistant: {ctx.History.Count(m => m.Role == ChatRole.Assistant)})[/]");
-        if (ctx.CumulativeInputTokens > 0 || ctx.CumulativeOutputTokens > 0)
-            AnsiConsole.MarkupLine(
-                $"  [dim]Session usage:[/]   [bold]{ctx.CumulativeInputTokens:N0}[/] in / " +
-                $"[bold]{ctx.CumulativeOutputTokens:N0}[/] out  " +
-                $"[dim]({ctx.CumulativeInputTokens + ctx.CumulativeOutputTokens:N0} total tok, actual" +
-                (ctx.CumulativeCacheReadTokens > 0 ? $", {ctx.CumulativeCacheReadTokens:N0} cached" : string.Empty) +
-                ")[/]");
-        AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine("  [dim]Breakdown (estimated composition):[/]");
-        PrintContextRow("system prompt",  sysTok,  estTotal);
-        if (active.Count > 0)
-            PrintContextRow($"tools ({active.Count})", toolTok, estTotal, "(per req.)");
-        PrintContextRow("user messages",  userTok, estTotal);
-        PrintContextRow("assistant msgs", asstTok, estTotal);
-        if (toolResTok > 0)
-            PrintContextRow("tool results",  toolResTok, estTotal);
-
-        if (ctx.TurnTokenDeltas.Count >= 1)
-        {
-            var avg = (int)Math.Round(ctx.TurnTokenDeltas.Average());
-            if (avg > 0)
-            {
-                var proj = (ctx.ContextTokenBudget - total) / avg;
-                AnsiConsole.WriteLine();
-                AnsiConsole.MarkupLine($"  [dim]Projected:[/]    ~{proj:N0} turns remaining  [dim](avg +{avg:N0} tok/turn)[/]");
-            }
-        }
+        if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "text", text = overview.ToMarkdown() });
+        else overview.Render();
 
         ctx.PrevCtxEstimate = total;
         await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new
@@ -152,15 +92,92 @@ internal static partial class ReplCommands
             estimated_tokens = estTotal,
             actual_context_tokens = actualTotal,
             displayed_tokens = total,
-            is_actual = isActual,
+            is_actual = actualTotal.HasValue,
             token_budget = ctx.ContextTokenBudget,
             turns = ctx.TurnIndex,
-            breakdown = new { system = sysTok, tools = toolTok, user = userTok, assistant = asstTok },
+            breakdown = new { system = sysTok, tools = toolTok, user = userTok, assistant = asstTok, tool_results = toolResTok },
             cumulative_input_tokens = ctx.CumulativeInputTokens,
             cumulative_output_tokens = ctx.CumulativeOutputTokens,
             cumulative_cache_read_tokens = ctx.CumulativeCacheReadTokens,
+            efficiency = efficiency.ToPayload(),
+            cache_ttl_seconds = (int)overview.Cache.Ttl.TotalSeconds,
+            cache_ttl_learned = overview.Cache.Learned,
+            suggestions = overview.Suggestions.Select(x => x.Command).ToArray(),
         });
     }
+
+    private static (string Verb, string Target) SplitVerb(string arg)
+    {
+        arg = arg.Trim();
+        var space = arg.IndexOf(' ');
+        return space < 0 ? (arg.ToLowerInvariant(), "") : (arg[..space].ToLowerInvariant(), arg[(space + 1)..].Trim());
+    }
+
+    private static void Say(ReplSessionContext ctx, string message)
+    {
+        if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "text", text = message });
+        else AnsiConsole.MarkupLine($"  {Markup.Escape(message)}");
+    }
+
+    /// <summary>Applies /context pin, unpin or drop and says what it did.</summary>
+    internal static string ContextSteer(ContextPins pins, IReadOnlyList<ChatMessage> history, string verb, string target)
+    {
+        if (verb == "pin" && target.Length == 0)
+            return pins.Pinned.Count == 0
+                ? "Nothing is pinned. /context pin <path> keeps the tool results for paths containing that text from being trimmed."
+                : "Pinned: " + string.Join(", ", pins.Pinned);
+        if (target.Length == 0) return $"Usage: /context {verb} <path>";
+
+        switch (verb)
+        {
+            case "pin":
+                return pins.Pin(target)
+                    ? $"Pinned '{target}': tool results for paths containing it won't be trimmed from requests (compaction can still summarize them)."
+                    : $"'{target}' is already pinned.";
+            case "unpin":
+                return pins.Unpin(target) ? $"Unpinned '{target}'." : $"'{target}' isn't pinned. /context pin lists the pins.";
+            default:
+                var calls = history.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
+                    .Where(c => ContextMeter.AnchorsOf(c).Any(a => a.Contains(target, StringComparison.Ordinal)))
+                    .Select(c => c.CallId)
+                    .ToHashSet(StringComparer.Ordinal);
+                var ids = history.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+                    .Where(r => calls.Contains(r.CallId)).Select(r => r.CallId).ToList();
+                if (ids.Count == 0) return $"No tool results in this chat are for a path containing '{target}'.";
+                var dropped = pins.Drop(ids);
+                return dropped == 0
+                    ? $"The results for '{target}' were already dropped."
+                    : $"Dropped {dropped} tool result{(dropped == 1 ? "" : "s")} for '{target}' from what the model sees; the chat history keeps them. " +
+                      "The next request rewrites that part of the context, so it's served from the provider's cache only up to there.";
+        }
+    }
+
+    /// <summary>The session's context efficiency in a few plain lines; empty before the first request.</summary>
+    internal static List<string> EfficiencyLines(ContextEfficiency e)
+    {
+        var lines = new List<string>();
+        if (e.Requests == 0) return lines;
+
+        lines.Add(e.CacheHitRate is { } rate
+            ? $"{rate:P0} of {Compact(e.PromptTokens)} prompt tokens served from cache over {e.Requests:N0} request{(e.Requests == 1 ? "" : "s")}"
+            : $"{e.Requests:N0} request{(e.Requests == 1 ? "" : "s")}, no cache usage reported by the provider");
+        if (e.ResentTokens > 0)
+            lines.Add($"~{Compact(e.ResentTokens)} tool-result tokens resent" +
+                (e.UnreferencedResentTokens > 0 ? $", ~{Compact(e.UnreferencedResentTokens)} of them for results never named again" : ""));
+        if (e.Offloads > 0)
+            lines.Add($"{e.Offloads:N0} large result{(e.Offloads == 1 ? "" : "s")} kept on disk (~{Compact(e.OffloadedTokens)} tokens out of context)" +
+                (e.Retrievals > 0 ? $", ~{Compact(e.RetrievalTokens)} read back in {e.Retrievals:N0} read{(e.Retrievals == 1 ? "" : "s")}" : ""));
+        else if (e.Retrievals > 0)
+            lines.Add($"~{Compact(e.RetrievalTokens)} tokens read back from saved tool output in {e.Retrievals:N0} read{(e.Retrievals == 1 ? "" : "s")}");
+        if (e.Evictions > 0)
+            lines.Add($"{e.Evictions:N0} tool result{(e.Evictions == 1 ? "" : "s")} cut (~{Compact(e.EvictedTokens)} tokens: " +
+                string.Join(", ", e.EvictionsByKind.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Value:N0} {kv.Key}")) + ")");
+        if (e.Refetches > 0)
+            lines.Add($"{e.Refetches:N0} re-fetch{(e.Refetches == 1 ? "" : "es")} of a cut result that hadn't changed (~{Compact(e.RefetchTokens)} tokens)");
+        return lines;
+    }
+
+    private static string Compact(long n) => ContextOverview.Compact(n);
 
     // -------------------------------------------------------------------------
     // /max-tokens
@@ -364,6 +381,7 @@ internal static partial class ReplCommands
         var sys = ctx.History.FirstOrDefault(m => m.Role == ChatRole.System);
         ctx.History.Clear();
         FileLedger.Shared.Clear();
+        ctx.AdaptiveTrimTracker.ResetContext();
         if (sys is not null) ctx.History.Add(sys);
         ctx.TurnIndex    = 0;
         ctx.LastExtractedTurnIndex = -1;
@@ -565,19 +583,5 @@ internal static partial class ReplCommands
         }
 
         return CommandResult.Continue;
-    }
-
-    // -------------------------------------------------------------------------
-    // Display utility
-    // -------------------------------------------------------------------------
-
-    private static void PrintContextRow(string label, int tokens, int total, string? note = null)
-    {
-        var pct         = total > 0 ? (double)tokens / total * 100.0 : 0.0;
-        var bar         = new string('█', (int)(pct / 5)).PadRight(20, '░');
-        var paddedLabel = label.PadRight(15);
-        var suffix      = note is not null ? $" [dim]{Markup.Escape(note)}[/]" : string.Empty;
-        AnsiConsole.MarkupLine(
-            $"    [dim]{Markup.Escape(paddedLabel)}[/] [bold]{tokens,7:N0}[/] [dim]tok  {pct,5:F1}%  {bar}[/]{suffix}");
     }
 }

@@ -70,6 +70,10 @@ public static class EventTypes
     public const string ContextWindowWarn       = "context_window_warn";
     public const string ContextExceededRecovery = "context_exceeded_recovery";
     public const string ContextWarning          = "context_warning";
+    /// <summary>What keeping and cutting context cost in the turn that ended, and in the session so far (see ContextMeter).</summary>
+    public const string ContextEfficiency       = "context_efficiency";
+    /// <summary>The adaptive context policy moved a limit at the end of a turn, and why.</summary>
+    public const string ContextPolicy           = "context_policy";
     /// <summary>A model's input limit, learned from its provider's metadata, which the REPL's context budget follows.</summary>
     public const string ModelLimit              = "model_limit";
 

@@ -130,6 +130,9 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 : Assign(() => config.Telemetry = config.Telemetry with { ServiceName = string.IsNullOrWhiteSpace(value) ? null : value }),
 
             "skillcuration.enabled"    => AssignBool(v => config.SkillCuration = (config.SkillCuration ?? new SkillCurationConfig()) with { Enabled = v }, value),
+            "context.policy"           => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is ContextConfig.Adaptive or ContextConfig.Fixed
+                ? Assign(() => config.Context = string.IsNullOrWhiteSpace(value) ? null : (config.Context ?? new ContextConfig()) with { Policy = value.Trim().ToLowerInvariant() })
+                : "context.policy must be adaptive or fixed.",
             "files.trackedfiles"       => AssignIntRange(v => config.Files = (config.Files ?? new FilesConfig()) with { TrackedFiles = v }, value, 0, FilesConfig.MaxTrackedFiles),
             "skills.searchdepth"       => AssignIntRange(v => config.Skills = (config.Skills ?? new SkillsConfig()) with { SearchDepth = v }, value, 1, SkillsConfig.MaxSearchDepth),
 

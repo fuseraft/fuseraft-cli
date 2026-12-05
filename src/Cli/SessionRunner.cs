@@ -99,6 +99,8 @@ public sealed class SessionRunner(
         if (devUI is not null)
             orchestrator.AgentStarting += name => devUI.BroadcastAgentStarting(name);
 
+        // One builder can serve many runs (fuseraft serve); each starts its own bookkeeping.
+        adaptiveTrimTracker?.ResetContext();
         var messages     = new List<AgentMessage>(checkpoint.Messages);
         var sessionClock = Stopwatch.StartNew();
         var turnClock    = Stopwatch.StartNew();
@@ -868,6 +870,8 @@ public sealed class SessionRunner(
         {
             _totalAssistantTurnCount++;
             sessionMetrics?.RecordTurn(msg);
+            if (adaptiveTrimTracker is not null)
+                await ContextTurnEnd.RecordAsync(adaptiveTrimTracker, eventEmitter, agent: msg.AgentName, turn: null);
         }
         checkpoint.LastUpdatedAt = DateTime.UtcNow;
         if (postmortemWriter is not null)

@@ -156,6 +156,9 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
             ? $"{tracked} files" + (config.Files?.TrackedFiles is null ? Dim(" (default)") : "")
             : OnOff(false));
 
+        Section("Context");
+        Row("context.policy", (config.Context?.Policy ?? ContextConfig.Adaptive) + (config.Context?.Policy is null ? Dim(" (default)") : ""));
+
         Section("Skills");
         Row("skills.searchDepth",    Tuned(config.Skills?.SearchDepth, SkillsConfig.DefaultSearchDepth, v => v.ToString()));
         Row("skillCuration.enabled", OnOff(sc?.Enabled == true));

@@ -80,6 +80,8 @@ internal static class PrefixChangeCause
     public const string History = "history";
     /// <summary>Superseded writes, reads, or shell reruns were dropped from the request.</summary>
     public const string StaleDrop = "stale_drop";
+    /// <summary>The person dropped tool results from the context (<c>/context drop</c>).</summary>
+    public const string UserDrop = "user_drop";
     /// <summary>The request neared its budget and older rounds were shortened.</summary>
     public const string InTurnTrim = "in_turn_trim";
     /// <summary>The provider rejected the request as too large and it was retried with tool results cut down.</summary>
@@ -99,7 +101,7 @@ internal sealed class RequestRewriteTracker
     private sealed class Conversation
     {
         public readonly RequestPrefixTracker Stored = new(), Dropped = new(), Sent = new();
-        public bool StoredChanged, DroppedChanged;
+        public bool StoredChanged, DroppedChanged, UserDropped;
         public int? ToolsHash;
     }
 
@@ -118,6 +120,13 @@ internal sealed class RequestRewriteTracker
         }
     }
 
+    /// <summary>Notes that the person's drops changed what this conversation's next request leaves out.</summary>
+    public void ObserveUserDrop(string? run)
+    {
+        var conversation = Current(run);
+        lock (conversation) conversation.UserDropped = true;
+    }
+
     /// <summary>Records the request as sent and says what, if anything, changed its prefix.</summary>
     public RequestChange ObserveSent(string? run, IEnumerable<ChatMessage> sent, IList<AITool>? tools, int attempt)
     {
@@ -134,7 +143,9 @@ internal sealed class RequestRewriteTracker
                 : attempt > 0 ? PrefixChangeCause.OverflowTrim
                 : conversation.StoredChanged ? PrefixChangeCause.History
                 : conversation.DroppedChanged ? PrefixChangeCause.StaleDrop
+                : conversation.UserDropped ? PrefixChangeCause.UserDrop
                 : PrefixChangeCause.InTurnTrim;
+            conversation.UserDropped = false;
             return new RequestChange(changedAt, previousCount, cause, toolsChanged);
         }
     }

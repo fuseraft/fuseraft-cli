@@ -18,7 +18,7 @@ internal static partial class ReplCommands
             case "/save":       return await CmdSaveAsync(ctx, arg);
             case "/history":    CmdHistory(ctx); return CommandResult.Continue;
             case "/replay":     return CmdReplay(ctx, arg);
-            case "/context":    await CmdContextAsync(ctx); return CommandResult.Continue;
+            case "/context":    await CmdContextAsync(ctx, arg); return CommandResult.Continue;
             case "/provider":   return await CmdProviderAsync(ctx, arg);
             case "/plan":       return await CmdPlanAsync(ctx, arg);
             case "/execute":    return await CmdExecuteAsync(ctx);
@@ -161,6 +161,9 @@ internal static partial class ReplCommands
         ]),
         new("Context & model", [
             new("/context", "Show context window usage (actual once a turn has run, else estimated), per-category breakdown, and cumulative session token usage"),
+            new("/context pin <path>", "Never trim tool results for paths containing this text; /context pin alone lists pins"),
+            new("/context unpin <path>", "Remove a pin"),
+            new("/context drop <path>", "Take the tool results for paths containing this text out of what the model sees (the history keeps them)"),
             new("/compact", "Summarise conversation into a handoff doc and reset history"),
             new("/compact <focus>", "Same, but tailor the summary toward the next session's focus"),
             new("/model", "Show current model and reasoning effort"),

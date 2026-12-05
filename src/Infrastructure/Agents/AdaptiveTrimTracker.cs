@@ -20,6 +20,23 @@ public sealed class AdaptiveTrimTracker
 {
     private readonly ConcurrentDictionary<string, byte> _trimmedAgents = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The session's context meter; carried here because this tracker already reaches every client the session builds.</summary>
+    public fuseraft.Infrastructure.Context.ContextMeter Meter { get; } = new();
+
+    /// <summary>The session's context policy: offload threshold, trim depth, cold-cache trims.</summary>
+    public fuseraft.Infrastructure.Context.ContextPolicy Policy { get; } = new();
+
+    /// <summary>What the person pinned to or dropped from the context.</summary>
+    public fuseraft.Infrastructure.Context.ContextPins Pins { get; } = new();
+
+    /// <summary>Starts the context bookkeeping over for a new chat or run; the policy's mode stays.</summary>
+    public void ResetContext()
+    {
+        Meter.Reset();
+        Policy.Reset();
+        Pins.Clear();
+    }
+
     /// <summary>Marks that <paramref name="agentName"/> needed adaptive trim to complete a call.</summary>
     public void RecordTrim(string agentName) => _trimmedAgents[agentName] = 0;
 

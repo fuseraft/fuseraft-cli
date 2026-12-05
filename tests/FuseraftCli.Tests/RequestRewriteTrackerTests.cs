@@ -68,6 +68,17 @@ public class RequestRewriteTrackerTests
     }
 
     [Fact]
+    public void PersonsDrop_IsUserDrop_ThenClears()
+    {
+        var tracker = new RequestRewriteTracker();
+        Send(tracker, Conversation());
+
+        tracker.ObserveUserDrop(run: null);
+        Assert.Equal(PrefixChangeCause.UserDrop, Send(tracker, Conversation(), sent: Conversation("[dropped]")).Cause);
+        Assert.Equal(PrefixChangeCause.InTurnTrim, Send(tracker, Conversation(), sent: Conversation("[elided]")).Cause);
+    }
+
+    [Fact]
     public void RetryAfterOverflow_IsOverflowTrim()
     {
         var tracker = new RequestRewriteTracker();

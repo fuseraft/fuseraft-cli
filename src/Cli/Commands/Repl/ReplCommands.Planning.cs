@@ -462,6 +462,8 @@ internal static partial class ReplCommands
             ctx.PrevCtxEstimate       = 0;
             ctx.TurnTokenDeltas.Clear();
             ctx.ContextWarningShown   = false;
+            // The provider's count was for the history before this summary; left in place, it reads as still full.
+            ctx.LastActualContextTokens = null;
             ctx.ResetPlanState();
 
             var afterEst = ctx.EstimateTokens();

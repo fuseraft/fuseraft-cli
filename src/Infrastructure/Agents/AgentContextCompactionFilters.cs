@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Agents.AI.Compaction;
 using Microsoft.Extensions.AI;
+using fuseraft.Infrastructure.Context;
 using fuseraft.Core;
 
 namespace fuseraft.Infrastructure.Agents;
@@ -682,10 +683,14 @@ internal static class AgentContextCompactionFilters
     /// prompt-cache miss on every call. Trimming in steps holds the cut still until the
     /// transcript has outgrown it again. 1 (the default) trims exactly what is needed.
     /// </param>
+    /// <param name="pins">Results the person pinned, which are never cut.</param>
+    /// <param name="byUse">Cut by use (see <see cref="ContextUse.CutOrder"/>) rather than oldest first.</param>
     internal static IEnumerable<ChatMessage> TrimInTurnContext(
         IEnumerable<ChatMessage> messages,
         int maxChars,
-        int step = 1)
+        int step = 1,
+        ContextPins? pins = null,
+        bool byUse = false)
     {
         var list = messages as IList<ChatMessage> ?? messages.ToList();
 
@@ -693,10 +698,16 @@ internal static class AgentContextCompactionFilters
 
         if (total <= maxChars) return list;
 
-        // Collect indices of trimmable messages (oldest first).
         var candidates = new List<int>();
         for (int i = 0; i < list.Count; i++)
             if (IsTrimmableMessage(list[i])) candidates.Add(i);
+        HashSet<int>? kept = null;
+        if (pins is not null || byUse)
+        {
+            var ordered = ContextUse.CutOrder(list, candidates, pins, byUse);
+            kept = [.. candidates.Except(ordered)];
+            candidates = ordered;
+        }
 
         // How many of the oldest candidates must go to get under budget, then rounded up to a
         // whole step (see the step parameter).
@@ -730,7 +741,7 @@ internal static class AgentContextCompactionFilters
             int protectedChars = 0;
             for (int i = 0; i < result.Count; i++)
             {
-                if (IsTrimmableMessage(result[i]))
+                if (IsTrimmableMessage(result[i]) && kept?.Contains(i) != true)
                     remainingTrimIndices.Add(i);
                 else
                     protectedChars += result[i].Contents.Sum(c => EstimateContentChars(c));
@@ -845,13 +856,17 @@ internal static class AgentContextCompactionFilters
     }
 
     /// <summary>The second stage of <see cref="ApplyInTurnFilters"/>, which only trims once the turn nears its budget.</summary>
+    /// <param name="pins">Results the person pinned, which the char trim never cuts.</param>
+    /// <param name="byUse">Cut tool results by use rather than age (adaptive context policy).</param>
     internal static async Task<IEnumerable<ChatMessage>> TrimNearBudget(
         IEnumerable<ChatMessage> messages,
         int maxInTurnToolPairs,
         int maxInTurnChars,
         int triggerChars = 0,
         CancellationToken cancellationToken = default,
-        int cacheStep = 1)
+        int cacheStep = 1,
+        ContextPins? pins = null,
+        bool byUse = false)
     {
         // Nothing below runs until the turn nears its budget. Shortening every older call's arguments from the start
         // filled the history with writes whose content was only an "[ELIDED …]" note, and grok-4.7 wrote that note as
@@ -861,14 +876,24 @@ internal static class AgentContextCompactionFilters
         var nearBudget = triggerChars <= 0 || EstimateTotalChars(list) >= triggerChars * CompactionTriggerRatio;
         messages = nearBudget ? TruncateIntermediateAssistantReasoning(list) : list;
 
-        if (maxInTurnToolPairs > 0 && nearBudget)
+        // The tool-pair window folds whole groups oldest first, blind to use and pins, so with a char budget to keep it
+        // runs only when the char trim can't get under the budget alone (old call frames, which it can't shorten).
+        var selective = maxInTurnChars > 0 && (byUse || pins is { Pinned.Count: > 0 });
+        if (maxInTurnToolPairs > 0 && nearBudget && !selective)
         {
             list = messages as IList<ChatMessage> ?? messages.ToList();
             messages = await KeepLastToolPairs(list, StableWindowSize(list, maxInTurnToolPairs, cacheStep), cancellationToken);
         }
 
+        var beforeCharTrim = messages as IList<ChatMessage> ?? messages.ToList();
         if (maxInTurnChars > 0)
-            messages = TrimInTurnContext(messages, maxInTurnChars, cacheStep);
+            messages = TrimInTurnContext(beforeCharTrim, maxInTurnChars, cacheStep, pins, byUse);
+
+        // Folded from the untrimmed messages: the char trim's placeholders can be longer than the results they replace.
+        if (selective && maxInTurnToolPairs > 0 && EstimateTotalChars(messages) > maxInTurnChars)
+            messages = TrimInTurnContext(
+                await KeepLastToolPairs(beforeCharTrim, StableWindowSize(beforeCharTrim, maxInTurnToolPairs, cacheStep), cancellationToken),
+                maxInTurnChars, cacheStep, pins, byUse);
 
         return messages;
     }

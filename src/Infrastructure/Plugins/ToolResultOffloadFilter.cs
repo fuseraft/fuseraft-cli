@@ -9,13 +9,15 @@ namespace fuseraft.Infrastructure.Plugins;
 /// history verbatim. The inline result is replaced with a compact reference stub that
 /// tells the agent how to access specific sections via targeted follow-up reads.
 /// </summary>
-internal sealed class ToolResultOffloadFilter(AIFunction inner, ToolResultArtifactStore store)
+internal sealed class ToolResultOffloadFilter(AIFunction inner, ToolResultArtifactStore store, Func<int>? thresholdChars = null)
     : DelegatingAIFunction(inner)
 {
     protected override async ValueTask<object?> InvokeCoreAsync(
         AIFunctionArguments arguments,
         CancellationToken cancellationToken)
     {
+        // A tool that caps its own output can save the whole of it here (see ToolOutputSpill).
+        ToolOutputSpill.Current = store;
         var result = await InnerFunction.InvokeAsync(arguments, cancellationToken);
 
         // AIFunctionFactory-built functions (every real plugin tool) hand back a JsonElement
@@ -29,7 +31,7 @@ internal sealed class ToolResultOffloadFilter(AIFunction inner, ToolResultArtifa
             if (result is AIContent or IEnumerable<AIContent>)
                 s = fuseraft.Infrastructure.Mcp.McpToolResult.Display(result, indentJson: true);
             var hint = ToolCallHelper.SummarizeArgs(arguments) ?? string.Empty;
-            if (store.TryOffload(Name, hint, s, out var stub))
+            if (store.TryOffload(Name, hint, s, thresholdChars?.Invoke() ?? store.EffectiveThresholdChars, out var stub))
                 return stub;
         }
 

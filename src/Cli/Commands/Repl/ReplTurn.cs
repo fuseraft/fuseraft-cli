@@ -891,6 +891,9 @@ internal static class ReplTurn
         if (originalInput is null)
             ctx.TodoVersionAtRequestStart = ctx.Todo?.Version ?? 0;
 
+        if (originalInput is null && !isStepRequest && !capturePlan)
+            await CompactWhileColdAsync(ctx, cancellationToken);
+
         ctx.BeginTurn();
         ctx.Emitter.SetTurn(ctx.TurnIndex);
         // Image bytes never go into the event log — only how many were attached.
@@ -1334,7 +1337,7 @@ internal static class ReplTurn
             }
         }
 
-        var trimmedCount = TrimHistory(ctx.History, ctx.ContextTokenBudget);
+        var trimmedCount = TrimHistory(ctx.History, ctx.ContextTokenBudget, ctx.AdaptiveTrimTracker.Policy.LowWaterRatio);
         if (trimmedCount > 0)
         {
             // The panel has to say so too: a model that lost earlier turns otherwise looks like it forgot them on its own.
@@ -1366,6 +1369,7 @@ internal static class ReplTurn
             is_step           = isStepRequest,
             is_correction     = isCorrectionTurn,
         });
+        await ContextTurnEnd.RecordAsync(ctx.AdaptiveTrimTracker, ctx.Emitter, agent: null, turn: ctx.TurnIndex);
 
         if (ctx.PendingSave && responseText.Length > 0)
         {
@@ -2556,18 +2560,61 @@ internal static class ReplTurn
         return last < 0 ? [] : messages[..(last + 1)];
     }
 
+    // A chat near its compaction threshold whose cache has gone cold (the person was away) is compacted before the new
+    // message: its next request misses the cache anyway, where compacting a turn or two later costs a miss of its own.
+    private static async Task CompactWhileColdAsync(ReplSessionContext ctx, CancellationToken cancellationToken)
+    {
+        if (!(ctx.UserCfg?.Repl?.AutoCompact ?? true) || ctx.ContextTokenBudget <= 0) return;
+        var used = (double)Math.Max(ctx.LastActualContextTokens ?? 0, ctx.EstimateTokens()) / ctx.ContextTokenBudget;
+        var meter = ctx.AdaptiveTrimTracker.Meter;
+        var ttl = meter.Lifetimes?.TtlFor(ctx.ModelId);
+        if (!ctx.AdaptiveTrimTracker.Policy.CompactWhileCold(used, ctx.Limits.AutoCompactThreshold, meter.Idle, ttl)) return;
+
+        if (!ctx.JsonMode) AnsiConsole.Markup($"[dim]  ⚡ context is {used:P0} full and the prompt cache has expired — compacting now…[/]");
+        var (compacted, error, beforeTok, afterTok) = await ReplCommands.CompactHistoryAsync(ctx, focus: null, cancellationToken, source: "cold_cache");
+        if (!ctx.JsonMode) ReplConsole.ClearLine(120);
+        await ctx.Emitter.EmitAsync(EventTypes.ContextWarning, turn: ctx.TurnIndex, payload: new
+        {
+            estimated_tokens = Math.Max(ctx.LastActualContextTokens ?? 0, ctx.EstimateTokens()),
+            budget           = ctx.ContextTokenBudget,
+            pct              = Math.Round(used, 3),
+            auto_compact     = true,
+            cold_cache       = true,
+            idle_seconds     = (int)(meter.Idle?.TotalSeconds ?? 0),
+            cache_ttl_seconds = (int)(ttl ?? ContextPolicy.DefaultCacheTtl).TotalSeconds,
+            compacted,
+            error,
+        });
+        if (!compacted)
+        {
+            if (error is "nothing_to_compact" or "cancelled") return;
+            var why = $"Compaction while the cache was cold didn't run: {ReplCommands.CompactionFailureText(error)}.";
+            if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "warning", text = why });
+            else AnsiConsole.MarkupLine($"[red]  {Markup.Escape(why)}[/]");
+            return;
+        }
+
+        ctx.ContextWarningShown    = false;
+        ctx.TurnIndex              = 0;
+        ctx.LastExtractedTurnIndex = -1;
+        var note = $"Context was {used:P0} full and the prompt cache had expired — compacted ({beforeTok:N0} → {afterTok:N0} tok).";
+        if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "warning", text = note });
+        else AnsiConsole.MarkupLine($"[dim yellow]  ⚡ {Markup.Escape(note)}[/]");
+    }
+
     // Returns the number of ChatMessage entries removed (0 when no trimming was needed).
     // Past the budget it drops turns down to the low-water mark, not just under the budget: dropping only the oldest
     // turn each time rewrote the start of the history on every turn once it was full, and the provider's prompt cache
     // then served nothing past the system prompt.
-    internal static int TrimHistory(List<ChatMessage> history, int contextTokenBudget)
+    internal static int TrimHistory(List<ChatMessage> history, int contextTokenBudget,
+        double lowWaterRatio = CacheStableRequestView.DefaultLowWaterRatio)
     {
         static int EstimateMessage(ChatMessage m) =>
             TokenEstimator.EstimateTokens(m.Contents.Sum(AgentContextCompactionFilters.EstimateContentChars));
 
         var total = history.Sum(EstimateMessage);
         if (total <= contextTokenBudget) return 0;
-        var target = (int)(contextTokenBudget * CacheStableRequestView.DefaultLowWaterRatio);
+        var target = (int)(contextTokenBudget * lowWaterRatio);
 
         int evictAt = history.Count > 0 && history[0].Role == ChatRole.System ? 1 : 0;
         // A compaction summary is all that's left of the turns before it, so the turns after it go first.
