@@ -53,7 +53,7 @@ internal static class SystemPromptBuilder
         config = config with
         {
             Agents = config.Agents
-                .Select(a => BuildPluginGuidanceBlock(a.Plugins) is { } guidance
+                .Select(a => BuildPluginGuidanceBlock(a.Plugins, CanEditFiles(a)) is { } guidance
                     ? a with { Instructions = a.Instructions.TrimEnd() + "\n\n" + guidance }
                     : a)
                 .ToList()
@@ -266,11 +266,21 @@ internal static class SystemPromptBuilder
         return reader.ReadToEnd().Trim();
     }
 
-    internal static string? BuildPluginGuidanceBlock(IReadOnlyCollection<string> pluginNames)
+    // A FileSystem capability list without "write" leaves the agent without patch_file.
+    private static bool CanEditFiles(AgentConfig agent) =>
+        !agent.Capabilities.Any(c => c.Key.Equals("FileSystem", StringComparison.OrdinalIgnoreCase)
+                                     && !c.Value.Contains("write", StringComparer.OrdinalIgnoreCase));
+
+    internal static string? BuildPluginGuidanceBlock(IReadOnlyCollection<string> pluginNames, bool canEditFiles = true)
     {
         bool Has(string name) => pluginNames.Any(p => p.Equals(name, StringComparison.OrdinalIgnoreCase));
 
         var lines = new List<string>();
+        if (Has("FileSystem"))
+        {
+            lines.Add("- " + AgentGuidance.ReadingFiles(hasSymbolSearch: Has("Search")));
+            if (canEditFiles) lines.Add("- " + AgentGuidance.ReuseReads);
+        }
         if (Has("Subagent"))
         {
             lines.Add("- Prefer `subagent_locate` for single-target symbol/file lookups; prefer `subagent_explore` for broad multi-hop questions. Both return focused summaries without flooding context.");

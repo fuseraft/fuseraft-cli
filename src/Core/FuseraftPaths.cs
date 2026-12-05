@@ -42,6 +42,7 @@ public static class FuseraftPaths
     public static string GlobalCrashDumps => Path.Combine(GlobalRoot, "crashdump");
     public static string GlobalScratchpad => Path.Combine(GlobalRoot, "scratchpad");
     public static string GlobalSkills      => Path.Combine(GlobalRoot, "skills");
+    public static string GlobalTemplates   => Path.Combine(GlobalRoot, "templates");
 
     // Roots of the ephemeral/generated global subtrees — used by `fuseraft nuke` to enumerate
     // and clear everything that is reproducible at runtime. Config, the key file, schedule
@@ -320,6 +321,9 @@ public static class FuseraftPaths
 
     // docs/ — agent-written markdown documents (research, reports, drafts, notes)
     public const string LocalDocs = ".fuseraft/docs";
+
+    // templates/ — project `fuseraft init` templates, shared with the repo; they shadow user and built-in ones.
+    public const string LocalTemplates = ".fuseraft/templates";
 
     // knowledge/ — durable cross-session knowledge (ADRs, repository memory, objectives)
     // knowledge/repository/ (agent-managed hashes) is global; the rest are user-authored and local.

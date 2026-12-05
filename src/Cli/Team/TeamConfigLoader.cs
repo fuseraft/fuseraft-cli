@@ -36,9 +36,19 @@ public static class TeamConfigLoader
     /// </summary>
     public static IReadOnlyList<string> AgentFilePaths(string path)
     {
-        JsonObject root;
-        try { root = ReadObject(path); }
+        try { return AgentFilePaths(ReadObject(path), path); }
         catch (TeamConfigException) { return []; }
+    }
+
+    /// <summary>As <see cref="AgentFilePaths(string)"/>, for team file text not read from <paramref name="path"/>.</summary>
+    internal static IReadOnlyList<string> AgentFilePaths(string path, string text)
+    {
+        try { return AgentFilePaths(ParseObject(text, path), path); }
+        catch (TeamConfigException) { return []; }
+    }
+
+    private static IReadOnlyList<string> AgentFilePaths(JsonObject root, string path)
+    {
         if (Find(root, "Agents") is not { Value: JsonObject agents }) return [];
 
         var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
@@ -205,7 +215,7 @@ public static class TeamConfigLoader
 
     // Fields match case-insensitively, so the same field written twice in different cases would
     // otherwise let one silently win (or crash a case-insensitive lookup). User-named maps are skipped.
-    private static void RejectCaseDuplicates(JsonNode? node, string where, bool namedChildren = false)
+    internal static void RejectCaseDuplicates(JsonNode? node, string where, bool namedChildren = false)
     {
         switch (node)
         {

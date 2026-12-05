@@ -88,7 +88,7 @@ A command run in the background with `shell_run_background` doesn't count; the c
 
 1. The file exists and has at least one result.
 2. With `noFailures` (default `true`): no result has `status: FAIL`.
-3. With `hasAssertions` (default `true`): every `PASS` result names a `command` that actually ran and succeeded this run. A `PASS` with an empty command, or a command that never ran, is rejected as fabricated.
+3. With `hasAssertions` (default `true`): every `PASS` result names a `command` that actually ran and succeeded this run. A `PASS` with an empty command, or a command that never ran, is rejected as fabricated. The agent is told to copy each command verbatim, and to repeat one command on every result it covered rather than invent a narrower one.
 
 ### Test report format
 
@@ -171,7 +171,7 @@ It passes when:
 3. when the team has a `brief` artifact (or `reviewJudgement: <brief>` names one), there is an entry for every acceptance criterion;
 4. if any verdict is `PASS`, a shell command succeeded in this turn, because reading code alone isn't verification.
 
-The agent must write the block as text in the same reply as its handoff call.
+The agent must write the block as text in the same reply as its handoff call. fuseraft tells the agent this format, and these rules, in its Team protocol, so its own instructions don't need to repeat them.
 
 ---
 

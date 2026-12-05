@@ -165,9 +165,11 @@ Team files are declarative only: don't add includes, overlays, inheritance, vari
 
 `OrchestrationConfig` and its records are now an internal compile target. Every user-visible fact (a path, a route, an end condition) must have exactly one home in the team file; don't add a team field that duplicates one, and don't add a field that is ignored in some mode — make it a load error instead.
 
-When adding a gate check, add it to `TeamChecks` (name, options, compiled predicates, the sentence agents are told), to the table in `docs/configuration.md#gates`, and to `docs/validators.md`.
+When adding a gate check, add it to `TeamChecks` (name, options, compiled predicates, the sentence agents are told, and `Guidance` if it parses a format the agent writes), to the table in `docs/configuration.md#gates`, and to `docs/validators.md`.
 
-`config/examples/` contains runnable examples and `fuseraft init` templates live in `src/Cli/Commands/InitTemplates*.cs`. `InitTemplatesTests` compiles every example and every template, and checks that no agent's instructions name a route it doesn't have. Keep them passing when the schema changes.
+`config/examples/` contains runnable examples. Built-in `fuseraft init` templates are plain files in `templates/<name>/` (`template.yaml` + `team.yaml`), embedded in the binary; the engine is `src/Cli/Templates/` (`TemplateLoader`, `TemplateCatalog`, `TemplateRenderer`, `TemplateScaffolder`). Template variables are `{{name}}` and are filled once by `init`; runtime tokens are `{session_id}`-style. Every placeholder and special string is documented in `docs/variables.md`: add a new one there. `BuiltinTemplatesTests` compiles every example and every template, runs the template check on each, and uses `TeamLint` to check that no agent's instructions name a route it doesn't have. Keep them passing when the schema changes.
+
+Don't put tool-use or gate-format rules in a template: tool rules shared by the REPL and orchestration live in `AgentGuidance` (added per plugin by `SystemPromptBuilder.BuildPluginGuidanceBlock`), and a gate that parses what an agent writes carries its format as `CompiledCheck.Guidance`, which `TeamPrompt` prints under "What the checks need".
 
 When adding a new `FailureAction` or `FailureType` value, update:
 - `FailureHandlingConfig.cs` (enum + default config + `GetConfig` switch)
@@ -204,6 +206,7 @@ When adding a new `FailureAction` or `FailureType` value, update:
 |----------|--------------|
 | How is the next agent selected? | `Steps` flows run on `src/Orchestration/Strategies/StateMachineSelectionStrategy.cs`; patterns on their own orchestrators (see `docs/strategies.md`) |
 | How is a team file loaded and compiled? | `src/Cli/Team/` (`TeamConfigLoader`, `TeamCompiler`, `TeamChecks`, `TeamPrompt`) |
+| How do `fuseraft init` templates work? | `templates/` (built-ins), `src/Cli/Templates/`, `docs/templates.md`, `docs/variables.md` |
 | How does map-reduce work? | `src/Orchestration/MapReduceOrchestrator.cs`, `src/Core/Models/Orchestration/MapReduceConfig.cs` |
 | How does scatter-gather work? | `src/Orchestration/ScatterGatherOrchestrator.cs`, `src/Core/Models/Orchestration/ScatterGatherConfig.cs` |
 | How does adversarial orchestration work? | `src/Orchestration/AdversarialOrchestrator.cs` |

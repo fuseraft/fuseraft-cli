@@ -75,7 +75,7 @@ An agent that writes an artifact needs `FileSystem`. Agents never need `Handoff`
 
 #### D. Instructions
 
-1. **Routing in instructions:** flag `handoff(route_keyword: "...")` lines and "write X on its own line" signals. fuseraft generates routes and gates into each agent's prompt; hand-written ones drift. Any route named must be one of the agent's own edges (`InitTemplatesTests` checks this for shipped files).
+1. **Routing in instructions:** flag `handoff(route_keyword: "...")` lines and "write X on its own line" signals. fuseraft generates routes and gates into each agent's prompt; hand-written ones drift. Any route named must be one of the agent's own edges (`fuseraft validate` and `fuseraft templates validate` warn about one that isn't).
 2. **Paths and shapes in instructions:** flag paths or JSON formats that duplicate an artifact's `path`/`shape`. Declare them once under `artifacts` and list them in `reads`/`writes`.
 3. **Vague work:** "write the implementation" with no files named causes `filesWritten` failures. Point at the brief's `files_to_change` instead.
 4. **`functionChoice`:** agents that must act every turn (Developer, Tester) should set `advanced.functionChoice: required`.

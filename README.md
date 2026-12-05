@@ -68,7 +68,7 @@ More in the [REPL guide](https://fuseraft.ai/fuseraft-cli/repl/).
 `fuseraft run` drives a team of agents defined in YAML. Each one has its own model, instructions and tools, and gates block a handoff until the evidence exists: a brief on disk, the files the agent said it wrote, a passing test run.
 
 ```bash
-fuseraft init --template pipeline    # Planner → Developer → Tester → Reviewer
+fuseraft init --template swe         # Planner → Developer → Tester → Reviewer, gated on evidence
 fuseraft run -c .fuseraft/config/orchestration.yaml "Add JWT auth to the API"
 fuseraft run --resume                # continue the last unfinished session
 ```
@@ -83,7 +83,7 @@ flowchart LR
     Reviewer -->|"APPROVED"| Done(["✓ Done"])
 ```
 
-Teams can run in sequence, as a state machine or graph with parallel branches, under an LLM manager (Magentic), as generator-and-critic pairs, or as map-reduce and scatter-gather fan-outs. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points (`solo`, `swe`, `debate`, …).
+Teams can run in sequence, as a state machine or graph with parallel branches, under an LLM manager (Magentic), as generator-and-critic pairs, or as map-reduce and scatter-gather fan-outs. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points (`solo`, `research`, `debate`, …), and any team you've tuned can become a [template](https://fuseraft.ai/fuseraft-cli/templates/) your whole team starts from.
 
 Start with [Configuration](https://fuseraft.ai/fuseraft-cli/configuration/), [Flows](https://fuseraft.ai/fuseraft-cli/strategies/) and [Gates](https://fuseraft.ai/fuseraft-cli/validators/).
 

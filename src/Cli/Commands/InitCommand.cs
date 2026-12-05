@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using fuseraft.Cli.Protocol;
+using fuseraft.Cli.Templates;
 using fuseraft.Infrastructure;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -9,20 +10,24 @@ namespace fuseraft.Cli.Commands;
 public sealed class InitSettings : CommandSettings
 {
     [CommandArgument(0, "[output]")]
-    [Description("Path to write the generated config (default: .fuseraft/config/orchestration.yaml).")]
+    [Description("Path to write the generated team file (default: .fuseraft/config/orchestration.yaml).")]
     public string? OutputPath { get; set; }
 
     [CommandOption("-t|--template")]
-    [Description("Team template: solo, pipeline, swe, greenfield, brownfield, research, data, devops, debate, audit, magentic.")]
+    [Description("Template name (see --list-templates), or the path to a template folder or a team file.")]
     public string? Template { get; set; }
 
     [CommandOption("-m|--model")]
-    [Description("Model ID to use for all agents (auto-detected from API keys when omitted).")]
+    [Description("Model ID for the {{model}} variable (auto-detected from API keys when omitted).")]
     public string? Model { get; set; }
 
     [CommandOption("-e|--endpoint")]
-    [Description("Provider API endpoint URL (auto-detected from ~/.fuseraft/config when omitted).")]
+    [Description("Provider API endpoint URL for the {{endpoint}} variable (auto-detected from ~/.fuseraft/config when omitted).")]
     public string? Endpoint { get; set; }
+
+    [CommandOption("--var")]
+    [Description("Set a template variable: --var name=value. Repeat for each variable.")]
+    public string[] Vars { get; set; } = [];
 
     [CommandOption("--no-interactive")]
     [Description("Skip prompts and generate with the supplied options and defaults.")]
@@ -33,11 +38,11 @@ public sealed class InitSettings : CommandSettings
     public bool NoBoilerplate { get; set; }
 
     [CommandOption("-f|--force")]
-    [Description("Overwrite the config and all agent files without prompting, even if they already exist.")]
+    [Description("Overwrite the team file and every file the template writes without prompting, even if they already exist.")]
     public bool Force { get; set; }
 
     [CommandOption("--list-templates")]
-    [Description("List the team templates and exit.")]
+    [Description("List the templates (built-in, yours and this project's) and exit.")]
     public bool ListTemplates { get; set; }
 
     [CommandOption("--json")]
@@ -46,39 +51,11 @@ public sealed class InitSettings : CommandSettings
 }
 
 /// <summary>
-/// Generates a ready-to-run YAML orchestration config from a short interactive wizard
-/// or from explicit flags for scripted / CI use.
+/// Writes a ready-to-run team file from a template, chosen in a short wizard or with flags for
+/// scripted and CI use. Templates come from <see cref="TemplateCatalog"/>; see docs/templates.md.
 /// </summary>
 public sealed class InitCommand : AsyncCommand<InitSettings>
 {
-    private sealed record TemplateInfo(string Key, string Label, string Description);
-
-    private static readonly TemplateInfo[] Templates =
-    [
-        new("solo",       "Solo Agent",
-            "Single capable agent with file and shell tools and lossless compaction — the right starting point for simple tasks"),
-        new("pipeline",   "Pipeline",
-            "Planner → Developer → Tester → Reviewer as a directed graph with investigation tooling — no evidence contracts; use swe for production work"),
-        new("swe",        "Software Engineering Team",
-            "Preflight → Planner → PlannerCritic → Developer → Tester → Reviewer — full safeguards: evidence contracts, periodic Verifier, adaptive ContextBudget, lossless compaction"),
-        new("greenfield", "Greenfield Engineering Team",
-            "Preflight → Planner → Developer → Tester → Reviewer — optimised for new projects: no PlannerCritic, no Verifier, greenfield-aware Planner, Developer keeps one more turn of history"),
-        new("brownfield", "Brownfield Pipeline",
-            "Archaeologist recons the codebase once → Planner → Developer → Reviewer as a graph; multi-target back-edges (REVISION REQUIRED → Developer, REPLAN REQUIRED → Planner)"),
-        new("research",   "Research Team",
-            "Researcher gathers cited findings → Critic adversarially reviews for gaps → Writer synthesises the final document"),
-        new("data",       "Data Pipeline",
-            "DataEngineer fetches and structures data → Analyst computes findings → Reporter synthesises a final document"),
-        new("devops",     "DevOps Pipeline",
-            "OpsPlanner writes an ops plan with rollback_command → Executor runs steps → Verifier health-checks; can trigger rollback"),
-        new("debate",     "Debate Pipeline",
-            "Proposer argues a position → Challenger critiques adversarially → Moderator synthesises a structured final verdict"),
-        new("audit",      "Audit Pipeline",
-            "Auditor scans for security / quality / compliance issues → Prioritizer triages by severity → Developer fixes → Verifier confirms"),
-        new("magentic",   "Magentic Team",
-            "AI-managed team: a manager LLM plans and coordinates 5 specialist workers dynamically; user approves the plan before execution"),
-    ];
-
     private static readonly (string EnvVar, string Model)[] ProviderDefaults =
     [
         ("OPENAI_API_KEY",    "gpt-4o"),
@@ -95,19 +72,21 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
     public override async Task<int> ExecuteAsync(
         CommandContext context, InitSettings settings, CancellationToken cancellationToken)
     {
+        var catalog = TemplateCatalog.Discover(Directory.GetCurrentDirectory());
+
         if (settings.ListTemplates)
             return settings.Json
-                ? WireProtocol.WriteList(Templates.Select(t => new WireTemplate(t.Key, t.Label, t.Description)))
-                : PrintTemplates();
+                ? WireProtocol.WriteList(catalog.Templates.Select(WireTemplate.From))
+                : TemplatesCommands.PrintTemplates(catalog);
 
         if (!settings.Json)
-            return await GenerateAsync(settings, cancellationToken);
+            return await GenerateAsync(settings, catalog, cancellationToken);
 
         settings.NoInteractive = true;
         var console = AnsiConsole.Console;
         AnsiConsole.Console = WireProtocol.StderrConsole;
         int exit;
-        try { exit = await GenerateAsync(settings, cancellationToken); }
+        try { exit = await GenerateAsync(settings, catalog, cancellationToken); }
         finally { AnsiConsole.Console = console; }
 
         return exit == 0 && _result is not null
@@ -115,42 +94,46 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
             : WireProtocol.WriteError(_error ?? "fuseraft init failed.");
     }
 
-    private static int PrintTemplates()
-    {
-        var table = new Table().Border(TableBorder.Simple)
-            .AddColumn("[bold]Template[/]").AddColumn("[bold]Name[/]").AddColumn("[bold]Description[/]");
-        foreach (var t in Templates)
-            table.AddRow(Markup.Escape(t.Key), Markup.Escape(t.Label), Markup.Escape(t.Description));
-        AnsiConsole.Write(table);
-        return 0;
-    }
-
-    private async Task<int> GenerateAsync(InitSettings settings, CancellationToken cancellationToken)
+    private async Task<int> GenerateAsync(InitSettings settings, TemplateCatalog catalog, CancellationToken cancellationToken)
     {
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("[bold]fuseraft config generator[/]");
         AnsiConsole.MarkupLine("[dim]Generates a ready-to-run team file.[/]");
         AnsiConsole.WriteLine();
 
-        var templateKey = ResolveTemplate(settings, out _error);
-        if (templateKey is null) return 1;
+        Scaffold scaffold;
+        string   output;
+        try
+        {
+            if (!TryParseVars(settings.Vars, out var given, out _error))
+                throw new TemplateException(_error!);
 
-        var model    = ResolveModel(settings);
-        var endpoint = ResolveEndpoint(settings);
-        var output   = ResolveOutputPath(settings);
+            // --var model=… and --var endpoint=… are the same as --model and --endpoint.
+            if (given.Remove("model", out var varModel))       settings.Model    ??= varModel;
+            if (given.Remove("endpoint", out var varEndpoint)) settings.Endpoint ??= varEndpoint;
+
+            var template = ResolveTemplate(settings, catalog);
+            var detectedModel    = ResolveModel(settings);
+            var detectedEndpoint = ResolveEndpoint(settings);
+            AskForVariables(settings, template, given);
+            output = ResolveOutputPath(settings);
+
+            var project = Path.GetFileName(Directory.GetCurrentDirectory().TrimEnd(Path.DirectorySeparatorChar));
+            var values  = TemplateScaffolder.ResolveValues(template, detectedModel, detectedEndpoint, project, given);
+            scaffold    = TemplateScaffolder.Render(template, values, output);
+        }
+        catch (TemplateException ex)
+        {
+            _error = ex.Message;
+            AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(ex.Message)}");
+            return 1;
+        }
 
         AnsiConsole.WriteLine();
 
-        var generated = InitTemplates.Build(templateKey, model, endpoint);
-        var dir       = Path.GetDirectoryName(output) ?? string.Empty;
-        var configDir = string.IsNullOrEmpty(dir) ? "." : dir;
-
-        var targets = new List<string> { output };
-        targets.AddRange(generated.AgentFiles.Select(af => Path.Combine(configDir, af.RelativePath)));
-
         if (!settings.Force)
         {
-            var existing = targets.Where(File.Exists).ToList();
+            var existing = scaffold.Files.Select(f => f.Path).Where(File.Exists).ToList();
             if (existing.Count > 0)
             {
                 AnsiConsole.MarkupLine($"[yellow]{existing.Count} file(s) already exist:[/]");
@@ -167,35 +150,37 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
             }
         }
 
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        await File.WriteAllTextAsync(output, generated.MainConfig, cancellationToken);
-
-        foreach (var (relativePath, content) in generated.AgentFiles)
+        foreach (var file in scaffold.Files)
         {
-            var fullPath = Path.Combine(configDir, relativePath);
-            var fileDir  = Path.GetDirectoryName(fullPath);
-            if (!string.IsNullOrEmpty(fileDir)) Directory.CreateDirectory(fileDir);
-            await File.WriteAllTextAsync(fullPath, content, cancellationToken);
+            if (Path.GetDirectoryName(file.Path) is { Length: > 0 } fileDir) Directory.CreateDirectory(fileDir);
+            await File.WriteAllTextAsync(file.Path, file.Content, cancellationToken);
         }
 
         await EnsureGitignoreEntryAsync(cancellationToken);
         var knowledgeScaffold = await ScaffoldKnowledgeAsync(settings.NoBoilerplate, cancellationToken);
 
-        _result = new WireInitResult(templateKey, model, endpoint, Path.GetFullPath(output),
-            [.. generated.AgentFiles.Select(af => Path.GetFullPath(Path.Combine(configDir, af.RelativePath)))]);
+        var model    = scaffold.Values["model"] ?? string.Empty;
+        var endpoint = scaffold.Values["endpoint"];
+        _result = new WireInitResult(scaffold.Template.Name, model, endpoint, scaffold.Team.Path,
+            [.. scaffold.OtherFiles.Select(f => f.Path)], scaffold.Values);
 
-        var selected        = Array.Find(Templates, t => t.Key == templateKey)!;
-        var endpointDisplay = string.IsNullOrWhiteSpace(endpoint) ? "[dim](default)[/]" : Markup.Escape(endpoint);
         AnsiConsole.MarkupLine($"[green]✓[/] Config written → [bold]{Markup.Escape(output)}[/]");
-        foreach (var (relativePath, _) in generated.AgentFiles)
-            AnsiConsole.MarkupLine($"  [green]↳[/] {Markup.Escape(Path.Combine(configDir, relativePath))}");
+        foreach (var file in scaffold.OtherFiles)
+            AnsiConsole.MarkupLine($"  [green]↳[/] {Markup.Escape(Path.GetRelativePath(Directory.GetCurrentDirectory(), file.Path))}");
         foreach (var (path, created) in knowledgeScaffold)
         {
             var icon  = created ? "[green]✓[/]" : "[dim]·[/]";
             var label = created ? string.Empty  : " [dim](already exists)[/]";
             AnsiConsole.MarkupLine($"{icon} {Markup.Escape(path)}{label}");
         }
-        AnsiConsole.MarkupLine($"[dim]Template:[/] {selected.Label}   [dim]Model:[/] {model}   [dim]Endpoint:[/] {endpointDisplay}");
+        var endpointDisplay = string.IsNullOrWhiteSpace(endpoint) ? "[dim](default)[/]" : Markup.Escape(endpoint);
+        var usesModel = scaffold.Template.Files.Any(f =>
+            TemplateRenderer.NamesUsed(f.Content).Contains("model", StringComparer.OrdinalIgnoreCase));
+        AnsiConsole.MarkupLine(
+            $"[dim]Template:[/] {Markup.Escape(scaffold.Template.Title)} [dim]({scaffold.Template.SourceLabel})[/]   " +
+            (usesModel
+                ? $"[dim]Model:[/] {Markup.Escape(model)}   [dim]Endpoint:[/] {endpointDisplay}"
+                : "[dim]Models: as named in the team file; this template doesn't use {{{{model}}}}.[/]"));
         AnsiConsole.WriteLine();
 
         var table = new Table().Border(TableBorder.None).HideHeaders();
@@ -209,37 +194,63 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         return 0;
     }
 
-    private string? ResolveTemplate(InitSettings settings, out string? error)
+    /// <summary>Parses <c>--var name=value</c> items; a repeated name is an error.</summary>
+    internal static bool TryParseVars(IEnumerable<string> items, out Dictionary<string, string> vars, out string? error)
     {
+        vars  = new(StringComparer.OrdinalIgnoreCase);
         error = null;
-        var key = settings.Template?.Trim().ToLowerInvariant();
-        if (key is null)
+        foreach (var item in items)
         {
-            if (settings.NoInteractive)
+            var eq = item.IndexOf('=');
+            if (eq <= 0)
             {
-                key = "swe";
+                error = $"--var '{item}' isn't name=value.";
+                return false;
             }
-            else
+            var name = item[..eq].Trim();
+            if (!vars.TryAdd(name, item[(eq + 1)..]))
             {
-                var choice = AnsiConsole.Prompt(
-                    new SelectionPrompt<TemplateInfo>()
-                        .Title("Team type:")
-                        .UseConverter(t => $"[bold]{t.Label}[/]  [dim]{t.Description}[/]")
-                        .AddChoices(Templates));
-                key = choice.Key;
+                error = $"--var sets '{name}' twice.";
+                return false;
             }
         }
+        return true;
+    }
 
-        if (Array.Find(Templates, t => t.Key == key) is null)
+    private static TeamTemplate ResolveTemplate(InitSettings settings, TemplateCatalog catalog)
+    {
+        foreach (var problem in catalog.Problems)
+            AnsiConsole.MarkupLine($"[yellow]![/] [dim]{Markup.Escape(problem)}[/]");
+
+        if (settings.Template is { Length: > 0 } value)
+            return catalog.Resolve(value);
+        if (settings.NoInteractive)
+            return catalog.Resolve(TemplateCatalog.DefaultTemplate);
+
+        return AnsiConsole.Prompt(
+            new SelectionPrompt<TeamTemplate>()
+                .Title("Team template:")
+                .PageSize(12)
+                .UseConverter(t =>
+                    $"[bold]{Markup.Escape(t.Title)}[/]" +
+                    (t.Source == TemplateSource.Builtin ? "" : $" [cyan]({t.SourceLabel})[/]") +
+                    $"  [dim]{Markup.Escape(t.Description)}[/]")
+                .AddChoices(catalog.Templates));
+    }
+
+    // Asks for each declared variable --var didn't set; a blank answer keeps the default.
+    private static void AskForVariables(InitSettings settings, TeamTemplate template, Dictionary<string, string> given)
+    {
+        if (settings.NoInteractive) return;
+        foreach (var v in template.Variables.Where(v => !given.ContainsKey(v.Name)))
         {
-            error = $"Unknown template '{key}'. Valid: {string.Join(", ", Templates.Select(t => t.Key))}";
-            AnsiConsole.MarkupLine(
-                $"[red]✗ Unknown template:[/] '{key}'. " +
-                $"Valid: {string.Join(", ", Templates.Select(t => t.Key))}");
-            return null;
+            var label  = Markup.Escape(v.Description is { Length: > 0 } d ? $"{d} ({v.Name})" : v.Name);
+            var prompt = new TextPrompt<string>($"{label}:");
+            if (v.Default is { Length: > 0 } def) prompt.DefaultValue(def);
+            else if (!v.Required) prompt.AllowEmpty();
+            var answer = AnsiConsole.Prompt(prompt);
+            given[v.Name] = string.IsNullOrEmpty(answer) ? v.Default ?? string.Empty : answer;
         }
-
-        return key;
     }
 
     private static string ResolveModel(InitSettings settings)
@@ -248,7 +259,7 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         if (settings.NoInteractive || settings.Model is not null) return defaultModel;
 
         var model = AnsiConsole.Prompt(
-            new TextPrompt<string>($"Model ID [dim](detected: {defaultModel})[/]:")
+            new TextPrompt<string>("Model ID:")
                 .DefaultValue(defaultModel)
                 .AllowEmpty());
         return string.IsNullOrWhiteSpace(model) ? defaultModel : model;
