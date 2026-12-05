@@ -40,6 +40,10 @@ internal sealed record ContextOverview
         ? Math.Max(0, (int)((Budget * (CompactAt ?? 1.0) - Tokens) / rate))
         : null;
 
+    /// <summary>A share as a whole percentage, "50%" in every culture (some put a space before the sign).</summary>
+    internal static string Pct(double share) =>
+        ((int)Math.Round(share * 100, MidpointRounding.AwayFromZero)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+
     private const int BarWidth = 30;
     private const int MinItemTokens = 250;
     private const int DropWorthTokens = 2_000;
@@ -93,7 +97,7 @@ internal sealed record ContextOverview
                 $"cut and then read again unchanged {Times(times)}; a pin keeps it in"));
 
         if (compactAt is null && used >= 0.75)
-            suggestions.Add(new("/compact", $"{used:P0} full and auto-compaction is off"));
+            suggestions.Add(new("/compact", $"{Pct(used)} full and auto-compaction is off"));
 
         if (efficiency.Requests >= 5 && efficiency.CacheHitRate is < 0.5
             && efficiency.PrefixBreaks.OrderByDescending(kv => kv.Value).FirstOrDefault() is { Value: > 1 } top
@@ -108,7 +112,7 @@ internal sealed record ContextOverview
     public string ToMarkdown()
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"### Context — {Used:P0} full");
+        sb.AppendLine($"### Context — {Pct(Used)} full");
         sb.AppendLine();
         sb.AppendLine($"`{Bar(plain: true)}`  **{Tokens:N0}** / {Budget:N0} tokens{(IsActual ? "" : " (estimated)")}{DeltaText()}");
         sb.AppendLine();
@@ -126,7 +130,7 @@ internal sealed record ContextOverview
         sb.AppendLine("|---|---:|---:|");
         var total = Math.Max(1, Composition.Sum(c => c.Tokens));
         foreach (var (label, tokens, note) in Composition.Where(c => c.Tokens > 0))
-            sb.AppendLine($"| {label}{(note is null ? "" : $" *{note}*")} | {tokens:N0} | {(double)tokens / total:P0} |");
+            sb.AppendLine($"| {label}{(note is null ? "" : $" *{note}*")} | {tokens:N0} | {Pct((double)tokens / total)} |");
         sb.AppendLine();
 
         if (Largest.Count > 0)
@@ -149,7 +153,7 @@ internal sealed record ContextOverview
         var color = CompactAt is { } at && Used >= at - 0.05 || Used >= 0.9 ? "red"
                   : Used >= (CompactAt ?? 0.75) - 0.15 ? "yellow" : "green";
         AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine($"  [bold]Context[/]  [{color}]{Markup.Escape(Bar(plain: false))}[/]  [bold]{Used:P0}[/]  " +
+        AnsiConsole.MarkupLine($"  [bold]Context[/]  [{color}]{Markup.Escape(Bar(plain: false))}[/]  [bold]{Pct(Used)}[/]  " +
                                $"[dim]{Tokens:N0} / {Budget:N0} tokens{(IsActual ? "" : ", estimated")}{Markup.Escape(DeltaText())}[/]");
         if (Outlook() is { Length: > 0 } outlook)
             AnsiConsole.MarkupLine($"           [dim]{Markup.Escape(outlook)}[/]");
@@ -171,7 +175,7 @@ internal sealed record ContextOverview
         {
             var share = (double)tokens / total;
             var bar = new string('▪', Math.Max(1, (int)Math.Round(share * 20)));
-            AnsiConsole.MarkupLine($"    {Markup.Escape(label),-16} [bold]{Compact(tokens),6}[/]  [dim]{share,4:P0}[/]  [blue]{bar}[/]" +
+            AnsiConsole.MarkupLine($"    {Markup.Escape(label),-16} [bold]{Compact(tokens),6}[/]  [dim]{Pct(share),4}[/]  [blue]{bar}[/]" +
                                    (note is null ? "" : $" [dim]{Markup.Escape(note)}[/]"));
         }
 
@@ -206,7 +210,7 @@ internal sealed record ContextOverview
     private string Outlook()
     {
         var parts = new List<string>();
-        if (CompactAt is { } at) parts.Add($"auto-compacts at {at:P0}");
+        if (CompactAt is { } at) parts.Add($"auto-compacts at {Pct(at)}");
         if (TurnsLeft is { } left && TokensPerTurn is { } rate)
             parts.Add(left == 0
                 ? $"likely reached next turn at +{Compact(rate)} a turn"

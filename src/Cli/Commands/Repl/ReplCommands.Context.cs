@@ -164,7 +164,7 @@ internal static partial class ReplCommands
         if (e.Requests == 0) return lines;
 
         lines.Add(e.CacheHitRate is { } rate
-            ? $"{rate:P0} of {Compact(e.PromptTokens)} prompt tokens served from cache over {e.Requests:N0} request{(e.Requests == 1 ? "" : "s")}"
+            ? $"{ContextOverview.Pct(rate)} of {Compact(e.PromptTokens)} prompt tokens served from cache over {e.Requests:N0} request{(e.Requests == 1 ? "" : "s")}"
             : $"{e.Requests:N0} request{(e.Requests == 1 ? "" : "s")}, no cache usage reported by the provider");
         if (e.ResentTokens > 0)
             lines.Add($"~{Compact(e.ResentTokens)} tool-result tokens resent" +
