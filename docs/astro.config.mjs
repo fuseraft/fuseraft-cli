@@ -55,6 +55,7 @@ export default defineConfig({
 					label: 'Agent teams',
 					items: [
 						{ label: 'Configuration', link: '/configuration/' },
+						{ label: 'Templates', link: '/templates/' },
 						{ label: 'Models & Providers', link: '/models/' },
 						{ label: 'Flows', link: '/strategies/' },
 						{ label: 'Gates', link: '/validators/' },
@@ -93,6 +94,7 @@ export default defineConfig({
 					label: 'Reference',
 					items: [
 						{ label: 'CLI Reference', link: '/cli-reference/' },
+						{ label: 'Variables & Special Strings', link: '/variables/' },
 						{ label: 'Scripting & Automation', link: '/scripting/' },
 						{ label: 'Design', link: '/design/' },
 					],

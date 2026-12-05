@@ -295,11 +295,12 @@ app.Configure(cfg =>
         .WithExample(["sessions", "--export", "3b264d9f", "--output", "chat.md"]);
 
     cfg.AddCommand<InitCommand>("init")
-        .WithDescription("Generate a ready-to-run team file from an interactive wizard.")
+        .WithDescription("Write a ready-to-run team file from a template, in a short wizard or with flags.")
         .WithExample(["init"])
         .WithExample(["init", ".fuseraft/config/my-team.yaml"])
         .WithExample(["init", "--template", "swe", "--model", "claude-sonnet-4-6"])
         .WithExample(["init", "--template", "solo", "--no-interactive"])
+        .WithExample(["init", "--template", "./my-template", "--var", "testCommand=npm test"])
         .WithExample(["init", "--list-templates"]);
 
     cfg.AddCommand<ReplCommand>("repl")
@@ -363,6 +364,30 @@ app.Configure(cfg =>
             .WithExample(["schedule", "run"])
             .WithExample(["schedule", "run", "--name", "nightly-audit"])
             .WithExample(["schedule", "run", "--dry-run"]);
+    });
+
+    cfg.AddBranch("templates", branch =>
+    {
+        branch.SetDescription("Manage the team templates `fuseraft init` writes from: yours, this project's and the built-ins.");
+
+        branch.AddCommand<TemplatesListCommand>("list")
+            .WithDescription("List every template init can use, and where each comes from.")
+            .WithExample(["templates", "list"]);
+
+        branch.AddCommand<TemplatesValidateCommand>("validate")
+            .WithDescription("Check that a template renders into a team file that loads, without writing anything.")
+            .WithExample(["templates", "validate"])
+            .WithExample(["templates", "validate", "./my-template"])
+            .WithExample(["templates", "validate", "swe"]);
+
+        branch.AddCommand<TemplatesAddCommand>("add")
+            .WithDescription("Check a template folder, then install it into ~/.fuseraft/templates (or the project's, with --project).")
+            .WithExample(["templates", "add", "../team-templates/review-team"])
+            .WithExample(["templates", "add", "./review-team", "--project"]);
+
+        branch.AddCommand<TemplatesRemoveCommand>("remove")
+            .WithDescription("Remove an installed template.")
+            .WithExample(["templates", "remove", "review-team"]);
     });
 
     cfg.AddBranch("skills", branch =>

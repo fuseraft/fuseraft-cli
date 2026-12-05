@@ -85,11 +85,21 @@ public sealed record WireValidation(
 public sealed record WireIssue(string Level, string Message);
 
 /// <summary>A team template from <c>fuseraft init --list-templates --json</c>.</summary>
-public sealed record WireTemplate(string Key, string Label, string Description);
+public sealed record WireTemplate(
+    string Key, string Label, string Description, string Source, string Location, IReadOnlyList<WireTemplateVariable> Variables)
+{
+    public static WireTemplate From(Templates.TeamTemplate t) => new(
+        t.Name, t.Title, t.Description, t.SourceLabel, t.Location,
+        [.. t.Variables.Select(v => new WireTemplateVariable(v.Name, v.Description, v.Default, v.Required))]);
+}
+
+/// <summary>A variable a template declares; set it with <c>fuseraft init --var name=value</c>.</summary>
+public sealed record WireTemplateVariable(string Name, string? Description, string? Default, bool Required);
 
 /// <summary>The files <c>fuseraft init --json</c> wrote, as absolute paths.</summary>
 public sealed record WireInitResult(
-    string Template, string Model, string? Endpoint, string ConfigPath, IReadOnlyList<string> AgentFiles);
+    string Template, string Model, string? Endpoint, string ConfigPath, IReadOnlyList<string> AgentFiles,
+    IReadOnlyDictionary<string, string?> Variables);
 
 /// <summary>An agent with stored memories, from <c>fuseraft memory agents --json</c>.</summary>
 public sealed record WireMemoryAgent(string Agent, int Count);

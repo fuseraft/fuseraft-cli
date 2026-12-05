@@ -41,7 +41,7 @@ An agent with no `model` uses your default model from `~/.fuseraft/config`. See 
 
 The schema describes the camelCase spelling. `fuseraft validate` remains the full check: it also catches what a schema can't, such as a flow naming an agent that isn't declared.
 
-**Team files are data, not code.** There are no includes, overlays, variables or expressions, so every team file reads the same way and its handoff gates can always be checked before a run starts. To share an agent between teams, give it its own [markdown file](#agent-files). If you need logic (one team per environment, generated agent lists), write a script in any language that produces the team file, and check the result with `fuseraft validate`.
+**Team files are data, not code.** There are no includes, overlays, variables or expressions, so every team file reads the same way and its handoff gates can always be checked before a run starts. (A [template](templates.md) has `{{variables}}`, but `fuseraft init` fills them all in once; the team file it writes has none. The `{session_id}` and `${ENV_VAR}` tokens the runtime expands are listed in [Variables & Special Strings](variables.md).) To share an agent between teams, give it its own [markdown file](#agent-files). If you need logic (one team per environment, generated agent lists), write a script in any language that produces the team file, and check the result with `fuseraft validate`.
 
 ---
 
@@ -87,7 +87,7 @@ artifacts:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `path` | yes | File path, relative to the working directory. `{project_slug}` and `{session_id}` are expanded at run time. |
+| `path` | yes | File path, relative to the working directory. `{project_slug}` and `{session_id}` are expanded at run time ([all tokens](variables.md#runtime-tokens-name)). |
 | `shape` | no | A sketch of the JSON the file must hold. Gates that name the artifact check the file against it. |
 
 **Shape syntax**
@@ -154,7 +154,10 @@ agents:
 fuseraft appends a **Team protocol** section to every agent's instructions, built from the team file:
 
 - each artifact the agent reads or writes, with its path, and the shape it must write;
-- for agents in a `steps` flow, the routes it may hand off on, when to take each one, and the checks fuseraft runs before letting it through.
+- for agents in a `steps` flow, the routes it may hand off on, when to take each one, and the checks fuseraft runs before letting it through;
+- for a gate that reads what the agent writes (`reviewJudgement`, and `testReport` with `hasAssertions`), the exact format it needs.
+
+Agents also get short rules for the tools they have: how to read files efficiently with `FileSystem` (the same rule the REPL follows), and when to use `SessionContext` and `Subagent`.
 
 Don't repeat any of that in `instructions`. Write about the work itself.
 

@@ -162,7 +162,7 @@ The fastest way to get started is `fuseraft init`. It walks you through a short 
 fuseraft init
 ```
 
-You'll be prompted to pick a team template, confirm a model (auto-detected from your API keys), confirm a provider URL (defaults to the endpoint saved in `~/.fuseraft/config`), and choose an output path. Then:
+You'll be prompted to pick a team template, confirm a model (auto-detected from your API keys), confirm a provider URL (defaults to the endpoint saved in `~/.fuseraft/config`), and choose an output path. Start with **Solo Agent** if you're new; **Software Engineering Team** is the full evidence-gated team. Then:
 
 ```bash
 fuseraft run -c .fuseraft/config/orchestration.yaml "Add a hello-world endpoint to this project"
@@ -174,6 +174,8 @@ For non-interactive or CI use:
 fuseraft init --template solo --no-interactive
 fuseraft run -c .fuseraft/config/orchestration.yaml "Your task here"
 ```
+
+Once a team works well for you, turn it into a template your whole team can start from: see [Templates](templates.md).
 
 To invoke fuseraft from a script or trigger it from an external event (a webhook, a queue, a cron tick), add `--json` for a single machine-parseable result and a clean stdout/stderr split — see [Scripting & Automation](scripting.md).
 

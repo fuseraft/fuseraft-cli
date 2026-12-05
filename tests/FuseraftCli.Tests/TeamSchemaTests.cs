@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using fuseraft.Cli;
-using fuseraft.Cli.Commands;
+using fuseraft.Cli.Templates;
 using fuseraft.Cli.Team;
 
 namespace FuseraftCli.Tests;
@@ -30,7 +30,7 @@ public sealed class TeamSchemaTests
     public static TheoryData<string> Templates()
     {
         var data = new TheoryData<string>();
-        foreach (var t in InitTemplatesReadingTests.Templates()) data.Add(t);
+        foreach (var t in TemplateCatalog.BuiltinOrder) data.Add(t);
         return data;
     }
 
@@ -44,7 +44,7 @@ public sealed class TeamSchemaTests
     [Theory]
     [MemberData(nameof(Templates))]
     public void Template_MatchesSchema(string template) =>
-        Assert.Empty(SchemaCheck.Errors(Schema, Yaml(InitTemplates.Build(template, "gpt-4o", "https://example.com/v1").MainConfig)));
+        Assert.Empty(SchemaCheck.Errors(Schema, Yaml(BuiltinTemplatesTests.Render(template, "https://example.com/v1").Team.Content)));
 
     [Fact]
     public void CheckedInSchema_IsCurrent() =>

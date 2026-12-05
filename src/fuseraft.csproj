@@ -91,6 +91,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources/FUSERAFT.md" />
+    <!-- Built-in `fuseraft init` templates, kept as plain files at the repo root so they double as authoring examples. -->
+    <EmbeddedResource Include="../templates/**/*" LogicalName="templates/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
