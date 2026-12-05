@@ -125,7 +125,7 @@ public static class TeamCompiler
     private sealed record CompiledFlow(
         SelectionStrategyConfig Selection,
         List<ContractConfig> Contracts,
-        Dictionary<string, List<(HandoffRoute Route, List<string> Gates)>> Routes,
+        Dictionary<string, List<(HandoffRoute Route, List<CompiledCheck> Gates)>> Routes,
         HashSet<string> FlowAgents);
 
     private static CompiledFlow CompileFlow(TeamConfig team, TeamCompileState state)
@@ -227,7 +227,7 @@ public static class TeamCompiler
 
         var states    = new Dictionary<string, StateConfig>(StringComparer.Ordinal);
         var contracts = new List<ContractConfig>();
-        var routes    = new Dictionary<string, List<(HandoffRoute, List<string>)>>(StringComparer.Ordinal);
+        var routes    = new Dictionary<string, List<(HandoffRoute, List<CompiledCheck>)>>(StringComparer.Ordinal);
         var targets   = new List<(string Target, string At)>();
         var branchOnly = new HashSet<string>(StringComparer.Ordinal);
         var usesEnd   = false;
@@ -241,7 +241,7 @@ public static class TeamCompiler
                 throw new TeamConfigException($"{stepAt}: expected a list of edges, e.g. '- to: Tester'.");
 
             var transitions = new List<TransitionConfig>();
-            var stepRoutes  = new List<(HandoffRoute, List<string>)>();
+            var stepRoutes  = new List<(HandoffRoute, List<CompiledCheck>)>();
             var signals     = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var i = 0;
 
@@ -289,7 +289,7 @@ public static class TeamCompiler
                     throw new TeamConfigException($"{at}: '{step.Name}' already has an edge named '{signal}'; give one of them a name.");
 
                 string? contractName = null;
-                var gateText = new List<string>();
+                var gateText = new List<CompiledCheck>();
                 if (edge.Requires.Count > 0)
                 {
                     var predicates = new List<ContractPredicate>();
@@ -298,7 +298,7 @@ public static class TeamCompiler
                     {
                         var compiled = TeamChecks.Compile(req, team, $"{at}.requires[{j++}]", state);
                         predicates.AddRange(compiled.Predicates);
-                        gateText.Add(compiled.Description);
+                        gateText.Add(compiled);
                     }
                     // Named after its gates, so diagrams and failure messages say what is checked.
                     contractName = string.Join(" + ", edge.Requires.Select(GateLabel));

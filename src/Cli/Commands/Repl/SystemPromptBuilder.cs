@@ -63,9 +63,8 @@ internal sealed class SystemPromptBuilder
         if (toolCount == 0) return this;
 
         _sb.Append(
-            "\n- Reading files: read_file with no range returns a file whole when it fits in one call (about 20,000 chars, a few hundred lines), and most files do. Read those in one call, not in pieces. " +
-            "Only a file too big for that needs a range: find the part you need with grep_file or search_symbol, then read one range wide enough to cover it (a few hundred lines), not a series of 20–50 line windows.\n" +
-            "- A file you read this session and haven't changed since is still verified while its content is in your context: take patch_file's oldText from that read instead of reading the lines again. Re-read when the file changed, or when its result was elided.\n" +
+            $"\n- {AgentGuidance.ReadingFiles(hasSymbolSearch: true)}\n" +
+            $"- {AgentGuidance.ReuseReads}\n" +
             "- Context may contain [UNVERIFIED ASSUMPTION: ...] markers from a prior compaction — treat these as unconfirmed claims that require tool verification before acting on them.\n" +
             "\nBefore finishing, confirm every tool call succeeded (exit code 0 for shell) and every part of the request was done or its skip explained. " +
             "Trust a successful write_file/patch_file result; re-read the changed range only when the result leaves doubt.\n");

@@ -148,6 +148,15 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
 
         ValidateAgents(config, settings, issues);
 
+        foreach (var warning in fuseraft.Cli.Team.TeamLint.MissingRoutes(config))
+            issues.Add(("warning", warning));
+
+        var unrendered = fuseraft.Cli.Templates.TemplateRenderer.NamesUsed(rawContent);
+        if (unrendered.Count > 0)
+            issues.Add(("warning",
+                $"{string.Join(", ", unrendered.Select(n => $"{{{{{n}}}}}"))} look like template variables that were never filled in. " +
+                "A template's team file is a starting point for fuseraft init: run `fuseraft init --template <folder>` to fill them in."));
+
         var selType = config.Selection.Type.ToLowerInvariant();
         if (selType == OrchestratorTypes.Magentic)
             ValidateMagenticSelection(config, issues);

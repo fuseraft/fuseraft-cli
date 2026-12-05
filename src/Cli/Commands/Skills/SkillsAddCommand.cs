@@ -72,7 +72,7 @@ public sealed class SkillsAddCommand : AsyncCommand<SkillsAddSettings>
             // Copy the whole skill directory (SKILL.md plus references/, scripts/, and any
             // other bundled files) — copying SKILL.md alone silently strips everything a
             // skill's own instructions point to (load_skill/read_skill_resource/run_skill_script).
-            SkillsHelpers.CopySkillDirectory(sourceSkillDir, destDir);
+            DirectoryMirror.Mirror(sourceSkillDir, destDir);
         }
         // Write (or overwrite, if just copied) SKILL.md with the possibly name-canonicalized content.
         await File.WriteAllTextAsync(destPath, content, cancellationToken);

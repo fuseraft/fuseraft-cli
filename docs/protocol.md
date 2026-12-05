@@ -53,7 +53,8 @@ A command that returns one thing uses `"item":{ ... }` in place of `items`. An e
 | `fuseraft config --list --json` | [ConfigSummary](#configsummary) | `--dir` picks the directory (default `.fuseraft/config`). Files in an `agents/` folder are skipped. |
 | `fuseraft validate <path> --json` | [Validation](#validation) (as `item`) | Exits `1` when the config has errors, but still prints the item, not an error envelope. Can't be combined with `--diagram` or `--show-paths`. |
 | `fuseraft init --list-templates --json` | [Template](#template) | |
-| `fuseraft init [path] --json` | [InitResult](#initresult) (as `item`) | Writes the config, like `--no-interactive`. Run it in the project directory, since it also sets up `.fuseraft/` and `.gitignore` there. An unknown template, or files that exist without `--force`, is an error envelope. |
+| `fuseraft init [path] --json` | [InitResult](#initresult) (as `item`) | Writes the config, like `--no-interactive`. Run it in the project directory, since it also sets up `.fuseraft/` and `.gitignore` there. An unknown template, a missing required `--var`, a template that doesn't produce a valid team, or files that exist without `--force`, is an error envelope. |
+| `fuseraft templates list --json` | [Template](#template) | The same list as `init --list-templates --json`. Since 1.38.0. |
 
 Commands that only change something report success by exit status: `memory delete`, `context add` / `remove`, `schedule add` / `remove` / `enable` / `disable`, `sessions --delete`.
 
@@ -175,6 +176,9 @@ A REPL chat.
 |-------|------|-------------|
 | `key` | string | Pass to `fuseraft init --template <key>`. |
 | `label`, `description` | string | |
+| `source` | string | `built-in`, `user` (`~/.fuseraft/templates/`) or `project` (`.fuseraft/templates/`). Since 1.38.0. |
+| `location` | string | The template's folder, or `built-in:<key>`. Since 1.38.0. |
+| `variables` | array | `{name, description, default, required}` for each variable the template declares, to pass as `--var name=value`. `required` is true when there's no `default`. The built-in `model`, `endpoint` and `project` aren't listed. Since 1.38.0. |
 
 ### InitResult
 
@@ -183,7 +187,8 @@ A REPL chat.
 | `template`, `model` | string | |
 | `endpoint` | string \| null | |
 | `configPath` | string | Absolute path of the config written. |
-| `agentFiles` | array | Absolute paths of the agent files written alongside it. |
+| `agentFiles` | array | Absolute paths of the other files the template wrote alongside it, such as markdown agent files. |
+| `variables` | object | Every variable's value, by name, including `model`, `endpoint` and `project`; `null` when unset. Since 1.38.0. |
 
 ### Plugin
 
