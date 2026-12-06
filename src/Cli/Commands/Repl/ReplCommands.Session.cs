@@ -50,6 +50,7 @@ internal static partial class ReplCommands
         ctx.AutoTitleStarted = false;
         ctx.AutoTitleGeneration++;
         ctx.Todo?.Clear();
+        ctx.RestoreLoadedTools();
 
         if (ctx.JsonMode)
         {

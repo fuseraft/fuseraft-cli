@@ -172,6 +172,7 @@ Don't repeat any of that in `instructions`. Write about the work itself.
 | `maxToolCallsPerTurn` | `0` | Hard cap on tool calls per turn; `0` means no limit. |
 | `maxInTurnContextTokens` | `0` | Soft cap on in-turn context tokens; the oldest tool results are replaced with placeholders to stay under it. |
 | `maxInTurnToolPairs` | `0` | Keep only the last N tool call/result pairs in full once a turn nears the context budget. 8–16 suits agents that act a lot. |
+| `deferTools` | `20` | Past this many MCP tools, their schemas aren't sent until the agent loads them with `find_tools`; tools its `instructions` name start out loaded. `0` sends every schema. See [MCP — Deferred tools](mcp.md#deferred-tools). |
 | `trustScore` | `0.7` | Governance trust score (0.0–1.0). See [Governance](governance.md#execution-rings). |
 | `subagentModel` | parent's model | Model for the `Subagent` plugin's explorer, e.g. a cheaper one. |
 | `subagentPlugins` | read-only set | Plugins the subagent may use. |

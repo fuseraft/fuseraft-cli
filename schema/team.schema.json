@@ -1076,6 +1076,12 @@
             "maxInTurnToolPairs": {
               "type": "integer"
             },
+            "deferTools": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "knowledgeWeight": {
               "enum": [
                 "None",

@@ -5,6 +5,7 @@ using fuseraft.Infrastructure;
 using fuseraft.Core.Models.Config;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Infrastructure.Storage;
+using fuseraft.Infrastructure.Tools;
 
 namespace fuseraft.Cli.Commands.Repl;
 
@@ -30,6 +31,7 @@ internal static partial class ReplCommands
         if (string.IsNullOrEmpty(arg))
         {
             var activeCnt = ctx.GetActiveTools().Count;
+            var deferred  = ctx.DeferredTools.Unloaded.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             AnsiConsole.MarkupLine(
                 $"[dim]{activeCnt} tools active " +
                 $"({ctx.ToolsByCategory.Count - ctx.DisabledCategories.Count}/{ctx.ToolsByCategory.Count} categories):[/]");
@@ -47,8 +49,17 @@ internal static partial class ReplCommands
                             ? $"  [dim]    · {Markup.Escape(t.Name)} (disabled)[/]"
                             : blocked
                             ? $"  [dim]    ·[/] {Markup.Escape(t.Name)} [dim](restricted)[/]"
+                            : deferred.Contains(t.Name)
+                            ? $"  [dim]    ·[/] {Markup.Escape(t.Name)} [dim](deferred)[/]"
                             : $"  [dim]    ·[/] {Markup.Escape(t.Name)}");
                     }
+            }
+            if (deferred.Count > 0)
+            {
+                AnsiConsole.WriteLine();
+                AnsiConsole.MarkupLine(
+                    $"[dim]{deferred.Count} MCP tools are deferred: their schemas aren't sent until the model loads them with " +
+                    $"{DeferredTools.FinderName} (repl.deferTools is {ctx.DeferredTools.Threshold}).[/]");
             }
             if (ctx.CapabilityRestrictions.Count > 0)
             {

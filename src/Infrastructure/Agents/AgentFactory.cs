@@ -14,6 +14,7 @@ using fuseraft.Core;
 using fuseraft.Core.Exceptions;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Plugins;
+using fuseraft.Infrastructure.Tools;
 
 namespace fuseraft.Infrastructure.Agents;
 
@@ -200,7 +201,8 @@ public sealed class AgentFactory(
         // Build the per-agent tool list, apply offload caching, then wrap each tool with a
         // notifying proxy when a ToolCalling callback is registered so notifications fire
         // at invocation time (real-time) rather than after the whole batch finishes executing.
-        var tools = _toolResolver.ConvertPluginTools(config, resolvedModel, _sessionId, _turnResettables, _resettablesLock);
+        var withServers = _toolResolver.ConvertPluginToolsWithServers(config, resolvedModel, _sessionId, _turnResettables, _resettablesLock);
+        var tools = withServers.Select(t => t.Tool).ToList();
 
         // "Self" needs the complete resolved tool-name set as input, so it's built here —
         // after every other declared plugin has contributed its tools — rather than inside
@@ -216,6 +218,10 @@ public sealed class AgentFactory(
         tools     = AgentToolResolver.BuildCachingMiddleware(tools, toolArtifactStore,
             policy is null ? null : () => policy.OffloadThresholdChars(resolvedModel.MaxContextTokens));
         tools     = AgentToolResolver.WrapWithNotifications(tools, config.Name, onToolCalling, _toolCounts);
+
+        // Both wrappers map tool for tool, and Self's tools (appended last) are built in, so index i is still withServers[i].
+        var deferred = BuildDeferredTools(config, tools, withServers, onToolCalling, out var requestTools);
+        tools = requestTools;
 
         // Build ChatOptions (temperature, max tokens, tool mode).
         // The tool list is passed so that MergeOptions can always fall back to the
@@ -306,6 +312,34 @@ public sealed class AgentFactory(
         // including [DENIED] responses from the sandbox — making every tool attempt auditable.
         // Set the name on the final wrapped agent so the orchestrator can identify it.
         // MAF's middleware builder preserves the name, but we verify here.
-        return _middlewareBuilder.BuildGovernanceMiddleware(baseAgent, config);
+        var governed = _middlewareBuilder.BuildGovernanceMiddleware(baseAgent, config);
+        // Outermost, so the governance middleware also covers the loaded tools each run adds (see DeferredToolsAgent).
+        return deferred is not null ? new DeferredToolsAgent(governed, deferred, tools.Select(t => t.Name)) : governed;
+    }
+
+    /// <summary>
+    /// Defers the agent's MCP tools past <see cref="AgentConfig.DeferTools"/> behind <c>find_tools</c>, with the ones its
+    /// instructions name already loaded. Null, with every tool in <paramref name="requestTools"/>, when nothing is deferred.
+    /// </summary>
+    internal static DeferredTools? BuildDeferredTools(
+        AgentConfig config, List<AIFunction> tools, List<(AIFunction Tool, string? Server)> withServers,
+        Action<string, string, string?>? onToolCalling, out List<AIFunction> requestTools)
+    {
+        var deferred = new DeferredTools(finder => onToolCalling is null ? finder : new NotifyingAIFunction(
+            finder, config.Name, (agent, name, args) => { onToolCalling(agent, name, args); return Task.CompletedTask; }))
+        {
+            Threshold = config.DeferTools ?? DeferredTools.DefaultThreshold,
+        };
+        List<(AIFunction Tool, string? Server)> pairs = [.. tools.Select((t, i) => (t, i < withServers.Count ? withServers[i].Server : null))];
+        requestTools = deferred.Select(pairs);
+        if (!deferred.Active)
+            return null;
+
+        var instructions = config.Instructions ?? "";
+        deferred.MarkLoaded(deferred.Unloaded
+            .Where(t => System.Text.RegularExpressions.Regex.IsMatch(instructions, $@"(?<![A-Za-z0-9_]){System.Text.RegularExpressions.Regex.Escape(t.Name)}(?![A-Za-z0-9_])"))
+            .Select(t => t.Name));
+        requestTools = deferred.Select(pairs);
+        return deferred;
     }
 }

@@ -59,7 +59,7 @@ public static class TeamCompiler
     internal static readonly HashSet<string> AdvancedAgent = new(StringComparer.OrdinalIgnoreCase)
     {
         "functionChoice", "trustScore", "contextWindow", "context", "skipExecutionState", "capabilities",
-        "maxToolCallsPerTurn", "maxInTurnContextTokens", "maxInTurnToolPairs", "knowledgeWeight",
+        "maxToolCallsPerTurn", "maxInTurnContextTokens", "maxInTurnToolPairs", "deferTools", "knowledgeWeight",
         "subagentModel", "subagentPlugins", "subagentMaxToolCalls",
     };
 

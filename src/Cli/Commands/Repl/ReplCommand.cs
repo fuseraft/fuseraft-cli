@@ -852,6 +852,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ctx.History.Clear();
             ctx.History.AddRange(restored);
             ReplTurn.RepairDanglingToolCalls(ctx.History);
+            ctx.RestoreLoadedTools();
             ctx.TurnIndex = snapshot.TurnIndex;
             ctx.LastExtractedTurnIndex = snapshot.LastExtractedTurnIndex ?? -1;
             ctx.Title = snapshot.Title;

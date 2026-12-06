@@ -102,6 +102,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
             "repl.approvalpolicy"      => Assign(() => config.Repl.ApprovalPolicy =
                 string.IsNullOrWhiteSpace(value) || value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? null : value.Trim()),
+            "repl.defertools"          => AssignIntRange(v => config.Repl.DeferTools = v, value, 0, 10_000),
             "repl.nobanner"            => AssignBool(v => config.Repl.NoBanner = v, value),
             "repl.verbose"             => AssignBool(v => config.Repl.Verbose = v, value),
             "repl.safemode"            => AssignBool(v => config.Repl.SafeModeDefault = v, value),
