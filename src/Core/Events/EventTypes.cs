@@ -53,6 +53,8 @@ public static class EventTypes
     public const string HitlApproved         = "hitl_approved";
     public const string HitlRejected         = "hitl_rejected";
     public const string HitlResolved         = "hitl_resolved";
+    /// <summary>The REPL's approval policy judged a call to need no approval, so it ran without asking.</summary>
+    public const string ApprovalPolicyAllowed = "approval_policy_allowed";
     public const string CircuitBreakerOpen   = "circuit_breaker_open";
     public const string RecoveryActivated    = "recovery_activated";
     public const string RetryScheduled       = "retry_scheduled";

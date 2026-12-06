@@ -53,6 +53,8 @@ public static class SettingsCatalog
         new("repl.dock",  SettingKind.Choice, "Where the full-screen terminal REPL puts the prompt.", c => c.Repl.Dock, "bottom", Choices: ["bottom", "top"]),
         new("repl.bell",  SettingKind.Bool, "Ring the terminal bell when a turn ends or a question waits while you're away.", c => Bool(c.Repl.Bell), "true"),
         new("repl.autoTitle", SettingKind.Bool, "Name each chat from its first exchange, using memory.model if set.", c => Bool(c.Repl.AutoTitle), "true"),
+        new("repl.approvalPolicy", SettingKind.Text, "With approvals on, a rule in plain words (\"read-only is fine, and writes under ./out\"), or smart for a built-in one: a small model lets through the calls it allows and asks for the rest. Empty or off: every call asks.",
+            c => c.Repl.ApprovalPolicy, "off"),
         new("repl.noBanner",  SettingKind.Bool, "Start the terminal REPL without its banner.", c => Bool(c.Repl.NoBanner), "false"),
         new("repl.verbose",   SettingKind.Bool, "Show debug-level log output.", c => Bool(c.Repl.Verbose), "false"),
         new("repl.safeMode",  SettingKind.Bool, "Start every chat in /safe-mode.", c => Bool(c.Repl.SafeModeDefault), "false"),

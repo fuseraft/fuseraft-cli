@@ -39,6 +39,13 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("autoTitle")]
     public bool? AutoTitle { get; set; }
 
+    /// <summary>
+    /// With approvals on, a rule in plain words a small model judges each call against before asking
+    /// ("read-only is fine, and writes under ./out"), or <c>smart</c> for a built-in one. Null or <c>off</c>: every call asks.
+    /// </summary>
+    [JsonPropertyName("approvalPolicy")]
+    public string? ApprovalPolicy { get; set; }
+
     [JsonPropertyName("noBanner")]
     public bool NoBanner { get; set; }
 

@@ -114,6 +114,18 @@ internal static class ReplFactory
         }
     }
 
+    /// <summary>
+    /// A client for a cheap side call (naming a chat, judging a call against the approval policy): on the
+    /// <c>memory.model</c> override when the user set one, otherwise the chat's own model.
+    /// </summary>
+    internal static IChatClient CreateSideCallClient(ReplSessionContext ctx)
+    {
+        var modelCfg = ctx.UserCfg?.Memory is { Model: { Length: > 0 } mm } mem
+            ? ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, mm, mem.Provider, mem.Endpoint, mem.ApiKeyEnvVar)
+            : ctx.ModelConfig;
+        return ctx.Factory.Create(modelCfg);
+    }
+
     // addFunctionInvocation controls whether the FunctionInvokingChatClient middleware is
     // attached. The actual tool list is supplied via ChatOptions at call time — this flag
     // only decides whether the invocation loop exists at all.

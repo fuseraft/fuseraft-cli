@@ -469,9 +469,11 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/safe-mode off` | Restore tool categories to their state before safe mode was enabled |
 | `/hitl` | Show current HITL (human-in-the-loop) mode status |
 | `/hitl on` | Require y/N approval before each shell run, and before every FileSystem write/delete, Git write, or write-ish Http call |
-| `/approvals [clear]` | List the "always" answers given to HITL approvals, saved for this directory and for this session only; `clear` forgets them all |
+| `/approvals [clear]` | List the "always" and "never" answers given to HITL approvals, saved for this directory and for this session only; `clear` forgets them all |
 | `/hitl auto` | Like `on`, but shell commands that are provably read-only (`ls`, `git status`, `grep`, `git log \| head`, …) run without asking. Everything that can change something — including every FileSystem write, Git write, and write-ish Http call — still asks. See [Read-only auto-approval](#read-only-auto-approval-hitl-auto) |
-| `/hitl off` | Run those calls without approval again |
+| `/hitl smart` | Like `on`, but a small model lets through calls a built-in rule finds safe (reads, builds, tests, project edits) and asks about the rest, with its reason. See [Approval policy](#approval-policy-hitl-smart-hitl-policy) |
+| `/hitl policy [<rule> \| off]` | The same with your own rule in plain words; with no rule, shows the current one; `off` removes it |
+| `/hitl off` | Run those calls without approval again ("never" answers still block) |
 | `/adversarial` | Show adversarial mode status |
 | `/adversarial on` | Enable a critic agent that reviews each `/execute` step after postconditions pass, and every free-form response. The critic judges whether the response was correct, grounded in actual tool output, and complete — halting the plan on a step rejection, or injecting one correction turn on a free-form rejection. |
 | `/adversarial off` | Disable the critic agent |
@@ -615,9 +617,10 @@ Action allowed.
 
 - **y / yes** — the call runs normally
 - **a / always** — the call runs, and so does every later one the prompt's "always" covers (see below), without asking
+- **v / never** — the call is blocked, and so is every later one the prompt's "never" covers, without asking (see below)
 - **Enter / anything else** — the call is blocked; the agent receives `[DENIED]` and can try an alternative or ask what to do
 
-In the full-screen REPL the prompt takes a single key, `Allow? [y]es [n]o [a]lways: commands using npm`, and Esc means no; keys typed just as it appears are ignored, so a `y` meant for your message never approves anything.
+In the full-screen REPL the prompt takes a single key, `Allow? [y]es [n]o [a]lways: commands using npm ne[v]er: commands using npm`, and Esc means no; keys typed just as it appears are ignored, so a `y` meant for your message never approves anything.
 
 ##### "Always" answers
 
@@ -631,7 +634,46 @@ The REPL offers "always" when it can say exactly what it would cover, and rememb
 | A FileSystem action inside the launch directory (`delete_file`, `move_file`, …) | Every call to that action there | This session only |
 | A Git, Http or MCP action (`git_commit`, `http_post`, `github.create_issue`, …) | Every call to that tool (for MCP, that tool on that server) | Saved for the directory |
 
-"Always" isn't offered for a command it can't name with confidence: one that sets environment variables first (`LD_PRELOAD=… ls`), runs a program by path (`./build.sh`), or hides a command substitution in quotes. It is never offered for, and never answers, a prompt to grant a directory outside the sandbox. Hard denials (dangerous commands, credential files, deny rules) and the sandbox still apply to everything an "always" answer covers. The saved file belongs to you, so a cloned project can't grant itself anything. `/approvals` lists what's saved and what holds for this session; `/approvals clear` forgets all of it. Saved answers apply wherever the REPL asks, including the VS Code panel, which doesn't offer "always" itself.
+"Always" isn't offered for a command it can't name with confidence: one that sets environment variables first (`LD_PRELOAD=… ls`), runs a program by path (`./build.sh`), or hides a command substitution in quotes. It is never offered for, and never answers, a prompt to grant a directory outside the sandbox. Hard denials (dangerous commands, credential files, deny rules) and the sandbox still apply to everything an "always" answer covers. The saved file belongs to you, so a cloned project can't grant itself anything. `/approvals` lists what's saved and what holds for this session; `/approvals clear` forgets all of it. Saved answers apply wherever the REPL asks, and the VS Code panel and fuseraft-web offer "always" and "never" too.
+
+##### "Never" answers
+
+"Never" is the other side of "always": answer `v` and the call is blocked, and so is every later call it covers, without a prompt. The agent gets `[DENIED]` each time, so it can look for another way or ask you.
+
+| Approval | "Never" covers | Kept |
+|---|---|---|
+| A shell command that runs one program (`git push origin main`) | Every command using that program: in a chain or pipeline (`make && git push`), by path (`/usr/bin/git`), and named anywhere in a command that runs other code (`bash -c "git push"`, `eval`, `$(…)`, `python3 -c …`) | Saved for the directory |
+| A FileSystem action inside the launch directory | Every call to that action there | This session only |
+| A Git, Http or MCP action | Every call to that tool | Saved for the directory |
+
+A "never" wins over any "always", and holds with HITL off (`/hitl off`, `--yolo`) too: it's a rule you set, not a prompt. It isn't offered for a command that runs several programs (it would be unclear which one you meant), for file writes, or for a sandbox grant. It can't see into a script file: `bash deploy.sh` runs whatever `deploy.sh` runs. `/approvals` lists "never" answers next to "always" ones, and `/approvals clear` forgets both.
+
+##### Approval policy (`/hitl smart`, `/hitl policy`)
+
+An approval policy is a rule in plain words that decides which calls you're asked about. Before a prompt is shown, a small model judges the call against it: if the rule clearly allows the call, it runs without asking; otherwise you're asked, with the model's reason above the prompt.
+
+```
+1> /hitl policy reading and running the tests is fine; anything that changes git history or leaves this machine needs me
+Approval policy: reading and running the tests is fine; ...
+1> push the fix
+⏸ Shell command requested:
+  git push origin fix/login
+  policy: pushing sends commits to a remote repository
+Allow? (y/N/a/v):
+```
+
+- `/hitl smart` uses a built-in rule: reading, inspecting, routine builds, tests and edits to the project are fine; anything that deletes data or is hard to undo, changes shared or remote systems, publishes, deploys or sends something, touches credentials or personal data, or affects many files at once asks.
+- `/hitl policy <rule>` sets your own; `/hitl policy` shows it and `/hitl policy off` removes it. Either turns HITL on.
+- `fuseraft settings set repl.approvalPolicy smart` (or a rule) makes it the default for every session.
+
+The policy only ever **skips** a prompt:
+
+- It runs only where you would otherwise be asked, so it never sees a call that a "never" blocks or that HITL lets through (`/hitl off`), and the hard denials and sandbox still apply first.
+- It never answers a prompt to grant a directory outside the sandbox.
+- If the check fails — no model, an error, a timeout after 30 seconds, a reply it can't read — you're asked.
+- An "always" answer still skips the check entirely.
+
+The check runs on `memory.model` when that's set (a cheap model is a good fit), otherwise on the chat's own model, and costs one small call per prompt it might skip. Each call it lets through is written to the session's event log as `approval_policy_allowed`, with the call and the reason, so `fuseraft log` shows what ran without you. A policy is guidance for a model, not a security boundary: use "never" answers, `/tools restrict` and deny rules for what must never happen.
 
 ##### Read-only auto-approval (`/hitl auto`)
 
@@ -3058,6 +3100,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `sampling.maxOutputTokens` | Integer, or `""` to clear |
 | `repl.contextBudget` | Token budget override, or `""` to clear |
 | `repl.autoCompact` | `true`/`false` — auto-compact at 75% context instead of only warning (default `true`) |
+| `repl.approvalPolicy` | With HITL on, a rule in plain words, or `smart` for the built-in one: calls the rule allows run without a prompt, the rest ask with a reason (default off — every call asks). See [Approval policy](#approval-policy-hitl-smart-hitl-policy) |
 | `repl.hitlAutoApproveReadOnly` | `true`/`false` — start every session in `/hitl auto`: with HITL on, provably read-only shell commands skip the y/N prompt (default `false` — every shell command asks) |
 | `repl.resumeReplayTurns` | Integer ≥ 0 — how many recent turns to re-display when a session is resumed with `--resume` or `/switch` (default `3`; `0` turns it off, and `/replay` still works on demand) |
 | `repl.theme` | Full-screen REPL color theme: `default`, `bright`, `light`, `mono`, `rust`, or a file in `~/.fuseraft/themes`; `""` resets |
