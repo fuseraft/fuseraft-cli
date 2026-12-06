@@ -87,6 +87,7 @@ export default defineConfig({
 					label: 'Safety & quality',
 					items: [
 						{ label: 'Security & Sandbox', link: '/security/' },
+						{ label: 'Shell in a Container', link: '/shell-container/' },
 						{ label: 'Governance', link: '/governance/' },
 						{ label: 'Evals', link: '/evals/' },
 					],

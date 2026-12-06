@@ -68,7 +68,7 @@ public sealed class ProbePlugin : IDisposable
 
     private Task<(ProcessResult Result, string? Denial)> RunBashAsync(string command, string directory, int timeoutSeconds) =>
         RunGuardedAsync(command, shellSyntax: true, directory,
-            dir => ProcessHelper.RunAsync("bash", ["-c", command], dir, timeoutSeconds));
+            dir => _shell.RunProgramAsync("bash", ["-c", command], dir, timeoutSeconds));
 
     // Supported language runners.
     // InlineFlag: the flag used to pass inline code (e.g. -c, -e). Null for temp-file runners.
@@ -128,16 +128,16 @@ public sealed class ProbePlugin : IDisposable
             {
                 if (runner.UseTempFile)
                 {
-                    tempFile = FuseraftPaths.NewTempFile("probe", runner.TempExtension);
+                    tempFile = _shell.NewSharedTempFile("probe", runner.TempExtension);
                     await File.WriteAllTextAsync(tempFile, code);
                     // Pass the temp-file path as a separate argument — no quoting needed.
-                    return await ProcessHelper.RunAsync(
+                    return await _shell.RunProgramAsync(
                         executable, [runner.TempFileArg!, tempFile], dir, timeoutSeconds);
                 }
 
                 // Pass code as a single argv element — avoids fragile manual quote-escaping
                 // that breaks when code contains trailing backslashes or nested quotes.
-                return await ProcessHelper.RunAsync(
+                return await _shell.RunProgramAsync(
                     executable, [runner.InlineFlag!, code], dir, timeoutSeconds);
             });
             if (denial is not null) return denial;
@@ -223,8 +223,8 @@ public sealed class ProbePlugin : IDisposable
         var dirDenial = _shell.ValidateDirectory(NormalizeDirectory(directory), out var resolvedDir);
         if (dirDenial is not null) return dirDenial;
 
-        var taskA = ProcessHelper.RunAsync("bash", ["-c", commandA], resolvedDir, timeoutSeconds);
-        var taskB = ProcessHelper.RunAsync("bash", ["-c", commandB], resolvedDir, timeoutSeconds);
+        var taskA = _shell.RunProgramAsync("bash", ["-c", commandA], resolvedDir, timeoutSeconds);
+        var taskB = _shell.RunProgramAsync("bash", ["-c", commandB], resolvedDir, timeoutSeconds);
         await Task.WhenAll(taskA, taskB);
         var resultA = taskA.Result with { Stdout = _shell.ScrubOutput(taskA.Result.Stdout, resolvedDir), Stderr = _shell.ScrubOutput(taskA.Result.Stderr, resolvedDir) };
         var resultB = taskB.Result with { Stdout = _shell.ScrubOutput(taskB.Result.Stdout, resolvedDir), Stderr = _shell.ScrubOutput(taskB.Result.Stderr, resolvedDir) };

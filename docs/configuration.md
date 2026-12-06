@@ -463,6 +463,7 @@ security:
 | `denyCredentialFiles` | `true` | Deny SSH keys, `.aws/credentials`, `.netrc`, `.pgpass` and `.git-credentials`. `.env` is always denied. See [Security → Credential files](security.md#credential-files). |
 | `allowPrivateHosts` | `false` | Allow private/loopback hosts. Local development only. |
 | `readFileSizeLimit` | `20000` | Max characters one `read_file` call returns. |
+| `shellContainer` | — | Run every shell command in one podman or docker container for the run, with the workspace mounted and no network. Fields: `image` (default: the project's dev container image, else a general image without language toolchains), `network` (`false`), `runtime` (`podman` or `docker`; default podman if installed). `{}` takes every default. See [Shell in a Container](shell-container.md). |
 
 See [Security](security.md) for full detail.
 

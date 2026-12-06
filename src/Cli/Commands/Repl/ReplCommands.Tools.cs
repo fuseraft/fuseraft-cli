@@ -693,4 +693,35 @@ internal static partial class ReplCommands
 
         await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/events stats" });
     }
+
+    private static void CmdSandbox(ReplSessionContext ctx)
+    {
+        var included = ctx.IncludedRoots();
+        AnsiConsole.MarkupLine(ctx.Yolo
+            ? "[yellow]Files:[/]  [dim]not confined (--yolo).[/]"
+            : $"[bold]Files:[/]  [dim]confined to[/] {Markup.Escape(ctx.Cwd)}" +
+              (included.Count > 0 ? $" [dim]and[/] {Markup.Escape(string.Join(", ", included))}" : string.Empty));
+
+        if (ctx.ShellContainer is not { } container)
+        {
+            AnsiConsole.MarkupLine(ctx.Yolo
+                ? "[yellow]Shell:[/]  [dim]runs on this machine, not confined.[/]"
+                : "[bold]Shell:[/]  [dim]runs on this machine, in those folders. A command can still reach anything you can;[/] [bold]--sandbox container[/] [dim]runs commands in a container instead.[/]");
+            return;
+        }
+
+        var status = container.Status switch
+        {
+            ContainerShellStatus.Running  => $"[green]running[/] [dim]({Markup.Escape(container.Runtime ?? "")} container {Markup.Escape(container.Name ?? "")})[/]",
+            ContainerShellStatus.Starting => "[yellow]starting[/]",
+            ContainerShellStatus.Failed   => $"[red]couldn't start:[/] {Markup.Escape(container.Error ?? "")}",
+            _                             => $"[dim]{container.Status.ToString().ToLowerInvariant()}[/]",
+        };
+        AnsiConsole.MarkupLine($"[bold]Shell:[/]  [dim]runs in a container,[/] {status}");
+        AnsiConsole.MarkupLine($"  [dim]Image:[/]   {Markup.Escape(container.Image)} [dim]({Markup.Escape(container.ImageReason)})[/]");
+        if (container.GeneralImage)
+            AnsiConsole.MarkupLine($"           [yellow]No language toolchains:[/] [dim]{Markup.Escape(ContainerShell.ChooseImageHint)}.[/]");
+        AnsiConsole.MarkupLine($"  [dim]Network:[/] {(container.Network ? "on" : "off")}");
+        AnsiConsole.MarkupLine($"  [dim]Mounted:[/] {Markup.Escape(string.Join(", ", new[] { ctx.Cwd }.Concat(included)))} [dim]at the same paths; anything else is the container's own.[/]");
+    }
 }

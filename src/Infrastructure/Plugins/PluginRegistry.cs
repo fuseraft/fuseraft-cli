@@ -221,7 +221,8 @@ public sealed class PluginRegistry : IDisposable
 
         // Create ShellPlugin once so FileSystemPlugin can reference its cache invalidator.
         // Both are registered as singletons — the factory lambda returns the same instance.
-        var shellInstance = new ShellPlugin(sandboxRoot, shellCommandApprover, effectiveShellPolicy, eventSink, blockCredentialFiles: security.DenyCredentialFiles, denyPatterns: fsDenyPatterns);
+        var shellContainer = ShellContainerFor(security.ShellContainer, sandboxRoot ?? Directory.GetCurrentDirectory());
+        var shellInstance = new ShellPlugin(sandboxRoot, shellCommandApprover, effectiveShellPolicy, eventSink, blockCredentialFiles: security.DenyCredentialFiles, denyPatterns: fsDenyPatterns, container: shellContainer, ownsContainer: false);
         Register("Shell",      () => shellInstance);
 
         // Same eager-construction-plus-shared-closure pattern as RegisterDefaults — both
@@ -449,6 +450,34 @@ public sealed class PluginRegistry : IDisposable
 
     // Lifecycle
 
+    /// <summary>
+    /// The registry owns the shell container, so configuring twice with the same settings keeps one container,
+    /// and one the settings no longer ask for is removed. Started now so an image pull is under way early.
+    /// </summary>
+    private ContainerShell? ShellContainerFor(ShellContainerConfig? config, string workspace)
+    {
+        if (_shellContainer is { } current && config == _shellContainerConfig && current.Workspace == Path.GetFullPath(workspace))
+            return current;
+
+        _shellContainer?.Dispose();
+        _shellContainer = null;
+        _shellContainerConfig = config;
+        if (config is null) return null;
+
+        var log = _loggerFactory?.CreateLogger<ContainerShell>();
+        _shellContainer = ContainerCli is { } cli
+            ? new ContainerShell(workspace, config, null, notice => log?.LogInformation("{Notice}", notice), cli)
+            : new ContainerShell(workspace, config, notify: notice => log?.LogInformation("{Notice}", notice));
+        _shellContainer.StartInBackground();
+        return _shellContainer;
+    }
+
+    /// <summary>Tests replace the podman/docker CLI the shell container uses.</summary>
+    internal IContainerCli? ContainerCli { get; set; }
+
+    private ContainerShell? _shellContainer;
+    private ShellContainerConfig? _shellContainerConfig;
+
     public void Dispose()
     {
         _sharedHttpClient.Dispose();
@@ -457,6 +486,8 @@ public sealed class PluginRegistry : IDisposable
                 if (instance is IDisposable d)
                     try { d.Dispose(); } catch { /* best effort */ }
         _instances.Clear();
+        _shellContainer?.Dispose();
+        _shellContainer = null;
     }
 
     private static HttpClient BuildSharedHttpClient(Func<bool> allowPrivateHosts)

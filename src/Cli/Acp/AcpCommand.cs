@@ -19,9 +19,24 @@ public sealed class AcpSettings : CommandSettings
     [Description("No approval prompts and no sandbox, as for fuseraft repl. Not recommended.")]
     public bool Yolo { get; init; }
 
+    [CommandOption("--sandbox <MODE>")]
+    [Description("Where shell commands run: path (the default) or container, as for fuseraft repl.")]
+    public string? Sandbox { get; init; }
+
+    [CommandOption("--sandbox-network")]
+    [Description("Give the shell container a network. Needs --sandbox container.")]
+    public bool SandboxNetwork { get; init; }
+
+    [CommandOption("--sandbox-image <IMAGE>")]
+    [Description("Image for the shell container. Needs --sandbox container.")]
+    public string? SandboxImage { get; init; }
+
     internal IReadOnlyList<string> ReplArgs()
     {
         var args = new List<string>();
+        if (!string.IsNullOrWhiteSpace(Sandbox))      args.AddRange(["--sandbox", Sandbox]);
+        if (SandboxNetwork)                           args.Add("--sandbox-network");
+        if (!string.IsNullOrWhiteSpace(SandboxImage)) args.AddRange(["--sandbox-image", SandboxImage]);
         if (!string.IsNullOrWhiteSpace(Model))   args.AddRange(["--model", Model]);
         if (!string.IsNullOrWhiteSpace(Plugins)) args.AddRange(["--plugins", Plugins]);
         if (Yolo) args.Add("--yolo");

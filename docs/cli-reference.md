@@ -282,6 +282,9 @@ fuseraft repl [options]
 | `--verbose` | off | Enable debug logging: prints per-turn detail (token estimate, tool-round count, total tool calls, and cache-read tokens when the provider reports any) and shows the event log path at startup. Persist as the default with `fuseraft settings set repl.verbose true`. |
 | `--vscode` | off | VS Code mode. When stdin is also redirected (the process is spawned by the fuseraft VS Code extension's REPL panel), switches to JSON bridge mode: all output is emitted as JSONL events to stdout and input is read as JSONL from stdin. In this mode the ASCII banner, ANSI prompts, spinner, and status lines are suppressed; the API key is read from `FUSERAFT_API_KEY` instead of the OS keychain. Automatically passed by the extension — not intended for manual use. |
 | `--yolo` | off | Skip the REPL's default safety gates: HITL approval is off instead of on, FileSystem/Shell/Git/Search are not sandboxed to the launch directory, and any `repl.safeMode` default from `fuseraft settings` is ignored. Restores the fully-open behavior for trusted, unattended sessions. Prints a warning banner when active. Make it the default with `fuseraft settings set repl.yolo true`. |
+| `--sandbox <MODE>` | `path` | Where shell commands run. `path`: on this machine, in the launch folder. `container`: in a podman or docker container with the project mounted and no network; file tools stay behind the path sandbox. Not on native Windows. See [Shell in a Container](shell-container.md). Default with `repl.sandbox`. |
+| `--sandbox-network` | off | Give the shell container a network. Needs `--sandbox container`. |
+| `--sandbox-image <IMAGE>` | the dev container's image, else a general one | Image for the shell container. Needs `--sandbox container`. |
 | `--include <dir>` | — | Add an additional allowed root directory alongside the launch directory, for a session spanning more than one project tree. Repeatable (`--include ../shared-lib --include ../other-service`). Shown in the startup banner as `Included:` and listed for the model in its system prompt. Ignored (with a warning) under `--yolo`, since there's no sandbox to add to. See [Filesystem sandbox](security.md#filesystem-sandbox) for how a path outside every allowed root is handled — a HITL grant on demand, not just a hard error. |
 
 A `repl.*` default from `fuseraft settings` only ever *adds* to what a flag for this invocation already requests — e.g. `repl.noBanner: true` can't be un-set from the command line; there's no `--banner` flag to force it back on for one run.
@@ -467,6 +470,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/safe-mode` | Show current safe mode status |
 | `/safe-mode on` | Block Shell, Git, and Http tools by owning plugin (including those in the Extended bucket), and MCP tools their server doesn't mark read-only (`readOnlyHint`) |
 | `/safe-mode off` | Restore tool categories to their state before safe mode was enabled |
+| `/sandbox` | Show where files and shell commands are confined: the folders the tools may use, and whether commands run in a container (its image and why, network, status) |
 | `/hitl` | Show current HITL (human-in-the-loop) mode status |
 | `/hitl on` | Require y/N approval before each shell run, and before every FileSystem write/delete, Git write, or write-ish Http call |
 | `/approvals [clear]` | List the "always" and "never" answers given to HITL approvals, saved for this directory and for this session only; `clear` forgets them all |
@@ -2457,7 +2461,7 @@ Unfinished tasks survive a restart: the queue is saved under `~/.fuseraft/state/
 Serves the [Agent Client Protocol](https://agentclientprotocol.com) over stdio, so editors such as Zed and JetBrains IDEs can run fuseraft chats. The editor starts it; you don't run it yourself. Setup for each editor is in [Editors (ACP)](acp.md).
 
 ```bash
-fuseraft acp [--model <id>] [--plugins <list>] [--yolo]
+fuseraft acp [--model <id>] [--plugins <list>] [--yolo] [--sandbox container]
 ```
 
 | Option | Description |
@@ -2465,6 +2469,7 @@ fuseraft acp [--model <id>] [--plugins <list>] [--yolo]
 | `--model <id>` | Model for every chat, instead of the configured default. |
 | `--plugins <list>` | Comma-separated optional plugins to enable, as for `fuseraft repl`. |
 | `--yolo` | No approval prompts and no sandbox, as for `fuseraft repl`. |
+| `--sandbox <MODE>`, `--sandbox-network`, `--sandbox-image <IMAGE>` | Run the agent's shell commands in a container, as for `fuseraft repl`. |
 
 Each thread the editor opens is a `fuseraft repl --vscode` process. Approvals become permission requests, with Allow, Always allow, Deny and Never allow. MCP servers the editor passes join that chat. Reopening a thread resumes the chat and sends the whole conversation back. stdout carries only JSON-RPC; logs go to stderr.
 
@@ -3130,6 +3135,10 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.verbose` | `true`/`false` |
 | `repl.safeMode` | `true`/`false` — engage `/safe-mode` at startup |
 | `repl.yolo` | `true`/`false` — start every session as if `--yolo` were passed: HITL off, no filesystem/shell/git sandbox, `repl.safeMode` ignored (default `false`). Like the other REPL defaults it can't be turned off for one launch from the command line; run `fuseraft settings set repl.yolo false` instead |
+| `repl.sandbox` | `path`/`container` — where shell commands run, as `--sandbox` (default `path`). `--sandbox path` overrides a `container` default for one launch. See [Shell in a Container](shell-container.md) |
+| `repl.sandboxImage` | Image for the shell container (default: the image in `.devcontainer/devcontainer.json`, else a general image without language toolchains) |
+| `repl.sandboxNetwork` | `true`/`false` — give the shell container a network (default `false`) |
+| `repl.sandboxRuntime` | `podman`/`docker` — container runtime (default: podman if installed, else docker) |
 | `repl.autoCompactThreshold` | Context fraction at which the REPL warns and (with `repl.autoCompact`) auto-compacts, 0.5–0.95 (default `0.75`), or `""` to reset |
 | `repl.compactPreserveTailRatio` | Context fraction kept verbatim as recent turns when compacting, 0.05–0.5 (default `0.2`), or `""` to reset |
 | `repl.maxConsecutiveToolFailures` | Rounds of tool calls in a row in which every call failed before a turn stops (or, at the REPL, asks whether to keep going), 2–50 (default `3`), or `""` to reset |

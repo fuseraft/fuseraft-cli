@@ -18,6 +18,8 @@ internal static class ProcessHelper
     /// </summary>
     internal static int KillRunning()
     {
+        // A command in the shell container outlives its killed `podman exec`; the container stops it from inside.
+        KillingRunning?.Invoke();
         var killed = 0;
         foreach (var process in Running.Keys)
         {
@@ -25,6 +27,9 @@ internal static class ProcessHelper
         }
         return killed;
     }
+
+    /// <summary>Raised by <see cref="KillRunning"/> before it kills anything.</summary>
+    internal static event Action? KillingRunning;
 
     private static readonly System.Text.Encoding Utf8NoBom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
