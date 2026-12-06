@@ -269,7 +269,7 @@ There are no request IDs. A response is simply the next matching line on stdin, 
 | `thinking` | `text` | Model reasoning, when the provider exposes it. |
 | `tool_call` | `id`, `name`, `summary`, `args?`, `agent?` | `agent` is set when a subagent made the call. |
 | `tool_result` | `id`, `name`, `ok`, `output` | `output` is capped at 100,000 characters. |
-| `file_changed` | `path`, `sigil`, `added`, `removed` | One file changed, with line counts. |
+| `file_changed` | `id`, `path`, `sigil`, `added`, `removed`, `oldText`, `newText` | One file changed, with line counts. `id` is the `tool_call` that changed it (since 1.39.0). `oldText` and `newText` are the file before and after, sent only when the client spawned the CLI with `FUSERAFT_BRIDGE_DIFFS=1` and both together are under 100,000 characters; otherwise null. |
 | `file_changes` | `changes[]` (`{sigil, path}`) | Every file the turn changed, sent at the end. |
 | `message_end` | `turnIndex`, `toolCalls[]`, `inputTokens?`, `outputTokens?`, `cachedInputTokens?`, `cumulativeCacheReadTokens?` | The turn finished. |
 | `cancelled` | — | The turn was interrupted. |
@@ -326,6 +326,7 @@ Input is `approval_response` and `interrupt`; `user_input` isn't read. An interr
 | `reason` | Why the approval policy (`repl.approvalPolicy`, `/hitl smart`) asked instead of letting the call through. Show it with the request. |
 | `always` | What an "always" answer would cover ("commands using npm (saved for this directory)"). Offer "always" only when it's present. |
 | `never` | What a "never" answer would cover. Offer "never" only when it's present. |
+| `callId` | The `id` of the `tool_call` being approved, when the call came from the model (since 1.39.0). Null for a subagent's call or a slash command. |
 
 Each is absent or null when it doesn't apply. To answer "always", send `{"type":"approval_response","approved":true,"answer":"always"}`; for "never", `"approved":false,"answer":"never"`. `approved` still decides whether the call runs: an `answer` that contradicts it is ignored, and a CLI too old to know `answer` reads only `approved`.
 

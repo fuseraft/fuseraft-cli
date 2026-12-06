@@ -116,9 +116,12 @@ See [Serve (daemon mode)](https://fuseraft.ai/fuseraft-cli/serve/).
 ## Beyond the terminal
 
 - **[fuseraft for VS Code](https://github.com/fuseraft/fuseraft-vscode)** puts the same chat in a panel beside your editor, with native diff tabs for approvals.
+- **Zed, JetBrains IDEs and other ACP editors** run fuseraft chats through `fuseraft acp`, with approvals as permission prompts and edits as diffs. See [Editors (ACP)](https://fuseraft.ai/fuseraft-cli/acp/).
 - **[fuseraft-web](https://fuseraft.ai/fuseraft-web/)** runs fuseraft in the browser for a team: an account per person, shared approvals, and daemons on other machines.
 
-Both drive the CLI through its versioned [wire protocol](https://fuseraft.ai/fuseraft-cli/protocol/), which you can use from your own scripts too (see [Scripting](https://fuseraft.ai/fuseraft-cli/scripting/)).
+<img src="docs/src/assets/zed-approval.png" alt="fuseraft in Zed's agent panel, asking to apply a patch to receipts.py, with the diff and Allow, Always allow and Deny buttons">
+
+All three drive the CLI through its versioned [wire protocol](https://fuseraft.ai/fuseraft-cli/protocol/), which you can use from your own scripts too (see [Scripting](https://fuseraft.ai/fuseraft-cli/scripting/)).
 
 ## Building from source
 

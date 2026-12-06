@@ -2051,7 +2051,15 @@ internal static class ReplTurn
                             var known = ctx.FileWriteStats.TryRemove(Path.GetFullPath(change.Path, ctx.Cwd), out var stats);
                             int? added = known ? stats.Added : null, removed = known ? stats.Removed : null;
                             if (screen is not null) screen.FileChanged(change.Path, added, removed);
-                            else ReplJsonBridge.Emit(new { type = "file_changed", path = change.Path, sigil = change.Sigil.ToString(), added, removed });
+                            else
+                            {
+                                var diff = ctx.FileWriteDiffs.TryRemove(Path.GetFullPath(change.Path, ctx.Cwd), out var texts) ? texts : default((string Old, string New)?);
+                                ReplJsonBridge.Emit(new
+                                {
+                                    type = "file_changed", id = callId, path = change.Path, sigil = change.Sigil.ToString(), added, removed,
+                                    oldText = diff?.Old, newText = diff?.New,
+                                });
+                            }
                         }
                     }
 

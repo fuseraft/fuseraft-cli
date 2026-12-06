@@ -30,6 +30,9 @@ internal static class ReplJsonBridge
         lock (_gate) Writer.WriteLine(line);
     }
 
+    /// <summary>Set to "1" by a client that wants each <c>file_changed</c> event to carry the file's text before and after.</summary>
+    internal const string DiffsEnvVar = "FUSERAFT_BRIDGE_DIFFS";
+
     // Tool output and thinking can be huge; the panel keeps them for its viewer, so cap what crosses the pipe.
     internal const int MaxToolOutputChars = 100_000;
 

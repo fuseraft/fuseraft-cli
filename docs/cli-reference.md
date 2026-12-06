@@ -2452,6 +2452,24 @@ Unfinished tasks survive a restart: the queue is saved under `~/.fuseraft/state/
 
 ---
 
+## `fuseraft acp`
+
+Serves the [Agent Client Protocol](https://agentclientprotocol.com) over stdio, so editors such as Zed and JetBrains IDEs can run fuseraft chats. The editor starts it; you don't run it yourself. Setup for each editor is in [Editors (ACP)](acp.md).
+
+```bash
+fuseraft acp [--model <id>] [--plugins <list>] [--yolo]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--model <id>` | Model for every chat, instead of the configured default. |
+| `--plugins <list>` | Comma-separated optional plugins to enable, as for `fuseraft repl`. |
+| `--yolo` | No approval prompts and no sandbox, as for `fuseraft repl`. |
+
+Each thread the editor opens is a `fuseraft repl --vscode` process. Approvals become permission requests, with Allow, Always allow, Deny and Never allow. MCP servers the editor passes join that chat. Reopening a thread resumes the chat and sends the whole conversation back. stdout carries only JSON-RPC; logs go to stderr.
+
+---
+
 ## `fuseraft attach`
 
 Connects to a running `fuseraft serve` daemon's socket and lets you dispatch tasks to it interactively — a human front door alongside the MCP one. Whatever you type is sent as a task; the daemon streams back a `queued` acknowledgement (with your queue position), live progress for *whatever task is currently running* (not just your own), and a final result, before prompting you for the next task.

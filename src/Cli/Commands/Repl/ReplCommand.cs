@@ -136,6 +136,24 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             : RunAsync(settings, jsonMode, null, cancellationToken);
     }
 
+    // A keychain that doesn't answer (a locked keyring waiting on its unlock prompt) is reported, not a crash.
+    internal static async Task<string?> TryLoadKeyAsync(IApiKeyStore keyStore, UserConfig cfg)
+    {
+        try
+        {
+            await KeyStorePersistence.LoadAsync(keyStore, cfg);
+            return null;
+        }
+        catch (TimeoutException ex) { return ex.Message; }
+    }
+
+    private static int KeychainFailed(string message, bool jsonMode)
+    {
+        if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = message });
+        else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(message)}[/]");
+        return 1;
+    }
+
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase
         : StringComparison.Ordinal;
@@ -245,8 +263,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     userCfg.ApiKey       = legacyKey;
                     userCfg.ApiKeyOrigin = ProviderKeys.Origin(KeyStorePersistence.EndpointOf(userCfg));
                 }
-                else
-                    await KeyStorePersistence.LoadAsync(keyStore, userCfg);
+                else if (await TryLoadKeyAsync(keyStore, userCfg) is { } keyError)
+                    return KeychainFailed(keyError, jsonMode);
             }
         }
         else if (!string.IsNullOrEmpty(legacyKey))
@@ -257,9 +275,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 AnsiConsole.MarkupLine($"[dim]API key migrated to {Markup.Escape(keyStore.StoreName)}.[/]");
             UserConfigStore.Save(userCfg);
         }
-        else if (userCfg is not null)
+        else if (userCfg is not null && await TryLoadKeyAsync(keyStore, userCfg) is { } keyError)
         {
-            await KeyStorePersistence.LoadAsync(keyStore, userCfg);
+            return KeychainFailed(keyError, jsonMode);
         }
 
         var modelId = ResolveModelId(settings, userCfg);
@@ -463,6 +481,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // they show once the write has gone through (see ReplTurn) — this is the one place that sees both versions whether
         // HITL asks or not.
         var fileWriteStats = new System.Collections.Concurrent.ConcurrentDictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
+        var fileWriteDiffs = new System.Collections.Concurrent.ConcurrentDictionary<string, (string Old, string New)>(StringComparer.Ordinal);
+        var bridgeDiffs    = jsonMode && Environment.GetEnvironmentVariable(ReplJsonBridge.DiffsEnvVar) == "1";
         Func<string, string, string, string, Task<bool>> approveFileWrite =
             ApprovalScope.Guard((action, path, oldContent, newContent) =>
             {
@@ -470,6 +490,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 {
                     var diff = UnifiedDiff.Build(oldContent, newContent);
                     fileWriteStats[Path.GetFullPath(path)] = (diff.Added, diff.Removed);
+                    if (bridgeDiffs && oldContent.Length + newContent.Length <= ReplJsonBridge.MaxToolOutputChars)
+                        fileWriteDiffs[Path.GetFullPath(path)] = (oldContent, newContent);
                 }
                 return hitlState.Enabled
                     ? approvals.FileWriteAsync(path,
@@ -773,6 +795,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             StdinPump   = stdinPump,
             AgentProblems = agentProblems,
             FileWriteStats = fileWriteStats,
+            FileWriteDiffs = fileWriteDiffs,
             Approvals      = approvals,
             ApproveToolAction = approveToolAction,
             Yolo           = yolo,

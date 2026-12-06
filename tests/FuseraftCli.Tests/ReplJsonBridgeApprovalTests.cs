@@ -1,3 +1,4 @@
+using Microsoft.Extensions.AI;
 using fuseraft.Cli;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Core.Interfaces;
@@ -263,5 +264,38 @@ public sealed class ReplJsonBridgeApprovalTests
         Assert.Equal("commands using git", request.RootElement.GetProperty("always").GetString());
         Assert.Equal("commands using git", request.RootElement.GetProperty("never").GetString());
         Assert.Equal("pushes to a remote", request.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task The_request_names_the_tool_call_it_is_for()
+    {
+        var pump = new ReplStdinPump(
+            new StringReader("""{"type":"approval_response","approved":true}""" + "\n"), () => null);
+        var service = new JsonBridgeHumanApprovalService(pump);
+        var events = new StringWriter();
+        var saved = ReplJsonBridge.Writer;
+        ReplJsonBridge.Writer = events;
+        try
+        {
+            CallContext.Set(new FunctionInvocationContext { CallContent = new FunctionCallContent("call-7", "shell_run") });
+            var asked = service.PromptShellCommandAsync("git push", ApprovalOffer.None);
+            pump.Start();
+            Assert.Equal(ApprovalAnswer.Yes, await asked);
+        }
+        finally
+        {
+            CallContext.Set(null);
+            ReplJsonBridge.Writer = saved;
+        }
+
+        using var request = System.Text.Json.JsonDocument.Parse(events.ToString());
+        Assert.Equal("call-7", request.RootElement.GetProperty("callId").GetString());
+    }
+
+    // FunctionInvokingChatClient sets the call it's running for the tool; this sets it the same way.
+    private sealed class CallContext : FunctionInvokingChatClient
+    {
+        private CallContext() : base(null!) { }
+        public static void Set(FunctionInvocationContext? context) => CurrentContext = context;
     }
 }

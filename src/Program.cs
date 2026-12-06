@@ -60,6 +60,8 @@ if (args.Any(a => a is "--version" or "-v"))
 // can configure global state before any services or commands are built.
 bool verbose   = args.Any(a => a is "--verbose");
 bool vsCodeArg = args.Any(a => a is "--vscode");
+// An ACP server's stdout is JSON-RPC, as the bridge's is JSONL: logs go to stderr for both.
+bool stdioProtocol = vsCodeArg || args.FirstOrDefault() == "acp";
 if (vsCodeArg)
     OrchestratorConfigLoader.VsCodeMode = true;
 string? outputPath = null;
@@ -89,7 +91,7 @@ var logConfig = new LoggerConfiguration()
 // In VSCode mode all output must go to stderr so stdout stays a clean JSON stream.
 // Otherwise route through AnsiConsole so Serilog lines coordinate with live displays
 // (spinner, Status) and never land on the wrong terminal row.
-if (vsCodeArg)
+if (stdioProtocol)
     logConfig = logConfig.WriteTo.Console(formatter: maskedFormatter, standardErrorFromLevel: LogEventLevel.Verbose);
 else
     logConfig = logConfig.WriteTo.Sink(new AnsiConsoleSink(maskedFormatter));
@@ -255,6 +257,11 @@ app.Configure(cfg =>
         .WithDescription("Attach to a running `fuseraft serve` daemon and dispatch tasks interactively.")
         .WithExample(["attach"])
         .WithExample(["attach", "--url", "ws://build-box.lan:24601/attach"]);
+
+    cfg.AddCommand<fuseraft.Cli.Acp.AcpCommand>("acp")
+        .WithDescription("Serve the Agent Client Protocol over stdio, for editors such as Zed and JetBrains IDEs.")
+        .WithExample(["acp"])
+        .WithExample(["acp", "--model", "claude-sonnet-4-6"]);
 
     cfg.AddCommand<PluginsCommand>("plugins")
         .WithDescription("List all registered plugins and their functions.")
