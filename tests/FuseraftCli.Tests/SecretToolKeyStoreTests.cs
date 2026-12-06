@@ -32,4 +32,34 @@ public sealed class SecretToolKeyStoreTests
     [Fact]
     public void ParseSearchAccounts_IsEmptyWhenNothingMatched() =>
         Assert.Empty(SecretToolKeyStore.ParseSearchAccounts(""));
+
+    [Fact]
+    public async Task A_lookup_that_never_answers_is_stopped_and_reported()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var dir    = Directory.CreateTempSubdirectory("fuseraft-secret-tool-");
+        var script = Path.Combine(dir.FullName, "secret-tool");
+        // A locked keyring: the lookup waits on an unlock prompt nobody answers.
+        File.WriteAllText(script, "#!/bin/sh\nsleep 60\n");
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        try
+        {
+            var store = new SecretToolKeyStore(program: script, timeout: TimeSpan.FromMilliseconds(300));
+
+            var ex = await Assert.ThrowsAsync<TimeoutException>(() => store.RetrieveAsync("provider:https://example.test:443"));
+
+            Assert.Contains("keyring is locked", ex.Message);
+            await Task.Delay(200);
+            Assert.False(Running(script), "the hung lookup was left running");
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    private static bool Running(string script) =>
+        Directory.EnumerateDirectories("/proc").Any(d =>
+        {
+            try { return File.ReadAllText(Path.Combine(d, "cmdline")).Contains(script); }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        });
 }

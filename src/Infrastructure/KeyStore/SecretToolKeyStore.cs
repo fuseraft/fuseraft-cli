@@ -3,9 +3,10 @@ using System.Diagnostics;
 namespace fuseraft.Infrastructure.KeyStore;
 
 // Linux: GNOME Keyring / libsecret via the secret-tool CLI.
-internal sealed class SecretToolKeyStore(string service = "fuseraft-cli") : IApiKeyStore
+internal sealed class SecretToolKeyStore(string service = "fuseraft-cli", string program = "secret-tool", TimeSpan? timeout = null) : IApiKeyStore
 {
     private readonly string _service = service;
+    private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromSeconds(15);
 
     public string StoreName => "GNOME Keyring (secret-tool)";
 
@@ -83,21 +84,31 @@ internal sealed class SecretToolKeyStore(string service = "fuseraft-cli") : IApi
         catch { return false; }
     }
 
-    private static async Task<(int Exit, string Stdout, string Stderr)> RunAsync(params string[] args)
+    private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(params string[] args)
     {
-        var psi = new ProcessStartInfo("secret-tool", string.Join(' ', args))
+        var psi = new ProcessStartInfo(program, string.Join(' ', args))
         {
             RedirectStandardOutput = true,
             RedirectStandardError  = true,
             UseShellExecute        = false,
         };
         using var p   = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start secret-tool.");
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        // Read stdout and stderr concurrently to prevent pipe-buffer deadlocks.
-        var stdoutTask = p.StandardOutput.ReadToEndAsync(cts.Token);
-        var stderrTask = p.StandardError.ReadToEndAsync(cts.Token);
-        await Task.WhenAll(stdoutTask, stderrTask);
-        await p.WaitForExitAsync(cts.Token);
-        return (p.ExitCode, stdoutTask.Result, stderrTask.Result);
+        using var cts = new CancellationTokenSource(_timeout);
+        try
+        {
+            // Read stdout and stderr concurrently to prevent pipe-buffer deadlocks.
+            var stdoutTask = p.StandardOutput.ReadToEndAsync(cts.Token);
+            var stderrTask = p.StandardError.ReadToEndAsync(cts.Token);
+            await Task.WhenAll(stdoutTask, stderrTask);
+            await p.WaitForExitAsync(cts.Token);
+            return (p.ExitCode, stdoutTask.Result, stderrTask.Result);
+        }
+        catch (OperationCanceledException)
+        {
+            // A locked keyring holds the lookup open on an unlock prompt; left running, each attempt adds another.
+            try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            throw new TimeoutException(
+                $"The keychain didn't answer within {_timeout.TotalSeconds:0} seconds. If your login keyring is locked, unlock it and try again.");
+        }
     }
 }

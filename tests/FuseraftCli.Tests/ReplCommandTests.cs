@@ -68,4 +68,25 @@ public sealed class ReplCommandTests
         Assert.Equal("claude-x", ReplCommand.WithHostModel(null, "claude-x", null)!.ModelId);
         Assert.Null(ReplCommand.WithHostModel(null, null, "anthropic"));
     }
+
+    [Fact]
+    public async Task A_keychain_that_doesnt_answer_is_reported_not_thrown()
+    {
+        var cfg = new UserConfig { ModelId = "claude-sonnet-4-6" };
+
+        var error = await ReplCommand.TryLoadKeyAsync(new SilentKeyStore(), cfg);
+
+        Assert.Contains("keyring is locked", error);
+    }
+
+    private sealed class SilentKeyStore : fuseraft.Infrastructure.KeyStore.IApiKeyStore
+    {
+        public string StoreName => "silent";
+        public bool IsAvailable => true;
+        public Task<string?> RetrieveAsync(string account = "default") =>
+            throw new TimeoutException("The keychain didn't answer within 15 seconds. If your login keyring is locked, unlock it and try again.");
+        public Task StoreAsync(string apiKey, string account = "default") => Task.CompletedTask;
+        public Task DeleteAsync(string account = "default") => Task.CompletedTask;
+        public Task<IReadOnlyList<string>> ListAccountsAsync() => Task.FromResult<IReadOnlyList<string>>([]);
+    }
 }
