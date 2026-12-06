@@ -90,39 +90,41 @@ public sealed class ConsoleHumanApprovalService : IHumanApprovalService
     }
 
     public async Task<bool> PromptShellCommandAsync(string command) =>
-        await PromptShellCommandAsync(command, alwaysLabel: null) != ApprovalAnswer.No;
+        await PromptShellCommandAsync(command, ApprovalOffer.None) is ApprovalAnswer.Yes or ApprovalAnswer.Always;
 
-    public Task<ApprovalAnswer> PromptShellCommandAsync(string command, string? alwaysLabel)
+    public Task<ApprovalAnswer> PromptShellCommandAsync(string command, ApprovalOffer offer)
     {
         using var _ = ReplConsole.SuspendSpinner();
 
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine($"[{ThemeDetector.Warning}]⏸ Shell command requested:[/]");
         AnsiConsole.MarkupLine($"  [dim]{Markup.Escape(command)}[/]");
-        var answer = ReplInput.Approve("Allow?", alwaysLabel);
-        AnsiConsole.MarkupLine(answer != ApprovalAnswer.No ? "[dim]Command allowed.[/]" : "[dim]Command blocked.[/]");
+        ShowReason(offer);
+        var answer = ReplInput.Approve("Allow?", offer);
+        AnsiConsole.MarkupLine(Allowed(answer) ? "[dim]Command allowed.[/]" : "[dim]Command blocked.[/]");
         return Task.FromResult(answer);
     }
 
     public async Task<bool> PromptToolActionAsync(string plugin, string action, string detail) =>
-        await PromptToolActionAsync(plugin, action, detail, alwaysLabel: null) != ApprovalAnswer.No;
+        await PromptToolActionAsync(plugin, action, detail, ApprovalOffer.None) is ApprovalAnswer.Yes or ApprovalAnswer.Always;
 
-    public Task<ApprovalAnswer> PromptToolActionAsync(string plugin, string action, string detail, string? alwaysLabel)
+    public Task<ApprovalAnswer> PromptToolActionAsync(string plugin, string action, string detail, ApprovalOffer offer)
     {
         using var _ = ReplConsole.SuspendSpinner();
 
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine($"[{ThemeDetector.Warning}]⏸ {Markup.Escape(plugin)} action requested:[/]");
         AnsiConsole.MarkupLine($"  [dim]{Markup.Escape(action)} — {Markup.Escape(detail)}[/]");
-        var answer = ReplInput.Approve("Allow?", alwaysLabel);
-        AnsiConsole.MarkupLine(answer != ApprovalAnswer.No ? "[dim]Action allowed.[/]" : "[dim]Action blocked.[/]");
+        ShowReason(offer);
+        var answer = ReplInput.Approve("Allow?", offer);
+        AnsiConsole.MarkupLine(Allowed(answer) ? "[dim]Action allowed.[/]" : "[dim]Action blocked.[/]");
         return Task.FromResult(answer);
     }
 
     public async Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent) =>
-        await PromptFileWriteAsync(action, path, oldContent, newContent, alwaysLabel: null) != ApprovalAnswer.No;
+        await PromptFileWriteAsync(action, path, oldContent, newContent, ApprovalOffer.None) is ApprovalAnswer.Yes or ApprovalAnswer.Always;
 
-    public Task<ApprovalAnswer> PromptFileWriteAsync(string action, string path, string oldContent, string newContent, string? alwaysLabel)
+    public Task<ApprovalAnswer> PromptFileWriteAsync(string action, string path, string oldContent, string newContent, ApprovalOffer offer)
     {
         using var _ = ReplConsole.SuspendSpinner();
 
@@ -130,9 +132,18 @@ public sealed class ConsoleHumanApprovalService : IHumanApprovalService
         AnsiConsole.MarkupLine($"[{ThemeDetector.Warning}]⏸ FileSystem action requested:[/] [dim]{Markup.Escape(action)}[/]");
         AnsiConsole.Write(DiffRenderer.Render(DisplayPath.Relative(path, Directory.GetCurrentDirectory()), oldContent, newContent));
         ReplInput.Screen?.Keep($"{action} {path}", Tui.UnifiedDiff.Build(oldContent, newContent).Text, diff: true);
-        var answer = ReplInput.Approve("Allow?", alwaysLabel);
-        AnsiConsole.MarkupLine(answer != ApprovalAnswer.No ? "[dim]Action allowed.[/]" : "[dim]Action blocked.[/]");
+        ShowReason(offer);
+        var answer = ReplInput.Approve("Allow?", offer);
+        AnsiConsole.MarkupLine(Allowed(answer) ? "[dim]Action allowed.[/]" : "[dim]Action blocked.[/]");
         return Task.FromResult(answer);
+    }
+
+    private static bool Allowed(ApprovalAnswer answer) => answer is ApprovalAnswer.Yes or ApprovalAnswer.Always;
+
+    private static void ShowReason(ApprovalOffer offer)
+    {
+        if (offer.Reason is { Length: > 0 } reason)
+            AnsiConsole.MarkupLine($"  [{ThemeDetector.Warning}]policy:[/] [dim]{Markup.Escape(reason)}[/]");
     }
 
     public Task<string?> PromptPostSessionAsync()

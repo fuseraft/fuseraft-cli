@@ -340,7 +340,29 @@ internal static partial class ReplCommands
         if (string.IsNullOrEmpty(arg))
         {
             AnsiConsole.MarkupLine(HitlStatusMarkup(ctx));
-            AnsiConsole.MarkupLine("[dim]Run[/] [bold]/hitl on[/][dim],[/] [bold]/hitl auto[/] [dim]or[/] [bold]/hitl off[/][dim].[/]");
+            if (PolicyStatusMarkup(ctx) is { } policyStatus) AnsiConsole.MarkupLine(policyStatus);
+            AnsiConsole.MarkupLine("[dim]Run[/] [bold]/hitl on[/][dim],[/] [bold]/hitl auto[/][dim],[/] [bold]/hitl smart[/][dim],[/] [bold]/hitl policy <rule>[/] [dim]or[/] [bold]/hitl off[/][dim].[/]");
+            return CommandResult.Continue;
+        }
+
+        var (verb, rest) = SplitVerb(arg);
+        if (verb is "smart" or "policy")
+        {
+            if (ctx.Approvals?.Policy is not { } policy)
+            {
+                AnsiConsole.MarkupLine("[yellow]This session has no approvals to set a policy for.[/]");
+                return CommandResult.Continue;
+            }
+            if (verb == "policy" && rest.Length == 0)
+            {
+                AnsiConsole.MarkupLine(PolicyStatusMarkup(ctx) ?? "[dim]No approval policy: every call HITL covers asks.[/]");
+                AnsiConsole.MarkupLine("[dim]Set one with[/] [bold]/hitl policy <rule>[/][dim], e.g.[/] /hitl policy read-only is fine, and writes under ./out[dim];[/] [bold]/hitl smart[/] [dim]uses a built-in one;[/] [bold]/hitl policy off[/] [dim]removes it.[/]");
+                return CommandResult.Continue;
+            }
+            policy.Setting = verb == "smart" ? ReplApprovalPolicy.SmartName : rest;
+            if (policy.Active) ctx.HitlMode = true;
+            AnsiConsole.MarkupLine(PolicyStatusMarkup(ctx) ?? "[dim]Approval policy off: every call HITL covers asks again.[/]");
+            await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = $"/hitl {verb}", policy = policy.Setting });
             return CommandResult.Continue;
         }
 
@@ -368,10 +390,18 @@ internal static partial class ReplCommands
             AnsiConsole.MarkupLine("[dim]Usage: /hitl      — show current status[/]");
             AnsiConsole.MarkupLine("[dim]       /hitl on   — require y/N approval before each shell command, FileSystem write/delete, Git write, or write-ish Http call[/]");
             AnsiConsole.MarkupLine("[dim]       /hitl auto — like on, but provably read-only shell commands (ls, git status, grep, …) run without asking[/]");
-            AnsiConsole.MarkupLine("[dim]       /hitl off  — run those calls without approval[/]");
+            AnsiConsole.MarkupLine("[dim]       /hitl smart — like on, but a small model lets through calls a built-in rule finds safe, and asks for the rest[/]");
+            AnsiConsole.MarkupLine("[dim]       /hitl policy <rule> — the same with your own rule in plain words; /hitl policy off removes it[/]");
+            AnsiConsole.MarkupLine("[dim]       /hitl off  — run those calls without approval (\"never\" answers still block)[/]");
         }
         return CommandResult.Continue;
     }
+
+    private static string? PolicyStatusMarkup(ReplSessionContext ctx) =>
+        ctx.Approvals?.Policy?.Setting is not { } setting ? null
+        : setting.Equals(ReplApprovalPolicy.SmartName, StringComparison.OrdinalIgnoreCase)
+            ? "[dim]Approval policy:[/] [green]smart[/]  [dim](a small model lets through calls that only read, build, test or edit the project, and asks for the rest)[/]"
+            : $"[dim]Approval policy:[/] [green]{Markup.Escape(setting)}[/]  [dim](a small model lets through calls this allows, and asks for the rest)[/]";
 
     private static string HitlStatusMarkup(ReplSessionContext ctx) =>
         !ctx.HitlMode

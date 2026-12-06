@@ -432,14 +432,17 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var securityConfig       = TryLoadDefaultSecurityConfig();
         var effectiveShellPolicy = DefaultSecurityPolicy.MergeShellPolicy(securityConfig?.ShellPolicy);
         var fsDenyPatterns       = DefaultSecurityPolicy.MergeFileSystemDeny(securityConfig?.FileSystemPermissions, securityConfig?.DenyCredentialFiles ?? true);
-        // "Always" answers (see ReplApprovals), starting from the ones saved for this directory.
-        var approvals = new ReplApprovals(ReplApprovalStore.ForWorkspace(Directory.GetCurrentDirectory()), Directory.GetCurrentDirectory());
+        // "Always" and "never" answers (see ReplApprovals), starting from the ones saved for this directory, and the
+        // approval policy, whose model is set once the session's is known.
+        var approvalPolicy = new ReplApprovalPolicy { Setting = userCfg?.Repl?.ApprovalPolicy };
+        var approvals = new ReplApprovals(ReplApprovalStore.ForWorkspace(Directory.GetCurrentDirectory()), Directory.GetCurrentDirectory(), approvalPolicy);
+        // A "never" holds with HITL off too: it's the user's own rule, not a prompt.
         using ShellPlugin? shellPlugin  = settings.NoTools ? null : new ShellPlugin(
             sandboxRoot:    sandboxRoot,
             shellPolicy:    effectiveShellPolicy,
             approveCommand: ApprovalScope.Guard(cmd => hitlState.RequiresShellApproval(cmd)
-                ? approvals.ShellAsync(cmd, always => approvalService.PromptShellCommandAsync(cmd, always))
-                : Task.FromResult(true)),
+                ? approvals.ShellAsync(cmd, offer => approvalService.PromptShellCommandAsync(cmd, offer))
+                : Task.FromResult(!approvals.ShellDenied(cmd))),
             includedRoots:  includedRoots,
             blockCredentialFiles: securityConfig?.DenyCredentialFiles ?? true,
             denyPatterns:   fsDenyPatterns);
@@ -449,8 +452,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         Func<string, Func<string, string, Task<bool>>> approveToolAction = pluginName =>
             ApprovalScope.Guard((action, detail) => hitlState.Enabled
                 ? approvals.ToolActionAsync(pluginName, action, detail,
-                    always => approvalService.PromptToolActionAsync(pluginName, action, detail, always))
-                : Task.FromResult(true));
+                    offer => approvalService.PromptToolActionAsync(pluginName, action, detail, offer))
+                : Task.FromResult(!approvals.ToolDenied(pluginName, action, detail)));
 
         // Diff-aware counterpart to approveToolAction, used only by write_file/patch_file
         // (see IHumanApprovalService.PromptFileWriteAsync) so the approval prompt can render
@@ -469,7 +472,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     fileWriteStats[Path.GetFullPath(path)] = (diff.Added, diff.Removed);
                 }
                 return hitlState.Enabled
-                    ? approvals.FileWriteAsync(path, always => approvalService.PromptFileWriteAsync(action, path, oldContent, newContent, always))
+                    ? approvals.FileWriteAsync(path,
+                        offer => approvalService.PromptFileWriteAsync(action, path, oldContent, newContent, offer),
+                        summary: $"{action} {path}\n{UnifiedDiff.Build(oldContent, newContent).Text}")
                     : Task.FromResult(true);
             });
         SubagentPlugin? subagent        = null;
@@ -776,6 +781,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             FlagPlugins    = settings.EnabledPlugins,
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
+        approvalPolicy.Emitter      = emitter;
+        approvalPolicy.CreateClient = () => ReplFactory.CreateSideCallClient(ctx);
         ctx.DisabledCategories.UnionWith(startOffCategories);
         ctx.DisabledTools.UnionWith(startOffTools);
         ctx.ChatOptions = ctx.BuildChatOptions();

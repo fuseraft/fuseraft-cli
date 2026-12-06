@@ -100,6 +100,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 : "repl.dock must be top or bottom.",
             "repl.bell"                => AssignBool(v => config.Repl.Bell = v, value),
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
+            "repl.approvalpolicy"      => Assign(() => config.Repl.ApprovalPolicy =
+                string.IsNullOrWhiteSpace(value) || value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? null : value.Trim()),
             "repl.nobanner"            => AssignBool(v => config.Repl.NoBanner = v, value),
             "repl.verbose"             => AssignBool(v => config.Repl.Verbose = v, value),
             "repl.safemode"            => AssignBool(v => config.Repl.SafeModeDefault = v, value),

@@ -254,7 +254,7 @@ Ignore any stdout line that doesn't parse as JSON. Slash-command output can occa
 | Line | Fields | |
 |------|--------|---|
 | `user_input` | `text`, `images?[]` (`{name, data}` with `data` a base64 data URL), `quiet?` | A message, or a slash command. On the serve socket, each message is dispatched as a new task; a plain text line works too, and images aren't supported there. `quiet: true` on a slash command (stdio) leaves its printed output out of the stream, for a control that shows the result itself, as the VS Code tools menu does from the `tools` event. |
-| `approval_response` | `approved` (bool) | Answers the pending `approval_request`. Anything malformed counts as **denied**, and so does an `interrupt` while it's pending. |
+| `approval_response` | `approved` (bool), optional `answer` (`"always"` or `"never"`) | Answers the pending `approval_request`; `answer` widens a yes to always or a no to never when the request offered it. Anything malformed counts as **denied**, and so does an `interrupt` while it's pending. |
 | `question_response` | `answer` (string, or `null` to skip) | Answers the pending `question`. An `interrupt` while it's pending dismisses it. |
 | `interrupt` | — | Cancels the running turn. Use it on Windows; elsewhere, sending `SIGINT` to the process does the same. |
 
@@ -318,6 +318,16 @@ Input is `approval_response` and `interrupt`; `user_input` isn't read. An interr
 | `tool_action` | `plugin`, `action`, `detail` |
 | `file_write` | `plugin`, `action`, `path`, `oldContent`, `newContent`. Render it as a diff. |
 | `route_approval` | `keyword`, `sourceAgent`, `targetAgent` (serve and run bridge: a flow edge with `Approve: true`; `keyword` is the route name) |
+
+`shell_command`, `tool_action` and `file_write` from the REPL may also carry:
+
+| Field | Meaning |
+|-------|---------|
+| `reason` | Why the approval policy (`repl.approvalPolicy`, `/hitl smart`) asked instead of letting the call through. Show it with the request. |
+| `always` | What an "always" answer would cover ("commands using npm (saved for this directory)"). Offer "always" only when it's present. |
+| `never` | What a "never" answer would cover. Offer "never" only when it's present. |
+
+Each is absent or null when it doesn't apply. To answer "always", send `{"type":"approval_response","approved":true,"answer":"always"}`; for "never", `"approved":false,"answer":"never"`. `approved` still decides whether the call runs: an `answer` that contradicts it is ignored, and a CLI too old to know `answer` reads only `approved`.
 
 New kinds may be added. If a client doesn't recognize a kind, it should show the raw event and ask, or deny it. It must never auto-approve.
 
