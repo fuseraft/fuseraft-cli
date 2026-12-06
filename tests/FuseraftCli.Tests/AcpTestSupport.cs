@@ -12,7 +12,7 @@ internal sealed class LineReader : TextReader
     private readonly Channel<string> _lines = Channel.CreateUnbounded<string>();
 
     public void Send(string line) => _lines.Writer.TryWrite(line);
-    public void Close() => _lines.Writer.TryComplete();
+    public override void Close() => _lines.Writer.TryComplete();
 
     public override async Task<string?> ReadLineAsync() =>
         await _lines.Reader.WaitToReadAsync() && _lines.Reader.TryRead(out var line) ? line : null;

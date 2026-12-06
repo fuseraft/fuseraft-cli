@@ -73,6 +73,18 @@ public sealed class ReplSettings : CommandSettings
     [Description("Skip the default safety gates: no /hitl approval prompts and no filesystem/shell/git sandbox. Restores fully-open behavior for trusted, unattended sessions.")]
     public bool Yolo { get; set; }
 
+    [CommandOption("--sandbox <MODE>")]
+    [Description("Where shell commands run: path (here, confined to the launch folder; the default) or container (in a podman or docker container with the folder mounted, no network).")]
+    public string? Sandbox { get; set; }
+
+    [CommandOption("--sandbox-network")]
+    [Description("Give the shell container a network, for package installs. Needs --sandbox container.")]
+    public bool SandboxNetwork { get; set; }
+
+    [CommandOption("--sandbox-image <IMAGE>")]
+    [Description("Image for the shell container, instead of the project's dev container image or a general one. Needs --sandbox container.")]
+    public string? SandboxImage { get; set; }
+
     [CommandOption("--plain")]
     [Description("Use the line-based REPL instead of the full-screen one. Piped input or output always gets it.")]
     public bool Plain { get; set; }
@@ -374,9 +386,23 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // fully unconstrained, matching pre-safety-default behavior.
         string? sandboxRoot = yolo ? null : Directory.GetCurrentDirectory();
 
+        var sandboxMode = (settings.Sandbox ?? userCfg?.Repl?.Sandbox ?? "path").Trim().ToLowerInvariant();
+        string? sandboxError =
+            sandboxMode is not ("path" or "container") ? $"--sandbox must be path or container, not '{settings.Sandbox ?? userCfg?.Repl?.Sandbox}'."
+            : sandboxMode == "path" && (settings.SandboxNetwork || settings.SandboxImage is not null) ? "--sandbox-network and --sandbox-image need --sandbox container."
+            : sandboxMode == "container" && OperatingSystem.IsWindows() ? "--sandbox container runs on Linux and macOS. On Windows, run fuseraft inside WSL."
+            : null;
+        if (sandboxError is not null)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = sandboxError });
+            else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(sandboxError)}[/]");
+            return 1;
+        }
+        bool containerShell = sandboxMode == "container" && !settings.NoTools;
+
         if (!jsonMode && yolo)
             AnsiConsole.MarkupLine(
-                $"[yellow]⚠ {(settings.Yolo ? "--yolo" : "yolo (repl.yolo setting)")}:[/] [dim]no /hitl approval prompts, no filesystem/shell/git sandbox — full unattended access enabled.[/]");
+                $"[yellow]⚠ {(settings.Yolo ? "--yolo" : "yolo (repl.yolo setting)")}:[/] [dim]no /hitl approval prompts, no filesystem{(containerShell ? "/git sandbox (shell commands still run in the container)" : "/shell/git sandbox")} — full unattended access enabled.[/]");
 
         // --include: additional allowed roots layered on top of sandboxRoot, shared by reference
         // with every sandboxed plugin (see IncludedRootsState) so a HITL-approved sandbox-escape
@@ -455,6 +481,23 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var approvalPolicy = new ReplApprovalPolicy { Setting = userCfg?.Repl?.ApprovalPolicy };
         var approvals = new ReplApprovals(ReplApprovalStore.ForWorkspace(Directory.GetCurrentDirectory()), Directory.GetCurrentDirectory(), approvalPolicy);
         // A "never" holds with HITL off too: it's the user's own rule, not a prompt.
+        // Started now so an image pull is under way before the first command; the ShellPlugin owns and removes it.
+        var shellContainer = containerShell
+            ? new ContainerShell(Directory.GetCurrentDirectory(),
+                new ShellContainerConfig
+                {
+                    Image   = settings.SandboxImage ?? userCfg?.Repl?.SandboxImage,
+                    Network = settings.SandboxNetwork || (userCfg?.Repl?.SandboxNetwork ?? false),
+                    Runtime = userCfg?.Repl?.SandboxRuntime,
+                },
+                () => includedRoots.Snapshot(),
+                notice =>
+                {
+                    if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text = notice });
+                    else AnsiConsole.MarkupLine($"[dim]{Markup.Escape(notice)}[/]");
+                })
+            : null;
+        shellContainer?.StartInBackground();
         using ShellPlugin? shellPlugin  = settings.NoTools ? null : new ShellPlugin(
             sandboxRoot:    sandboxRoot,
             shellPolicy:    effectiveShellPolicy,
@@ -463,7 +506,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 : Task.FromResult(!approvals.ShellDenied(cmd))),
             includedRoots:  includedRoots,
             blockCredentialFiles: securityConfig?.DenyCredentialFiles ?? true,
-            denyPatterns:   fsDenyPatterns);
+            denyPatterns:   fsDenyPatterns,
+            container:      shellContainer);
 
         // Same y/N gate as ShellPlugin's approveCommand above, generalized to the mutating
         // FileSystem/Git/Http tools — see IHumanApprovalService.PromptToolActionAsync.
@@ -775,7 +819,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 skillCount:    discoveredSkills.Count,
                 branch:        TryGetGitBranch(cwd),
                 eventsPath:    verbose ? eventsPath : null,
-                includedRoots: includedRoots.Snapshot());
+                includedRoots: includedRoots.Snapshot(),
+                shell:         shellContainer is null ? null : $"in a container · {shellContainer.Image} · {(shellContainer.Network ? "network on" : "no network")}");
         }
 
         var ctx = new ReplSessionContext(
@@ -796,6 +841,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             AgentProblems = agentProblems,
             FileWriteStats = fileWriteStats,
             FileWriteDiffs = fileWriteDiffs,
+            ShellContainer = shellContainer,
+            IncludedRoots  = includedRoots.Snapshot,
             Approvals      = approvals,
             ApproveToolAction = approveToolAction,
             Yolo           = yolo,

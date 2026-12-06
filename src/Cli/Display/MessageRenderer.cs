@@ -39,7 +39,8 @@ public static class MessageRenderer
         int skillCount,
         string? branch = null,
         string? eventsPath = null,
-        IReadOnlyList<string>? includedRoots = null)
+        IReadOnlyList<string>? includedRoots = null,
+        string? shell = null)
     {
         var ver = typeof(MessageRenderer).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
@@ -62,6 +63,10 @@ public static class MessageRenderer
             ? $"[dim]Included:[/] {Markup.Escape(string.Join(", ", includedRoots.Select(ToDisplayPath)))}\n"
             : string.Empty;
 
+        var shellLine = shell is not null
+            ? $"[dim]Shell:[/]    {Markup.Escape(shell)}\n"
+            : string.Empty;
+
         var content = new Markup(
             $"[bold]fuseraft[/] [dim]- model-agnostic coding agent (v{Markup.Escape(semver)})[/]\n" +
             $"\n" +
@@ -69,6 +74,7 @@ public static class MessageRenderer
             $"[dim]Path:[/]     {Markup.Escape(displayPath)}\n" +
             $"{includedLine}" +
             $"{branchLine}" +
+            $"{shellLine}" +
             $"[dim]Plugins:[/]  {Markup.Escape(pluginList)}\n" +
             $"[dim]Session:[/]  {Markup.Escape(sessionId)}\n" +
             $"\n" +

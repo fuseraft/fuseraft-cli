@@ -102,6 +102,10 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("repl.verbose",        OnOff(repl.Verbose));
         Row("repl.safeMode",       OnOff(repl.SafeModeDefault));
         Row("repl.yolo",           repl.Yolo ? "[yellow]on[/] [dim](no HITL, no sandbox)[/]" : OnOff(false));
+        Row("repl.sandbox",        repl.Sandbox is null ? Default("path") : Markup.Escape(repl.Sandbox));
+        Row("repl.sandboxImage",   repl.SandboxImage is null ? Dim("(dev container image, or a general one)") : Markup.Escape(repl.SandboxImage));
+        Row("repl.sandboxNetwork", OnOff(repl.SandboxNetwork ?? false));
+        Row("repl.sandboxRuntime", repl.SandboxRuntime is null ? Dim("(podman, else docker)") : Markup.Escape(repl.SandboxRuntime));
         Row("repl.hitlAutoApproveReadOnly", OnOff(repl.HitlAutoApproveReadOnly));
         Row("repl.approvalPolicy", repl.ApprovalPolicy is { } policy ? Markup.Escape(policy) : OnOff(false));
         Row("repl.deferTools", repl.DeferTools switch

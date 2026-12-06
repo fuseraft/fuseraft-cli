@@ -312,6 +312,30 @@
         },
         "denyCredentialFiles": {
           "type": "boolean"
+        },
+        "shellContainer": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "image": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "network": {
+              "type": "boolean"
+            },
+            "runtime": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

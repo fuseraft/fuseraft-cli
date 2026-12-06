@@ -93,6 +93,12 @@ internal sealed class ReplSessionContext
     // --yolo (or repl.yolo): the session runs unattended, so a turn that hits a limit stops rather than asking.
     public bool Yolo { get; set; }
 
+    /// <summary>The container shell commands run in, or null when they run on this machine.</summary>
+    public fuseraft.Infrastructure.Plugins.ContainerShell? ShellContainer { get; init; }
+
+    /// <summary>The folders beyond the launch folder the tools may use (<c>--include</c> and approved grants).</summary>
+    public Func<IReadOnlyList<string>> IncludedRoots { get; init; } = () => [];
+
     // The session's --provider/--endpoint, kept across /model and resume; null uses the config's.
     public ConnectionOverride? Connection { get; set; }
 

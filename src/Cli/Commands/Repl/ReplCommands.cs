@@ -27,6 +27,7 @@ internal static partial class ReplCommands
             case "/events":     await CmdEventsAsync(ctx, arg); return CommandResult.Continue;
             case "/safe-mode":    return await CmdSafeModeAsync(ctx, arg);
             case "/hitl":         return await CmdHitlAsync(ctx, arg);
+            case "/sandbox":      CmdSandbox(ctx); return CommandResult.Continue;
             case "/adversarial":  return CmdAdversarial(ctx, arg);
             case "/assist":       return await CmdAssistAsync(ctx, cancellationToken);
             case "/goal":         return await CmdGoalAsync(ctx, arg, cancellationToken);
@@ -145,6 +146,7 @@ internal static partial class ReplCommands
             new("/safe-mode", "Show safe mode status"),
             new("/safe-mode on", "Block Shell, Git, Http tools (by owning plugin, including Extended-bucket tools)"),
             new("/safe-mode off", "Restore prior category disables"),
+            new("/sandbox", "Show where files and shell commands are confined: the folders the tools may use, and whether commands run in a container"),
             new("/hitl", "Show HITL (human-in-the-loop) mode status"),
             new("/hitl on", "Require y/N approval before each shell command, and before each FileSystem write/delete, Git write, or write-ish Http call"),
             new("/hitl smart", "Like on, but a small model lets through calls a built-in rule finds safe and asks about the rest"),

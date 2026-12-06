@@ -107,6 +107,14 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "repl.verbose"             => AssignBool(v => config.Repl.Verbose = v, value),
             "repl.safemode"            => AssignBool(v => config.Repl.SafeModeDefault = v, value),
             "repl.yolo"                => AssignBool(v => config.Repl.Yolo = v, value),
+            "repl.sandbox"             => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "path" or "container"
+                ? Assign(() => config.Repl.Sandbox = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
+                : "repl.sandbox must be path or container.",
+            "repl.sandboximage"        => Assign(() => config.Repl.SandboxImage = string.IsNullOrWhiteSpace(value) ? null : value.Trim()),
+            "repl.sandboxnetwork"      => AssignBool(v => config.Repl.SandboxNetwork = v, value),
+            "repl.sandboxruntime"      => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "podman" or "docker"
+                ? Assign(() => config.Repl.SandboxRuntime = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
+                : "repl.sandboxRuntime must be podman or docker.",
             "repl.autocompact"         => AssignBool(v => config.Repl.AutoCompact = v, value),
             "repl.resumereplayturns"   => AssignNonNegativeInt(v => config.Repl.ResumeReplayTurns = v, value),
             "repl.hitlautoapprovereadonly" => AssignBool(v => config.Repl.HitlAutoApproveReadOnly = v, value),

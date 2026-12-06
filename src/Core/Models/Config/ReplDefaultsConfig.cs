@@ -67,6 +67,22 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("yolo")]
     public bool Yolo { get; set; }
 
+    /// <summary>Where shell commands run: <c>path</c> (here, confined to the launch folder) or <c>container</c>. Like <c>--sandbox</c>.</summary>
+    [JsonPropertyName("sandbox")]
+    public string? Sandbox { get; set; }
+
+    /// <summary>Image for the shell container. Empty picks one from the project's files.</summary>
+    [JsonPropertyName("sandboxImage")]
+    public string? SandboxImage { get; set; }
+
+    /// <summary>Give the shell container a network. Like <c>--sandbox-network</c>.</summary>
+    [JsonPropertyName("sandboxNetwork")]
+    public bool? SandboxNetwork { get; set; }
+
+    /// <summary><c>podman</c> or <c>docker</c> for the shell container. Empty uses podman when it's installed, else docker.</summary>
+    [JsonPropertyName("sandboxRuntime")]
+    public string? SandboxRuntime { get; set; }
+
     /// <summary>Optional plugins enabled by default, e.g. <c>["Scratchpad", "Http"]</c>. Merged with <c>--plugins</c>.</summary>
     [JsonPropertyName("plugins")]
     public List<string> Plugins { get; set; } = [];
