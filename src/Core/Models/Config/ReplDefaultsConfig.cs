@@ -46,6 +46,13 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("approvalPolicy")]
     public string? ApprovalPolicy { get; set; }
 
+    /// <summary>
+    /// MCP tools past this many are deferred: their schemas aren't sent until the model loads them with
+    /// <c>find_tools</c>. Null uses the default (20); 0 never defers.
+    /// </summary>
+    [JsonPropertyName("deferTools")]
+    public int? DeferTools { get; set; }
+
     [JsonPropertyName("noBanner")]
     public bool NoBanner { get; set; }
 

@@ -191,6 +191,30 @@ Built-in tools always keep their names. This applies in `fuseraft repl` too.
 
 ---
 
+## Deferred tools
+
+Every tool's schema goes out with every request, so a server with dozens of tools costs thousands of tokens
+per turn, and the model has to pick from a long list. When an agent's MCP servers bring more than 20 tools,
+their schemas are sent only once the model asks for them. This works the same in `fuseraft repl` and for
+orchestrated agents:
+
+- The model gets one extra tool, `find_tools`, whose description says how many tools are waiting and on
+  which servers. It searches them by keywords, or loads exact names with `select:name1,name2`.
+- A loaded tool can be called in the same turn, and stays loaded for the rest of the chat. Resuming a chat
+  loads again the tools it already called. `/clear` starts over.
+- Built-in tools are never deferred.
+- Loading a tool adds it at the end of the tool list, so the cached part of the request breaks once per
+  load, not on every request.
+- In the REPL, `/tools` marks the tools that are still deferred, and `/context` counts them.
+- Approval, change tracking and the sandbox apply to a loaded tool as to any other.
+- An orchestrated agent starts with the deferred tools its `instructions` name already loaded, so
+  "file each bug with `create_issue`" works on the first call.
+
+Set the threshold in the REPL with `fuseraft settings set repl.deferTools <n>`, and per agent in a team
+file with `advanced.deferTools`. `0` always sends every schema.
+
+---
+
 ## Servers provided by the launcher
 
 A program that starts fuseraft can give it MCP servers of its own through the `FUSERAFT_MCP_SERVERS`

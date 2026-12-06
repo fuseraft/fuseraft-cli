@@ -104,6 +104,12 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("repl.yolo",           repl.Yolo ? "[yellow]on[/] [dim](no HITL, no sandbox)[/]" : OnOff(false));
         Row("repl.hitlAutoApproveReadOnly", OnOff(repl.HitlAutoApproveReadOnly));
         Row("repl.approvalPolicy", repl.ApprovalPolicy is { } policy ? Markup.Escape(policy) : OnOff(false));
+        Row("repl.deferTools", repl.DeferTools switch
+        {
+            null => Dim($"(default: past {fuseraft.Infrastructure.Tools.DeferredTools.DefaultThreshold} MCP tools)"),
+            0    => OnOff(false),
+            var n => $"past {n} MCP tools",
+        });
         Row("repl.autoCompact",    OnOff(repl.AutoCompact));
         Row("repl.autoCompactThreshold",       Tuned(repl.AutoCompactThreshold,       limits.AutoCompactThreshold,       v => v.ToString("0.00")));
         Row("repl.compactPreserveTailRatio",   Tuned(repl.CompactPreserveTailRatio,   limits.PreserveTailRatio,          v => v.ToString("0.00")));

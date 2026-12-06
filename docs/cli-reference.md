@@ -3107,6 +3107,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.dock` | `bottom` (default) or `top`: where the full-screen REPL puts the prompt; `""` resets |
 | `repl.bell` | `true`/`false`: ring the bell when a turn ends or a question waits while you're away (default `true`) |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |
+| `repl.deferTools` | Integer ≥ 0 — past this many MCP tools, their schemas aren't sent until the model loads the ones it needs with `find_tools` (default `20`; `0` never defers). See [MCP — Deferred tools](mcp.md#deferred-tools) |
 | `repl.noBanner` | `true`/`false` |
 | `repl.verbose` | `true`/`false` |
 | `repl.safeMode` | `true`/`false` — engage `/safe-mode` at startup |

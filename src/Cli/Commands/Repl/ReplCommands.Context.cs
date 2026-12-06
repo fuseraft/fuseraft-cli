@@ -36,7 +36,8 @@ internal static partial class ReplCommands
         static int EstMsg(ChatMessage m) =>
             TokenEstimator.EstimateTokens(m.Contents.Sum(AgentContextCompactionFilters.EstimateContentChars));
 
-        var active      = ctx.GetActiveTools();
+        var active      = ctx.GetRequestTools();
+        var deferred    = ctx.DeferredTools.Unloaded.Count;
         var sysTok      = ctx.History.Where(m => m.Role == ChatRole.System).Sum(EstMsg);
         var userTok     = ctx.History.Where(m => m.Role == ChatRole.User).Sum(EstMsg);
         var asstTok     = ctx.History.Where(m => m.Role == ChatRole.Assistant).Sum(EstMsg);
@@ -75,7 +76,7 @@ internal static partial class ReplCommands
             Composition   =
             [
                 ("system prompt", sysTok, null),
-                ($"tools ({active.Count})", toolTok, "every request"),
+                ($"tools ({active.Count})", toolTok, deferred > 0 ? $"every request; {deferred} MCP tools deferred until find_tools loads them" : "every request"),
                 ("your messages", userTok, null),
                 ("replies", asstTok, null),
                 ("tool results", toolResTok, null),
@@ -370,7 +371,7 @@ internal static partial class ReplCommands
         ctx.ModelConfig  = ReplFactory.BuildModelConfig(ctx.ModelId, ctx.UserCfg);
         try
         {
-            var activeTools    = ctx.GetActiveTools();
+            var activeTools    = ctx.GetRequestTools();
             var hasTools       = activeTools.Count > 0;
             ctx.Client         = ReplFactory.BuildClient(ctx.ModelConfig, ctx.Factory, hasTools, ctx.AdaptiveTrimTracker, ctx.Emitter, tools: activeTools, limits: ctx.Limits);
             ctx.StepClient     = ReplFactory.BuildClient(ctx.ModelConfig, ctx.Factory, hasTools, ctx.AdaptiveTrimTracker, ctx.Emitter, ReplTurn.StepIterationLimit, activeTools);
@@ -434,7 +435,7 @@ internal static partial class ReplCommands
         }
 
         var newConfig   = await ReplFactory.SwitchModelConfigAsync(ctx.Factory, ctx.KeyStore, ctx.ModelConfig, newModelId, newEffort);
-        var activeTools = ctx.GetActiveTools();
+        var activeTools = ctx.GetRequestTools();
         var hasTools    = activeTools.Count > 0;
         IChatClient newClient;
         try
@@ -510,7 +511,7 @@ internal static partial class ReplCommands
         }
 
         ctx.ModelConfig = ctx.ModelConfig with { ReasoningEffort = effort };
-        var activeTools = ctx.GetActiveTools();
+        var activeTools = ctx.GetRequestTools();
         var hasTools = activeTools.Count > 0;
         try
         {

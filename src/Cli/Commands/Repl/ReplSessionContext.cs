@@ -6,6 +6,7 @@ using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.KeyStore;
 using fuseraft.Infrastructure.Mcp;
 using fuseraft.Infrastructure.Plugins;
+using fuseraft.Infrastructure.Tools;
 using fuseraft.Orchestration;
 
 namespace fuseraft.Cli.Commands.Repl;
@@ -141,7 +142,7 @@ internal sealed class ReplSessionContext
     {
         get => _stepClient ??= ReplFactory.BuildClient(
                    ModelConfig, Factory, ToolsByCategory.Count > 0,
-                   AdaptiveTrimTracker, Emitter, ReplTurn.StepIterationLimit, GetActiveTools());
+                   AdaptiveTrimTracker, Emitter, ReplTurn.StepIterationLimit, GetRequestTools());
         set => _stepClient = value;
     }
 
@@ -348,6 +349,11 @@ internal sealed class ReplSessionContext
         SessionId       = sessionId;
         StartedAt       = startedAt;
         UserCfg         = userCfg;
+        DeferredTools   = new DeferredTools(finder => new ToolResultLoggingFilter(finder, emitter))
+        {
+            Threshold = userCfg?.Repl?.DeferTools ?? DeferredTools.DefaultThreshold,
+        };
+        DeferredTools.OnLoaded = () => ChatOptions = BuildChatOptions();
         Temperature     = userCfg?.Sampling?.Temperature;
         TopP            = userCfg?.Sampling?.TopP;
         Seed            = userCfg?.Sampling?.Seed;
@@ -382,11 +388,38 @@ internal sealed class ReplSessionContext
         RecoveryHint = null;
     }
 
-    public List<AIFunction> GetActiveTools() => McpToolNames.Disambiguate([.. ToolsByCategory
-        .Where(kv => !DisabledCategories.Contains(kv.Key))
-        .SelectMany(kv => kv.Value
-            .Where(f => !DisabledTools.Contains(f.Name) && IsToolAllowed(f.Name) && PassesSafeMode(kv.Key, f))
-            .Select(f => (McpServerOf(kv.Key), f)))]);
+    /// <summary>Every tool the model may use now, whether or not its schema is sent (see <see cref="GetRequestTools"/>).</summary>
+    public List<AIFunction> GetActiveTools() => [.. GetActiveToolsWithServer().Select(t => t.Tool)];
+
+    /// <summary>The tools a request sends: the active ones, less the MCP tools <see cref="DeferredTools"/> holds back.</summary>
+    public List<AIFunction> GetRequestTools() => DeferredTools.Select(GetActiveToolsWithServer());
+
+    /// <summary>Holds back MCP tool schemas past <c>repl.deferTools</c> until the model loads them with find_tools.</summary>
+    public DeferredTools DeferredTools { get; }
+
+    /// <summary>
+    /// Starts a restored conversation with the deferred tools it already called loaded, so their calls in its history
+    /// still name tools the request sends.
+    /// </summary>
+    public void RestoreLoadedTools()
+    {
+        DeferredTools.Reset();
+        DeferredTools.MarkLoaded(History.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Select(c => c.Name));
+        ChatOptions = BuildChatOptions();
+    }
+
+    private List<(AIFunction Tool, string? Server)> GetActiveToolsWithServer()
+    {
+        var tools = ToolsByCategory
+            .Where(kv => !DisabledCategories.Contains(kv.Key))
+            .SelectMany(kv => kv.Value
+                .Where(f => !DisabledTools.Contains(f.Name) && IsToolAllowed(f.Name) && PassesSafeMode(kv.Key, f))
+                .Select(f => (Server: McpServerOf(kv.Key), Tool: f)))
+            .ToList();
+        // Disambiguate keeps one tool per input, in order.
+        var named = McpToolNames.Disambiguate([.. tools.Select(t => (t.Server, t.Tool))]);
+        return [.. named.Select((tool, i) => (tool, tools[i].Server))];
+    }
 
     // An MCP server's tools sit under "mcp:<server>"; every other category is built in.
     private static string? McpServerOf(string category) =>
@@ -439,7 +472,7 @@ internal sealed class ReplSessionContext
 
     public ChatOptions? BuildChatOptions()
     {
-        var active = GetActiveTools();
+        var active = GetRequestTools();
         var hasTools = active.Count > 0;
         var hasMax   = MaxOutputTokens > 0;
         var hasTemp  = Temperature is not null;
@@ -457,5 +490,5 @@ internal sealed class ReplSessionContext
 
     public int EstimateTokens() =>
         History.Sum(m => TokenEstimator.EstimateTokens(m.Contents.Sum(AgentContextCompactionFilters.EstimateContentChars))) +
-        GetActiveTools().Sum(t => TokenEstimator.EstimateTokens(t.JsonSchema.GetRawText().Length));
+        GetRequestTools().Sum(t => TokenEstimator.EstimateTokens(t.JsonSchema.GetRawText().Length));
 }

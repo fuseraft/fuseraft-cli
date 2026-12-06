@@ -256,7 +256,7 @@ internal static partial class ReplCommands
         // Switch model when the target session used a different one.
         if (!snapshot.ModelId.Equals(ctx.ModelId, StringComparison.OrdinalIgnoreCase))
         {
-            var activeTools = ctx.GetActiveTools();
+            var activeTools = ctx.GetRequestTools();
             var hasTools  = activeTools.Count > 0;
             var newConfig = await ReplFactory.SwitchModelConfigAsync(ctx.Factory, ctx.KeyStore, ctx.ModelConfig, snapshot.ModelId, reasoningEffort: null);
             try
@@ -294,6 +294,7 @@ internal static partial class ReplCommands
         FileLedger.Shared.Clear();
         ctx.AdaptiveTrimTracker.ResetContext();
         ctx.History.AddRange(restored);
+        ctx.RestoreLoadedTools();
 
         ctx.TurnIndex              = snapshot.TurnIndex;
         ctx.PrevTurnTokenEstimate  = 0;

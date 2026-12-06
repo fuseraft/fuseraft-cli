@@ -236,7 +236,7 @@ internal static partial class ReplCommands
             ? [.. gated.Select(t => ReplSessionContext.WrapTool(t, ctx.Emitter, store))]
             : gated;
 
-        var activeTools = ctx.GetActiveTools();
+        var activeTools = ctx.GetRequestTools();
         var hasTools = activeTools.Count > 0;
         ctx.Client     = ReplFactory.BuildClient(ctx.ModelConfig, ctx.Factory, hasTools, ctx.AdaptiveTrimTracker, ctx.Emitter, tools: activeTools, limits: ctx.Limits);
         ctx.StepClient = ReplFactory.BuildClient(ctx.ModelConfig, ctx.Factory, hasTools, ctx.AdaptiveTrimTracker, ctx.Emitter, ReplTurn.StepIterationLimit, activeTools);

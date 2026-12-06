@@ -33,6 +33,18 @@ internal sealed class AgentToolResolver(
         ModelConfig resolvedModel,
         string? sessionId,
         HashSet<ITurnResettable> turnResettables,
+        object resettablesLock) =>
+        [.. ConvertPluginToolsWithServers(config, resolvedModel, sessionId, turnResettables, resettablesLock).Select(t => t.Tool)];
+
+    /// <summary>
+    /// <see cref="ConvertPluginTools"/>, with the MCP server each tool came from (null for a built-in tool), for
+    /// <see cref="fuseraft.Infrastructure.Tools.DeferredTools"/>.
+    /// </summary>
+    public List<(AIFunction Tool, string? Server)> ConvertPluginToolsWithServers(
+        AgentConfig config,
+        ModelConfig resolvedModel,
+        string? sessionId,
+        HashSet<ITurnResettable> turnResettables,
         object resettablesLock)
     {
         // Each tool with the MCP server it came from (null for built-in ones), so clashing names can be told apart.
@@ -136,7 +148,8 @@ internal sealed class AgentToolResolver(
             var i = resolved.FindIndex(f => f.Name == HandoffPlugin.FunctionName);
             if (i >= 0) resolved[i] = new HandoffRouteFunction(resolved[i], config.HandoffRoutes);
         }
-        return resolved;
+        // Disambiguate keeps one tool per input, in order.
+        return [.. resolved.Select((tool, i) => (tool, tools[i].Server))];
     }
 
     /// <summary>

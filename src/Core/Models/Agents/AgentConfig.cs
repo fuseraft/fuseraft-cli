@@ -213,6 +213,12 @@ public record AgentConfig
     public int MaxInTurnToolPairs { get; init; } = 0;
 
     /// <summary>
+    /// MCP tools past this many are deferred: their schemas aren't sent until the agent loads them with
+    /// <c>find_tools</c>. Tools the agent's instructions name start out loaded. Null uses the default (20); 0 never defers.
+    /// </summary>
+    public int? DeferTools { get; init; }
+
+    /// <summary>
     /// Controls how much knowledge retrieval the context assembly pipeline performs
     /// for this agent. Retrieval is always on by default; <c>None</c> is the only
     /// way to disable it for latency-sensitive agents.
