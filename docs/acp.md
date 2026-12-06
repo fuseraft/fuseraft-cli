@@ -5,6 +5,8 @@ description: "fuseraft acp serves the Agent Client Protocol over stdio, so Zed, 
 
 `fuseraft acp` lets an editor that speaks the [Agent Client Protocol](https://agentclientprotocol.com) (ACP) run fuseraft. Zed and JetBrains IDEs are examples. The editor starts `fuseraft acp` and talks to it over stdio. Each thread you open in the editor is a fuseraft REPL chat, with the same tools, approvals, sandbox, memory, skills and MCP servers as `fuseraft repl` and the VS Code panel.
 
+![fuseraft in Zed's agent panel, asking to apply a patch to receipts.py, with the diff and Allow, Always allow and Deny buttons](src/assets/zed-approval.png)
+
 fuseraft needs a model set up first: run `fuseraft setup` once in a terminal, or check that `fuseraft repl` works.
 
 ## Zed
@@ -66,6 +68,8 @@ For example, `"args": ["acp", "--model", "claude-sonnet-4-6"]`.
 | An approval prompt | A permission request (see below) |
 | Slash commands | The editor's `/` command menu |
 | Warnings and errors | Quoted lines in the reply |
+
+![A finished fuseraft turn in Zed: the test run, the patch shown as a diff, and the reply explaining the fix, with the edited file open beside it](src/assets/zed-done.png)
 
 ### Approvals
 
