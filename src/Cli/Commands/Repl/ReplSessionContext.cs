@@ -226,6 +226,9 @@ internal sealed class ReplSessionContext
 
     /// <summary>Lines each pending file write adds and removes, by full path, from its approval check; for the full-screen REPL's ✎ lines.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<string, (int Added, int Removed)> FileWriteStats { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>Each pending file write's before and after text, by full path; kept only for a bridge client that asked for diffs.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, (string Old, string New)> FileWriteDiffs { get; init; } = new(StringComparer.Ordinal);
     public HashSet<string>? PreSafeDisabled;
 
     // HITL (human-in-the-loop) mode — when on, every shell command, FileSystem write/delete,

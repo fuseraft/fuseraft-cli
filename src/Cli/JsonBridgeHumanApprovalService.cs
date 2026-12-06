@@ -1,5 +1,6 @@
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Core.Interfaces;
+using Microsoft.Extensions.AI;
 
 namespace fuseraft.Cli;
 
@@ -45,14 +46,14 @@ public sealed class JsonBridgeHumanApprovalService(ReplStdinPump stdinPump, bool
     public Task<ApprovalAnswer> PromptShellCommandAsync(string command, ApprovalOffer offer) =>
         stdinPump.ReadApprovalAnswerAsync(() => ReplJsonBridge.Emit(new
         {
-            type = "approval_request", kind = "shell_command", command,
+            type = "approval_request", kind = "shell_command", command, callId = CurrentCallId(),
             reason = offer.Reason, always = offer.Always, never = offer.Never,
         }));
 
     public Task<ApprovalAnswer> PromptToolActionAsync(string plugin, string action, string detail, ApprovalOffer offer) =>
         stdinPump.ReadApprovalAnswerAsync(() => ReplJsonBridge.Emit(new
         {
-            type = "approval_request", kind = "tool_action", plugin, action, detail,
+            type = "approval_request", kind = "tool_action", plugin, action, detail, callId = CurrentCallId(),
             reason = offer.Reason, always = offer.Always, never = offer.Never,
         }));
 
@@ -60,8 +61,11 @@ public sealed class JsonBridgeHumanApprovalService(ReplStdinPump stdinPump, bool
         stdinPump.ReadApprovalAnswerAsync(() => ReplJsonBridge.Emit(new
         {
             type = "approval_request", kind = "file_write", plugin = "FileSystem", action, path, oldContent, newContent,
-            reason = offer.Reason, always = offer.Always, never = offer.Never,
+            callId = CurrentCallId(), reason = offer.Reason, always = offer.Always, never = offer.Never,
         }));
+
+    // The tool call being approved, so a client can tie the prompt to the tool_call event it already showed.
+    private static string? CurrentCallId() => FunctionInvokingChatClient.CurrentContext?.CallContent.CallId;
 
     private Task<bool> AskShellAsync(string command) =>
         stdinPump.ReadApprovalResponseAsync(

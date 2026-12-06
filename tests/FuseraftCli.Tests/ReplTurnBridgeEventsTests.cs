@@ -122,6 +122,28 @@ public sealed class ReplTurnBridgeEventsTests : IDisposable
         Assert.Equal("A", change.GetProperty("sigil").GetString());
         Assert.Equal(3, change.GetProperty("added").GetInt32());
         Assert.Equal(1, change.GetProperty("removed").GetInt32());
+        Assert.Equal("call-1", change.GetProperty("id").GetString());
+        Assert.Equal(JsonValueKind.Null, change.GetProperty("newText").ValueKind);
+    }
+
+    [Fact]
+    public async Task FileChanged_CarriesTheTexts_WhenTheWriteKeptThem()
+    {
+        var args = new Dictionary<string, object?> { ["path"] = "notes.txt", ["content"] = "new" };
+        var ctx = NewContext(new ScriptedChatClient(
+        [
+            Update(new FunctionCallContent("call-1", "write_file", args)),
+            Update(new FunctionResultContent("call-1", "Wrote notes.txt")),
+            Update(new TextContent("Done.")),
+        ]));
+        ctx.FileWriteDiffs[Path.GetFullPath(Path.Combine(_home, "notes.txt"))] = ("old", "new");
+
+        await RunTurnAsync(ctx);
+
+        var change = Assert.Single(Events("file_changed"));
+        Assert.Equal("old", change.GetProperty("oldText").GetString());
+        Assert.Equal("new", change.GetProperty("newText").GetString());
+        Assert.Empty(ctx.FileWriteDiffs);
     }
 
     [Fact]

@@ -481,6 +481,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // they show once the write has gone through (see ReplTurn) — this is the one place that sees both versions whether
         // HITL asks or not.
         var fileWriteStats = new System.Collections.Concurrent.ConcurrentDictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
+        var fileWriteDiffs = new System.Collections.Concurrent.ConcurrentDictionary<string, (string Old, string New)>(StringComparer.Ordinal);
+        var bridgeDiffs    = jsonMode && Environment.GetEnvironmentVariable(ReplJsonBridge.DiffsEnvVar) == "1";
         Func<string, string, string, string, Task<bool>> approveFileWrite =
             ApprovalScope.Guard((action, path, oldContent, newContent) =>
             {
@@ -488,6 +490,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 {
                     var diff = UnifiedDiff.Build(oldContent, newContent);
                     fileWriteStats[Path.GetFullPath(path)] = (diff.Added, diff.Removed);
+                    if (bridgeDiffs && oldContent.Length + newContent.Length <= ReplJsonBridge.MaxToolOutputChars)
+                        fileWriteDiffs[Path.GetFullPath(path)] = (oldContent, newContent);
                 }
                 return hitlState.Enabled
                     ? approvals.FileWriteAsync(path,
@@ -791,6 +795,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             StdinPump   = stdinPump,
             AgentProblems = agentProblems,
             FileWriteStats = fileWriteStats,
+            FileWriteDiffs = fileWriteDiffs,
             Approvals      = approvals,
             ApproveToolAction = approveToolAction,
             Yolo           = yolo,
