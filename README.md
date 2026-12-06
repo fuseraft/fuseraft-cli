@@ -75,15 +75,30 @@ fuseraft run --resume                # continue the last unfinished session
 
 ```mermaid
 flowchart LR
-    Planner -->|"brief written"| Developer
-    Developer -->|"files written · tests pass"| Tester
+    Preflight --> Planner
+    Planner -->|"brief written"| PlannerCritic
+    PlannerCritic -->|"brief approved"| Developer
+    PlannerCritic -.->|"brief rejected"| Planner
+    Developer -->|"files written · verify passes"| Tester
     Tester -->|"test report"| Reviewer
-    Reviewer -->|"REVISION REQUIRED"| Developer
-    Tester -->|"BUGS FOUND"| Developer
-    Reviewer -->|"APPROVED"| Done(["✓ Done"])
+    Tester -.->|"a test fails"| Developer
+    Reviewer -.->|"needs fixing"| Developer
+    Reviewer -->|"approved"| Done(["✓ Done"])
 ```
 
-Teams can run in sequence, as a state machine or graph with parallel branches, under an LLM manager (Magentic), as generator-and-critic pairs, or as map-reduce and scatter-gather fan-outs. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points (`solo`, `research`, `debate`, …), and any team you've tuned can become a [template](https://fuseraft.ai/fuseraft-cli/templates/) your whole team starts from.
+Teams can run in sequence, as a state machine or graph with parallel branches, under an LLM manager (Magentic), as generator-and-critic pairs, or as map-reduce and scatter-gather fan-outs. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points: `solo`, `brownfield`, `research`, `debate` and `magentic`.
+
+### Build and share your own templates
+
+A template is a folder with a team file in it, and with `{{model}}` and any variables you declare filled in when someone runs `fuseraft init`. Commit it to `.fuseraft/templates/` and everyone working in the repo sees it in the wizard, or share it as a git repo:
+
+```bash
+fuseraft templates validate ./review-team        # check that it renders and loads
+fuseraft templates add ./review-team             # install it for yourself
+fuseraft init --template review-team --var ticket=SHOP-12
+```
+
+See [Templates](https://fuseraft.ai/fuseraft-cli/templates/) for the format, and [Variables & Special Strings](https://fuseraft.ai/fuseraft-cli/variables/) for every placeholder fuseraft understands.
 
 Start with [Configuration](https://fuseraft.ai/fuseraft-cli/configuration/), [Flows](https://fuseraft.ai/fuseraft-cli/strategies/) and [Gates](https://fuseraft.ai/fuseraft-cli/validators/).
 

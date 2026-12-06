@@ -622,7 +622,7 @@ Shared writable context summary for the current orchestration session. Agents wr
 
 ## Artifact
 
-Fixed-target-path artifact writers for recon and planning-style agents (e.g. the `brownfield` template's Archaeologist, `greenfield`'s Preflight, `audit`'s Auditor and Prioritizer, `devops`'s OpsPlanner, `research`'s Researcher and Critic). Each registered name below is the same underlying class bound at construction to exactly one file path, one required format, and one uniquely-named write tool — there is no path parameter, so a call can never be redirected at the project's own source files the way `write_file`/`patch_file` can. Pair with `capabilities: { FileSystem: [read] }` so the agent can examine the sandbox but can only persist findings through its one write tool.
+Fixed-target-path artifact writers for recon and planning-style agents (e.g. the `swe` template's Preflight, Planner and PlannerCritic, the `brownfield` template's Archaeologist and Planner, and the `research` template's Researcher and Critic). Each registered name below is the same underlying class bound at construction to exactly one file path, one required format, and one uniquely-named write tool — there is no path parameter, so a call can never be redirected at the project's own source files the way `write_file`/`patch_file` can. Pair with `capabilities: { FileSystem: [read] }` so the agent can examine the sandbox but can only persist findings through its one write tool.
 
 Every instance validates `content` against its required format before writing (`json` parses with `System.Text.json`, `yaml` with YamlDotNet, `md` has no required structure), and creates parent directories automatically.
 

@@ -14,7 +14,12 @@ dotnet test tests/FuseraftCli.Tests
 |------|----------------|
 | `TeamCompilerTests.cs` | Team files load strictly (case-insensitive keys, no duplicates) and compile to the state machine, gates and prompts |
 | `LegacyConfigConverterTests.cs` | `fuseraft migrate` turns old `Orchestration:` files into camelCase team files that compile |
-| `InitTemplatesTests.cs` | Every `config/examples` file and `fuseraft init` template compiles and names only real routes |
+| `BuiltinTemplatesTests.cs` | Every built-in template and `config/examples` file compiles, passes the template check and names only real routes |
+| `TemplateRendererTests.cs` | `{{variable}}` rendering: dropped lines, `\{{` escapes, unknown names |
+| `TemplateLoaderTests.cs` | Template folders, manifests and lone team files load strictly |
+| `TemplateCatalogTests.cs` | Project, user and built-in templates resolve by precedence; retired names |
+| `TemplateScaffolderTests.cs` | Variable values resolve, and a template renders and compiles before anything is written |
+| `TeamLintTests.cs` | Instructions that name a route the agent doesn't have |
 | `HandoffRouteFunctionTests.cs` | The `handoff` tool's `route_keyword` is an enum of the step's routes |
 | `HandoffPluginTests.cs` | Handoff tool calls drive state-machine routing |
 | `StateMachineSelectionStrategyTests.cs` | Gate failures, approvals, parallel gates, and corrections that reach handoff agents |

@@ -41,7 +41,7 @@ What it creates on first run:
 To scaffold with a template and model at the same time:
 
 ```bash
-fuseraft init --template graph --model claude-sonnet-4-6
+fuseraft init --template swe --model claude-sonnet-4-6
 ```
 
 ### Step 2: Build the Repository Semantic Graph
