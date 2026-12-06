@@ -319,7 +319,7 @@ An agent with `sees: handoff` (the default) has its context assembled from disk 
 > agents *claimed* and what the change log / execution state actually shows (e.g. an
 > evidence-auditor `verifier` that cross-checks "claimed success without evidence" patterns)
 > needs to see the claims to audit them — isolating it would remove the very signal it exists
-> to check. Give such an agent `sees: fork`, as the Verifier in `config/examples/orchestration.yaml` does.
+> to check. Give such an agent `sees: fork`, as the `swe` template's Verifier does.
 >
 > A declared source resolving to no content is itself a signal worth watching, not just a
 > silent gap — see `empty_sources` in the [`context_assembly` event payload](configuration.md#what-every-run-records).

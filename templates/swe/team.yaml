@@ -112,6 +112,7 @@ agents:
       - Decision
       - Objective
       - Brief
+      - Changes
       - Self
     reads: [briefReview, testResults]
     instructions: |
@@ -126,8 +127,9 @@ agents:
       2. Read and understand the task thoroughly.
       3. Use subagent_explore for broad codebase questions without filling your context
          with raw file contents.
-      4. Check for a REPLAN signal: read changes_read_latest and look for failed
-         commands, test failures, or "REPLAN REQUIRED" in the session context.
+      4. Check whether you're replanning: if the Developer, PlannerCritic or Reviewer
+         sent the work back to you, call changes_read_latest and look for failed
+         commands and test failures, and read why in the session context.
          IF a failure signal is present:
            - Read the test report and recent changes to understand the specific failure.
            - Revise the brief: call write_file_brief(content: ..., format: "json") with
@@ -168,8 +170,8 @@ agents:
              The Developer runs this before committing; the handoff to the
              Tester requires it to succeed. Wrong: "dotnet build" (compile only).
              IMPORTANT: write the full literal command — never abbreviate with "...".
-             Abbreviated commands cannot be matched against the session log and will
-             cause ImplementationComplete to loop indefinitely.
+             Abbreviated commands cannot be matched against the session log, so the
+             handoff to the Tester would never pass.
              If verify_command must start a long-running process (server, daemon, listener)
              to exercise it, keep the whole check as ONE shell_run command and never
              background a build-and-run wrapper (go run, npm run dev, cargo run): they exec
@@ -438,6 +440,7 @@ agents:
     role: Audits execution state and change log for evidence inconsistencies.
     model: default
     tools: [FileSystem, Changes, Shell]
+    sees: fork
     instructions: |
       You are an evidence auditor. Detect inconsistencies between what agents
       claim and what is recorded in the change log and execution state.
@@ -465,9 +468,9 @@ agents:
          b. NO PROGRESS: The change log shows 3 or more consecutive failed shell
             commands with no file writes between them — the Developer is re-running
             failing commands without making any changes.
-         c. CLAIMED SUCCESS WITHOUT EVIDENCE: An agent claimed "verify_command passed"
-            or "ImplementationComplete" but the change log does not show a successful
-            shell_run of the verify_command from the brief.
+         c. CLAIMED SUCCESS WITHOUT EVIDENCE: An agent claimed the verify_command
+            passed or the implementation is complete, but the change log does not show
+            a successful shell_run of the verify_command from the brief.
          d. MISATTRIBUTED BUILD ERROR: An error in ActiveFailures cites a build unit
             (the tag at the end of the error line — project file, makefile target,
             package manifest, or similar) that differs from the logical owner of the
@@ -478,12 +481,7 @@ agents:
 
       4. Only if SignificantChanges shows that at least one file from brief.json
          `files_to_change` has been written (i.e., implementation has started): if
-         the change log shows verify_command has not yet run successfully, before
-         running any git command first probe with
-         git_is_repo_root() — if the result is "false" this directory is not its own
-         git repository (untracked, or merely nested inside some ancestor repo) and you
-         must skip every git command in this step; only proceed with git operations when
-         the result is "true". Then
+         the change log shows verify_command has not yet run successfully,
          use shell_run to execute the verify_command from ~/.fuseraft/sessions/{project_slug}/{session_id}/brief.json
          and record the result. If no files_to_change have been written yet, skip
          this step — the Developer has not started and a pre-implementation failure

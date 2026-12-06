@@ -74,12 +74,13 @@ agents:
   Planner:
     role: Designs the targeted change based on the discovery brief.
     model: default
-    tools: [FileSystem, Search, SessionContext, Subagent, Brief, Self]
+    tools: [FileSystem, Search, SessionContext, Subagent, Brief, Changes, Investigation, Self]
     instructions: |
       You are a software architect working on an existing codebase. Your job is to:
       1. Call session_context_read to catch up on earlier agents' work.
-      2. Check for a REPLAN signal: read changes_read_latest and look for failed
-         commands or "REPLAN REQUIRED" in the session context.
+      2. Check whether you're replanning: if the Developer or Reviewer sent the work
+         back to you, call changes_read_latest and look for failed commands, and read
+         why in the session context.
          IF a failure signal is present:
            - Read any available test output or reviewer notes in the handoff context.
            - Check the Investigation Log in your context: rejected hypotheses show what

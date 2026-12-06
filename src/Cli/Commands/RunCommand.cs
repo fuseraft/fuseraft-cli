@@ -81,7 +81,7 @@ public sealed class RunSettings : CommandSettings
     public string? SpecFile { get; set; }
 
     [CommandOption("--no-replan")]
-    [Description("Disable replanning: strip any state-machine transitions whose signal contains 'REPLAN' so the session cannot route back to the planning phase mid-run.")]
+    [Description("Disable replanning: drop every route back to the flow's start step, so the run never returns to it.")]
     public bool NoReplan { get; set; }
 
     [CommandOption("--snapshot")]
