@@ -153,8 +153,31 @@ public sealed class AcpTranslatorTests
         Assert.Equal("c1", request["toolCall"]!["toolCallId"]!.GetValue<string>());
         Assert.Null(request["toolCall"]!["title"]);
         Assert.Equal("diff", request["toolCall"]!["content"]![0]!["type"]!.GetValue<string>());
-        Assert.Equal("diff", result["content"]![0]!["type"]!.GetValue<string>());
+        Assert.Equal("diff", Assert.Single(result["content"]!.AsArray())!["type"]!.GetValue<string>());
         Assert.Empty(written);
+    }
+
+    [Theory]
+    [InlineData("src/a.cs", "src/a.cs")]
+    [InlineData("<cwd>/src/a.cs", "src/a.cs")]
+    [InlineData("<cwd>", ".")]
+    public void A_title_shows_project_paths_from_the_project(string summary, string shown)
+    {
+        var update = Assert.Single(Translate(new AcpTranslator(Cwd),
+            new { type = "tool_call", id = "c1", name = "list_files", summary = summary.Replace("<cwd>", Cwd) }));
+
+        Assert.Equal($"list_files {shown}", update["title"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void A_title_keeps_a_path_outside_the_project_whole()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), "elsewhere", "b.cs");
+
+        var update = Assert.Single(Translate(new AcpTranslator(Cwd),
+            new { type = "tool_call", id = "c1", name = "read_file", summary = outside }));
+
+        Assert.Equal($"read_file {outside}", update["title"]!.GetValue<string>());
     }
 
     [Fact]

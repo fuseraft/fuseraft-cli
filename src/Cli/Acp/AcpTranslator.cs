@@ -102,7 +102,7 @@ internal sealed class AcpTranslator(string cwd)
         {
             ["sessionUpdate"] = "tool_call",
             ["toolCallId"]    = id,
-            ["title"]         = Title(agent is null ? name : $"{agent} → {name}", Str(evt, "summary")),
+            ["title"]         = Title(agent is null ? name : $"{agent} → {name}", ShortPath(Str(evt, "summary"))),
             ["kind"]          = ToolKind(name),
             ["status"]        = agent is null ? "in_progress" : "completed",
         };
@@ -117,13 +117,14 @@ internal sealed class AcpTranslator(string cwd)
         var ok = evt["ok"]?.GetValueKind() == JsonValueKind.True;
 
         var content = new JsonArray();
-        // The approval's diff; file_changed sends the written one only if it differs.
+        // The approval's diff; file_changed sends the written one only if it differs. A diff says all the
+        // "[OK] Patched '/abs/path'…" line would, so the line is shown only without one.
         if (ok && _approvalDiffs.Remove(id, out var diff))
         {
             content.Add(diff);
             _lastDiff[id] = diff.DeepClone();
         }
-        if (Str(evt, "output") is { Length: > 0 } output) content.Add(TextContent(output));
+        else if (Str(evt, "output") is { Length: > 0 } output) content.Add(TextContent(output));
 
         yield return new JsonObject
         {
@@ -446,6 +447,16 @@ internal sealed class AcpTranslator(string cwd)
     private static void Separate(StringBuilder text)
     {
         if (text.Length > 0 && !char.IsWhiteSpace(text[^1])) text.Append(' ');
+    }
+
+    // A title is read at a glance: a path in the project is shown from the project, the project itself as ".".
+    private string? ShortPath(string? summary)
+    {
+        if (summary is null || !Path.IsPathFullyQualified(summary)) return summary;
+        var relative = Path.GetRelativePath(Cwd, summary);
+        return relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) || Path.IsPathRooted(relative)
+            ? summary
+            : relative.Replace('\\', '/');
     }
 
     private static string Title(string name, string? summary) =>
