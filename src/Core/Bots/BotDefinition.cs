@@ -82,6 +82,16 @@ public sealed record BotDefinition(
     public IReadOnlyList<string> Ask { get; init; } = [];
 
     /// <summary>
+    /// <c>approvals.approvers</c>: who may answer each ask rule, by user name or crew role. A shared crew host enforces it;
+    /// at a terminal, whoever can run fuseraft in this home answers.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>Who may approve <paramref name="request"/>: the approvers of the first ask rule covering it; empty means anyone.</summary>
+    public IReadOnlyList<string> ApproversFor(BotApprovalRequest? request) =>
+        request is not null && BotPolicy.FirstAsk(this, request) is { } rule && Approvers.TryGetValue(rule, out var who) ? who : [];
+
+    /// <summary>
     /// What a person agrees to when they enable the bot: its model, tools, approvals, triggers, workspace and budget.
     /// A change to any of them (an edit, a pull, the bot rewriting its own file) turns the bot off until it is enabled
     /// again. Its description, goal and instructions aren't part of it: they can't give it anything its approvals don't.
@@ -94,7 +104,8 @@ public sealed record BotDefinition(
             Model ?? "",
             Tools is null ? "(read-only)" : Sorted(Tools),
             Sorted(Allow),
-            Deny.Count == 0 && Ask.Count == 0 ? "" : $"deny:{Sorted(Deny)}|ask:{Sorted(Ask)}",
+            (Deny.Count == 0 && Ask.Count == 0 ? "" : $"deny:{Sorted(Deny)}|ask:{Sorted(Ask)}") +
+                (Approvers.Count == 0 ? "" : "|approvers:" + Sorted(Approvers.Select(kv => $"{kv.Key.Trim()}={Sorted(kv.Value)}"))),
             Sorted(Triggers.Select(t => $"{t.Key}|{t.Message}")),
             Workspace.ToString(),
             $"{Budget.MaxWakesPerDay}/{Budget.MaxAudits}/{Budget.MaxMinutes}/{Budget.MaxTokens}/{Budget.MaxTokensPerDay}");
@@ -259,7 +270,7 @@ public static class BotDefinitionLoader
         }
 
         var triggers  = ParseTriggers(fm, Error);
-        var (allow, deny, ask) = ParseApprovals(fm, Error);
+        var (allow, deny, ask, approvers) = ParseApprovals(fm, Error);
         var budget    = ParseBudget(fm, Error);
         var workspace = BotWorkspace.Shared;
         if (Scalar(fm, "workspace") is { } ws)
@@ -284,7 +295,7 @@ public static class BotDefinitionLoader
             Budget:     budget,
             Workspace:  workspace,
             TimeZone:   timeZone,
-            SourcePath: path) { Deny = deny, Ask = ask };
+            SourcePath: path) { Deny = deny, Ask = ask, Approvers = approvers };
         return true;
     }
 
@@ -357,17 +368,20 @@ public static class BotDefinitionLoader
         return result;
     }
 
-    private static (List<string> Allow, List<string> Deny, List<string> Ask) ParseApprovals(Dictionary<string, object?> fm, Action<string> error)
+    private static readonly Regex ApproverPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._@-]{0,99}$", RegexOptions.Compiled);
+
+    private static (List<string> Allow, List<string> Deny, List<string> Ask, Dictionary<string, IReadOnlyList<string>> Approvers) ParseApprovals(
+        Dictionary<string, object?> fm, Action<string> error)
     {
-        if (!fm.TryGetValue("approvals", out var raw) || raw is null) return ([], [], []);
+        if (!fm.TryGetValue("approvals", out var raw) || raw is null) return ([], [], [], []);
         if (raw is not IDictionary<object, object?> map)
         {
             error("'approvals' must be a mapping, e.g. 'approvals: { allow: [write_file, \"shell: dotnet test\"] }'");
-            return ([], [], []);
+            return ([], [], [], []);
         }
-        string[] fields = ["allow", "ask", "deny"];
+        string[] fields = ["allow", "ask", "deny", "approvers"];
         foreach (var key in map.Keys.Select(k => k.ToString()).Where(k => !fields.Contains(k, StringComparer.OrdinalIgnoreCase)))
-            error($"approvals: unknown field '{key}' (allow, ask, deny; anything not allowed goes to the inbox while nobody is watching)");
+            error($"approvals: unknown field '{key}' (allow, ask, deny, approvers; anything not allowed goes to the inbox while nobody is watching)");
 
         List<string> Rules(string field, bool paths)
         {
@@ -378,7 +392,36 @@ public static class BotDefinitionLoader
                           (paths ? ", or 'path: <glob>')" : ")"));
             return rules;
         }
-        return (Rules("allow", paths: false), Rules("deny", paths: true), Rules("ask", paths: true));
+        var ask = Rules("ask", paths: true);
+        return (Rules("allow", paths: false), Rules("deny", paths: true), ask, ParseApprovers(map, ask, error));
+    }
+
+    private static Dictionary<string, IReadOnlyList<string>> ParseApprovers(IDictionary<object, object?> approvals, List<string> ask, Action<string> error)
+    {
+        var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var raw = approvals.FirstOrDefault(kv => "approvers".Equals(kv.Key.ToString(), StringComparison.OrdinalIgnoreCase)).Value;
+        if (raw is null) return result;
+        if (raw is not IDictionary<object, object?> map)
+        {
+            error("approvals.approvers must map an ask rule to who may approve it, e.g. 'approvers: { \"shell: gh release\": [owner, sam] }'");
+            return result;
+        }
+        foreach (var (key, value) in map)
+        {
+            var rule = key.ToString()?.Trim() ?? "";
+            var asked = ask.FirstOrDefault(a => a.Trim() == rule);
+            if (asked is null)
+            {
+                error($"approvals.approvers: '{rule}' isn't one of the ask rules; only an ask rule has approvers");
+                continue;
+            }
+            var who = ToList(value);
+            if (who.Count == 0) error($"approvals.approvers: '{rule}' names nobody");
+            foreach (var name in who.Where(n => !ApproverPattern.IsMatch(n)))
+                error($"approvals.approvers: '{name}' isn't a user name or role");
+            result[asked] = who;
+        }
+        return result;
     }
 
     private static BotBudget ParseBudget(Dictionary<string, object?> fm, Action<string> error)

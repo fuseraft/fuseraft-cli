@@ -140,4 +140,54 @@ public sealed class BotPolicyTests : IDisposable
 
         Assert.Contains(result.Problems, p => p.Contains(expected));
     }
+
+    [Fact]
+    public void The_first_ask_rule_covering_a_call_names_who_approves_it()
+    {
+        var bot = Bot("  ask: ['shell: gh release', 'shell: terraform']\n  approvers:\n    'shell: terraform': [owner, sam]");
+
+        Assert.Equal(["owner", "sam"], bot.ApproversFor(Shell("cd infra && terraform apply")));
+        Assert.Empty(bot.ApproversFor(Shell("gh release create v1")));
+        Assert.Empty(bot.ApproversFor(Shell("make")));
+        Assert.Empty(bot.ApproversFor(null));
+    }
+
+    [Fact]
+    public void Approvers_are_part_of_what_a_person_enables_and_leave_other_bots_fingerprints_alone()
+    {
+        var plain = Bot("  ask: ['shell: terraform']");
+        var named = Bot("  ask: ['shell: terraform']\n  approvers: { 'shell: terraform': [owner] }");
+        var other = Bot("  ask: ['shell: terraform']\n  approvers: { 'shell: terraform': [sam] }");
+
+        Assert.NotEqual(plain.Fingerprint(), named.Fingerprint());
+        Assert.NotEqual(named.Fingerprint(), other.Fingerprint());
+        // Pinned: a bot without approvers must keep the fingerprint it was enabled with before approvers existed.
+        Assert.Equal("381a979bd8513ef0", plain.Fingerprint());
+    }
+
+    [Theory]
+    [InlineData("  ask: [git_push]\n  approvers: { 'shell: rm': [owner] }", "isn't one of the ask rules")]
+    [InlineData("  ask: [git_push]\n  approvers: { git_push: [] }", "names nobody")]
+    [InlineData("  ask: [git_push]\n  approvers: { git_push: ['a b'] }", "isn't a user name or role")]
+    [InlineData("  ask: [git_push]\n  approvers: [owner]", "must map an ask rule")]
+    public void Malformed_approvers_are_load_errors(string approvals, string expected)
+    {
+        Directory.CreateDirectory(BotDefinitionLoader.Directory(_home.Project));
+        File.WriteAllText(Path.Combine(BotDefinitionLoader.Directory(_home.Project), "bad.md"),
+            $"---\ndescription: d\ngoal: g\napprovals:\n{approvals}\n---\nBody.\n");
+
+        var result = BotDefinitionLoader.LoadAll(_home.Project);
+
+        Assert.Contains(result.Problems, p => p.Contains(expected));
+    }
+
+    [Fact]
+    public void An_inbox_item_carries_the_approvers_the_bot_file_names_now()
+    {
+        var bot   = Bot("  ask: ['shell: terraform']\n  approvers: { 'shell: terraform': [owner] }");
+        var store = _home.Store("ops");
+        var item  = store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Approval, Request = Shell("terraform apply"), CreatedAt = DateTimeOffset.UtcNow });
+
+        Assert.Equal(["owner"], WireBotInboxItem.From(bot, item).Approvers);
+    }
 }

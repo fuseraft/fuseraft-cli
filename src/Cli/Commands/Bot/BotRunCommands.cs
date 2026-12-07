@@ -47,6 +47,10 @@ public sealed class BotWakeSettings : BotSandboxSettings
     [CommandOption("--json")]
     [Description("Print the run as one JSON object to stdout (see docs/protocol.md).")]
     public bool Json { get; set; }
+
+    [CommandOption("--by <NAME>")]
+    [Description("Who asked for the wake, for the audit log, when a program wakes it for a person (fuseraft-web does).")]
+    public string? By { get; set; }
 }
 
 /// <summary><c>fuseraft bot wake</c>: one wake now, with nobody asked anything while it runs.</summary>
@@ -68,7 +72,8 @@ public sealed class BotWakeCommand : AsyncCommand<BotWakeSettings>
             ReplArgs = settings.ReplArgs(),
             Progress = line => console.MarkupLine($"[dim]{Markup.Escape(line)}[/]"),
         };
-        var request = new BotWakeRequest("a person (bot wake)", settings.Message);
+        var by = settings.By?.Trim() is { Length: > 0 } ? BotCli.By(settings.By) : null;
+        var request = new BotWakeRequest(by is null ? "a person (bot wake)" : $"{by} (bot wake)", settings.Message, By: by ?? BotCli.LocalUser);
         var run = await waker.WakeAsync(bot, store, request, cancellationToken,
             () => BotWorktree.EnsureAsync(bot, store, BotTriggers.DefaultRunner, cancellationToken));
 

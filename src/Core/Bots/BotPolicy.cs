@@ -55,7 +55,10 @@ public static class BotPolicy
         : null;
 
     /// <summary>Whether an <c>ask</c> rule covers the call: such a call can only ever be approved once.</summary>
-    public static bool Asks(BotDefinition bot, BotApprovalRequest request) => FirstCovering(bot.Ask, request) is not null;
+    public static bool Asks(BotDefinition bot, BotApprovalRequest request) => FirstAsk(bot, request) is not null;
+
+    /// <summary>The first ask rule that covers the call, as written in the file; it decides who approves.</summary>
+    public static string? FirstAsk(BotDefinition bot, BotApprovalRequest request) => FirstCovering(bot.Ask, request);
 
     private static string? FirstAllowing(IEnumerable<string> rules, BotApprovalRequest request) =>
         rules.FirstOrDefault(r => BotApprovalRule.Parse(r) is { } rule && rule.Allows(request));

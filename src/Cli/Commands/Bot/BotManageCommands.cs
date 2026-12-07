@@ -54,6 +54,10 @@ public sealed class BotNewSettings : CommandSettings
     [Description("Give the bot its own git worktree on branch bots/<name> instead of working in the checkout.")]
     public bool Worktree { get; set; }
 
+    [CommandOption("--by <NAME>")]
+    [Description("Who creates it, for the audit log, when a program acts for a person (fuseraft-web does).")]
+    public string? By { get; set; }
+
     [CommandOption("--personal")]
     [Description("A bot of your own: its file goes in your fuseraft home, not the project, and it runs only where it's defined.")]
     public bool Personal { get; set; }
@@ -100,7 +104,7 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         var store = new BotStore(BotCli.ProjectRoot, bot.Name);
         store.EnsureNotes();
         // Whoever creates a bot has just chosen what it may do; a bot file that arrives any other way waits for bot enable.
-        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.LocalUser);
+        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.By(settings.By));
 
         var exposure = string.Join(" ", new[] { BotCli.ExposureWarning(bot), BotCli.AnyCodeWarning(bot) }.OfType<string>()) is { Length: > 0 } w ? w : null;
         if (settings.Json)
@@ -209,7 +213,8 @@ public sealed class BotInboxCommand : Command<BotInboxSettings>
         {
             var status = i.Status == BotInboxStatus.Pending ? ""
                 : $" [dim]({i.Status}{(i.ResolvedBy is { } who ? $" by {Markup.Escape(who)}" : "")}{(i.Answer is { } a ? $": {Markup.Escape(a)}" : "")})[/]";
-            AnsiConsole.MarkupLine($"[yellow]{i.Id}[/] [bold]{Markup.Escape(i.Bot)}[/] {(i.Kind == BotInboxKinds.Question ? "asks" : "wants to")} {Markup.Escape(i.Description)}{status}");
+            var approvers = i.Status == BotInboxStatus.Pending && i.Approvers.Count > 0 ? $" [dim](approved by {Markup.Escape(string.Join(", ", i.Approvers))})[/]" : "";
+            AnsiConsole.MarkupLine($"[yellow]{i.Id}[/] [bold]{Markup.Escape(i.Bot)}[/] {(i.Kind == BotInboxKinds.Question ? "asks" : "wants to")} {Markup.Escape(i.Description)}{approvers}{status}");
         }
         AnsiConsole.MarkupLine("\n[dim]Answer with[/] [bold]fuseraft bot approve <bot> <id> [[--always]][/][dim],[/] [bold]fuseraft bot deny <bot> <id>[/][dim] or[/] [bold]fuseraft bot answer <bot> <id> \"…\"[/][dim].[/]");
         return 0;
@@ -291,6 +296,10 @@ public sealed class BotSendSettings : CommandSettings
     [CommandArgument(1, "<message>")]
     [Description("The message. It's given to the bot at its next wake, and wakes it when it has a mail trigger.")]
     public string Message { get; set; } = string.Empty;
+
+    [CommandOption("--by <NAME>")]
+    [Description("Who sends it, for the bot and the audit log, when a program sends for a person (fuseraft-web does).")]
+    public string? By { get; set; }
 }
 
 /// <summary><c>fuseraft bot send</c>: leaves a bot a message, as another bot of the crew would.</summary>
@@ -301,7 +310,10 @@ public sealed class BotSendCommand : Command<BotSendSettings>
         if (BotCli.Find(settings.Name, json: false) is not var (bot, store)) return 1;
         try
         {
-            BotMail.Send(store, "a person", settings.Message);
+            var by = BotCli.By(settings.By);
+            BotMail.Send(store, settings.By is { Length: > 0 } ? by : "a person", settings.Message);
+            BotAudit.Append(store, new BotAuditEntry { At = DateTimeOffset.UtcNow, Event = BotAuditEvents.Message, Where = "mail", By = by,
+                                                       Detail = settings.Message.Length > 200 ? settings.Message[..200] + "…" : settings.Message });
         }
         catch (ArgumentException ex)
         {
@@ -320,6 +332,17 @@ public sealed class BotEnableSettings : BotNameSettings
     [CommandOption("-y|--yes")]
     [Description("Enable without asking. Needed when nobody is at the terminal.")]
     public bool Yes { get; set; }
+
+    [CommandOption("--by <NAME>")]
+    [Description("Who enables it, for the audit log, when a program acts for a person (fuseraft-web does).")]
+    public string? By { get; set; }
+}
+
+public sealed class BotPauseSettings : BotNameSettings
+{
+    [CommandOption("--by <NAME>")]
+    [Description("Who pauses or resumes it, for the audit log, when a program acts for a person (fuseraft-web does).")]
+    public string? By { get; set; }
 }
 
 /// <summary>
@@ -339,7 +362,7 @@ public sealed class BotEnableCommand : Command<BotEnableSettings>
             AnsiConsole.MarkupLine($"  model      {Markup.Escape(b.Model ?? "(default)")}");
             AnsiConsole.MarkupLine($"  tools      {Markup.Escape(b.Tools is null ? "read-only" : b.AllTools ? "all" : string.Join(", ", b.Tools))}");
             AnsiConsole.MarkupLine($"  allowed    {Markup.Escape(b.Allow.Count == 0 ? "nothing that needs approval" : string.Join(", ", b.Allow))} [dim](with nobody asked)[/]");
-            if (b.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(string.Join(", ", b.Ask))} [dim](a person, every time)[/]");
+            if (b.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(BotCli.AskRules(b))} [dim](a person, every time)[/]");
             if (b.Deny.Count > 0) AnsiConsole.MarkupLine($"  refused    {Markup.Escape(string.Join(", ", b.Deny))} [dim](nobody can approve them)[/]");
             foreach (var t in b.Triggers) AnsiConsole.MarkupLine($"  wakes on   {Markup.Escape(t.Describe())}");
             if (b.Triggers.Count == 0) AnsiConsole.MarkupLine("  wakes on   [dim]only bot wake[/]");
@@ -357,20 +380,22 @@ public sealed class BotEnableCommand : Command<BotEnableSettings>
                 if (!AnsiConsole.Confirm($"Let {Markup.Escape(b.Name)} run here with these?", defaultValue: false)) return 1;
             }
         }
-        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.LocalUser);
+        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.By(settings.By));
         if (settings.Json) return WireProtocol.WriteItem(WireBot.From(bot, store, DateTimeOffset.UtcNow, withNotes: false));
         AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(bot.Name)} is enabled. A change to what it may do turns it off until you enable it again.");
         return 0;
     }
 }
 
-public sealed class BotPauseCommand : Command<BotNameSettings>
+public sealed class BotPauseCommand : Command<BotPauseSettings>
 {
-    public override int Execute(CommandContext context, BotNameSettings settings, CancellationToken cancellationToken)
+    public override int Execute(CommandContext context, BotPauseSettings settings, CancellationToken cancellationToken)
     {
         if (BotCli.Find(settings.Name, settings.Json) is not var (bot, store)) return 1;
         var pause = context.Name == "pause";
         store.UpdateState(s => s.Paused = pause);
+        BotAudit.Append(store, new BotAuditEntry { At = DateTimeOffset.UtcNow, Event = pause ? BotAuditEvents.Paused : BotAuditEvents.Resumed,
+                                                   Where = pause ? "bot pause" : "bot resume", By = BotCli.By(settings.By) });
         if (settings.Json) return WireProtocol.WriteItem(WireBot.From(bot, store, DateTimeOffset.UtcNow, withNotes: false));
         AnsiConsole.MarkupLine(pause
             ? $"[green]✓[/] {Markup.Escape(bot.Name)} is paused: nothing wakes it until fuseraft bot resume {Markup.Escape(bot.Name)}."

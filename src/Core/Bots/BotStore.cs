@@ -353,7 +353,8 @@ public sealed class BotStore
             Where  = "cli",
             By     = by,
             Detail = $"model {bot.Model ?? "default"}; tools {(bot.Tools is null ? "read-only" : string.Join(", ", bot.Tools))}; " +
-                     $"allow {List(bot.Allow)}; ask {List(bot.Ask)}; deny {List(bot.Deny)}",
+                     $"allow {List(bot.Allow)}; ask {List(bot.Ask)}; deny {List(bot.Deny)}" +
+                     (bot.Approvers.Count == 0 ? "" : $"; approvers {string.Join(", ", bot.Approvers.Select(kv => $"{kv.Key}: {string.Join(" ", kv.Value)}"))}"),
         });
     }
 

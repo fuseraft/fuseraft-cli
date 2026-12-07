@@ -67,6 +67,7 @@ Ask a person (bot_ask_person) before anything you can't undo.
 | `approvals.allow` | no | The tool calls it may make while nobody is watching. See [Approvals](#approvals). |
 | `approvals.ask` | no | Calls a person approves every time, even where `allow` covers them. See [Asking every time, and refusing](#asking-every-time-and-refusing). |
 | `approvals.deny` | no | Calls refused outright: nobody is asked and no answer allows them. |
+| `approvals.approvers` | no | Who may approve each `ask` rule, for a shared crew host to enforce. See [Who approves](#who-approves). |
 | `budget` | no | `maxWakesPerDay` (default 24), `maxTokensPerDay` (default 30,000,000), and per wake `maxMinutes` (default 30), `maxTokens` (default 6,000,000) and `maxAudits` (default 5). Tokens count input, cached input included, and output. `maxTokensPerDay` can't be less than `maxTokens`; when only `maxTokens` is raised above the default day, the day is raised to match. Underscores are allowed (`6_000_000`). |
 | `workspace` | no | `shared` (default): the bot works in the checkout. `worktree`: it gets its own git worktree on branch `bots/<name>`. See [Workspaces](#workspaces). |
 | `timezone` | no | The time zone its cron triggers and day budget use. An IANA name, or `UTC`. Default: the machine's. |
@@ -243,6 +244,21 @@ These come on top of what the shell tool refuses for everyone (wiping the filesy
 
 The bot is told its `ask` and `deny` rules and the built-in ones, so it doesn't spend a wake trying them. Changing `ask` or `deny` turns the bot off until it's enabled again, as a change to `allow` does.
 
+### Who approves
+
+When several people answer a crew's inbox, some calls should be answered by only some of them: a production deploy by whoever is on call, a release by its owner. `approvers` names them, per `ask` rule:
+
+```yaml
+approvals:
+  ask: ["shell: gh release", "shell: terraform apply"]
+  approvers:
+    "shell: terraform apply": [owner, sam]
+```
+
+Each name is a person's user name or a crew role (`owner`, `operator`). The first `ask` rule that covers a call decides who approves it. An `ask` rule with no approvers can be answered by anyone who may answer the inbox. Every inbox item lists its approvers (`approvers` in [`bot inbox --json`](protocol.md#botinboxitem)), taken from the bot file as it is now, so a reviewed change to them applies to items already waiting.
+
+fuseraft can't tell people apart at a terminal: whoever can run `fuseraft bot approve` in that home answers. A host that signs people in enforces `approvers`. [fuseraft-web's shared crews](https://fuseraft.ai/fuseraft-web/guides/crews/) refuse an answer from anyone not named, or not holding a named role, and record who answered in the [audit log](#the-audit-log). A change to `approvers` turns the bot off until it's enabled again, as a change to its rules does.
+
 ---
 
 ## Security
@@ -316,7 +332,7 @@ Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs
 
 ### The audit log
 
-Each bot keeps an audit log: every call its rules allowed, asked about or refused, with the rule that decided; every answer from the inbox, with who gave it; every call in `bot chat`; every wake; and every `bot enable`, with what it allowed. The waker writes it, outside the bot's model.
+Each bot keeps an audit log: every call its rules allowed, asked about or refused, with the rule that decided; every answer from the inbox, with who gave it; every call in `bot chat`; every wake; every `bot enable`, with what it allowed; and every pause, resume and message from a person, with who sent it. The waker writes it, outside the bot's model.
 
 ```bash
 $ fuseraft bot audit ci-medic

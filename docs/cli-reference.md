@@ -2398,6 +2398,7 @@ Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. 
 | `--event <name>` | — | Wake on `ciFailed`, `issueOpened` or `mail`. Repeatable. |
 | `--allow <rule>` | — | Allow a tool call while nobody is watching: a tool or plugin name, `shell`, or `shell: <command prefix>`. Repeatable. |
 | `--worktree` | off | Give it its own git worktree on branch `bots/<name>`. |
+| `--by <name>` | your user on this machine | Who created it, for the audit log, when a program acts for a person. |
 | `--ask <rule>` | — | Have a person approve a call every time, even where `--allow` covers it: a tool, `shell: <command prefix>` or `path: <glob>`. Repeatable. |
 | `--deny <rule>` | — | Refuse a call outright, with nobody asked. The same forms as `--ask`. Repeatable. See [Asking every time, and refusing](bots.md#asking-every-time-and-refusing). |
 | `--personal` | off | Keep it out of the project: yours, on this machine. Refused if the project has a bot by that name. |
@@ -2425,18 +2426,18 @@ Prints the bot's audit log, oldest first (the last 50 lines by default): every c
 ### `fuseraft bot enable`
 
 ```
-fuseraft bot enable <name> [--yes] [--json]
+fuseraft bot enable <name> [--yes] [--by <name>] [--json]
 ```
 
-Shows what the bot may do with nobody asked (model, tools, allowed calls, triggers, workspace, budget, and warnings for GitHub-woken bots and rules that allow any code), and enables it once you agree. Until then, and again after any of those change in its file, `bot tick` skips it and `bot wake` refuses. `--yes` enables without asking and is required when nobody is at the terminal. `--json` enables without asking and prints the [Bot](protocol.md#bot): the host is expected to have shown the person the bot first. See [Enabling a bot](bots.md#enabling-a-bot).
+Shows what the bot may do with nobody asked (model, tools, allowed calls, triggers, workspace, budget, and warnings for GitHub-woken bots and rules that allow any code), and enables it once you agree. Until then, and again after any of those change in its file, `bot tick` skips it and `bot wake` refuses. `--yes` enables without asking and is required when nobody is at the terminal. `--json` enables without asking and prints the [Bot](protocol.md#bot): the host is expected to have shown the person the bot first. `--by` names who enabled it in the audit log, when a program acts for a person. See [Enabling a bot](bots.md#enabling-a-bot).
 
 ### `fuseraft bot wake`
 
 ```
-fuseraft bot wake <name> [message] [--sandbox <mode>] [--sandbox-network] [--sandbox-image <image>] [--json]
+fuseraft bot wake <name> [message] [--sandbox <mode>] [--sandbox-network] [--sandbox-image <image>] [--by <name>] [--json]
 ```
 
-Wakes the bot now and waits for the wake to end. The message is what you want done; without one, the bot checks on its goal. It counts against `budget.maxWakesPerDay`, and is stopped when it has used its tokens (`budget.maxTokens`, or what's left of `maxTokensPerDay`). Nothing is asked while it runs: approvals follow the bot's allow list, and the rest go to its inbox. Exits `1` when the wake didn't run (not enabled, busy, paused, out of budget), failed or timed out. `--sandbox` and its options run the bot's shell commands as `fuseraft repl` would ([Shell in a Container](shell-container.md)). `--json` prints the run.
+Wakes the bot now and waits for the wake to end. The message is what you want done; without one, the bot checks on its goal. It counts against `budget.maxWakesPerDay`, and is stopped when it has used its tokens (`budget.maxTokens`, or what's left of `maxTokensPerDay`). Nothing is asked while it runs: approvals follow the bot's allow list, and the rest go to its inbox. Exits `1` when the wake didn't run (not enabled, busy, paused, out of budget), failed or timed out. `--sandbox` and its options run the bot's shell commands as `fuseraft repl` would ([Shell in a Container](shell-container.md)). `--by` names who asked for the wake, in its run log and audit log, when a program wakes it for a person. `--json` prints the run.
 
 ### `fuseraft bot tick`
 
@@ -2485,20 +2486,20 @@ Resolves an inbox item. The bot is told at its next wake. `approve` lets that ex
 ### `fuseraft bot send`
 
 ```
-fuseraft bot send <name> <message>
+fuseraft bot send <name> <message> [--by <name>]
 ```
 
-Leaves the bot a message for its next wake. A bot with an `event: mail` trigger is woken at the next tick.
+Leaves the bot a message for its next wake, and records it in the audit log. A bot with an `event: mail` trigger is woken at the next tick. `--by` names the sender, to the bot and in the log, when a program sends for a person.
 
 ### `fuseraft bot pause` / `resume` / `rm`
 
 ```
-fuseraft bot pause <name>
-fuseraft bot resume <name>
+fuseraft bot pause <name> [--by <name>]
+fuseraft bot resume <name> [--by <name>]
 fuseraft bot rm <name> [--yes] [--keep-state]
 ```
 
-`pause` stops the bot's triggers waking it (`bot wake` refuses too) until `resume`. `rm` deletes the bot file and its state. Its worktree is removed only when it has no uncommitted changes. `--keep-state` deletes only the file. `rm` asks first unless `--yes`.
+`pause` stops the bot's triggers waking it (`bot wake` refuses too) until `resume`. Both are recorded in the audit log, with `--by` as who did it when a program acts for a person. `rm` deletes the bot file and its state. Its worktree is removed only when it has no uncommitted changes. `--keep-state` deletes only the file. `rm` asks first unless `--yes`.
 
 ---
 

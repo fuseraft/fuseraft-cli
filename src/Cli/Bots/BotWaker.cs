@@ -12,7 +12,8 @@ namespace fuseraft.Cli.Bots;
 /// <param name="Trigger">Shown in the run log: "schedule '0 9 * * 1-5'", "manual", "a failed CI run on main".</param>
 /// <param name="Message">What the bot is told, on top of the trigger.</param>
 /// <param name="Count">False for a wake that shouldn't count against the day's budget.</param>
-public sealed record BotWakeRequest(string Trigger, string? Message = null, bool Count = true);
+/// <param name="By">The person who asked for the wake, for the audit log; null for a trigger.</param>
+public sealed record BotWakeRequest(string Trigger, string? Message = null, bool Count = true, string? By = null);
 
 /// <summary>Starts the REPL a wake runs on: <c>fuseraft &lt;args&gt;</c> in a directory with extra environment.</summary>
 internal delegate IReplProcess BotReplLauncher(IReadOnlyList<string> args, string cwd, IReadOnlyDictionary<string, string?> env);
@@ -81,7 +82,7 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         // Written now as well as at the end, so a wake whose process is killed still shows in the log.
         store.AppendRun(run);
         BotAudit.Append(store, new BotAuditEntry { At = run.StartedAt, Event = BotAuditEvents.Wake, RunId = run.Id, Where = "wake",
-                                                   Detail = run.Trigger });
+                                                   By = request.By, Detail = run.Trigger });
 
         string cwd;
         try { cwd = await workDir(); }
