@@ -40,10 +40,10 @@ public sealed class BotAuditCommand : Command<BotAuditSettings>
             if (check.Intact)
                 AnsiConsole.MarkupLine(check.Lines == 0
                     ? $"[dim]{Markup.Escape(bot.Name)} has no audit log yet.[/]"
-                    : $"[green]✓[/] {check.Lines} lines, chain intact. Head [bold]{BotAudit.Short(check.Head!)}[/] [dim](keep it somewhere else and check against it later with --expect)[/]");
+                    : $"[green]✓[/] {check.Lines} {(check.Lines == 1 ? "line" : "lines")}, chain intact. Head [bold]{BotAudit.Short(check.Head!)}[/] [dim](keep it somewhere else and check against it later with --expect)[/]");
             else
                 AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(check.Problem!)}[/]" +
-                    (check.Problem!.StartsWith("Line ", StringComparison.Ordinal) ? $" [dim]({check.Lines} lines check out before that)[/]" : ""));
+                    (check.Problem!.StartsWith("Line ", StringComparison.Ordinal) ? $" [dim]({check.Lines} {(check.Lines == 1 ? "line checks" : "lines check")} out before that)[/]" : ""));
             return check.Intact ? 0 : 1;
         }
 
