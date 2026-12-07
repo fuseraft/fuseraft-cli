@@ -2,6 +2,7 @@ using fuseraft.Core.Bots;
 
 namespace FuseraftCli.Tests;
 
+[Collection("FuseraftHomeEnv")]
 public sealed class BotDefinitionTests
 {
     private static (BotDefinition? Bot, List<string> Problems) Parse(string frontmatter, string body = "Do the work.", string path = "/p/.fuseraft/bots/medic.md")
@@ -163,5 +164,38 @@ public sealed class BotDefinitionTests
         Assert.NotEqual(basis, Print("description: d\ngoal: g\ntools: ['*']\ntriggers: [{ cron: '0 9 * * *' }]"));
         Assert.NotEqual(basis, Print("description: d\ngoal: g\ntools: ['*']\nworkspace: worktree"));
         Assert.NotEqual(basis, Print("description: d\ngoal: g\ntools: ['*']\nbudget: { maxTokens: 20000 }"));
+    }
+
+    [Fact]
+    public void Personal_bots_load_from_the_fuseraft_home_alongside_the_projects()
+    {
+        using var home = new BotTestHome();
+        home.Bot("medic");
+        var personal = BotDefinitionLoader.PersonalDirectory(home.Project);
+        Directory.CreateDirectory(personal);
+        File.WriteAllText(Path.Combine(personal, "helper.md"), "---\ndescription: d\ngoal: g\n---\nHelp.\n");
+
+        var load = BotDefinitionLoader.LoadAll(home.Project);
+
+        Assert.Equal(["medic", "helper"], load.Bots.Select(b => b.Name));
+        Assert.False(load.Bots[0].Personal);
+        Assert.True(load.Bots[1].Personal);
+        Assert.Empty(load.Problems);
+        Assert.StartsWith(Path.GetFullPath(Environment.GetEnvironmentVariable(fuseraft.Core.FuseraftPaths.HomeOverrideEnvVar)!), personal);
+    }
+
+    [Fact]
+    public void A_personal_bot_cannot_share_a_name_with_the_projects()
+    {
+        using var home = new BotTestHome();
+        home.Bot("medic");
+        var personal = BotDefinitionLoader.PersonalDirectory(home.Project);
+        Directory.CreateDirectory(personal);
+        File.WriteAllText(Path.Combine(personal, "medic.md"), "---\ndescription: mine\ngoal: g\n---\nMine.\n");
+
+        var load = BotDefinitionLoader.LoadAll(home.Project);
+
+        Assert.False(Assert.Single(load.Bots).Personal);
+        Assert.Contains("rename this personal one", Assert.Single(load.Problems));
     }
 }

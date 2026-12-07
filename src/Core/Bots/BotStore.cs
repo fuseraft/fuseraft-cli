@@ -59,6 +59,8 @@ public sealed class BotInboxItem
     public string? Answer { get; set; }
     public bool Always { get; set; }
     public DateTimeOffset? ResolvedAt { get; set; }
+    /// <summary>Who resolved it, for the record: "sam on laptop", or the person and token a dashboard answered with.</summary>
+    public string? ResolvedBy { get; set; }
 
     /// <summary>The resolution was passed on to the bot at the start of a wake.</summary>
     public bool Delivered { get; set; }
@@ -139,7 +141,7 @@ public static class BotOutcomes
 /// </summary>
 public sealed class BotStore
 {
-    private static readonly JsonSerializerOptions Json = new()
+    internal static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy   = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -364,14 +366,14 @@ public sealed class BotStore
         }
     }
 
-    private static T? Read<T>(string path) where T : class
+    internal static T? Read<T>(string path) where T : class
     {
         if (!File.Exists(path)) return null;
         try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json); }
         catch (JsonException) { return null; }
     }
 
-    private static void WriteAtomic(string path, string content)
+    internal static void WriteAtomic(string path, string content)
     {
         var tmp = path + "." + Guid.NewGuid().ToString("N")[..8] + ".tmp";
         File.WriteAllText(tmp, content);

@@ -182,6 +182,7 @@ A REPL chat.
 | `sessionId` | string \| null | The REPL session its wakes and chats resume. |
 | `sourcePath`, `stateDir` | string | The bot file, and the directory with its notes, runs, inbox and mail. |
 | `notes` | string \| null | Its `notes.md`. Only from `bot show`. |
+| `personal` | bool | A [personal bot](bots.md#personal-bots): its file is in the fuseraft home, and it runs outside the project's crew. Since 1.41.0. |
 
 ### BotRun
 
@@ -216,6 +217,34 @@ A REPL chat.
 | `createdAt` | timestamp | |
 | `resolvedAt` | timestamp \| null | |
 | `runId` | string \| null | The wake that asked. |
+| `resolvedBy` | string \| null | Who resolved it: "<git user.name> on <host>" at a terminal, the `--by` a program passed, or over [bot serve](#bot-serve) the person the dashboard named and the token it used ("alice (fuseraft-web) (token web)"). Since 1.41.0. |
+
+### Crew
+
+Where the project's crew runs ([Crews across machines](bots.md#crews-across-machines)), from `fuseraft crew … --json`. Since 1.41.0.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `mode` | string | `local` (no shared crew: no remote, the lease is off, or nobody runs it), `here` (this machine runs it), `elsewhere` (another machine does; shared bots don't wake here) or `unavailable` (the remote couldn't be reached; shared bots don't wake). |
+| `holder` | string \| null | The machine that runs it, as "<git user.name> on <host>". |
+| `renewedAt`, `expiresAt` | timestamp \| null | When the lease was last renewed, and when it lapses unless it's renewed again. |
+| `problem` | string \| null | Why it's `unavailable`. |
+| `leaseOff` | bool | `crew lease off` on this machine. |
+| `tookOverFrom` | string \| null | Set when this command just took the crew over: whose it was. |
+
+### Bot serve
+
+`fuseraft bot serve`'s HTTP API, for a dashboard. Every response is JSON with `protocolVersion`, and an error is `{"protocolVersion": 1, "error": "<message>"}` with a 4xx status. With a token configured, every request sends `Authorization: Bearer <token>`. Since 1.41.0.
+
+| Request | |
+|---------|---|
+| `GET /bots` | `{machine, project, crew, bots, inbox, problems}`: the machine's name in the crew, the project directory, a [Crew](#crew) (null when every bot is personal), each [Bot](#bot) (without `notes`), the pending [BotInboxItem](#botinboxitem)s oldest first, and bot files that didn't load. Any token. |
+| `POST /bots/{name}/inbox/{id}` | Body `{action, text, always, by}`: `action` is `approve`, `deny` or `answer`, as `bot approve\|deny\|answer`. `by` names the person the dashboard answers for; it's recorded with the token's name, which is what vouches for it. Returns `{item}`, the resolved [BotInboxItem](#botinboxitem). `404` for an unknown bot or item, `409` when it's already resolved or the action doesn't fit it. |
+| `POST /bots/{name}/wake` | Body `{message}`, which may be empty. Starts a wake and returns `202` without waiting for it; `GET /bots` shows it running. `409` when the bot is busy, or another machine runs the crew. |
+
+A `POST` needs a token without `read` scope (`403`), `Content-Type: application/json` (`415`), and no `Origin` header (`403`): the API is for programs, not web pages. On loopback, a `Host` header naming anything else is refused (`421`), against DNS rebinding.
+
+`/attach` answers like [`fuseraft serve`](serve.md)'s, with a `hello` that has `"bots": true`, so a client that lists daemons can list this one. It takes no tasks: a line sent to it gets an `error` event.
 
 ### ConfigSummary
 

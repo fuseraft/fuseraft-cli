@@ -542,6 +542,28 @@ app.Configure(cfg =>
             .WithExample(["memory", "delete", "--all", "--agent", "reviewer"]);
     });
 
+    cfg.AddBranch("crew", branch =>
+    {
+        branch.SetDescription("Which machine runs the project's crew of bots. One runs it at a time, through a lease on the origin remote; the others stand by.");
+        branch.SetDefaultCommand<fuseraft.Cli.Commands.Bot.CrewStatusCommand>();
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewStatusCommand>("status")
+            .WithDescription("Show which machine runs the crew, checked on the remote now.")
+            .WithExample(["crew", "status"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewTakeCommand>("take")
+            .WithDescription("Run the crew on this machine from now on, taking it over from the one running it.")
+            .WithExample(["crew", "take"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewReleaseCommand>("release")
+            .WithDescription("Stop running the crew here. The next machine that ticks takes it, with its triggers where they stand.")
+            .WithExample(["crew", "release"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewLeaseCommand>("lease")
+            .WithDescription("off: run the crew here without coordinating machines (for a repo you can't push to). on: coordinate again.")
+            .WithExample(["crew", "lease", "off"]);
+    });
+
     cfg.AddBranch("bot", branch =>
     {
         branch.SetDescription("Bots: long-lived agents with a goal, triggers that wake them, their own notes and an inbox. Bots in one project are a crew.");
@@ -568,6 +590,11 @@ app.Configure(cfg =>
             .WithDescription("Wake every bot whose triggers are due. Call it from cron, or leave it running with --watch.")
             .WithExample(["bot", "tick"])
             .WithExample(["bot", "tick", "--watch"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotServeCommand>("serve")
+            .WithDescription("Run the project's bots on this machine and serve them to a dashboard such as fuseraft-web (GET /bots).")
+            .WithExample(["bot", "serve"])
+            .WithExample(["bot", "serve", "--bind", "0.0.0.0", "--tokens-file", "tokens.txt", "--tls-cert", "cert.pem", "--tls-key", "key.pem"]);
 
         branch.AddCommand<fuseraft.Cli.Commands.Bot.BotChatCommand>("chat")
             .WithDescription("Talk to a bot: the REPL as the bot, in its own session, with you there to approve.")

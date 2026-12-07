@@ -12,6 +12,23 @@ internal static class BotCli
     public static string ProjectRoot => Directory.GetCurrentDirectory();
 
     /// <summary>
+    /// Why a person shouldn't wake or chat with this bot here: another machine runs the crew, with the bot's memory and
+    /// inbox. Null when this machine runs it, nobody does, or the remote can't be reached (a person's request isn't a
+    /// duplicate of anything, so it isn't held up by the network).
+    /// </summary>
+    public static Task<string?> RunsElsewhereAsync(BotDefinition bot, CancellationToken ct) => RunsElsewhereAsync(bot, ProjectRoot, ct);
+
+    public static async Task<string?> RunsElsewhereAsync(BotDefinition bot, string root, CancellationToken ct)
+    {
+        if (bot.Personal) return null;
+        var status = await new BotCrew(root).StandingAsync(ct);
+        return status.Standing == CrewStanding.Theirs
+            ? $"{bot.Name}'s crew runs on {status.Holder}, which has its conversation, notes and inbox. " +
+              "Talk to it there, or move the crew to this machine with fuseraft crew take."
+            : null;
+    }
+
+    /// <summary>
     /// A bot that GitHub events wake reads text anyone can write. With more than read-only tools, that text could try
     /// to steer what it does with them; said once where the bot is set up, not at every wake.
     /// </summary>
@@ -80,9 +97,9 @@ public sealed class BotListSettings : CommandSettings
 }
 
 /// <summary><c>fuseraft bot list</c>: the project's bots, what wakes them and how they last did.</summary>
-public sealed class BotListCommand : Command<BotListSettings>
+public sealed class BotListCommand : AsyncCommand<BotListSettings>
 {
-    public override int Execute(CommandContext context, BotListSettings settings, CancellationToken cancellationToken)
+    public override async Task<int> ExecuteAsync(CommandContext context, BotListSettings settings, CancellationToken cancellationToken)
     {
         var load = BotDefinitionLoader.LoadAll(BotCli.ProjectRoot);
         var now  = DateTimeOffset.UtcNow;
@@ -106,6 +123,7 @@ public sealed class BotListCommand : Command<BotListSettings>
                      : b.Paused ? $"{Markup.Escape(b.Name)} [dim](paused)[/]"
                      : b.Busy is not null ? $"{Markup.Escape(b.Name)} [blue](awake)[/]"
                      : Markup.Escape(b.Name);
+            if (b.Personal) name += " [dim]personal[/]";
             var triggers = b.Triggers.Count == 0 ? "[dim]manual only[/]" : string.Join("\n", b.Triggers.Select(t =>
                 Markup.Escape(t.Description) + (t.Next is { } next ? $" [dim](next {next.ToLocalTime():MM-dd HH:mm})[/]" : "")));
             var last = b.LastRun is { } r ? $"{BotCli.OutcomeMarkup(r.Outcome)} [dim]{BotCli.Ago(r.StartedAt, now)}[/]" : "[dim]never[/]";
@@ -113,6 +131,14 @@ public sealed class BotListCommand : Command<BotListSettings>
                 b.PendingInbox > 0 ? $"[yellow]{b.PendingInbox}[/]" : "[dim]0[/]", Markup.Escape(b.Goal));
         }
         AnsiConsole.Write(table);
+        if (bots.Any(b => !b.Personal))
+        {
+            var crew = await new BotCrew(BotCli.ProjectRoot).StandingAsync(cancellationToken);
+            if (crew.Standing == CrewStanding.Theirs)
+                AnsiConsole.MarkupLine($"[blue]●[/] [dim]The crew runs on[/] [bold]{Markup.Escape(crew.Holder ?? "another machine")}[/][dim]: its bots' wakes, inboxes and notes are there. Personal bots run here.[/]");
+            else if (crew.Standing == CrewStanding.Mine)
+                AnsiConsole.MarkupLine("[green]●[/] [dim]The crew runs on this machine.[/]");
+        }
         if (bots.Any(b => b.PendingInbox > 0))
             AnsiConsole.MarkupLine("[dim]Answer the inbox with[/] [bold]fuseraft bot inbox[/][dim].[/]");
         if (bots.Any(b => b.Enablement != "enabled"))

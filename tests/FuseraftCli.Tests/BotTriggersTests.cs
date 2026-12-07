@@ -189,4 +189,44 @@ public sealed class BotTriggersTests : IDisposable
             (_, _, _, _) => Task.FromResult((128, "fatal: not a git repository")), CancellationToken.None));
         Assert.Contains("needs a git repository", ex.Message);
     }
+
+    [Fact]
+    public async Task A_wake_tells_only_what_this_machine_claimed()
+    {
+        var bot      = _home.Bot("medic", "triggers:\n  - event: ciFailed\n    message: Fix it");
+        var store    = _home.Store("medic");
+        var triggers = Triggers();
+        _ghOutput = """[{"databaseId": 100, "workflowName": "CI", "headBranch": "main", "headSha": "a", "displayTitle": "old", "url": "u"}]""";
+        await triggers.DueAsync(bot, store, CancellationToken.None);
+
+        _ghOutput = """
+            [{"databaseId": 101, "workflowName": "CI", "headBranch": "main", "headSha": "b", "displayTitle": "first", "url": "u"},
+             {"databaseId": 102, "workflowName": "CI", "headBranch": "main", "headSha": "c", "displayTitle": "second", "url": "u"}]
+            """;
+        var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Equal(["101", "102"], due.Items.Select(i => i.Id));
+
+        var mine = due.Keep(i => i.Id == "102")!;
+        Assert.Contains("(1)", mine.Request.Message);
+        Assert.Contains("\"second\"", mine.Request.Message);
+        Assert.DoesNotContain("\"first\"", mine.Request.Message);
+        Assert.EndsWith("Fix it", mine.Request.Message);
+        Assert.Equal("102", mine.Cursor);
+
+        Assert.Null(due.Keep(_ => false));
+    }
+
+    [Fact]
+    public async Task A_cron_firing_is_named_by_its_scheduled_time()
+    {
+        var bot      = _home.Bot("tidy", "timezone: UTC\ntriggers:\n  - cron: '0 9 * * *'");
+        var store    = _home.Store("tidy");
+        var triggers = Triggers();
+        await triggers.DueAsync(bot, store, CancellationToken.None);
+
+        _now = _now.AddHours(3);
+        var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+
+        Assert.Equal("202612070900", Assert.Single(due.Items).Id);
+    }
 }

@@ -296,6 +296,21 @@ public sealed class BotWakerTests : IDisposable
         Assert.True((bool)answer["approved"]!);
     }
 
+    [Theory]
+    [InlineData("state.json", true)]
+    [InlineData(".personal/helper.md", true)]
+    [InlineData("mail/1.json", true)]
+    [InlineData("worktree/src/app.cs", false)]
+    public void Bots_state_in_the_fuseraft_home_is_protected_but_a_worktree_is_work(string underBot, bool isProtected)
+    {
+        var store = _home.Store("tidy");
+        var path  = underBot.StartsWith(".personal", StringComparison.Ordinal)
+            ? Path.Combine(Path.GetDirectoryName(store.Root)!, underBot)
+            : Path.Combine(store.Root, underBot);
+
+        Assert.Equal(isProtected, BotWaker.Protected(new BotApprovalRequest("file_write", "FileSystem", "write_file", path)));
+    }
+
     [Fact]
     public void A_bots_commits_name_it_and_it_commits_where_git_has_no_identity()
     {

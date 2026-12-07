@@ -46,12 +46,16 @@ public sealed class BotNewSettings : CommandSettings
     [Description("Give the bot its own git worktree on branch bots/<name> instead of working in the checkout.")]
     public bool Worktree { get; set; }
 
+    [CommandOption("--personal")]
+    [Description("A bot of your own: its file goes in your fuseraft home, not the project, and it runs only where it's defined.")]
+    public bool Personal { get; set; }
+
     [CommandOption("--json")]
     [Description("Print the new bot as one JSON object to stdout (see docs/protocol.md).")]
     public bool Json { get; set; }
 }
 
-/// <summary><c>fuseraft bot new</c>: writes <c>.fuseraft/bots/&lt;name&gt;.md</c>, checked before it's written.</summary>
+/// <summary><c>fuseraft bot new</c>: writes <c>.fuseraft/bots/&lt;name&gt;.md</c> (or a personal one in your home), checked before it's written.</summary>
 public sealed class BotNewCommand : Command<BotNewSettings>
 {
     public override int Execute(CommandContext context, BotNewSettings settings, CancellationToken cancellationToken)
@@ -64,8 +68,12 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         }
 
         var name = settings.Name.Trim();
-        var path = Path.Combine(BotDefinitionLoader.Directory(BotCli.ProjectRoot), $"{name}.md");
+        var path = Path.Combine(settings.Personal
+            ? BotDefinitionLoader.PersonalDirectory(BotCli.ProjectRoot)
+            : BotDefinitionLoader.Directory(BotCli.ProjectRoot), $"{name}.md");
         if (File.Exists(path)) return Fail($"{path} already exists.");
+        if (BotDefinitionLoader.LoadAll(BotCli.ProjectRoot).Bots.FirstOrDefault(b => b.Name == name) is { } taken)
+            return Fail($"There's already a bot named '{name}' ({taken.SourcePath}).");
 
         var interactive = !settings.Json && !Console.IsInputRedirected;
         var description = settings.Description ?? (interactive ? AnsiConsole.Ask<string>("What is [bold]" + Markup.Escape(name) + "[/] for? (one line)") : null);
@@ -77,6 +85,7 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         var problems = new List<string>();
         if (!BotDefinitionLoader.TryParse(path, content, out var bot, problems) || bot is null)
             return Fail(string.Join("\n", problems.Select(p => p.Replace(path + ": ", ""))));
+        bot = bot with { Personal = settings.Personal };
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
@@ -186,7 +195,8 @@ public sealed class BotInboxCommand : Command<BotInboxSettings>
         }
         foreach (var i in items)
         {
-            var status = i.Status == BotInboxStatus.Pending ? "" : $" [dim]({i.Status}{(i.Answer is { } a ? $": {Markup.Escape(a)}" : "")})[/]";
+            var status = i.Status == BotInboxStatus.Pending ? ""
+                : $" [dim]({i.Status}{(i.ResolvedBy is { } who ? $" by {Markup.Escape(who)}" : "")}{(i.Answer is { } a ? $": {Markup.Escape(a)}" : "")})[/]";
             AnsiConsole.MarkupLine($"[yellow]{i.Id}[/] [bold]{Markup.Escape(i.Bot)}[/] {(i.Kind == BotInboxKinds.Question ? "asks" : "wants to")} {Markup.Escape(i.Description)}{status}");
         }
         AnsiConsole.MarkupLine("\n[dim]Answer with[/] [bold]fuseraft bot approve <bot> <id> [[--always]][/][dim],[/] [bold]fuseraft bot deny <bot> <id>[/][dim] or[/] [bold]fuseraft bot answer <bot> <id> \"…\"[/][dim].[/]");
@@ -212,59 +222,32 @@ public sealed class BotResolveSettings : CommandSettings
     [Description("approve: allow the same kind of call from now on (the item's suggested rule), not just once.")]
     public bool Always { get; set; }
 
+    [CommandOption("--by <NAME>")]
+    [Description("Who is answering, for the record, when a program answers for a person (fuseraft-web does). Default: your git user.name on this machine.")]
+    public string? By { get; set; }
+
     [CommandOption("--json")]
     [Description("Print the resolved item as one JSON object to stdout (see docs/protocol.md).")]
     public bool Json { get; set; }
 }
 
 /// <summary><c>fuseraft bot approve|deny|answer</c>: resolves one inbox item. The bot hears about it at its next wake.</summary>
-public sealed class BotResolveCommand : Command<BotResolveSettings>
+public sealed class BotResolveCommand : AsyncCommand<BotResolveSettings>
 {
-    public override int Execute(CommandContext context, BotResolveSettings settings, CancellationToken cancellationToken)
+    public override async Task<int> ExecuteAsync(CommandContext context, BotResolveSettings settings, CancellationToken cancellationToken)
     {
         var verb = context.Name;
         if (BotCli.Find(settings.Name, settings.Json) is not var (bot, store)) return 1;
 
-        string? error = null;
-        var item = store.UpdateInbox(items =>
-        {
-            var found = items.FirstOrDefault(i => i.Id == settings.Id.Trim());
-            if (found is null) { error = $"{bot.Name} has no inbox item '{settings.Id}'."; return null; }
-            if (found.Status != BotInboxStatus.Pending) { error = $"Item {found.Id} is already {found.Status}."; return null; }
-
-            switch (verb)
-            {
-                case "approve" when found.Kind != BotInboxKinds.Approval:
-                    error = $"Item {found.Id} is a question: answer it with fuseraft bot answer.";
-                    return null;
-                case "answer" when found.Kind != BotInboxKinds.Question:
-                    error = $"Item {found.Id} is an approval: approve or deny it.";
-                    return null;
-                case "answer" when string.IsNullOrWhiteSpace(settings.Text):
-                    error = "Give the answer: fuseraft bot answer <bot> <id> \"…\"";
-                    return null;
-            }
-
-            found.Status     = verb switch { "approve" => BotInboxStatus.Approved, "deny" => BotInboxStatus.Denied, _ => BotInboxStatus.Answered };
-            found.Answer     = string.IsNullOrWhiteSpace(settings.Text) ? null : settings.Text.Trim();
-            found.Always     = verb == "approve" && settings.Always && found.Request?.SuggestedRule() is not null;
-            found.ResolvedAt = DateTimeOffset.UtcNow;
-            return found;
-        });
-
+        var by = settings.By?.Trim() is { Length: > 0 } named ? named[..Math.Min(named.Length, 100)]
+            : await new BotCrew(BotCli.ProjectRoot).LabelAsync(cancellationToken);
+        var item = BotInboxResolver.Resolve(bot, store, verb, settings.Id, settings.Text, settings.Always, by, out var error);
         if (item is null)
         {
             if (settings.Json) return WireProtocol.WriteError(error!);
             AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(error!)}[/]");
             return 1;
         }
-
-        if (item.Status == BotInboxStatus.Approved && item.Request is { } request)
-            store.UpdateState(s =>
-            {
-                if (item.Always && request.SuggestedRule() is { } rule) { if (!s.Grants.Contains(rule)) s.Grants.Add(rule); }
-                else s.OnceGrants.Add(request);
-            });
 
         if (settings.Json) return WireProtocol.WriteItem(WireBotInboxItem.From(bot.Name, item));
         var how = item.Status switch

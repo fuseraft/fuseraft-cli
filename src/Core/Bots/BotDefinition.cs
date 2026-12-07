@@ -70,7 +70,8 @@ public sealed record BotDefinition(
     BotBudget              Budget,
     BotWorkspace           Workspace,
     TimeZoneInfo           TimeZone,
-    string                 SourcePath)
+    string                 SourcePath,
+    bool                   Personal = false)
 {
     public bool AllTools => Tools is not null && Tools.Contains(SubagentDefinition.AllToolsWildcard);
 
@@ -119,31 +120,44 @@ public static class BotDefinitionLoader
 
     private static readonly string[] BudgetFields = ["maxWakesPerDay", "maxAudits", "maxMinutes", "maxTokens", "maxTokensPerDay"];
 
-    /// <summary>Where a project's bot files live.</summary>
+    /// <summary>Where a project's bot files live: committed, shared with everyone who clones it.</summary>
     public static string Directory(string projectRoot) => Path.Combine(projectRoot, ".fuseraft", "bots");
+
+    /// <summary>
+    /// Where your personal bots for a project live: in your fuseraft home, never committed, run only where they're
+    /// defined. Next to the project's bot state, under a name no bot can have.
+    /// </summary>
+    public static string PersonalDirectory(string projectRoot) =>
+        Path.Combine(FuseraftPaths.GlobalRoot, "bots", FuseraftPaths.ProjectSlug(Path.GetFullPath(projectRoot)), ".personal");
 
     public static BotLoadResult LoadAll(string projectRoot)
     {
-        var dir = Directory(projectRoot);
-        if (!System.IO.Directory.Exists(dir)) return new BotLoadResult([], []);
-
         var bots     = new List<BotDefinition>();
         var problems = new List<string>();
-        foreach (var file in System.IO.Directory.EnumerateFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
-                     .Where(f => !Path.GetFileName(f).Equals("README.md", StringComparison.OrdinalIgnoreCase))
-                     .OrderBy(f => f, StringComparer.Ordinal))
-        {
-            var fileProblems = new List<string>();
-            if (TryLoad(file, out var bot, fileProblems) && bot is not null)
-            {
-                if (bots.Any(b => b.Name == bot.Name))
-                    problems.Add($"{file}: another bot file is already named '{bot.Name}'");
-                else
-                    bots.Add(bot);
-            }
-            problems.AddRange(fileProblems);
-        }
+        Load(Directory(projectRoot), personal: false);
+        Load(PersonalDirectory(projectRoot), personal: true);
         return new BotLoadResult(bots, problems);
+
+        void Load(string dir, bool personal)
+        {
+            if (!System.IO.Directory.Exists(dir)) return;
+            foreach (var file in System.IO.Directory.EnumerateFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
+                         .Where(f => !Path.GetFileName(f).Equals("README.md", StringComparison.OrdinalIgnoreCase))
+                         .OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var fileProblems = new List<string>();
+                if (TryLoad(file, out var bot, fileProblems) && bot is not null)
+                {
+                    if (bots.FirstOrDefault(b => b.Name == bot.Name) is { } other)
+                        problems.Add(personal && !other.Personal
+                            ? $"{file}: the project already has a bot named '{bot.Name}' ({other.SourcePath}); rename this personal one"
+                            : $"{file}: another bot file is already named '{bot.Name}'");
+                    else
+                        bots.Add(bot with { Personal = personal });
+                }
+                problems.AddRange(fileProblems);
+            }
+        }
     }
 
     /// <summary>Finds one bot by name, or explains why it can't be used.</summary>
