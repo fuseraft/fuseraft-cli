@@ -53,7 +53,7 @@
 
     <!-- Structured logging -->
     <PackageReference Include="Serilog.Extensions.Hosting" Version="11.0.0" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
     <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
 
     <!-- Rich CLI: brings in Spectre.Console transitively -->
