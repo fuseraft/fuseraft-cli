@@ -30,7 +30,7 @@ jobs:
         run: ./build.sh --target=Build
 
       - name: Test
-        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --logger "console;verbosity=normal"
+        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --logger "console;verbosity=normal" --blame-hang-timeout 5m --blame-hang-dump-type none
 
   # Bots lock files, run git and gh, and decide which shell commands may run unasked by how cmd.exe, PowerShell and
   # sh read them, so their tests run where those differ.
