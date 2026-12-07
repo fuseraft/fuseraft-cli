@@ -11,6 +11,10 @@ internal static class BotCli
 {
     public static string ProjectRoot => Directory.GetCurrentDirectory();
 
+    /// <summary>The ask rules, each with who may approve it when the file says.</summary>
+    public static string AskRules(BotDefinition bot) =>
+        string.Join(", ", bot.Ask.Select(a => bot.Approvers.TryGetValue(a, out var who) ? $"{a} (approved by {string.Join(", ", who)})" : a));
+
     /// <summary>
     /// Why a person shouldn't wake or chat with this bot here: another machine runs the crew, with the bot's memory and
     /// inbox. Null when this machine runs it, nobody does, or the remote can't be reached (a person's request isn't a
@@ -47,6 +51,9 @@ internal static class BotCli
 
     /// <summary>Who's at this terminal, for the audit log where no crew label is at hand.</summary>
     public static string LocalUser => $"{Environment.UserName} on {Environment.MachineName}";
+
+    /// <summary>Who acted, for the record: <c>--by</c> when a program acts for a person, else <see cref="LocalUser"/>.</summary>
+    public static string By(string? by) => by?.Trim() is { Length: > 0 } named ? named[..Math.Min(named.Length, 100)] : LocalUser;
 
     public static (BotDefinition Bot, BotStore Store)? Find(string name, bool json)
     {
@@ -180,7 +187,7 @@ public sealed class BotShowCommand : Command<BotNameSettings>
         AnsiConsole.MarkupLine($"  model      {Markup.Escape(bot.Model ?? "(default)")}");
         AnsiConsole.MarkupLine($"  tools      {Markup.Escape(bot.Tools is null ? "read-only" : bot.AllTools ? "all" : string.Join(", ", bot.Tools))}");
         AnsiConsole.MarkupLine($"  allowed    {Markup.Escape(wire.Allow.Count == 0 ? "nothing that needs approval" : string.Join(", ", wire.Allow))}");
-        if (bot.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(string.Join(", ", bot.Ask))} [dim](a person, every time)[/]");
+        if (bot.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(BotCli.AskRules(bot))} [dim](a person, every time)[/]");
         if (bot.Deny.Count > 0) AnsiConsole.MarkupLine($"  refused    {Markup.Escape(string.Join(", ", bot.Deny))}");
         AnsiConsole.MarkupLine($"  workspace  {wire.Workspace}");
         AnsiConsole.MarkupLine($"  budget     {BotCli.BudgetLine(bot.Budget)} [dim]({wire.WakesToday} wakes and {wire.TokensToday:N0} tokens used today)[/]");

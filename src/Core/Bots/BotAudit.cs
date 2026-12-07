@@ -16,6 +16,9 @@ public static class BotAuditEvents
     public const string Denied   = "denied";
     public const string Answered = "answered";
     public const string Enabled  = "enabled";
+    public const string Paused   = "paused";
+    public const string Resumed  = "resumed";
+    public const string Message  = "message";
 }
 
 /// <summary>One decision or event in a bot's audit log.</summary>

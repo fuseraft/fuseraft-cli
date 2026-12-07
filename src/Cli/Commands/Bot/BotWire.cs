@@ -30,7 +30,8 @@ public sealed record WireBot(
     long TokensToday,
     bool Personal,
     IReadOnlyList<string> Deny,
-    IReadOnlyList<string> Ask)
+    IReadOnlyList<string> Ask,
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers)
 {
     internal static string EnablementName(BotEnablement e) => e switch
     {
@@ -67,7 +68,8 @@ public sealed record WireBot(
             state.Day == today ? state.TokensToday : 0,
             bot.Personal,
             bot.Deny,
-            bot.Ask);
+            bot.Ask,
+            bot.Approvers);
     }
 }
 
@@ -81,11 +83,13 @@ public sealed record WireBotInboxItem(
     string Bot, string Id, string Kind, string Status, string Description, BotApprovalRequest? Request,
     string? SuggestedRule, string? Answer, bool Always, DateTimeOffset CreatedAt, DateTimeOffset? ResolvedAt, string? RunId,
     string? ResolvedBy,
-    string? RuleAddedTo)
+    string? RuleAddedTo,
+    IReadOnlyList<string> Approvers)
 {
+    /// <remarks><see cref="Approvers"/> come from the bot file as it is now, so a reviewed change to them applies to waiting items.</remarks>
     internal static WireBotInboxItem From(BotDefinition bot, BotInboxItem i) => new(
         bot.Name, i.Id, i.Kind, i.Status, i.Describe(), i.Request, RuleFor(bot, i.Request), i.Answer, i.Always,
-        i.CreatedAt, i.ResolvedAt, i.RunId, i.ResolvedBy, i.RuleAddedTo);
+        i.CreatedAt, i.ResolvedAt, i.RunId, i.ResolvedBy, i.RuleAddedTo, bot.ApproversFor(i.Request));
 
     /// <summary>The rule "approve always" adds; null when the call can only be approved once, as an ask rule's can.</summary>
     internal static string? RuleFor(BotDefinition bot, BotApprovalRequest? request) =>

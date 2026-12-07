@@ -169,6 +169,7 @@ A REPL chat.
 | `triggers` | object[] | `{kind, cron, event, branch, label, message, description, next}`. `kind` is `cron` or `event`; `next` is the next cron time (null for events). |
 | `allow` | string[] | The bot file's rules plus the ones approved "always" from the inbox. |
 | `ask`, `deny` | string[] | The bot file's `approvals.ask` (a person approves each time) and `approvals.deny` (refused outright). Since 1.41.0. |
+| `approvers` | object | `approvals.approvers`: each `ask` rule that names approvers, mapped to the user names and roles who may approve it. Empty when none do. Since 1.41.0. |
 | `workspace` | string | `shared` or `worktree`. |
 | `timeZone` | string | |
 | `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay}`. |
@@ -220,6 +221,7 @@ A REPL chat.
 | `runId` | string \| null | The wake that asked. |
 | `ruleAddedTo` | string \| null | For an "always" approval, the bot file its rule was written into; null when it was kept as a grant on that machine. Since 1.41.0. |
 | `resolvedBy` | string \| null | Who resolved it: "<git user.name> on <host>" at a terminal, the `--by` a program passed, or over [bot serve](#bot-serve) the person the dashboard named and the token it used ("alice (fuseraft-web) (token web)"). Since 1.41.0. |
+| `approvers` | string[] | Who may approve it: the `approvers` of the first `ask` rule that covers the call, from the bot file as it is now. Empty means anyone who may answer. fuseraft doesn't enforce it; a host that signs people in does. Since 1.41.0. |
 
 ### Crew
 
@@ -241,7 +243,7 @@ Where the project's crew runs ([Crews across machines](bots.md#crews-across-mach
 | Request | |
 |---------|---|
 | `GET /bots` | `{machine, project, crew, bots, inbox, problems}`: the machine's name in the crew, the project directory, a [Crew](#crew) (null when every bot is personal), each [Bot](#bot) (without `notes`), the pending [BotInboxItem](#botinboxitem)s oldest first, and bot files that didn't load. Any token. |
-| `GET /bots/{name}/audit?after=&expect=` | `{check, entries}`: the [audit log](bots.md#the-audit-log)'s check (`{bot, intact, lines, head, problem}`) and its entries after sequence number `after` (at most the last 500). Each entry has `seq`, `at`, `event` (`wake`, `wakeEnd`, `allowed`, `asked`, `refused`, `approved`, `denied`, `answered`, `enabled`), and as they apply `runId`, `where` (`wake`, `chat`, `inbox`, `cli`), `request`, `rule`, `by`, `detail`, `prev` and `hash`. Pass a head you kept as `expect` to learn whether the log was cut short or rewritten since. Any token. |
+| `GET /bots/{name}/audit?after=&expect=` | `{check, entries}`: the [audit log](bots.md#the-audit-log)'s check (`{bot, intact, lines, head, problem}`) and its entries after sequence number `after` (at most the last 500). Each entry has `seq`, `at`, `event` (`wake`, `wakeEnd`, `allowed`, `asked`, `refused`, `approved`, `denied`, `answered`, `enabled`, `paused`, `resumed`, `message`), and as they apply `runId`, `where` (`wake`, `chat`, `inbox`, `cli`), `request`, `rule`, `by`, `detail`, `prev` and `hash`. Pass a head you kept as `expect` to learn whether the log was cut short or rewritten since. Any token. |
 | `POST /bots/{name}/inbox/{id}` | Body `{action, text, always, by}`: `action` is `approve`, `deny` or `answer`, as `bot approve\|deny\|answer`. `by` names the person the dashboard answers for; it's recorded with the token's name, which is what vouches for it. Returns `{item}`, the resolved [BotInboxItem](#botinboxitem). `404` for an unknown bot or item, `409` when it's already resolved or the action doesn't fit it. |
 | `POST /bots/{name}/wake` | Body `{message}`, which may be empty. Starts a wake and returns `202` without waiting for it; `GET /bots` shows it running. `409` when the bot is busy, or another machine runs the crew. |
 
