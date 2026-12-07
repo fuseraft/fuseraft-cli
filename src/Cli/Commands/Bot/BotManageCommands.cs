@@ -42,6 +42,14 @@ public sealed class BotNewSettings : CommandSettings
     [Description("Allow a tool call while nobody is watching: a tool name, 'shell', or 'shell: <command prefix>'. Repeatable.")]
     public string[]? Allow { get; set; }
 
+    [CommandOption("--ask <RULE>")]
+    [Description("Have a person approve a call every time, even if --allow covers it: 'shell: terraform apply', a tool name, or 'path: <glob>'. Repeatable.")]
+    public string[]? Ask { get; set; }
+
+    [CommandOption("--deny <RULE>")]
+    [Description("Refuse a call outright, with nobody asked: 'shell: kubectl delete', a tool name, or 'path: <glob>'. Repeatable.")]
+    public string[]? Deny { get; set; }
+
     [CommandOption("--worktree")]
     [Description("Give the bot its own git worktree on branch bots/<name> instead of working in the checkout.")]
     public bool Worktree { get; set; }
@@ -123,7 +131,11 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         foreach (var c in s.Cron ?? []) triggers.Add(new() { ["cron"] = c });
         foreach (var e in s.Event ?? []) triggers.Add(new() { ["event"] = e });
         if (triggers.Count > 0) fm["triggers"] = triggers;
-        if (s.Allow is { Length: > 0 }) fm["approvals"] = new Dictionary<string, object> { ["allow"] = s.Allow.ToList() };
+        var approvals = new Dictionary<string, object>();
+        if (s.Allow is { Length: > 0 }) approvals["allow"] = s.Allow.ToList();
+        if (s.Ask is { Length: > 0 })   approvals["ask"]   = s.Ask.ToList();
+        if (s.Deny is { Length: > 0 })  approvals["deny"]  = s.Deny.ToList();
+        if (approvals.Count > 0) fm["approvals"] = approvals;
         fm["budget"] = new Dictionary<string, long>
         {
             ["maxWakesPerDay"]  = BotBudget.Default.MaxWakesPerDay,
@@ -183,7 +195,7 @@ public sealed class BotInboxCommand : Command<BotInboxSettings>
         var items = bots
             .SelectMany(b => new BotStore(BotCli.ProjectRoot, b.Name).LoadInbox()
                 .Where(i => settings.All || i.Status == BotInboxStatus.Pending)
-                .Select(i => WireBotInboxItem.From(b.Name, i)))
+                .Select(i => WireBotInboxItem.From(b, i)))
             .OrderBy(i => i.CreatedAt)
             .ToList();
         if (settings.Json) return WireProtocol.WriteList(items);
@@ -249,7 +261,7 @@ public sealed class BotResolveCommand : AsyncCommand<BotResolveSettings>
             return 1;
         }
 
-        if (settings.Json) return WireProtocol.WriteItem(WireBotInboxItem.From(bot.Name, item));
+        if (settings.Json) return WireProtocol.WriteItem(WireBotInboxItem.From(bot, item));
         var how = item.Status switch
         {
             BotInboxStatus.Approved => item.Always ? $"Allowed from now on ({item.Request?.SuggestedRule()})" : "Approved once",
@@ -258,7 +270,9 @@ public sealed class BotResolveCommand : AsyncCommand<BotResolveSettings>
         };
         AnsiConsole.MarkupLine($"[green]✓[/] {how}: {Markup.Escape(item.Describe())}");
         if (settings.Always && !item.Always && item.Status == BotInboxStatus.Approved)
-            AnsiConsole.MarkupLine("[yellow]⚠ That command chains, pipes or redirects, which no rule allows from now on: it's approved once.[/]");
+            AnsiConsole.MarkupLine(item.Request is { } asked && BotPolicy.Asks(bot, asked)
+                ? "[yellow]⚠ The bot's approvals.ask covers it, so a person approves it every time: it's approved once.[/]"
+                : "[yellow]⚠ That command chains, pipes or redirects, which no rule allows from now on: it's approved once.[/]");
         AnsiConsole.MarkupLine($"[dim]{Markup.Escape(bot.Name)} hears about it at its next wake (fuseraft bot wake {Markup.Escape(bot.Name)} to wake it now).[/]");
         return 0;
     }
@@ -321,6 +335,8 @@ public sealed class BotEnableCommand : Command<BotEnableSettings>
             AnsiConsole.MarkupLine($"  model      {Markup.Escape(b.Model ?? "(default)")}");
             AnsiConsole.MarkupLine($"  tools      {Markup.Escape(b.Tools is null ? "read-only" : b.AllTools ? "all" : string.Join(", ", b.Tools))}");
             AnsiConsole.MarkupLine($"  allowed    {Markup.Escape(b.Allow.Count == 0 ? "nothing that needs approval" : string.Join(", ", b.Allow))} [dim](with nobody asked)[/]");
+            if (b.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(string.Join(", ", b.Ask))} [dim](a person, every time)[/]");
+            if (b.Deny.Count > 0) AnsiConsole.MarkupLine($"  refused    {Markup.Escape(string.Join(", ", b.Deny))} [dim](nobody can approve them)[/]");
             foreach (var t in b.Triggers) AnsiConsole.MarkupLine($"  wakes on   {Markup.Escape(t.Describe())}");
             if (b.Triggers.Count == 0) AnsiConsole.MarkupLine("  wakes on   [dim]only bot wake[/]");
             AnsiConsole.MarkupLine($"  workspace  {(b.Workspace == BotWorkspace.Worktree ? "its own worktree" : "this checkout")}");

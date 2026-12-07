@@ -177,6 +177,8 @@ public sealed class BotShowCommand : Command<BotNameSettings>
         AnsiConsole.MarkupLine($"  model      {Markup.Escape(bot.Model ?? "(default)")}");
         AnsiConsole.MarkupLine($"  tools      {Markup.Escape(bot.Tools is null ? "read-only" : bot.AllTools ? "all" : string.Join(", ", bot.Tools))}");
         AnsiConsole.MarkupLine($"  allowed    {Markup.Escape(wire.Allow.Count == 0 ? "nothing that needs approval" : string.Join(", ", wire.Allow))}");
+        if (bot.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(string.Join(", ", bot.Ask))} [dim](a person, every time)[/]");
+        if (bot.Deny.Count > 0) AnsiConsole.MarkupLine($"  refused    {Markup.Escape(string.Join(", ", bot.Deny))}");
         AnsiConsole.MarkupLine($"  workspace  {wire.Workspace}");
         AnsiConsole.MarkupLine($"  budget     {BotCli.BudgetLine(bot.Budget)} [dim]({wire.WakesToday} wakes and {wire.TokensToday:N0} tokens used today)[/]");
         foreach (var t in wire.Triggers)

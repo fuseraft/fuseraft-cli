@@ -28,7 +28,9 @@ public sealed record WireBot(
     string? Notes,
     string Enablement,
     long TokensToday,
-    bool Personal)
+    bool Personal,
+    IReadOnlyList<string> Deny,
+    IReadOnlyList<string> Ask)
 {
     internal static string EnablementName(BotEnablement e) => e switch
     {
@@ -63,7 +65,9 @@ public sealed record WireBot(
             withNotes ? store.ReadNotes() : null,
             EnablementName(store.Enablement(bot)),
             state.Day == today ? state.TokensToday : 0,
-            bot.Personal);
+            bot.Personal,
+            bot.Deny,
+            bot.Ask);
     }
 }
 
@@ -78,9 +82,13 @@ public sealed record WireBotInboxItem(
     string? SuggestedRule, string? Answer, bool Always, DateTimeOffset CreatedAt, DateTimeOffset? ResolvedAt, string? RunId,
     string? ResolvedBy)
 {
-    internal static WireBotInboxItem From(string bot, BotInboxItem i) => new(
-        bot, i.Id, i.Kind, i.Status, i.Describe(), i.Request, i.Request?.SuggestedRule(), i.Answer, i.Always,
+    internal static WireBotInboxItem From(BotDefinition bot, BotInboxItem i) => new(
+        bot.Name, i.Id, i.Kind, i.Status, i.Describe(), i.Request, RuleFor(bot, i.Request), i.Answer, i.Always,
         i.CreatedAt, i.ResolvedAt, i.RunId, i.ResolvedBy);
+
+    /// <summary>The rule "approve always" adds; null when the call can only be approved once, as an ask rule's can.</summary>
+    internal static string? RuleFor(BotDefinition bot, BotApprovalRequest? request) =>
+        request is null || BotPolicy.Asks(bot, request) || BotPolicy.Refusal(bot, request) is not null ? null : request.SuggestedRule();
 }
 
 /// <summary>

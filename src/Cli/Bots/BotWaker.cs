@@ -312,28 +312,35 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         return BotOutcomes.Failed;
     }
 
-    /// <summary>Answers one approval request: allowed by a rule or a grant, or denied and queued in the inbox.</summary>
+    /// <summary>
+    /// Answers one approval request: allowed by a rule or a grant; refused by a deny or built-in rule, with nobody asked;
+    /// or denied and queued in the inbox for a person.
+    /// </summary>
     internal object Decide(BotDefinition bot, BotStore store, BotRun run, JsonObject evt)
     {
         var request = ToRequest(evt);
-        var allowed = request is not null && !Protected(request) && store.UpdateState(state =>
-        {
-            if (BotApprovalRule.AnyAllows(bot.Allow, request) || BotApprovalRule.AnyAllows(state.Grants, request)) return true;
-            var once = state.OnceGrants.FindIndex(g => g == request);
-            if (once < 0) return false;
-            state.OnceGrants.RemoveAt(once);
-            return true;
-        });
+        var judgement = request is null ? BotJudgement.Ask
+            : BotPolicy.Refusal(bot, request) is { } refused ? refused
+            : Protected(request) ? BotJudgement.Ask
+            : store.UpdateState(state => BotPolicy.Judge(bot, state, request));
 
-        if (!allowed)
+        if (judgement.Verdict != BotVerdict.Allow)
         {
             var what = request?.Describe() ?? $"an unrecognised approval ({Str(evt, "kind")})";
-            run.Denied.Add(what);
-            Progress?.Invoke($"{bot.Name}: denied {what} (inbox)");
-            if (request is not null)
-                store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Approval, Request = request, CreatedAt = _now(), RunId = run.Id });
+            if (judgement.Verdict == BotVerdict.Refuse)
+            {
+                run.Denied.Add($"{what} (refused: {judgement.Rule})");
+                Progress?.Invoke($"{bot.Name}: refused {what} ({judgement.Rule})");
+            }
+            else
+            {
+                run.Denied.Add(judgement.Rule is { } rule ? $"{what} ({rule})" : what);
+                Progress?.Invoke($"{bot.Name}: denied {what} (inbox)");
+                if (request is not null)
+                    store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Approval, Request = request, CreatedAt = _now(), RunId = run.Id });
+            }
         }
-        return new { type = "approval_response", approved = allowed };
+        return new { type = "approval_response", approved = judgement.Verdict == BotVerdict.Allow };
     }
 
     /// <summary>

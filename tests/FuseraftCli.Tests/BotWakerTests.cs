@@ -285,6 +285,34 @@ public sealed class BotWakerTests : IDisposable
     }
 
     [Fact]
+    public void A_refused_call_is_logged_with_its_rule_and_never_reaches_the_inbox()
+    {
+        var bot = _home.Bot("tidy", "approvals: { allow: [shell], deny: ['shell: terraform destroy'] }");
+        var evt = new JsonObject { ["type"] = "approval_request", ["kind"] = "shell_command", ["command"] = "terraform destroy" };
+        var run = new BotRun();
+
+        var answer = System.Text.Json.JsonSerializer.SerializeToNode(Waker(Repl(() => Finish())).Waker.Decide(bot, _home.Store("tidy"), run, evt))!;
+
+        Assert.False((bool)answer["approved"]!);
+        Assert.Empty(_home.Store("tidy").LoadInbox());
+        Assert.Contains("refused: deny: shell: terraform destroy", Assert.Single(run.Denied));
+    }
+
+    [Fact]
+    public void An_asked_call_goes_to_the_inbox_with_its_rule_in_the_log()
+    {
+        var bot = _home.Bot("tidy", "approvals: { allow: [shell], ask: ['shell: gh release'] }");
+        var evt = new JsonObject { ["type"] = "approval_request", ["kind"] = "shell_command", ["command"] = "gh release create v2" };
+        var run = new BotRun();
+
+        var answer = System.Text.Json.JsonSerializer.SerializeToNode(Waker(Repl(() => Finish())).Waker.Decide(bot, _home.Store("tidy"), run, evt))!;
+
+        Assert.False((bool)answer["approved"]!);
+        Assert.Single(_home.Store("tidy").LoadInbox());
+        Assert.Contains("ask: shell: gh release", Assert.Single(run.Denied));
+    }
+
+    [Fact]
     public void Writing_elsewhere_is_still_allowed()
     {
         var bot = _home.Bot("tidy", "approvals: { allow: [write_file] }");

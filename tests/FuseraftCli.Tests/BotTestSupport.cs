@@ -35,6 +35,20 @@ internal sealed class BotTestHome : IDisposable
     public void Dispose()
     {
         Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _originalHome);
-        try { Directory.Delete(_root, recursive: true); } catch (IOException) { }
+        Delete(_root);
+    }
+
+    /// <summary>Deletes a test folder, git repositories included: on Windows git's object files are read-only.</summary>
+    public static void Delete(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return;
+            if (OperatingSystem.IsWindows())
+                foreach (var f in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                    File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(dir, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
