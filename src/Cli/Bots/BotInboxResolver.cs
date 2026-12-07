@@ -38,7 +38,7 @@ internal static class BotInboxResolver
 
             found.Status     = verb switch { "approve" => BotInboxStatus.Approved, "deny" => BotInboxStatus.Denied, _ => BotInboxStatus.Answered };
             found.Answer     = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
-            found.Always     = verb == "approve" && always && found.Request?.SuggestedRule() is not null;
+            found.Always     = verb == "approve" && always && Commands.Bot.WireBotInboxItem.RuleFor(bot, found.Request) is not null;
             found.ResolvedAt = DateTimeOffset.UtcNow;
             found.ResolvedBy = by;
             return found;

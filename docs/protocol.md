@@ -168,6 +168,7 @@ A REPL chat.
 | `tools` | string[] \| null | Null: read-only. `["*"]`: the REPL's usual set. |
 | `triggers` | object[] | `{kind, cron, event, branch, label, message, description, next}`. `kind` is `cron` or `event`; `next` is the next cron time (null for events). |
 | `allow` | string[] | The bot file's rules plus the ones approved "always" from the inbox. |
+| `ask`, `deny` | string[] | The bot file's `approvals.ask` (a person approves each time) and `approvals.deny` (refused outright). Since 1.41.0. |
 | `workspace` | string | `shared` or `worktree`. |
 | `timeZone` | string | |
 | `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay}`. |
@@ -211,7 +212,7 @@ A REPL chat.
 | `status` | string | `pending`, `approved`, `denied` or `answered`. |
 | `description` | string | One line: "run `make deploy`", "write_file README.md", or the question. |
 | `request` | object \| null | For an approval: `{kind, plugin, action, subject}`, where `kind` is `shell_command`, `tool_action` or `file_write`. |
-| `suggestedRule` | string \| null | The rule `approve --always` adds. Null for a question, or a command that can only be approved once. |
+| `suggestedRule` | string \| null | The rule `approve --always` adds. Null for a question, or a call that can only be approved once: one that chains or redirects, or one an `ask` rule covers. |
 | `answer` | string \| null | The answer, or a denial's reason. |
 | `always` | bool | |
 | `createdAt` | timestamp | |

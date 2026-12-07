@@ -75,6 +75,12 @@ public sealed record BotDefinition(
 {
     public bool AllTools => Tools is not null && Tools.Contains(SubagentDefinition.AllToolsWildcard);
 
+    /// <summary><c>approvals.deny</c>: calls refused outright, with nobody asked, whatever else allows them.</summary>
+    public IReadOnlyList<string> Deny { get; init; } = [];
+
+    /// <summary><c>approvals.ask</c>: calls a person approves each time, even when an allow rule covers them.</summary>
+    public IReadOnlyList<string> Ask { get; init; } = [];
+
     /// <summary>
     /// What a person agrees to when they enable the bot: its model, tools, approvals, triggers, workspace and budget.
     /// A change to any of them (an edit, a pull, the bot rewriting its own file) turns the bot off until it is enabled
@@ -88,6 +94,7 @@ public sealed record BotDefinition(
             Model ?? "",
             Tools is null ? "(read-only)" : Sorted(Tools),
             Sorted(Allow),
+            Deny.Count == 0 && Ask.Count == 0 ? "" : $"deny:{Sorted(Deny)}|ask:{Sorted(Ask)}",
             Sorted(Triggers.Select(t => $"{t.Key}|{t.Message}")),
             Workspace.ToString(),
             $"{Budget.MaxWakesPerDay}/{Budget.MaxAudits}/{Budget.MaxMinutes}/{Budget.MaxTokens}/{Budget.MaxTokensPerDay}");
@@ -252,7 +259,7 @@ public static class BotDefinitionLoader
         }
 
         var triggers  = ParseTriggers(fm, Error);
-        var allow     = ParseAllow(fm, Error);
+        var (allow, deny, ask) = ParseApprovals(fm, Error);
         var budget    = ParseBudget(fm, Error);
         var workspace = BotWorkspace.Shared;
         if (Scalar(fm, "workspace") is { } ws)
@@ -277,7 +284,7 @@ public static class BotDefinitionLoader
             Budget:     budget,
             Workspace:  workspace,
             TimeZone:   timeZone,
-            SourcePath: path);
+            SourcePath: path) { Deny = deny, Ask = ask };
         return true;
     }
 
@@ -350,23 +357,28 @@ public static class BotDefinitionLoader
         return result;
     }
 
-    private static List<string> ParseAllow(Dictionary<string, object?> fm, Action<string> error)
+    private static (List<string> Allow, List<string> Deny, List<string> Ask) ParseApprovals(Dictionary<string, object?> fm, Action<string> error)
     {
-        if (!fm.TryGetValue("approvals", out var raw) || raw is null) return [];
+        if (!fm.TryGetValue("approvals", out var raw) || raw is null) return ([], [], []);
         if (raw is not IDictionary<object, object?> map)
         {
             error("'approvals' must be a mapping, e.g. 'approvals: { allow: [write_file, \"shell: dotnet test\"] }'");
-            return [];
+            return ([], [], []);
         }
-        foreach (var key in map.Keys.Select(k => k.ToString()).Where(k => !"allow".Equals(k, StringComparison.OrdinalIgnoreCase)))
-            error($"approvals: unknown field '{key}' (only 'allow'; everything not allowed is denied while nobody is watching)");
+        string[] fields = ["allow", "ask", "deny"];
+        foreach (var key in map.Keys.Select(k => k.ToString()).Where(k => !fields.Contains(k, StringComparer.OrdinalIgnoreCase)))
+            error($"approvals: unknown field '{key}' (allow, ask, deny; anything not allowed goes to the inbox while nobody is watching)");
 
-        var allow = map.FirstOrDefault(kv => "allow".Equals(kv.Key.ToString(), StringComparison.OrdinalIgnoreCase)).Value;
-        var rules = ToList(allow);
-        foreach (var rule in rules)
-            if (BotApprovalRule.Parse(rule) is null)
-                error($"approvals.allow: '{rule}' is not a rule (a tool name such as write_file, 'shell', or 'shell: <command prefix>')");
-        return rules;
+        List<string> Rules(string field, bool paths)
+        {
+            var rules = ToList(map.FirstOrDefault(kv => field.Equals(kv.Key.ToString(), StringComparison.OrdinalIgnoreCase)).Value);
+            foreach (var rule in rules)
+                if (BotApprovalRule.Parse(rule, paths) is null)
+                    error($"approvals.{field}: '{rule}' is not a rule (a tool name such as write_file, 'shell', 'shell: <command prefix>'" +
+                          (paths ? ", or 'path: <glob>')" : ")"));
+            return rules;
+        }
+        return (Rules("allow", paths: false), Rules("deny", paths: true), Rules("ask", paths: true));
     }
 
     private static BotBudget ParseBudget(Dictionary<string, object?> fm, Action<string> error)

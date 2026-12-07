@@ -30,12 +30,22 @@ public sealed record BotApprovalRequest(string Kind, string? Plugin, string? Act
 /// and chains nothing else on) and a tool or plugin name (<c>write_file</c>, <c>git_commit</c>,
 /// <c>Git</c>, <c>MCP github</c>).
 /// </summary>
-public sealed record BotApprovalRule(string? ShellPrefix, bool AnyShell, string? Name)
+public sealed record BotApprovalRule(string? ShellPrefix, bool AnyShell, string? Name, string? PathGlob = null)
 {
-    public static BotApprovalRule? Parse(string raw)
+    /// <summary>
+    /// Parses a rule. With <paramref name="paths"/>, as for <c>deny</c> and <c>ask</c>, a fourth form is accepted:
+    /// <c>path: &lt;glob&gt;</c>, a file the file tools write, move or delete (<c>infra/**</c>, <c>**/*.tf</c>).
+    /// </summary>
+    public static BotApprovalRule? Parse(string raw, bool paths = false)
     {
         var text = raw.Trim();
         if (text.Length == 0) return null;
+        var pathColon = text.IndexOf(':');
+        if (paths && pathColon > 0 && text[..pathColon].Trim().Equals("path", StringComparison.OrdinalIgnoreCase))
+        {
+            var glob = text[(pathColon + 1)..].Trim();
+            return glob.Length == 0 ? null : new BotApprovalRule(null, false, null, glob);
+        }
         if (text.Equals("shell", StringComparison.OrdinalIgnoreCase) || text.Equals("shell_run", StringComparison.OrdinalIgnoreCase))
             return new BotApprovalRule(null, true, null);
 
@@ -52,6 +62,7 @@ public sealed record BotApprovalRule(string? ShellPrefix, bool AnyShell, string?
 
     public bool Allows(BotApprovalRequest request)
     {
+        if (PathGlob is not null) return false;
         if (request.Kind == "shell_command")
         {
             if (AnyShell) return true;
@@ -67,7 +78,14 @@ public sealed record BotApprovalRule(string? ShellPrefix, bool AnyShell, string?
     }
 
     public static bool AnyAllows(IEnumerable<string> rules, BotApprovalRequest request) =>
-        rules.Select(Parse).Any(r => r is not null && r.Allows(request));
+        rules.Select(r => Parse(r)).Any(r => r is not null && r.Allows(request));
+
+    /// <summary>A program that runs whatever code its arguments hold.</summary>
+    internal static bool IsInterpreter(string program) => Interpreters.Contains(program);
+
+    /// <summary>The rule as it's written in a bot file.</summary>
+    public override string ToString() =>
+        PathGlob is not null ? $"path: {PathGlob}" : AnyShell ? "shell" : ShellPrefix is not null ? $"shell: {ShellPrefix}" : Name ?? "";
 
     // Programs that run whatever code their arguments hold: allowing one with any arguments allows anything.
     private static readonly HashSet<string> Interpreters = new(StringComparer.OrdinalIgnoreCase)

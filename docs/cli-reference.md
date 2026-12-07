@@ -2398,6 +2398,8 @@ Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. 
 | `--event <name>` | — | Wake on `ciFailed`, `issueOpened` or `mail`. Repeatable. |
 | `--allow <rule>` | — | Allow a tool call while nobody is watching: a tool or plugin name, `shell`, or `shell: <command prefix>`. Repeatable. |
 | `--worktree` | off | Give it its own git worktree on branch `bots/<name>`. |
+| `--ask <rule>` | — | Have a person approve a call every time, even where `--allow` covers it: a tool, `shell: <command prefix>` or `path: <glob>`. Repeatable. |
+| `--deny <rule>` | — | Refuse a call outright, with nobody asked. The same forms as `--ask`. Repeatable. See [Asking every time, and refusing](bots.md#asking-every-time-and-refusing). |
 | `--personal` | off | Keep it out of the project: yours, on this machine. Refused if the project has a bot by that name. |
 | `--json` | off | Print the new [Bot](protocol.md#bot) as one JSON object. |
 

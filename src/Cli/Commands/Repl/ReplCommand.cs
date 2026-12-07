@@ -538,10 +538,24 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 })
             : null;
         shellContainer?.StartInBackground();
+
+        // A bot's deny and built-in rules hold in its chats too, with a person there to approve. In a wake the waker
+        // answers every approval itself, and logs what they refuse.
+        var botChat = botMode is not null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ReplBotMode.RunIdEnvVar));
+        bool BotRefuses(fuseraft.Core.Bots.BotApprovalRequest request)
+        {
+            if (!botChat || fuseraft.Core.Bots.BotPolicy.Refusal(botMode!.Bot, request) is not { } refused) return false;
+            var text = $"{botMode.Bot.Name} may never {request.Describe()}: {refused.Rule}.";
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text });
+            else AnsiConsole.MarkupLine($"[yellow]⊘ {Markup.Escape(text)}[/]");
+            return true;
+        }
+
         using ShellPlugin? shellPlugin  = settings.NoTools ? null : new ShellPlugin(
             sandboxRoot:    sandboxRoot,
             shellPolicy:    effectiveShellPolicy,
-            approveCommand: ApprovalScope.Guard(cmd => hitlState.RequiresShellApproval(cmd)
+            approveCommand: ApprovalScope.Guard(cmd => BotRefuses(new("shell_command", null, null, cmd)) ? Task.FromResult(false)
+                : hitlState.RequiresShellApproval(cmd)
                 ? approvals.ShellAsync(cmd, offer => approvalService.PromptShellCommandAsync(cmd, offer))
                 : Task.FromResult(!approvals.ShellDenied(cmd))),
             includedRoots:  includedRoots,
@@ -552,7 +566,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // Same y/N gate as ShellPlugin's approveCommand above, generalized to the mutating
         // FileSystem/Git/Http tools — see IHumanApprovalService.PromptToolActionAsync.
         Func<string, Func<string, string, Task<bool>>> approveToolAction = pluginName =>
-            ApprovalScope.Guard((action, detail) => hitlState.Enabled
+            ApprovalScope.Guard((action, detail) => BotRefuses(new("tool_action", pluginName, action, detail)) ? Task.FromResult(false)
+                : hitlState.Enabled
                 ? approvals.ToolActionAsync(pluginName, action, detail,
                     offer => approvalService.PromptToolActionAsync(pluginName, action, detail, offer))
                 : Task.FromResult(!approvals.ToolDenied(pluginName, action, detail)));
@@ -577,6 +592,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     if (bridgeDiffs && oldContent.Length + newContent.Length <= ReplJsonBridge.MaxToolOutputChars)
                         fileWriteDiffs[Path.GetFullPath(path)] = (oldContent, newContent);
                 }
+                if (BotRefuses(new("file_write", "FileSystem", action, path))) return Task.FromResult(false);
                 return hitlState.Enabled
                     ? approvals.FileWriteAsync(path,
                         offer => approvalService.PromptFileWriteAsync(action, path, oldContent, newContent, offer),

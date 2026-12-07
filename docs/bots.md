@@ -34,7 +34,9 @@ triggers:
   - cron: "0 9 * * 1-5"
     message: Check for flaky tests in last night's runs.
 approvals:
-  allow: [write_file, patch_file, git_add, git_commit, "shell: dotnet build", "shell: dotnet test", "shell: gh run view"]
+  allow: [write_file, patch_file, git_add, git_commit, "shell: dotnet build", "shell: dotnet test", "shell: gh"]
+  ask: ["shell: gh pr merge"]
+  deny: ["path: .github/workflows/**"]
 budget:
   maxWakesPerDay: 12
   maxTokensPerDay: 20_000_000
@@ -63,6 +65,8 @@ Ask a person (bot_ask_person) before anything you can't undo.
 | `tools` | no | The tools it has, as for [subagents](subagents.md#choosing-tools): omitted is read-only, `['*']` is the REPL's usual set, and a list is exactly those tools (a listed tool from a category that's off by default, such as `delete_file`, is turned on). Its own tools (below) are always there. |
 | `triggers` | no | What wakes it. See [Triggers](#triggers). With none, it wakes only when you run `bot wake`. |
 | `approvals.allow` | no | The tool calls it may make while nobody is watching. See [Approvals](#approvals). |
+| `approvals.ask` | no | Calls a person approves every time, even where `allow` covers them. See [Asking every time, and refusing](#asking-every-time-and-refusing). |
+| `approvals.deny` | no | Calls refused outright: nobody is asked and no answer allows them. |
 | `budget` | no | `maxWakesPerDay` (default 24), `maxTokensPerDay` (default 30,000,000), and per wake `maxMinutes` (default 30), `maxTokens` (default 6,000,000) and `maxAudits` (default 5). Tokens count input, cached input included, and output. `maxTokensPerDay` can't be less than `maxTokens`; when only `maxTokens` is raised above the default day, the day is raised to match. Underscores are allowed (`6_000_000`). |
 | `workspace` | no | `shared` (default): the bot works in the checkout. `worktree`: it gets its own git worktree on branch `bots/<name>`. See [Workspaces](#workspaces). |
 | `timezone` | no | The time zone its cron triggers and day budget use. An IANA name, or `UTC`. Default: the machine's. |
@@ -208,9 +212,36 @@ $ fuseraft bot answer docs-bot 98adb9 "Yes, with py instead of python3"
 $ fuseraft bot deny docs-bot c7d8e9 "Open a PR instead of pushing to main"
 ```
 
-`approve` lets the same call through once, at the next wake. `approve --always` adds the item's rule for good. A command that chains or redirects can only be approved once. The bot hears about every answer at its next wake. Run `fuseraft bot wake <name>` to wake it now.
+`approve` lets the same call through once, at the next wake. `approve --always` adds the item's rule for good. A command that chains or redirects, or one an `ask` rule covers, can only be approved once. The bot hears about every answer at its next wake. Run `fuseraft bot wake <name>` to wake it now.
 
-A bot's approvals are its own. Your saved `repl.yolo` and `repl.approvalPolicy` settings don't apply to bots, and neither do the "always" answers you've given in your own chats. Only an explicit `--yolo` (`fuseraft repl --bot <name> --yolo`) opens a bot up.
+A bot's approvals are its own. Your saved `repl.yolo` and `repl.approvalPolicy` settings don't apply to bots, and neither do the "always" answers you've given in your own chats. Only an explicit `--yolo` (`fuseraft repl --bot <name> --yolo`) opens a bot up, and not past its `deny` rules.
+
+### Asking every time, and refusing
+
+A bot that may run `gh` shouldn't merge a pull request or cut a release on its own, and one that edits code shouldn't touch the deploy pipeline. Two more lists say so:
+
+```yaml
+approvals:
+  allow: [write_file, patch_file, git_commit, "shell: gh", "shell: dotnet"]
+  ask:   ["shell: gh pr merge", "shell: gh release", "shell: terraform apply"]
+  deny:  ["shell: terraform destroy", "shell: kubectl delete", "path: .github/workflows/**", "path: infra/prod/**"]
+```
+
+- **`ask`**: the call goes to the inbox even though `allow` covers it, and a person approves it once. "Approve always" isn't offered for it: it's asked every time.
+- **`deny`**: the call is refused. Nobody is asked, nothing goes to the inbox, and neither an approval nor `--yolo` lets it through. The run log records it with the rule that refused it. It holds in `bot chat` too, with you there.
+
+Both take the rules `allow` does, plus `path: <glob>`: a file the file tools write, patch, move or delete (`infra/**`, `**/*.tf`). A path rule covers the file tools, not shell commands, so a bot that may run `shell` can still change those files with `sed`: deny the commands too, or don't allow `shell`.
+
+They're also read more strictly than `allow`. `shell: terraform destroy` covers the command wherever it runs: in a chain (`cd infra && terraform destroy`), a pipe, `$(…)`, by its full path (`/usr/local/bin/terraform destroy`), and, where a command runs code that can't be read (`bash -c "…"`, `eval`), whenever it's named in it.
+
+Every bot also has rules nothing turns off. They're refused like `deny`:
+
+- A force, delete or mirror push (`--force`, `-f`, `--force-with-lease`, `+branch`, `:branch`, `--delete`, `--mirror`) to anything but the bot's own `bots/…` branch, or with no branch named.
+- The cloud metadata endpoint (`169.254.169.254`, `metadata.google.internal`), which hands out the machine's credentials.
+
+These come on top of what the shell tool refuses for everyone (wiping the filesystem or a home directory, writing a raw device, piping a download into a shell, `sudo`), and the credential files and `.env` the REPL's [default protections](security.md#credential-files) keep out of reach.
+
+The bot is told its `ask` and `deny` rules and the built-in ones, so it doesn't spend a wake trying them. Changing `ask` or `deny` turns the bot off until it's enabled again, as a change to `allow` does.
 
 ---
 

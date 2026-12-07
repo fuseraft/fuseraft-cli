@@ -31,7 +31,7 @@ internal static class BotHttpEndpoints
                 crew     = bots.Any(b => !b.Bot.Personal) ? WireCrew.From(await crew.StandingAsync(ctx.RequestAborted)) : null,
                 bots     = bots.Select(b => WireBot.From(b.Bot, b.Store, now, withNotes: false)),
                 inbox    = bots.SelectMany(b => b.Store.LoadInbox().Where(i => i.Status == BotInboxStatus.Pending)
-                               .Select(i => WireBotInboxItem.From(b.Bot.Name, i))).OrderBy(i => i.CreatedAt),
+                               .Select(i => WireBotInboxItem.From(b.Bot, i))).OrderBy(i => i.CreatedAt),
                 problems = load.Problems,
             });
         });
@@ -47,7 +47,7 @@ internal static class BotHttpEndpoints
                 body.TryGetProperty("always", out var a) && a.ValueKind == JsonValueKind.True, Who(ctx, body), out var error);
             return item is null
                 ? Error(error!.StartsWith(bot.Name + " has no", StringComparison.Ordinal) ? 404 : 409, error)
-                : Json(new { protocolVersion = WireProtocol.Version, item = WireBotInboxItem.From(bot.Name, item) });
+                : Json(new { protocolVersion = WireProtocol.Version, item = WireBotInboxItem.From(bot, item) });
         });
 
         app.MapPost("/bots/{name}/wake", async (HttpContext ctx, string name) =>

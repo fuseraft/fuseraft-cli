@@ -71,7 +71,7 @@ public sealed class BotDefinitionTests
     [InlineData("description: d\ngoal: g\ntriggers:\n  - event: mail\n    branch: main", "'branch' applies only")]
     [InlineData("description: d\ngoal: g\ntriggers:\n  - event: mail\n  - event: mail", "listed twice")]
     [InlineData("description: d\ngoal: g\napprovals: { allow: ['shell: make && rm -rf /'] }", "is not a rule")]
-    [InlineData("description: d\ngoal: g\napprovals: { ask: [git_push] }", "unknown field 'ask'")]
+    [InlineData("description: d\ngoal: g\napprovals: { never: [git_push] }", "unknown field 'never'")]
     [InlineData("description: d\ngoal: g\nbudget: { maxWakesPerDay: 0 }", "budget.maxWakesPerDay")]
     [InlineData("description: d\ngoal: g\nworkspace: sandbox", "'shared' or 'worktree'")]
     [InlineData("description: d\ngoal: g\ntimezone: Mars/Olympus", "not a known time zone")]
