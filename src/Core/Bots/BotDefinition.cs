@@ -153,8 +153,9 @@ public static class BotDefinitionLoader
         var bot  = load.Bots.FirstOrDefault(b => b.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (bot is not null) return bot;
 
-        var mine = load.Problems.Where(p => Path.GetFileNameWithoutExtension(p.Split(':')[0])
-            .Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+        // A problem is "<path>: <what>"; the separator is ": ", since a Windows path has a colon of its own (C:\).
+        var mine = load.Problems.Where(p => p.IndexOf(": ", StringComparison.Ordinal) is var at and > 0
+            && Path.GetFileNameWithoutExtension(p[..at]).Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
         if (mine.Count > 0) throw new InvalidOperationException(string.Join("\n", mine));
         var known = load.Bots.Count == 0 ? "none" : string.Join(", ", load.Bots.Select(b => b.Name));
         throw new InvalidOperationException($"No bot named '{name}' in {Directory(projectRoot)} (bots: {known}).");
