@@ -26,7 +26,7 @@ internal sealed class BotTestHome : IDisposable
         File.WriteAllText(path, $"---\ndescription: {description}\ngoal: {goal}\n{extraFrontmatter}\n---\nTidy up.\n");
         var problems = new List<string>();
         Assert.True(BotDefinitionLoader.TryLoad(path, out var bot, problems), string.Join("\n", problems));
-        if (enable) Store(name).Enable(bot!, DateTimeOffset.UtcNow);
+        if (enable) Store(name).Enable(bot!, DateTimeOffset.UtcNow, "tester");
         return bot!;
     }
 

@@ -61,6 +61,8 @@ public sealed class BotInboxItem
     public DateTimeOffset? ResolvedAt { get; set; }
     /// <summary>Who resolved it, for the record: "sam on laptop", or the person and token a dashboard answered with.</summary>
     public string? ResolvedBy { get; set; }
+    /// <summary>The bot file an "always" approval's rule was written into; null when it was kept as a grant on this machine.</summary>
+    public string? RuleAddedTo { get; set; }
 
     /// <summary>The resolution was passed on to the bot at the start of a wake.</summary>
     public bool Delivered { get; set; }
@@ -335,11 +337,25 @@ public sealed class BotStore
              : BotEnablement.Changed;
     }
 
-    public void Enable(BotDefinition bot, DateTimeOffset now) => UpdateState(s =>
+    /// <summary>Enables the bot as its file now stands, and logs who did and what that allows.</summary>
+    public void Enable(BotDefinition bot, DateTimeOffset now, string by)
     {
-        s.EnabledFingerprint = bot.Fingerprint();
-        s.EnabledAt          = now;
-    });
+        UpdateState(s =>
+        {
+            s.EnabledFingerprint = bot.Fingerprint();
+            s.EnabledAt          = now;
+        });
+        static string List(IReadOnlyList<string> rules) => rules.Count == 0 ? "none" : string.Join(", ", rules);
+        BotAudit.Append(this, new BotAuditEntry
+        {
+            At     = now,
+            Event  = BotAuditEvents.Enabled,
+            Where  = "cli",
+            By     = by,
+            Detail = $"model {bot.Model ?? "default"}; tools {(bot.Tools is null ? "read-only" : string.Join(", ", bot.Tools))}; " +
+                     $"allow {List(bot.Allow)}; ask {List(bot.Ask)}; deny {List(bot.Deny)}",
+        });
+    }
 
     public static string NewId(IEnumerable<string> taken)
     {
@@ -347,6 +363,13 @@ public sealed class BotStore
         string id;
         do id = Guid.NewGuid().ToString("N")[..6]; while (used.Contains(id));
         return id;
+    }
+
+    /// <summary>Runs <paramref name="action"/> under the store's lock, which isn't re-entrant: not from inside UpdateState or UpdateInbox.</summary>
+    public T WithLock<T>(Func<T> action)
+    {
+        using var _ = Lock();
+        return action();
     }
 
     private IDisposable Lock()

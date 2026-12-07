@@ -2413,6 +2413,15 @@ fuseraft bot log <name> [-n <count>] [--json]
 
 `list` shows each bot's triggers (with the next cron time), last wake, wakes used today and pending inbox items. `show` adds its settings, notes, inbox and last five wakes. `log` prints its wakes newest first (default 10), with each one's outcome, denials, changed files and report.
 
+### `fuseraft bot audit`
+
+```
+fuseraft bot audit <name> [-n <count>] [--json]
+fuseraft bot audit <name> --verify [--expect <hash>] [--json]
+```
+
+Prints the bot's audit log, oldest first (the last 50 lines by default): every call its rules allowed, asked about or refused, with the rule; inbox answers with who gave them; chat calls; wakes; enables. `--verify` checks the hash chain instead, prints its head, and exits 1 when a line was changed, inserted, removed or moved. `--expect <hash>` also fails unless that line, a head printed earlier (its first 12 characters are enough), is still in the log. `--json` prints the entries as a list, or the check as `{bot, intact, lines, head, problem}`. See [The audit log](bots.md#the-audit-log).
+
 ### `fuseraft bot enable`
 
 ```
@@ -2471,7 +2480,7 @@ fuseraft bot deny <name> <id> [reason]
 fuseraft bot answer <name> <id> <answer>
 ```
 
-Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot's grants. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Who resolved it is recorded with the item: your git `user.name` on this machine, or `--by <name>` when a program answers for a person, as fuseraft-web does. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
+Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot file's `approvals.allow`, as a one-line edit you commit, and the bot stays enabled; a file it can't edit safely gets a grant on this machine instead. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Who resolved it is recorded with the item: your git `user.name` on this machine, or `--by <name>` when a program answers for a person, as fuseraft-web does. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
 
 ### `fuseraft bot send`
 

@@ -100,7 +100,7 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         var store = new BotStore(BotCli.ProjectRoot, bot.Name);
         store.EnsureNotes();
         // Whoever creates a bot has just chosen what it may do; a bot file that arrives any other way waits for bot enable.
-        store.Enable(bot, DateTimeOffset.UtcNow);
+        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.LocalUser);
 
         var exposure = string.Join(" ", new[] { BotCli.ExposureWarning(bot), BotCli.AnyCodeWarning(bot) }.OfType<string>()) is { Length: > 0 } w ? w : null;
         if (settings.Json)
@@ -273,6 +273,10 @@ public sealed class BotResolveCommand : AsyncCommand<BotResolveSettings>
             AnsiConsole.MarkupLine(item.Request is { } asked && BotPolicy.Asks(bot, asked)
                 ? "[yellow]⚠ The bot's approvals.ask covers it, so a person approves it every time: it's approved once.[/]"
                 : "[yellow]⚠ That command chains, pipes or redirects, which no rule allows from now on: it's approved once.[/]");
+        if (item.Always)
+            AnsiConsole.MarkupLine(item.RuleAddedTo is { } file
+                ? $"[dim]Added to {Markup.Escape(Path.GetRelativePath(BotCli.ProjectRoot, file))}: commit it, so the rule is reviewed with the code. The bot stays enabled.[/]"
+                : "[dim]Kept as a grant on this machine: the bot file couldn't be edited safely (add the rule to approvals.allow yourself to share it).[/]");
         AnsiConsole.MarkupLine($"[dim]{Markup.Escape(bot.Name)} hears about it at its next wake (fuseraft bot wake {Markup.Escape(bot.Name)} to wake it now).[/]");
         return 0;
     }
@@ -353,7 +357,7 @@ public sealed class BotEnableCommand : Command<BotEnableSettings>
                 if (!AnsiConsole.Confirm($"Let {Markup.Escape(b.Name)} run here with these?", defaultValue: false)) return 1;
             }
         }
-        store.Enable(bot, DateTimeOffset.UtcNow);
+        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.LocalUser);
         if (settings.Json) return WireProtocol.WriteItem(WireBot.From(bot, store, DateTimeOffset.UtcNow, withNotes: false));
         AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(bot.Name)} is enabled. A change to what it may do turns it off until you enable it again.");
         return 0;
