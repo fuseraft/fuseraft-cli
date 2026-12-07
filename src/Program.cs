@@ -542,6 +542,79 @@ app.Configure(cfg =>
             .WithExample(["memory", "delete", "--all", "--agent", "reviewer"]);
     });
 
+    cfg.AddBranch("bot", branch =>
+    {
+        branch.SetDescription("Bots: long-lived agents with a goal, triggers that wake them, their own notes and an inbox. Bots in one project are a crew.");
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotNewCommand>("new")
+            .WithDescription("Create a bot (.fuseraft/bots/<name>.md).")
+            .WithExample(["bot", "new", "ci-medic", "--description", "Keeps main green", "--goal", "main's CI passes", "--event", "ciFailed", "--tools", "*"])
+            .WithExample(["bot", "new", "docs-gardener", "--cron", "0 9 * * 1"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotListCommand>("list")
+            .WithDescription("List the project's bots: triggers, last wake, budget and inbox.")
+            .WithExample(["bot", "list"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotShowCommand>("show")
+            .WithDescription("Show one bot in full, with its notes, inbox and recent wakes.")
+            .WithExample(["bot", "show", "ci-medic"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotWakeCommand>("wake")
+            .WithDescription("Wake a bot now, optionally with a message. Nobody is asked anything while it runs.")
+            .WithExample(["bot", "wake", "ci-medic"])
+            .WithExample(["bot", "wake", "ci-medic", "Look at the flaky ShellPlugin test"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotTickCommand>("tick")
+            .WithDescription("Wake every bot whose triggers are due. Call it from cron, or leave it running with --watch.")
+            .WithExample(["bot", "tick"])
+            .WithExample(["bot", "tick", "--watch"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotChatCommand>("chat")
+            .WithDescription("Talk to a bot: the REPL as the bot, in its own session, with you there to approve.")
+            .WithExample(["bot", "chat", "ci-medic"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotInboxCommand>("inbox")
+            .WithDescription("List what the bots are waiting on you for: denied tool calls and questions.")
+            .WithExample(["bot", "inbox"])
+            .WithExample(["bot", "inbox", "ci-medic", "--all"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotResolveCommand>("approve")
+            .WithDescription("Approve an inbox item, once or (--always) from now on.")
+            .WithExample(["bot", "approve", "ci-medic", "a1b2c3", "--always"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotResolveCommand>("deny")
+            .WithDescription("Deny an inbox item, optionally with a reason for the bot.")
+            .WithExample(["bot", "deny", "ci-medic", "a1b2c3", "Don't push to main; open a PR"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotResolveCommand>("answer")
+            .WithDescription("Answer a bot's question.")
+            .WithExample(["bot", "answer", "ci-medic", "d4e5f6", "Skip the flaky test and file an issue"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotSendCommand>("send")
+            .WithDescription("Leave a bot a message for its next wake.")
+            .WithExample(["bot", "send", "ci-medic", "The release branch is frozen until Friday"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotLogCommand>("log")
+            .WithDescription("Show a bot's wakes and their reports, newest first.")
+            .WithExample(["bot", "log", "ci-medic"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotEnableCommand>("enable")
+            .WithDescription("Review what a bot may do and let it run here. Needed for a bot file you didn't create, and after it changes.")
+            .WithExample(["bot", "enable", "ci-medic"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotPauseCommand>("pause")
+            .WithDescription("Stop a bot's triggers waking it.")
+            .WithExample(["bot", "pause", "ci-medic"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotPauseCommand>("resume")
+            .WithDescription("Let a paused bot's triggers wake it again.")
+            .WithExample(["bot", "resume", "ci-medic"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotRemoveCommand>("rm")
+            .WithDescription("Remove a bot, and its notes, runs, inbox and clean worktree unless --keep-state.")
+            .WithExample(["bot", "rm", "ci-medic"]);
+    });
+
     cfg.AddBranch("objective", branch =>
     {
         branch.SetDescription("Long-horizon objective tracking across sessions.");

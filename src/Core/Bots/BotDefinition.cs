@@ -1,0 +1,411 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Cronos;
+using YamlDotNet.Serialization;
+using fuseraft.Core.Subagents;
+
+namespace fuseraft.Core.Bots;
+
+/// <summary>How a bot's wakes see the project: in place, or on a git worktree of its own.</summary>
+public enum BotWorkspace { Shared, Worktree }
+
+/// <summary>What wakes a bot. Exactly one of <see cref="Cron"/> and <see cref="Event"/> is set.</summary>
+/// <param name="Cron">A 5-field cron expression, read in the bot's time zone.</param>
+/// <param name="Event">An event name from <see cref="BotEvents.Known"/>.</param>
+/// <param name="Message">What to tell the bot when this trigger fires, on top of the trigger's own description.</param>
+/// <param name="Branch">For <c>ciFailed</c>: the branch to watch (default: the repository's default branch).</param>
+/// <param name="Label">For <c>issueOpened</c>: only issues with this label.</param>
+public sealed record BotTrigger(string? Cron, string? Event, string? Message, string? Branch, string? Label)
+{
+    /// <summary>A stable key for this trigger's bookkeeping in the bot's state.</summary>
+    public string Key => Cron is not null ? $"cron:{Cron}" : $"event:{Event}:{Branch}:{Label}";
+
+    public string Describe() => Cron is not null
+        ? $"schedule '{Cron}'"
+        : Event switch
+        {
+            BotEvents.CiFailed    => Branch is null ? "a failed CI run" : $"a failed CI run on {Branch}",
+            BotEvents.IssueOpened => Label is null ? "a new issue" : $"a new issue labelled '{Label}'",
+            BotEvents.Mail        => "a message from another bot",
+            _                     => Event ?? "an event",
+        };
+}
+
+/// <summary>The events a trigger can name.</summary>
+public static class BotEvents
+{
+    public const string CiFailed    = "ciFailed";
+    public const string IssueOpened = "issueOpened";
+    public const string Mail        = "mail";
+
+    public static readonly IReadOnlyList<string> Known = [CiFailed, IssueOpened, Mail];
+}
+
+/// <summary>Limits on what one bot may spend.</summary>
+/// <param name="MaxWakesPerDay">Wakes a day, counting every trigger and manual wake.</param>
+/// <param name="MaxAudits">Goal audits per wake: how many times one wake may be judged not done and sent back.</param>
+/// <param name="MaxMinutes">Wall-clock minutes one wake may run before it is stopped.</param>
+/// <param name="MaxTokens">Tokens (input, cached input included, and output) one wake may use before it is stopped.</param>
+/// <param name="MaxTokensPerDay">Tokens all of a day's wakes may use; a wake isn't started once they're spent.</param>
+public sealed record BotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay)
+{
+    public static readonly BotBudget Default = new(24, 5, 30, 6_000_000, 30_000_000);
+}
+
+/// <summary>
+/// A bot: a long-lived agent with a goal, things that wake it, its own memory and a budget. Defined
+/// as a Markdown file in <c>.fuseraft/bots/</c> whose frontmatter uses the subagent vocabulary
+/// (<c>description</c>, <c>model</c>, <c>tools</c>) plus the bot's own fields, and whose body is its
+/// instructions.
+/// </summary>
+public sealed record BotDefinition(
+    string                 Name,
+    string                 Description,
+    string                 Goal,
+    string                 Instructions,
+    string?                Model,
+    IReadOnlyList<string>? Tools,
+    IReadOnlyList<BotTrigger> Triggers,
+    IReadOnlyList<string>  Allow,
+    BotBudget              Budget,
+    BotWorkspace           Workspace,
+    TimeZoneInfo           TimeZone,
+    string                 SourcePath)
+{
+    public bool AllTools => Tools is not null && Tools.Contains(SubagentDefinition.AllToolsWildcard);
+
+    /// <summary>
+    /// What a person agrees to when they enable the bot: its model, tools, approvals, triggers, workspace and budget.
+    /// A change to any of them (an edit, a pull, the bot rewriting its own file) turns the bot off until it is enabled
+    /// again. Its description, goal and instructions aren't part of it: they can't give it anything its approvals don't.
+    /// </summary>
+    public string Fingerprint()
+    {
+        static string Sorted(IEnumerable<string>? xs) =>
+            xs is null ? "(none)" : string.Join("\u0001", xs.Select(x => x.Trim()).OrderBy(x => x, StringComparer.Ordinal));
+        var text = string.Join("\u0002",
+            Model ?? "",
+            Tools is null ? "(read-only)" : Sorted(Tools),
+            Sorted(Allow),
+            Sorted(Triggers.Select(t => $"{t.Key}|{t.Message}")),
+            Workspace.ToString(),
+            $"{Budget.MaxWakesPerDay}/{Budget.MaxAudits}/{Budget.MaxMinutes}/{Budget.MaxTokens}/{Budget.MaxTokensPerDay}");
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+    }
+}
+
+public sealed record BotLoadResult(IReadOnlyList<BotDefinition> Bots, IReadOnlyList<string> Problems);
+
+/// <summary>
+/// Reads bot files. Strict where a subagent file is lenient: a bot runs with nobody watching, so a
+/// misspelled <c>budget</c> or a malformed trigger is an error, never a silently ignored field.
+/// </summary>
+public static class BotDefinitionLoader
+{
+    private const long MaxFileBytes = 64 * 1024;
+
+    private static readonly Regex NamePattern = new(@"^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.Compiled);
+
+    private static readonly HashSet<string> KnownFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "name", "description", "model", "tools", "goal", "triggers", "approvals", "budget", "workspace",
+        "timezone",
+    };
+
+    private static readonly HashSet<string> TriggerFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "cron", "event", "message", "branch", "label",
+    };
+
+    private static readonly string[] BudgetFields = ["maxWakesPerDay", "maxAudits", "maxMinutes", "maxTokens", "maxTokensPerDay"];
+
+    /// <summary>Where a project's bot files live.</summary>
+    public static string Directory(string projectRoot) => Path.Combine(projectRoot, ".fuseraft", "bots");
+
+    public static BotLoadResult LoadAll(string projectRoot)
+    {
+        var dir = Directory(projectRoot);
+        if (!System.IO.Directory.Exists(dir)) return new BotLoadResult([], []);
+
+        var bots     = new List<BotDefinition>();
+        var problems = new List<string>();
+        foreach (var file in System.IO.Directory.EnumerateFiles(dir, "*.md", SearchOption.TopDirectoryOnly)
+                     .Where(f => !Path.GetFileName(f).Equals("README.md", StringComparison.OrdinalIgnoreCase))
+                     .OrderBy(f => f, StringComparer.Ordinal))
+        {
+            var fileProblems = new List<string>();
+            if (TryLoad(file, out var bot, fileProblems) && bot is not null)
+            {
+                if (bots.Any(b => b.Name == bot.Name))
+                    problems.Add($"{file}: another bot file is already named '{bot.Name}'");
+                else
+                    bots.Add(bot);
+            }
+            problems.AddRange(fileProblems);
+        }
+        return new BotLoadResult(bots, problems);
+    }
+
+    /// <summary>Finds one bot by name, or explains why it can't be used.</summary>
+    public static BotDefinition Find(string projectRoot, string name)
+    {
+        var load = LoadAll(projectRoot);
+        var bot  = load.Bots.FirstOrDefault(b => b.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (bot is not null) return bot;
+
+        var mine = load.Problems.Where(p => Path.GetFileNameWithoutExtension(p.Split(':')[0])
+            .Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (mine.Count > 0) throw new InvalidOperationException(string.Join("\n", mine));
+        var known = load.Bots.Count == 0 ? "none" : string.Join(", ", load.Bots.Select(b => b.Name));
+        throw new InvalidOperationException($"No bot named '{name}' in {Directory(projectRoot)} (bots: {known}).");
+    }
+
+    public static bool TryLoad(string path, out BotDefinition? bot, List<string> problems)
+    {
+        bot = null;
+        try
+        {
+            if (new FileInfo(path).Length > MaxFileBytes)
+            {
+                problems.Add($"{path}: larger than {MaxFileBytes / 1024} KB");
+                return false;
+            }
+            return TryParse(path, File.ReadAllText(path), out bot, problems);
+        }
+        catch (IOException ex)
+        {
+            problems.Add($"{path}: could not be read ({ex.Message})");
+            return false;
+        }
+    }
+
+    /// <summary>Parses one bot file. Every problem is an error: on any, returns false.</summary>
+    public static bool TryParse(string path, string content, out BotDefinition? bot, List<string> problems)
+    {
+        bot = null;
+        var errors = new List<string>();
+        void Error(string message) => errors.Add($"{path}: {message}");
+
+        if (!SubagentDefinitionLoader.TrySplitFrontmatter(content, out var yaml, out var body))
+        {
+            problems.Add($"{path}: no YAML frontmatter (the file must start with a '---' block)");
+            return false;
+        }
+
+        Dictionary<string, object?> fm;
+        try
+        {
+            var raw = new DeserializerBuilder().Build().Deserialize<Dictionary<string, object?>>(yaml) ?? [];
+            fm = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in raw)
+            {
+                if (!fm.TryAdd(key, value))
+                {
+                    problems.Add($"{path}: '{key}' is written twice");
+                    return false;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            problems.Add($"{path}: invalid frontmatter YAML ({ex.Message.Split('\n')[0].Trim()})");
+            return false;
+        }
+
+        foreach (var key in fm.Keys.Where(k => !KnownFields.Contains(k)).OrderBy(k => k, StringComparer.Ordinal))
+            Error($"unknown field '{key}' (bot fields: {string.Join(", ", KnownFields.Order(StringComparer.Ordinal))})");
+
+        var name = (Scalar(fm, "name") ?? Path.GetFileNameWithoutExtension(path)).Trim();
+        if (!NamePattern.IsMatch(name))
+            Error($"name '{name}' must be lowercase letters, digits, '-' or '_' (max 64 chars)");
+
+        var description = Scalar(fm, "description")?.Trim() ?? string.Empty;
+        if (description.Length == 0) Error("'description' is required: one line saying what the bot is for");
+
+        var goal = Scalar(fm, "goal")?.Trim() ?? string.Empty;
+        if (goal.Length == 0) Error("'goal' is required: the ongoing outcome the bot works toward");
+
+        if (string.IsNullOrWhiteSpace(body)) Error("the Markdown body is empty; it is the bot's instructions");
+
+        var timeZone = TimeZoneInfo.Local;
+        if (Scalar(fm, "timezone") is { } tzName)
+        {
+            if (!TimeZoneInfo.TryFindSystemTimeZoneById(tzName.Trim(), out var found))
+                Error($"timezone '{tzName}' is not a known time zone (use an IANA name such as Europe/Berlin, or UTC)");
+            else
+                timeZone = found;
+        }
+
+        var triggers  = ParseTriggers(fm, Error);
+        var allow     = ParseAllow(fm, Error);
+        var budget    = ParseBudget(fm, Error);
+        var workspace = BotWorkspace.Shared;
+        if (Scalar(fm, "workspace") is { } ws)
+        {
+            if (ws.Equals("shared", StringComparison.OrdinalIgnoreCase)) workspace = BotWorkspace.Shared;
+            else if (ws.Equals("worktree", StringComparison.OrdinalIgnoreCase)) workspace = BotWorkspace.Worktree;
+            else Error($"workspace '{ws}' must be 'shared' or 'worktree'");
+        }
+
+        if (errors.Count > 0)
+        {
+            problems.AddRange(errors);
+            return false;
+        }
+
+        bot = new BotDefinition(
+            name, description, goal, body.Trim(),
+            Model:      Scalar(fm, "model")?.Trim() is { Length: > 0 } m ? m : null,
+            Tools:      ParseList(fm, "tools", nullWhenMissing: true),
+            Triggers:   triggers,
+            Allow:      allow,
+            Budget:     budget,
+            Workspace:  workspace,
+            TimeZone:   timeZone,
+            SourcePath: path);
+        return true;
+    }
+
+    private static List<BotTrigger> ParseTriggers(Dictionary<string, object?> fm, Action<string> error)
+    {
+        var result = new List<BotTrigger>();
+        if (!fm.TryGetValue("triggers", out var raw) || raw is null) return result;
+        if (raw is not IEnumerable<object> items || raw is string)
+        {
+            error("'triggers' must be a list, e.g. '- cron: \"0 9 * * 1-5\"' or '- event: ciFailed'");
+            return result;
+        }
+
+        var index = 0;
+        foreach (var item in items)
+        {
+            index++;
+            if (item is not IDictionary<object, object?> map)
+            {
+                error($"trigger {index} must be a mapping with 'cron' or 'event'");
+                continue;
+            }
+            var t = map.ToDictionary(kv => kv.Key.ToString() ?? string.Empty, kv => kv.Value?.ToString(), StringComparer.OrdinalIgnoreCase);
+            foreach (var key in t.Keys.Where(k => !TriggerFields.Contains(k)))
+                error($"trigger {index}: unknown field '{key}' (cron, event, message, branch, label)");
+
+            t.TryGetValue("cron", out var cron);
+            t.TryGetValue("event", out var evt);
+            t.TryGetValue("message", out var message);
+            t.TryGetValue("branch", out var branch);
+            t.TryGetValue("label", out var label);
+            cron = cron?.Trim(); evt = evt?.Trim();
+
+            if ((cron is null) == (evt is null))
+            {
+                error($"trigger {index} needs exactly one of 'cron' and 'event'");
+                continue;
+            }
+            if (cron is not null)
+            {
+                try { CronExpression.Parse(cron); }
+                catch (CronFormatException ex)
+                {
+                    error($"trigger {index}: cron '{cron}' is not a 5-field cron expression ({ex.Message})");
+                    continue;
+                }
+                if (branch is not null || label is not null)
+                    error($"trigger {index}: 'branch' and 'label' apply only to events");
+            }
+            else
+            {
+                var known = BotEvents.Known.FirstOrDefault(k => k.Equals(evt, StringComparison.OrdinalIgnoreCase));
+                if (known is null)
+                {
+                    error($"trigger {index}: unknown event '{evt}' (events: {string.Join(", ", BotEvents.Known)})");
+                    continue;
+                }
+                evt = known;
+                if (branch is not null && evt != BotEvents.CiFailed)
+                    error($"trigger {index}: 'branch' applies only to {BotEvents.CiFailed}");
+                if (label is not null && evt != BotEvents.IssueOpened)
+                    error($"trigger {index}: 'label' applies only to {BotEvents.IssueOpened}");
+            }
+            result.Add(new BotTrigger(cron, evt, string.IsNullOrWhiteSpace(message) ? null : message.Trim(),
+                string.IsNullOrWhiteSpace(branch) ? null : branch.Trim(), string.IsNullOrWhiteSpace(label) ? null : label.Trim()));
+        }
+
+        foreach (var dup in result.GroupBy(r => r.Key).Where(g => g.Count() > 1))
+            error($"the same trigger is listed twice ({dup.First().Describe()})");
+        return result;
+    }
+
+    private static List<string> ParseAllow(Dictionary<string, object?> fm, Action<string> error)
+    {
+        if (!fm.TryGetValue("approvals", out var raw) || raw is null) return [];
+        if (raw is not IDictionary<object, object?> map)
+        {
+            error("'approvals' must be a mapping, e.g. 'approvals: { allow: [write_file, \"shell: dotnet test\"] }'");
+            return [];
+        }
+        foreach (var key in map.Keys.Select(k => k.ToString()).Where(k => !"allow".Equals(k, StringComparison.OrdinalIgnoreCase)))
+            error($"approvals: unknown field '{key}' (only 'allow'; everything not allowed is denied while nobody is watching)");
+
+        var allow = map.FirstOrDefault(kv => "allow".Equals(kv.Key.ToString(), StringComparison.OrdinalIgnoreCase)).Value;
+        var rules = ToList(allow);
+        foreach (var rule in rules)
+            if (BotApprovalRule.Parse(rule) is null)
+                error($"approvals.allow: '{rule}' is not a rule (a tool name such as write_file, 'shell', or 'shell: <command prefix>')");
+        return rules;
+    }
+
+    private static BotBudget ParseBudget(Dictionary<string, object?> fm, Action<string> error)
+    {
+        var d = BotBudget.Default;
+        if (!fm.TryGetValue("budget", out var raw) || raw is null) return d;
+        if (raw is not IDictionary<object, object?> map)
+        {
+            error("'budget' must be a mapping, e.g. 'budget: { maxWakesPerDay: 12 }'");
+            return d;
+        }
+
+        long Read(string key, long fallback, long min, long max)
+        {
+            var entry = map.FirstOrDefault(kv => key.Equals(kv.Key.ToString(), StringComparison.OrdinalIgnoreCase));
+            if (entry.Key is null) return fallback;
+            if (long.TryParse(entry.Value?.ToString()?.Replace("_", ""), NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n >= min && n <= max)
+                return n;
+            error($"budget.{key} '{entry.Value}' must be a whole number from {min:N0} to {max:N0}");
+            return fallback;
+        }
+
+        foreach (var key in map.Keys.Select(k => k.ToString())
+                     .Where(k => k is not null && !BudgetFields.Contains(k, StringComparer.OrdinalIgnoreCase)))
+            error($"budget: unknown field '{key}' ({string.Join(", ", BudgetFields)})");
+
+        var perWake = Read("maxTokens", d.MaxTokens, 10_000, 1_000_000_000);
+        var perDay  = Read("maxTokensPerDay", Math.Max(d.MaxTokensPerDay, perWake), 10_000, 10_000_000_000);
+        if (perDay < perWake) error($"budget.maxTokensPerDay ({perDay:N0}) is less than budget.maxTokens ({perWake:N0})");
+        return new BotBudget(
+            (int)Read("maxWakesPerDay", d.MaxWakesPerDay, 1, 1440),
+            (int)Read("maxAudits",      d.MaxAudits,      1, 50),
+            (int)Read("maxMinutes",     d.MaxMinutes,     1, 24 * 60),
+            perWake, perDay);
+    }
+
+    private static List<string>? ParseList(Dictionary<string, object?> fm, string key, bool nullWhenMissing)
+    {
+        if (!fm.TryGetValue(key, out var raw)) return nullWhenMissing ? null : [];
+        return ToList(raw);
+    }
+
+    private static List<string> ToList(object? raw)
+    {
+        IEnumerable<string> items = raw switch
+        {
+            null                   => [],
+            string s               => s.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
+            IEnumerable<object> xs => xs.Select(x => x?.ToString() ?? string.Empty),
+            _                      => [raw.ToString() ?? string.Empty],
+        };
+        return [.. items.Select(i => i.Trim()).Where(i => i.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static string? Scalar(Dictionary<string, object?> fm, string key) =>
+        fm.TryGetValue(key, out var v) && v is not IEnumerable<object> and not IDictionary<object, object?> ? v?.ToString() : null;
+}

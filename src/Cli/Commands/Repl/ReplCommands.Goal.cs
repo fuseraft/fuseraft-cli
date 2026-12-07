@@ -178,6 +178,12 @@ internal static partial class ReplCommands
                 missing   = verdict.Missing,
                 action    = action.ToString(),
             });
+            if (ctx.JsonMode)
+                ReplJsonBridge.Emit(new
+                {
+                    type = "goal_audit", iteration = goal.Iteration, max = goal.MaxIterations,
+                    score = verdict.Score, complete = verdict.Complete, blocked = verdict.Blocked, missing = verdict.Missing,
+                });
 
             if (action != GoalAction.Continue)
             {
@@ -208,6 +214,12 @@ internal static partial class ReplCommands
             score     = goal.LastVerdict?.Score,
             missing   = goal.LastVerdict?.Missing,
         });
+        if (ctx.JsonMode)
+            ReplJsonBridge.Emit(new
+            {
+                type = "goal_end", objective = goal.Objective, end = end.ToString(), audits = goal.Iteration,
+                score = goal.LastVerdict?.Score, missing = goal.LastVerdict?.Missing,
+            });
 
         var (colour, glyph) = end switch
         {

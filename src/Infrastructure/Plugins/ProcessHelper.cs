@@ -295,6 +295,8 @@ internal readonly record struct ProcessResult(string Stdout, string Stderr, int 
     // Large read-oriented commands (sed -n on big files, grep over many matches) can
     // otherwise balloon the within-turn context.
     private const int MaxOutputChars        = 15_000;
+    private const int SuccessHeadChars      = 11_000;
+    private const int SuccessTailChars      =  3_000;
     // Failure output cap: head shows the first errors; tail shows the final summary line
     // (e.g. "X failed, Y passed"). Middle section is elided with a char count so the agent
     // knows how much was omitted.
@@ -321,11 +323,11 @@ internal readonly record struct ProcessResult(string Stdout, string Stderr, int 
             if (!string.IsNullOrEmpty(stderr)) parts.Add($"[stderr] {stderr}");
             var combined = string.Join("\n", parts);
 
-            // Truncate successful output to keep within-turn context manageable.
+            // Kept to its start and end, like a failure's: a command that succeeds can still print a log whose
+            // failing part is in the middle (gh run view --log-failed of a big test suite).
             if (combined.Length > MaxOutputChars)
-                combined = combined[..MaxOutputChars] +
-                    $"\n\n[TRUNCATED — output exceeded {MaxOutputChars:N0} chars. " +
-                    $"Use a more targeted command (e.g. sed -n 'N,Mp') to read a specific range.]";
+                combined = Shorten(combined, SuccessHeadChars, SuccessTailChars,
+                    "use a more targeted command to read a specific part");
 
             return combined;
         }
@@ -339,45 +341,68 @@ internal readonly record struct ProcessResult(string Stdout, string Stderr, int 
         var failOutput = string.Join("\n", failParts);
 
         if (failOutput.Length > MaxFailureOutputChars)
-        {
-            var head    = failOutput[..FailureHeadChars];
-            var tail    = failOutput[^FailureTailChars..];
-            var omitted = failOutput.Length - FailureHeadChars - FailureTailChars;
-            var failures = FailureLines(failOutput[FailureHeadChars..^FailureTailChars]);
-            failOutput  = head
-                + $"\n\n[... {omitted:N0} chars omitted — fix the first errors above, or use grep/sed to inspect the full log ...]\n"
-                + (failures.Length > 0 ? $"[failure lines from the omitted part:]\n{failures}\n" : "")
-                + "\n" + tail;
-        }
+            failOutput = Shorten(failOutput, FailureHeadChars, FailureTailChars,
+                "fix the first errors above, or use grep/sed to inspect the full log");
 
         return failOutput;
+    }
+
+    private static string Shorten(string text, int headChars, int tailChars, string advice)
+    {
+        var omitted  = text.Length - headChars - tailChars;
+        var failures = FailureLines(text[headChars..^tailChars]);
+        return text[..headChars]
+            + $"\n\n[... {omitted:N0} chars omitted — {advice} ...]\n"
+            + (failures.Length > 0 ? $"[failure lines from the omitted part:]\n{failures}\n" : "")
+            + "\n" + text[^tailChars..];
     }
 
     // A failing test in the middle of a long log used to be cut away with the rest of it, and the model reran the
     // suite through a filter to find it. Lines that read like failures are kept from what's omitted.
     private static readonly System.Text.RegularExpressions.Regex FailureLine = new(
-        @"\b(FAIL(ED|URE)?|ERROR|[Ee]rror|[Ee]xception|[Pp]anic|[Aa]ssert\w*)\b",
+        @"\b(FAIL(ED|URE)?|Fail(ed|ure)?|ERROR|[Ee]rror|[Ee]xception|[Pp]anic|[Aa]ssert\w*)\b",
         System.Text.RegularExpressions.RegexOptions.Compiled);
+    // A passing test named for what it checks (AssertOutput_..., LooksLikeError_...) isn't a failure, and a suite's
+    // thousands of them crowded the real one out. A line that says it passed is skipped unless it also says it failed.
+    private static readonly System.Text.RegularExpressions.Regex PassLine = new(
+        @"\b(Passed|PASSED|PASS)\b|✓", System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex FailedWord = new(
+        @"\b(FAIL(ED|URE)?|Fail(ed|ure)?)\b", System.Text.RegularExpressions.RegexOptions.Compiled);
+    // What a test runner prints for a failure, as opposed to a test's own output that mentions an error. A suite whose
+    // tests print "[ERROR] boom" on purpose filled the kept lines before the real failure; these are kept first.
+    private static readonly System.Text.RegularExpressions.Regex StrongFailure = new(
+        @"\b(FAIL(ED|URE)?|Fail(ed|ure)?)\b|Error Message:|AssertionError|\bpanic:", System.Text.RegularExpressions.RegexOptions.Compiled);
     private const int MaxFailureLines     = 40;
     private const int MaxFailureLineChars = 300;
     private const int MaxFailureLinesChars = 4_000;
 
     internal static string FailureLines(string omitted)
     {
-        var kept = new System.Text.StringBuilder();
-        var count = 0;
-        foreach (var raw in omitted.Split('\n'))
+        var candidates = new List<(int Index, string Line, bool Strong)>();
+        var lines = omitted.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
         {
-            var line = raw.TrimEnd();
+            var line = lines[i].TrimEnd();
             if (!FailureLine.IsMatch(line)) continue;
+            if (PassLine.IsMatch(line) && !FailedWord.IsMatch(line)) continue;
             if (line.Length > MaxFailureLineChars) line = line[..MaxFailureLineChars] + "…";
-            if (++count > MaxFailureLines || kept.Length + line.Length > MaxFailureLinesChars)
-            {
-                kept.Append("…");
-                break;
-            }
-            kept.Append(line).Append('\n');
+            candidates.Add((i, line, StrongFailure.IsMatch(line)));
         }
+
+        // Strong lines first, then the rest while there's room; shown in the log's order.
+        var chosen = new List<(int Index, string Line)>();
+        var chars  = 0;
+        var full   = false;
+        foreach (var c in candidates.Where(c => c.Strong).Concat(candidates.Where(c => !c.Strong)))
+        {
+            if (chosen.Count >= MaxFailureLines || chars + c.Line.Length > MaxFailureLinesChars) { full = true; break; }
+            chosen.Add((c.Index, c.Line));
+            chars += c.Line.Length + 1;
+        }
+
+        var kept = new System.Text.StringBuilder();
+        foreach (var (_, line) in chosen.OrderBy(c => c.Index)) kept.Append(line).Append('\n');
+        if (full) kept.Append('…');
         return kept.ToString().TrimEnd();
     }
 }

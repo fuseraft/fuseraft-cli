@@ -55,8 +55,17 @@ A command that returns one thing uses `"item":{ ... }` in place of `items`. An e
 | `fuseraft init --list-templates --json` | [Template](#template) | |
 | `fuseraft init [path] --json` | [InitResult](#initresult) (as `item`) | Writes the config, like `--no-interactive`. Run it in the project directory, since it also sets up `.fuseraft/` and `.gitignore` there. An unknown template, a missing required `--var`, a template that doesn't produce a valid team, or files that exist without `--force`, is an error envelope. |
 | `fuseraft templates list --json` | [Template](#template) | The same list as `init --list-templates --json`. Since 1.38.0. |
+| `fuseraft bot list --json` | [Bot](#bot) | The bots of the current directory. A bot file with errors is left out and reported on stderr. Since 1.40.0. |
+| `fuseraft bot show <name> --json` | [Bot](#bot) (as `item`) | With `notes`. An unknown or broken bot is an error envelope. |
+| `fuseraft bot log <name> --json` | [BotRun](#botrun) | Newest first; `-n` limits. |
+| `fuseraft bot inbox [name] --json` | [BotInboxItem](#botinboxitem) | Pending items, oldest first; `--all` adds resolved ones. |
+| `fuseraft bot new <name> --json` | [Bot](#bot) (as `item`) | Needs `--description` and `--goal`. |
+| `fuseraft bot wake <name> --json` | [BotRun](#botrun) (as `item`) | Waits for the wake to end. Exits `1` when it failed; a wake that didn't run (not enabled, busy, paused, out of budget) is an error envelope. Progress goes to stderr. |
+| `fuseraft bot enable <name> --json` | [Bot](#bot) (as `item`) | Enables the bot without asking: the host shows the person what it may do first. Since 1.40.0. |
+| `fuseraft bot approve\|deny\|answer <name> <id> --json` | [BotInboxItem](#botinboxitem) (as `item`) | The item after the change. |
+| `fuseraft bot pause\|resume <name> --json` | [Bot](#bot) (as `item`) | |
 
-Commands that only change something report success by exit status: `memory delete`, `context add` / `remove`, `schedule add` / `remove` / `enable` / `disable`, `sessions --delete`.
+Commands that only change something report success by exit status: `memory delete`, `context add` / `remove`, `schedule add` / `remove` / `enable` / `disable`, `sessions --delete`, `bot send` / `rm`.
 
 ### Session
 
@@ -105,6 +114,7 @@ A REPL chat.
 | `startedAt`, `lastUpdatedAt` | timestamp | |
 | `turnIndex` | int | |
 | `firstUserMessage` | string | Preview of the first message, up to 500 characters. Empty if there isn't one yet. |
+| `bot` | string \| null | The [bot](bots.md) whose conversation this is. It resumes only as that bot (`fuseraft bot chat`); `repl --resume` refuses it, and a chat list should leave it out. Since 1.40.0. |
 
 ### Memory
 
@@ -148,6 +158,64 @@ A REPL chat.
 | `createdAt` | timestamp | |
 | `lastRun`, `nextRun` | timestamp \| null | |
 | `lastExitCode` | int \| null | The last run's exit code: 0 when it succeeded. Null if it hasn't run, or last ran before fuseraft 1.21. |
+
+### Bot
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `name`, `description`, `goal` | string | From the bot file. |
+| `model` | string \| null | Null: the configured model. |
+| `tools` | string[] \| null | Null: read-only. `["*"]`: the REPL's usual set. |
+| `triggers` | object[] | `{kind, cron, event, branch, label, message, description, next}`. `kind` is `cron` or `event`; `next` is the next cron time (null for events). |
+| `allow` | string[] | The bot file's rules plus the ones approved "always" from the inbox. |
+| `workspace` | string | `shared` or `worktree`. |
+| `timeZone` | string | |
+| `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay}`. |
+| `enablement` | string | `enabled`, `notEnabled` (never enabled by this user) or `changed` (its model, tools, approvals, triggers, workspace or budget changed since). Only an enabled bot wakes. |
+| `tokensToday` | int | Tokens its wakes used today, in the bot's time zone. |
+| `paused` | bool | |
+| `busy` | string \| null | Who holds the bot's lock ("a wake (pid …)", "a chat (pid …)"), or null. |
+| `wakesToday` | int | Counted in the bot's time zone. |
+| `lastWakeAt` | timestamp \| null | |
+| `lastRun` | [BotRun](#botrun) \| null | |
+| `pendingInbox`, `unreadMail` | int | |
+| `sessionId` | string \| null | The REPL session its wakes and chats resume. |
+| `sourcePath`, `stateDir` | string | The bot file, and the directory with its notes, runs, inbox and mail. |
+| `notes` | string \| null | Its `notes.md`. Only from `bot show`. |
+
+### BotRun
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id` | string | |
+| `trigger` | string | What woke it, e.g. `schedule '0 9 * * 1-5'`, `a failed CI run on main`. |
+| `startedAt`, `endedAt` | timestamp | `endedAt` is null while it runs. |
+| `sessionId` | string \| null | |
+| `outcome` | string | `running`, `complete`, `blocked`, `stalled`, `capped`, `interrupted`, `judgeFailed`, `timedOut`, `overBudget` or `failed`. A run is logged as `running` when it starts; one whose process was killed reads as `interrupted`. |
+| `score` | number \| null | The goal judge's last confidence, 0–1. |
+| `missing` | string \| null | What the judge said was still missing. |
+| `report` | string \| null | The bot's last reply. |
+| `toolCalls` | int | |
+| `inputTokens`, `outputTokens` | int | |
+| `denied` | string[] | The calls its approvals denied. |
+| `filesChanged` | string[] | |
+| `error` | string \| null | |
+
+### BotInboxItem
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `bot`, `id` | string | What `bot approve <bot> <id>` takes. |
+| `kind` | string | `approval` or `question`. |
+| `status` | string | `pending`, `approved`, `denied` or `answered`. |
+| `description` | string | One line: "run `make deploy`", "write_file README.md", or the question. |
+| `request` | object \| null | For an approval: `{kind, plugin, action, subject}`, where `kind` is `shell_command`, `tool_action` or `file_write`. |
+| `suggestedRule` | string \| null | The rule `approve --always` adds. Null for a question, or a command that can only be approved once. |
+| `answer` | string \| null | The answer, or a denial's reason. |
+| `always` | bool | |
+| `createdAt` | timestamp | |
+| `resolvedAt` | timestamp \| null | |
+| `runId` | string \| null | The wake that asked. |
 
 ### ConfigSummary
 
@@ -245,7 +313,7 @@ Ignore any stdout line that doesn't parse as JSON. Slash-command output can occa
 
 | Event | Fields | |
 |-------|--------|---|
-| `ready` | `protocolVersion`, `sessionId`, `model`, `title`, `autoTitle`, `midTurnCommands[]`, `commands[]` | `repl --vscode`. The chat is ready for input. `midTurnCommands` lists the slash commands that take effect at once when sent while the REPL is busy: during a turn, a whole `/goal` run, or another command. `commands` is `/help` as `{usage, description}`, such as `{"usage": "/model <id> [effort]", …}`, for a command menu; the `!` shell entries are in it too, and the full-screen terminal's own commands are not. |
+| `ready` | `protocolVersion`, `sessionId`, `model`, `title`, `autoTitle`, `bot`, `midTurnCommands[]`, `commands[]` | `repl --vscode`. The chat is ready for input. `bot` is the [bot](bots.md) the chat runs as (`--bot`), or null (since 1.40.0). `midTurnCommands` lists the slash commands that take effect at once when sent while the REPL is busy: during a turn, a whole `/goal` run, or another command. `commands` is `/help` as `{usage, description}`, such as `{"usage": "/model <id> [effort]", …}`, for a command menu; the `!` shell entries are in it too, and the full-screen terminal's own commands are not. |
 | `ready` | `protocolVersion`, `sessionId`, `task`, `config`, `resumed`, `agents[]` | `run --bridge`. The session is about to start. |
 | `hello` | `protocolVersion`, `clientId`, `readOnly`, `inFlight`, `pendingResults[]` | Serve socket and WebSocket. Sent as soon as you connect. `clientId` echoes your `Fuseraft-Client-Id` (null without one). `readOnly` is true when your bearer token is a `read` token: the daemon answers any `user_input` with an `error` event instead of queuing it. `inFlight` is your task that's still queued or running (`{sessionId, task, status, position}`), or null; its pending approval, if any, is asked again right after. `pendingResults` lists the session IDs of your tasks that finished while you were away; their `result` events follow the `hello`. |
 
@@ -271,12 +339,15 @@ There are no request IDs. A response is simply the next matching line on stdin, 
 | `tool_result` | `id`, `name`, `ok`, `output` | `output` is capped at 100,000 characters. |
 | `file_changed` | `id`, `path`, `sigil`, `added`, `removed`, `oldText`, `newText` | One file changed, with line counts. `id` is the `tool_call` that changed it (since 1.39.0). `oldText` and `newText` are the file before and after, sent only when the client spawned the CLI with `FUSERAFT_BRIDGE_DIFFS=1` and both together are under 100,000 characters; otherwise null. |
 | `file_changes` | `changes[]` (`{sigil, path}`) | Every file the turn changed, sent at the end. |
+| `usage` | `inputTokens`, `outputTokens`, `cachedInputTokens` | One model call's tokens, as soon as the provider reports them, so a host can hold a session to a budget within a turn. `inputTokens` is the whole prompt, the cached part included, for every provider (`message_end`'s leaves out Anthropic's cache). Since 1.40.0. |
 | `message_end` | `turnIndex`, `toolCalls[]`, `inputTokens?`, `outputTokens?`, `cachedInputTokens?`, `cumulativeCacheReadTokens?` | The turn finished. |
 | `cancelled` | — | The turn was interrupted. |
 | `retrying` | `attempt`, `max` | The stream dropped and is being retried. |
 | `interjection` | `status` (`joined`, `carried`, `dropped`), `count` | What happened to messages sent while a reply was streaming. |
 | `status` | `model`, `turn`, `context` (0–1), `level`, `modes[]`, `input`, `output`, `cached` | Status-line numbers. |
 | `compacted` | — | History was replaced with a summary. |
+| `goal_audit` | `iteration`, `max`, `score`, `complete`, `blocked`, `missing` | A `/goal` judge's verdict after one turn. Since 1.40.0. |
+| `goal_end` | `objective`, `end`, `audits`, `score`, `missing` | A `/goal` run ended. `end` is `Complete`, `Blocked`, `Stalled`, `Capped`, `Interrupted` or `JudgeFailed`. Since 1.40.0. |
 | `plan` | `steps[]` | |
 | `step_status` | `step`, `total`, `status`, `stepsLeft` | |
 | `shell_start` / `shell_output` / `shell_end` | `command` / `text` / — | A `!command` shell escape. |

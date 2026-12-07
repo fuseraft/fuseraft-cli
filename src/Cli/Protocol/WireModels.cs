@@ -107,7 +107,7 @@ public sealed record WireMemoryAgent(string Agent, int Count);
 /// <summary>A REPL chat from <c>fuseraft sessions --repl --json</c>.</summary>
 public sealed record WireReplSession(
     string SessionId, string ModelId, string Cwd, string? Title, string? AutoTitle,
-    DateTime StartedAt, DateTime LastUpdatedAt, int TurnIndex, string FirstUserMessage)
+    DateTime StartedAt, DateTime LastUpdatedAt, int TurnIndex, string FirstUserMessage, string? Bot = null)
 {
     internal const int MaxPreviewChars = 500;
 
@@ -115,7 +115,7 @@ public sealed record WireReplSession(
         s.SessionId, s.ModelId, s.Cwd,
         string.IsNullOrWhiteSpace(s.Title) ? null : s.Title,
         string.IsNullOrWhiteSpace(s.AutoTitle) ? null : s.AutoTitle,
-        s.StartedAt, s.LastUpdatedAt, s.TurnIndex, FirstUserText(s));
+        s.StartedAt, s.LastUpdatedAt, s.TurnIndex, FirstUserText(s), s.Bot);
 
     // A /compact summary is the first user message of a compacted chat; label it by what the user asked, not the summary.
     private static string FirstUserText(ReplSessionSnapshot s)

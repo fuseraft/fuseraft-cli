@@ -1,0 +1,81 @@
+using fuseraft.Cli.Bots;
+using fuseraft.Core.Bots;
+
+namespace fuseraft.Cli.Commands.Bot;
+
+/// <summary>A bot as <c>bot list --json</c> and <c>bot show --json</c> print it (docs/protocol.md#bot).</summary>
+public sealed record WireBot(
+    string Name,
+    string Description,
+    string Goal,
+    string? Model,
+    IReadOnlyList<string>? Tools,
+    IReadOnlyList<WireBotTrigger> Triggers,
+    IReadOnlyList<string> Allow,
+    string Workspace,
+    string TimeZone,
+    WireBotBudget Budget,
+    bool Paused,
+    string? Busy,
+    int WakesToday,
+    DateTimeOffset? LastWakeAt,
+    BotRun? LastRun,
+    int PendingInbox,
+    int UnreadMail,
+    string? SessionId,
+    string SourcePath,
+    string StateDir,
+    string? Notes,
+    string Enablement,
+    long TokensToday)
+{
+    internal static string EnablementName(BotEnablement e) => e switch
+    {
+        BotEnablement.Enabled => "enabled",
+        BotEnablement.Changed => "changed",
+        _                     => "notEnabled",
+    };
+
+    internal static WireBot From(BotDefinition bot, BotStore store, DateTimeOffset now, bool withNotes)
+    {
+        var state = store.LoadState();
+        var today = TimeZoneInfo.ConvertTime(now, bot.TimeZone).ToString("yyyy-MM-dd");
+        return new WireBot(
+            bot.Name, bot.Description, bot.Goal, bot.Model, bot.Tools,
+            [.. bot.Triggers.Select(t => new WireBotTrigger(
+                t.Cron is not null ? "cron" : "event", t.Cron, t.Event, t.Branch, t.Label, t.Message, t.Describe(),
+                BotTriggers.NextCron(bot, t, state.Triggers.GetValueOrDefault(t.Key), now)))],
+            [.. bot.Allow.Concat(state.Grants).Distinct(StringComparer.OrdinalIgnoreCase)],
+            bot.Workspace == BotWorkspace.Worktree ? "worktree" : "shared",
+            bot.TimeZone.Id,
+            new WireBotBudget(bot.Budget.MaxWakesPerDay, bot.Budget.MaxAudits, bot.Budget.MaxMinutes, bot.Budget.MaxTokens, bot.Budget.MaxTokensPerDay),
+            state.Paused,
+            store.WakeLockHolder(),
+            state.Day == today ? state.WakesToday : 0,
+            state.LastWakeAt,
+            store.LoadRuns().LastOrDefault(),
+            store.LoadInbox().Count(i => i.Status == BotInboxStatus.Pending),
+            BotMail.Unread(store).Count,
+            state.SessionId,
+            bot.SourcePath,
+            store.Root,
+            withNotes ? store.ReadNotes() : null,
+            EnablementName(store.Enablement(bot)),
+            state.Day == today ? state.TokensToday : 0);
+    }
+}
+
+public sealed record WireBotTrigger(
+    string Kind, string? Cron, string? Event, string? Branch, string? Label, string? Message, string Description, DateTimeOffset? Next);
+
+public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay);
+
+/// <summary>An inbox item with the bot it belongs to, as <c>bot inbox --json</c> prints it.</summary>
+public sealed record WireBotInboxItem(
+    string Bot, string Id, string Kind, string Status, string Description, BotApprovalRequest? Request,
+    string? SuggestedRule, string? Answer, bool Always, DateTimeOffset CreatedAt, DateTimeOffset? ResolvedAt, string? RunId)
+{
+    internal static WireBotInboxItem From(string bot, BotInboxItem i) => new(
+        bot, i.Id, i.Kind, i.Status, i.Describe(), i.Request, i.Request?.SuggestedRule(), i.Answer, i.Always,
+        i.CreatedAt, i.ResolvedAt, i.RunId);
+}

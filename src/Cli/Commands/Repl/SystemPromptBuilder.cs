@@ -167,6 +167,14 @@ internal sealed class SystemPromptBuilder
         return this;
     }
 
+    /// <summary>Appends the section that makes the session a bot (<c>repl --bot</c>). No-op when <paramref name="botBlock"/> is null.</summary>
+    internal SystemPromptBuilder AddBot(string? botBlock)
+    {
+        if (botBlock is not null)
+            _sb.Append($"\n\n{botBlock}");
+        return this;
+    }
+
     /// <summary>Appends the REPL memory block. No-op when <paramref name="memoryBlock"/> is null.</summary>
     internal SystemPromptBuilder AddMemory(string? memoryBlock)
     {

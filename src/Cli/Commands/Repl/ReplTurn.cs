@@ -842,7 +842,8 @@ internal static class ReplTurn
                 goal:            ctx.LastGoal?.ToSaved(),
                 lastExtractedTurnIndex: ctx.LastExtractedTurnIndex >= 0 ? ctx.LastExtractedTurnIndex : null,
                 title:           ctx.Title,
-                autoTitle:       ctx.AutoTitle);
+                autoTitle:       ctx.AutoTitle,
+                bot:             ctx.Bot);
             await ReplSessionSnapshot.SaveAsync(snap);
             ctx.TitleUnsaved = false;
         }
@@ -2001,6 +2002,16 @@ internal static class ReplTurn
                     turnUncachedInputTokens += usage.Details.UncachedInputTokens();
                     turnFirstInputTokens ??= usage.Details.PromptTokens() is > 0 and var prompt ? (int)prompt : null;
                     sawUsageThisChunk = true;
+                    // Per model call, so a host can hold a session to a token budget inside one long turn (bot wakes do).
+                    if (bridge)
+                        ReplJsonBridge.Emit(new
+                        {
+                            type              = "usage",
+                            // The whole prompt, cached part included: Anthropic's own input count leaves the cache out.
+                            inputTokens       = usage.Details.PromptTokens(),
+                            outputTokens      = usage.Details.OutputTokenCount ?? 0,
+                            cachedInputTokens = usage.Details.CacheReadTokens(),
+                        });
                 }
                 if (sawUsageThisChunk) usageRounds++;
 

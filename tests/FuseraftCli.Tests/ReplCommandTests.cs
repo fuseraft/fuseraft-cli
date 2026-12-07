@@ -25,6 +25,18 @@ public sealed class ReplCommandTests
     }
 
     [Fact]
+    public void ReadyEvent_NamesTheBot_OrNull()
+    {
+        using var bot = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null, "ci-medic"), WireProtocol.JsonOpts));
+        Assert.Equal("ci-medic", bot.RootElement.GetProperty("bot").GetString());
+
+        using var plain = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null), WireProtocol.JsonOpts));
+        Assert.Equal(JsonValueKind.Null, plain.RootElement.GetProperty("bot").ValueKind);
+    }
+
+    [Fact]
     public void ReadyEvent_ListsHelpCommandsForAHostMenu_WithoutTerminalOnlyOnes()
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(

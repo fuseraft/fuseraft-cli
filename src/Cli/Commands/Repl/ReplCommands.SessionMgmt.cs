@@ -234,6 +234,11 @@ internal static partial class ReplCommands
             AnsiConsole.MarkupLine("[dim]Run /sessions to list available sessions.[/]");
             return CommandResult.Continue;
         }
+        if (snapshot.Bot is { } owner && owner != ctx.Bot)
+        {
+            AnsiConsole.MarkupLine($"[yellow]That's the bot {Markup.Escape(owner)}'s conversation. Talk to it with fuseraft bot chat {Markup.Escape(owner)}.[/]");
+            return CommandResult.Continue;
+        }
 
         // The sandbox, approvals and project instructions were rooted at this REPL's directory at
         // startup and can't move now, so a session from another directory would have its own
@@ -377,7 +382,7 @@ internal static partial class ReplCommands
 
     private static async Task CmdSessionsAsync(bool jsonMode, CancellationToken cancellationToken)
     {
-        var sessions = await ReplSessionSnapshot.ListAsync(cancellationToken);
+        var sessions = (await ReplSessionSnapshot.ListAsync(cancellationToken)).Where(s => s.Bot is null).ToList();
         if (sessions.Count == 0)
         {
             AnsiConsole.MarkupLine("[dim]No saved sessions found.[/]");
