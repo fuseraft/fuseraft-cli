@@ -80,11 +80,12 @@ public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMin
 public sealed record WireBotInboxItem(
     string Bot, string Id, string Kind, string Status, string Description, BotApprovalRequest? Request,
     string? SuggestedRule, string? Answer, bool Always, DateTimeOffset CreatedAt, DateTimeOffset? ResolvedAt, string? RunId,
-    string? ResolvedBy)
+    string? ResolvedBy,
+    string? RuleAddedTo)
 {
     internal static WireBotInboxItem From(BotDefinition bot, BotInboxItem i) => new(
         bot.Name, i.Id, i.Kind, i.Status, i.Describe(), i.Request, RuleFor(bot, i.Request), i.Answer, i.Always,
-        i.CreatedAt, i.ResolvedAt, i.RunId, i.ResolvedBy);
+        i.CreatedAt, i.ResolvedAt, i.RunId, i.ResolvedBy, i.RuleAddedTo);
 
     /// <summary>The rule "approve always" adds; null when the call can only be approved once, as an ask rule's can.</summary>
     internal static string? RuleFor(BotDefinition bot, BotApprovalRequest? request) =>

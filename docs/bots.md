@@ -207,12 +207,12 @@ $ fuseraft bot inbox
 b33d5f docs-bot wants to run `python3 hello.py`
 98adb9 docs-bot asks Should the README cover Windows too?
 
-$ fuseraft bot approve docs-bot b33d5f --always     # adds "shell: python3 hello.py" for this bot
+$ fuseraft bot approve docs-bot b33d5f --always     # adds "shell: python3 hello.py" to its approvals.allow
 $ fuseraft bot answer docs-bot 98adb9 "Yes, with py instead of python3"
 $ fuseraft bot deny docs-bot c7d8e9 "Open a PR instead of pushing to main"
 ```
 
-`approve` lets the same call through once, at the next wake. `approve --always` adds the item's rule for good. A command that chains or redirects, or one an `ask` rule covers, can only be approved once. The bot hears about every answer at its next wake. Run `fuseraft bot wake <name>` to wake it now.
+`approve` lets the same call through once, at the next wake. `approve --always` adds the item's rule for good, by writing it into the bot file's `approvals.allow`: commit that one-line change, so what the bot may do is reviewed with the code and the same on every machine. Since a person just approved that rule, the bot stays enabled. If the file was changed since the bot was loaded, or its `approvals` are written in a way the edit doesn't recognise, the rule is kept as a grant on this machine instead, and `bot show` lists it with the file's rules. A command that chains or redirects, or one an `ask` rule covers, can only be approved once. The bot hears about every answer at its next wake. Run `fuseraft bot wake <name>` to wake it now.
 
 A bot's approvals are its own. Your saved `repl.yolo` and `repl.approvalPolicy` settings don't apply to bots, and neither do the "always" answers you've given in your own chats. Only an explicit `--yolo` (`fuseraft repl --bot <name> --yolo`) opens a bot up, and not past its `deny` rules.
 

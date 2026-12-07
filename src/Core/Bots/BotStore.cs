@@ -61,6 +61,8 @@ public sealed class BotInboxItem
     public DateTimeOffset? ResolvedAt { get; set; }
     /// <summary>Who resolved it, for the record: "sam on laptop", or the person and token a dashboard answered with.</summary>
     public string? ResolvedBy { get; set; }
+    /// <summary>The bot file an "always" approval's rule was written into; null when it was kept as a grant on this machine.</summary>
+    public string? RuleAddedTo { get; set; }
 
     /// <summary>The resolution was passed on to the bot at the start of a wake.</summary>
     public bool Delivered { get; set; }

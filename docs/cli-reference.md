@@ -2480,7 +2480,7 @@ fuseraft bot deny <name> <id> [reason]
 fuseraft bot answer <name> <id> <answer>
 ```
 
-Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot's grants. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Who resolved it is recorded with the item: your git `user.name` on this machine, or `--by <name>` when a program answers for a person, as fuseraft-web does. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
+Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot file's `approvals.allow`, as a one-line edit you commit, and the bot stays enabled; a file it can't edit safely gets a grant on this machine instead. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Who resolved it is recorded with the item: your git `user.name` on this machine, or `--by <name>` when a program answers for a person, as fuseraft-web does. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
 
 ### `fuseraft bot send`
 

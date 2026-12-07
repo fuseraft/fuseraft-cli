@@ -218,6 +218,7 @@ A REPL chat.
 | `createdAt` | timestamp | |
 | `resolvedAt` | timestamp \| null | |
 | `runId` | string \| null | The wake that asked. |
+| `ruleAddedTo` | string \| null | For an "always" approval, the bot file its rule was written into; null when it was kept as a grant on that machine. Since 1.41.0. |
 | `resolvedBy` | string \| null | Who resolved it: "<git user.name> on <host>" at a terminal, the `--by` a program passed, or over [bot serve](#bot-serve) the person the dashboard named and the token it used ("alice (fuseraft-web) (token web)"). Since 1.41.0. |
 
 ### Crew

@@ -47,11 +47,19 @@ internal static class BotInboxResolver
         if (item is null) return null;
 
         if (item.Status == BotInboxStatus.Approved && item.Request is { } request)
-            store.UpdateState(s =>
+        {
+            if (item.Always && request.SuggestedRule() is { } rule && AddToFile(bot, store, rule, by) is { } file)
             {
-                if (item.Always && request.SuggestedRule() is { } rule) { if (!s.Grants.Contains(rule)) s.Grants.Add(rule); }
-                else s.OnceGrants.Add(request);
-            });
+                item.RuleAddedTo = file;
+                store.UpdateInbox(items => { if (items.FirstOrDefault(i => i.Id == item.Id) is { } i) i.RuleAddedTo = file; return 0; });
+            }
+            else
+                store.UpdateState(s =>
+                {
+                    if (item.Always && request.SuggestedRule() is { } granted) { if (!s.Grants.Contains(granted)) s.Grants.Add(granted); }
+                    else s.OnceGrants.Add(request);
+                });
+        }
         BotAudit.Append(store, new BotAuditEntry
         {
             At      = item.ResolvedAt ?? DateTimeOffset.UtcNow,
@@ -59,10 +67,42 @@ internal static class BotInboxResolver
             RunId   = item.RunId,
             Where   = "inbox",
             Request = item.Request,
-            Rule    = item.Status == BotInboxStatus.Approved ? (item.Always ? $"always: {item.Request?.SuggestedRule()}" : "once") : null,
+            Rule    = item.Status == BotInboxStatus.Approved
+                ? (item.Always ? $"always: {item.Request?.SuggestedRule()}{(item.RuleAddedTo is null ? " (a grant on this machine)" : " (added to the bot file)")}" : "once")
+                : null,
             By      = by,
             Detail  = item.Kind == BotInboxKinds.Question ? $"{item.Question} → {item.Answer}" : item.Answer,
         });
         return item;
+    }
+
+    /// <summary>
+    /// Writes an "always" rule into the bot's file, where it's reviewed and committed like any other change to what the bot
+    /// may do. A bot that was enabled stays enabled, since that rule, which a person just approved, is the only change.
+    /// Returns the file, or null when it couldn't be edited safely and the rule should be a grant instead.
+    /// </summary>
+    private static string? AddToFile(BotDefinition bot, BotStore store, string rule, string by)
+    {
+        try
+        {
+            if (!File.Exists(bot.SourcePath)) return null;
+            // Null too when the file was changed since the bot was loaded: the edit must leave the loaded bot plus the rule.
+            if (BotFileEditor.AddAllowRule(bot, File.ReadAllText(bot.SourcePath), rule) is not { } edited) return null;
+
+            var wasEnabled = store.Enablement(bot) == BotEnablement.Enabled;
+            BotStore.WriteAtomic(bot.SourcePath, edited);
+            var after = bot with { Allow = [.. bot.Allow, rule] };
+            if (wasEnabled) store.UpdateState(s => s.EnabledFingerprint = after.Fingerprint());
+            BotAudit.Append(store, new BotAuditEntry
+            {
+                At = DateTimeOffset.UtcNow, Event = BotAuditEvents.Enabled, Where = "inbox", By = by,
+                Detail = $"added allow \"{rule}\" to {bot.SourcePath}{(wasEnabled ? "; still enabled" : "")}",
+            });
+            return bot.SourcePath;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 }
