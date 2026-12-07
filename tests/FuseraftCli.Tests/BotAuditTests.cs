@@ -102,7 +102,7 @@ public sealed class BotAuditTests : IDisposable
     [Fact]
     public void Enabling_and_answering_are_logged_with_who_did_it()
     {
-        var bot   = _home.Bot("ops", "tools: ['*']\napprovals: { allow: [write_file], deny: ['shell: rm'] }");
+        var bot   = _home.Bot("ops", "tools: ['*']\napprovals: { allow: [write_file], deny: ['shell: rm'], ask: ['shell: gh release'], approvers: { 'shell: gh release': [owner, sam] } }");
         var store = _home.Store("ops");
         var item  = store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Approval, Request = new("shell_command", null, null, "make deploy"), CreatedAt = DateTimeOffset.UtcNow });
 
@@ -112,6 +112,7 @@ public sealed class BotAuditTests : IDisposable
         Assert.Equal(BotAuditEvents.Enabled, log[0].Event);
         Assert.Equal("tester", log[0].By);
         Assert.Contains("deny shell: rm", log[0].Detail);
+        Assert.Contains("approvers shell: gh release: owner sam", log[0].Detail);
         Assert.Equal(BotAuditEvents.Approved, log[1].Event);
         Assert.Equal("once", log[1].Rule);
         Assert.Equal("alice (token web)", log[1].By);
