@@ -27,7 +27,8 @@ public sealed record WireBot(
     string StateDir,
     string? Notes,
     string Enablement,
-    long TokensToday)
+    long TokensToday,
+    bool Personal)
 {
     internal static string EnablementName(BotEnablement e) => e switch
     {
@@ -61,7 +62,8 @@ public sealed record WireBot(
             store.Root,
             withNotes ? store.ReadNotes() : null,
             EnablementName(store.Enablement(bot)),
-            state.Day == today ? state.TokensToday : 0);
+            state.Day == today ? state.TokensToday : 0,
+            bot.Personal);
     }
 }
 
@@ -73,9 +75,34 @@ public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMin
 /// <summary>An inbox item with the bot it belongs to, as <c>bot inbox --json</c> prints it.</summary>
 public sealed record WireBotInboxItem(
     string Bot, string Id, string Kind, string Status, string Description, BotApprovalRequest? Request,
-    string? SuggestedRule, string? Answer, bool Always, DateTimeOffset CreatedAt, DateTimeOffset? ResolvedAt, string? RunId)
+    string? SuggestedRule, string? Answer, bool Always, DateTimeOffset CreatedAt, DateTimeOffset? ResolvedAt, string? RunId,
+    string? ResolvedBy)
 {
     internal static WireBotInboxItem From(string bot, BotInboxItem i) => new(
         bot, i.Id, i.Kind, i.Status, i.Describe(), i.Request, i.Request?.SuggestedRule(), i.Answer, i.Always,
-        i.CreatedAt, i.ResolvedAt, i.RunId);
+        i.CreatedAt, i.ResolvedAt, i.RunId, i.ResolvedBy);
+}
+
+/// <summary>
+/// Who runs the project's crew, as <c>crew --json</c> prints it (docs/protocol.md#crew). <see cref="Mode"/>: <c>local</c> (no
+/// lease: no remote, or turned off here), <c>here</c>, <c>elsewhere</c>, or <c>unavailable</c> (the remote failed).
+/// </summary>
+public sealed record WireCrew(
+    string Mode,
+    string? Holder,
+    DateTimeOffset? RenewedAt,
+    DateTimeOffset? ExpiresAt,
+    string? Problem,
+    bool LeaseOff,
+    string? TookOverFrom)
+{
+    internal static WireCrew From(CrewStatus s) => new(
+        s.Standing switch
+        {
+            CrewStanding.Mine        => "here",
+            CrewStanding.Theirs      => "elsewhere",
+            CrewStanding.Unavailable => "unavailable",
+            _                        => "local",
+        },
+        s.Holder, s.RenewedAt, s.ExpiresAt, s.Problem, s.LeaseOff, s.TookOverFrom);
 }

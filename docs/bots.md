@@ -137,11 +137,45 @@ The event triggers use the [GitHub CLI](https://cli.github.com) in the project d
 * * * * * cd /path/to/project && /usr/local/bin/fuseraft bot tick >> ~/.fuseraft/logs/bots.log 2>&1
 ```
 
-### One ticker per bot
+### Crews across machines
 
-A bot's lock, inbox, notes and run log are in the fuseraft home of whoever runs it (`~/.fuseraft/bots/`), not in the project. The bot file is shared when you commit it, but its state isn't. A teammate who pulls the file doesn't run the bot, because it isn't enabled for them. Enable each bot in **one place**: one machine, one account. If two teammates each enable it and run `bot tick`, or two fuseraft-web users each enable and wake the same bot, each of them wakes it for the same failed run or issue. The two wakes don't know about each other, and both may fix the same thing.
+A bot's lock, inbox, notes and run log are in the fuseraft home of whoever runs it (`~/.fuseraft/bots/`), not in the project. The bot file is shared when you commit it, but its state isn't. So when you and a teammate both enable a bot and both leave `bot tick --watch` running, or you run it on your laptop and on a desktop, something has to stop both machines waking it for the same failed run.
 
-Teammates can still chat with a bot, but they each get their own copy of its session and notes. For a bot the whole team shares, run its ticker on a server and have people answer its inbox there, for example through [fuseraft-web](https://fuseraft.ai/fuseraft-web/guides/bots/).
+That's the **crew lease**. When the project has a git remote (`origin`), the first machine that ticks takes the project's crew, and every other machine stands by:
+
+```text
+$ fuseraft bot tick --watch                  # on the laptop
+This machine runs the crew now. Other machines stand by; see fuseraft crew.
+
+$ fuseraft bot tick --watch                  # on the desktop
+The crew runs on sam on laptop. This machine stands by, and takes over if that stops (or run fuseraft crew take).
+```
+
+A machine's name in the crew is its git `user.name` and host name.
+
+- The lease is a ref on the remote, `refs/fuseraft/crew/lease`, written with a conditional push, so two machines can't both take it. It holds no code and no branch: just who runs the crew, until when, and where each bot's triggers stand. The machine running the crew renews it every 10 minutes, and it lapses after 30.
+- When it lapses (the laptop went to sleep), the next machine that ticks takes the crew over and carries each bot's triggers on from where the last machine left them, so nothing is woken twice and nothing is missed. A bot paused there stays paused.
+- On top of that, each wake **claims** what it's woken for, a failed run, an issue or a cron time, with a ref that can only be created once (`refs/fuseraft/crew/claims/…`). Even two machines that both believe they run the crew wake a bot for one failure once. Claims are pruned once the triggers have moved past them.
+- If the remote can't be reached, a machine wakes no shared bot until it can check again. It doesn't guess.
+- Waking or chatting with a shared bot by hand (`bot wake`, `bot chat`) is refused on a machine that stands by, with the machine that runs the crew named.
+
+`fuseraft crew` says where the crew runs. `fuseraft crew take` moves it to this machine (the other one stops at its next check), and `fuseraft crew release` hands it off before you shut a machine down. Your git credentials are what the lease uses: whoever can push to the repository can take the crew. In a project whose remote you can't push to, or if you'd rather not put refs on it, `fuseraft crew lease off` turns the lease off for this machine, and every machine running the bots then wakes them on its own, as before.
+
+Without a remote there's nothing to coordinate through, so the crew simply runs where you run it.
+
+### Personal bots
+
+A bot that's only yours, such as a morning summary of your own PRs, shouldn't be in the repository or move between machines with the crew. Create it with `fuseraft bot new <name> --personal`. Its file goes in your fuseraft home (`~/.fuseraft/bots/<project>/.personal/<name>.md`) instead of the project. It knows the project's crew and can message it, but it runs on the machine it's defined on, standing by or not. A personal bot can't have the name of one of the project's bots.
+
+### Every machine on one page
+
+`fuseraft bot serve` is `bot tick --watch` with an API: it runs the project's bots on this machine and serves them (`GET /bots`) to a dashboard. In [fuseraft-web](https://fuseraft.ai/fuseraft-web/guides/bots/), add each machine's `bot serve` as a daemon. The Bots page then lists every machine you can use, with where its crew stands, its bots, and what they're waiting on you for, and you approve, answer and wake them from there.
+
+```bash
+FUSERAFT_SERVE_TOKEN=... fuseraft bot serve --bind 0.0.0.0 --tls-cert cert.pem --tls-key key.pem
+```
+
+It takes `fuseraft serve`'s security options: `127.0.0.1` unless you bind elsewhere, a token for anything else, `--tokens-file` for a token per client (a `read` token can look but not answer or wake), and TLS. Its API is in the [Wire Protocol](protocol.md#bot-serve).
 
 A tick wakes each due bot at most once. Bots due at the same time wake side by side. Two triggers of one bot that are due together become one wake that lists both. A trigger whose wake didn't run (the bot was busy or out of budget, or its REPL couldn't start) is still due at the next tick. A bot that isn't enabled isn't checked at all, so its first check after you enable it only records where things stand.
 
@@ -245,7 +279,7 @@ The [VS Code extension](https://marketplace.visualstudio.com/items?itemName=fuse
 
 [fuseraft-web](https://github.com/fuseraft/fuseraft-web) has a **Bots** page that does the same for a project you pick. It runs a wake on the server and shows the bot's report when the wake is done.
 
-Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs as the terminal does. Neither checks triggers: leave `fuseraft bot tick --watch` running for that.
+Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs as the terminal does, mark personal bots, and say where the project's crew runs, with a button to take it over or hand it off. Neither checks triggers: leave `fuseraft bot tick --watch` (or `bot serve`) running for that. fuseraft-web also shows the bots on other machines, through [`bot serve`](#every-machine-on-one-page).
 
 ---
 
@@ -254,6 +288,8 @@ Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs
 | What | Where |
 |------|-------|
 | Bot files | `.fuseraft/bots/<name>.md` in the project (commit them) |
+| Personal bot files | `~/.fuseraft/bots/<project>/.personal/<name>.md` |
+| Where the crew runs | `refs/fuseraft/crew/lease` on `origin`; this machine's last check in `~/.fuseraft/bots/<project>/crew.json` |
 | Notes, run log, inbox, mail, state | `~/.fuseraft/bots/<project>/<name>/`: `notes.md`, `runs.jsonl`, `inbox.json`, `mail/`, `state.json` |
 | Worktree | `~/.fuseraft/bots/<project>/<name>/worktree` on branch `bots/<name>` |
 | Session | A normal REPL session (`fuseraft sessions --repl`), resumed by every wake |
@@ -264,12 +300,13 @@ Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs
 
 | Command | |
 |---------|---|
-| `fuseraft bot new <name>` | Create a bot. Asks for the description and goal if they aren't given. |
+| `fuseraft bot new <name> [--personal]` | Create a bot. Asks for the description and goal if they aren't given. `--personal` keeps it out of the project. |
 | `fuseraft bot list` | The bots, what wakes them, their last wake, today's budget and inbox. |
 | `fuseraft bot show <name>` | One bot in full, with its notes, inbox and recent wakes. |
 | `fuseraft bot enable <name> [--yes]` | Review what it may do and let it run here. |
 | `fuseraft bot wake <name> [message]` | Wake it now. |
 | `fuseraft bot tick [--watch]` | Wake every bot whose triggers are due. |
+| `fuseraft bot serve` | `tick --watch`, plus the API a dashboard reads. |
 | `fuseraft bot chat <name>` | Talk to it. |
 | `fuseraft bot inbox [name]` | What the bots are waiting on you for. |
 | `fuseraft bot approve\|deny\|answer <name> <id>` | Resolve an inbox item. |
@@ -277,5 +314,8 @@ Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs
 | `fuseraft bot log <name>` | Its wakes and their reports. |
 | `fuseraft bot pause\|resume <name>` | Stop or restart its triggers. |
 | `fuseraft bot rm <name>` | Remove it. |
+| `fuseraft crew` | Which machine runs the project's crew. |
+| `fuseraft crew take\|release` | Run the crew on this machine, or hand it off. |
+| `fuseraft crew lease on\|off` | Coordinate through the remote, or not, on this machine. |
 
 The details are in the [CLI reference](cli-reference.md#fuseraft-bot). Each listing command has a `--json` form for tools (see [Wire Protocol](protocol.md#bot)).

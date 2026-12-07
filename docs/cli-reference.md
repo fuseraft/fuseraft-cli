@@ -2378,7 +2378,7 @@ Jobs can be edited by hand — `fuseraft schedule run` reads the YAML fresh on e
 
 ## `fuseraft bot`
 
-Create, run and answer [bots](bots.md): long-lived agents with a goal, triggers that wake them, their own notes and an inbox. A bot only wakes once you've enabled it (`bot new` enables the bot it creates). Enable each bot in one place only: see [One ticker per bot](bots.md#one-ticker-per-bot). Bot files are `.fuseraft/bots/<name>.md` in the current directory; their state is under `~/.fuseraft/bots/`. Every command works on the bots of the current directory.
+Create, run and answer [bots](bots.md): long-lived agents with a goal, triggers that wake them, their own notes and an inbox. A bot only wakes once you've enabled it (`bot new` enables the bot it creates). When the project has a git remote, one machine runs its bots at a time: see [Crews across machines](bots.md#crews-across-machines). Bot files are `.fuseraft/bots/<name>.md` in the current directory; their state is under `~/.fuseraft/bots/`. Every command works on the bots of the current directory.
 
 ### `fuseraft bot new`
 
@@ -2386,7 +2386,7 @@ Create, run and answer [bots](bots.md): long-lived agents with a goal, triggers 
 fuseraft bot new <name> [options]
 ```
 
-Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. Edit its instructions afterwards.
+Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. Edit its instructions afterwards. With `--personal`, the file goes in your fuseraft home instead (`~/.fuseraft/bots/<project>/.personal/<name>.md`): a [personal bot](bots.md#personal-bots) runs on this machine, outside the project's crew.
 
 | Flag | Default | Description |
 |------|---------|-------------|
@@ -2398,6 +2398,7 @@ Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. 
 | `--event <name>` | — | Wake on `ciFailed`, `issueOpened` or `mail`. Repeatable. |
 | `--allow <rule>` | — | Allow a tool call while nobody is watching: a tool or plugin name, `shell`, or `shell: <command prefix>`. Repeatable. |
 | `--worktree` | off | Give it its own git worktree on branch `bots/<name>`. |
+| `--personal` | off | Keep it out of the project: yours, on this machine. Refused if the project has a bot by that name. |
 | `--json` | off | Print the new [Bot](protocol.md#bot) as one JSON object. |
 
 ### `fuseraft bot list` / `show` / `log`
@@ -2434,6 +2435,16 @@ fuseraft bot tick [--watch] [--interval <seconds>] [--dry-run] [--sandbox <mode>
 
 Checks every bot's triggers and wakes the ones that are due, side by side, each at most once. Bots that aren't enabled, or have changed since, are skipped with a warning (said once with `--watch`). Paused and busy bots are skipped too. A trigger whose wake never started (no model configured, no worktree) stays due for the next tick. Without `--watch`, it checks once and exits, for cron or a systemd timer. With `--watch`, it checks every `--interval` seconds (default 60, at least 10) until Ctrl+C. `--dry-run` says which bots would wake and why, without waking them. The event triggers need the `gh` CLI, signed in.
 
+When the project has a git remote, a tick first checks the [crew lease](bots.md#crews-across-machines): on the machine that runs the crew, every enabled bot is checked, and each wake claims what it's for on the remote first. On any other machine only personal bots are. If the remote can't be reached, no shared bot wakes and the tick exits `1`.
+
+### `fuseraft bot serve`
+
+```
+fuseraft bot serve [--interval <seconds>] [--http-port <port>] [--bind <address>] [--tokens-file <file>] [--tls-cert <file>] [--tls-key <file>] [--sandbox <mode>] [...]
+```
+
+Runs `bot tick --watch` and serves the project's bots to a dashboard such as fuseraft-web: `GET /bots`, and `POST` to answer an inbox item or wake a bot ([Wire Protocol](protocol.md#bot-serve)). fuseraft-web adds it at `ws://<host>:<port>/attach` like any daemon. The port defaults to one derived from the project, two above `fuseraft serve`'s. `--bind`, `--tokens-file`, `--tls-cert` and `--tls-key` work as for [`fuseraft serve`](#fuseraft-serve): anything but loopback needs `FUSERAFT_SERVE_TOKEN` or a tokens file, and a `read` token can look but not answer or wake. Stops on Ctrl+C or SIGTERM.
+
 ### `fuseraft bot chat`
 
 ```
@@ -2458,7 +2469,7 @@ fuseraft bot deny <name> <id> [reason]
 fuseraft bot answer <name> <id> <answer>
 ```
 
-Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot's grants. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
+Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot's grants. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Who resolved it is recorded with the item: your git `user.name` on this machine, or `--by <name>` when a program answers for a person, as fuseraft-web does. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
 
 ### `fuseraft bot send`
 
@@ -2477,6 +2488,26 @@ fuseraft bot rm <name> [--yes] [--keep-state]
 ```
 
 `pause` stops the bot's triggers waking it (`bot wake` refuses too) until `resume`. `rm` deletes the bot file and its state. Its worktree is removed only when it has no uncommitted changes. `--keep-state` deletes only the file. `rm` asks first unless `--yes`.
+
+---
+
+## `fuseraft crew`
+
+Which machine runs the project's bots, when several could ([Crews across machines](bots.md#crews-across-machines)). Every command works on the project in the current directory and takes `--json`, printing a [Crew](protocol.md#crew).
+
+```
+fuseraft crew [status] [--cached] [--json]
+fuseraft crew take [--yes] [--json]
+fuseraft crew release [--json]
+fuseraft crew lease on|off
+```
+
+| Command | |
+|---------|---|
+| `status` | Where the crew runs, checked on the remote now. `--cached` uses this machine's last check while it's recent, for an editor or dashboard that asks often. Exits `1` when the remote can't be reached. |
+| `take` | Run the crew here from now on. When another machine runs it, asks first; `--yes` doesn't. That machine stops waking shared bots at its next check. |
+| `release` | Hand the crew off: the lease lapses now, keeping where each bot's triggers stand, and the next machine that ticks takes it. |
+| `lease off` / `on` | Stop or start coordinating through the remote, on this machine only. With the lease off, this machine wakes the bots on its own whatever other machines do. |
 
 ---
 

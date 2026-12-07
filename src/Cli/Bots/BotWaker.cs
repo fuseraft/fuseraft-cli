@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using fuseraft.Cli.Acp;
 using fuseraft.Cli.Commands.Repl;
+using fuseraft.Core;
 using fuseraft.Core.Bots;
 
 namespace fuseraft.Cli.Bots;
@@ -342,10 +343,19 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
     internal static bool Protected(BotApprovalRequest request)
     {
         if (request.Kind == "shell_command") return false;
-        var path = "/" + request.Subject.Replace('\\', '/').Trim();
+        static string Norm(string p) => "/" + p.Replace('\\', '/').Trim().TrimStart('/');
+        var path = Norm(request.Subject);
         var cmp  = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return path.Contains("/.git/", cmp) || path.EndsWith("/.git", cmp)
-            || path.Contains("/.fuseraft/bots/", cmp) || path.EndsWith("/.fuseraft/bots", cmp);
+        if (path.Contains("/.git/", cmp) || path.EndsWith("/.git", cmp)
+            || path.Contains("/.fuseraft/bots/", cmp) || path.EndsWith("/.fuseraft/bots", cmp))
+            return true;
+
+        // Bots' state in the fuseraft home: personal bot files, grants, inboxes, mail. Only a bot's worktree is work.
+        var home = Norm(Path.Combine(FuseraftPaths.GlobalRoot, "bots")).TrimEnd('/');
+        if (path.Equals(home, cmp)) return true;
+        if (!path.StartsWith(home + "/", cmp)) return false;
+        var parts = path[(home.Length + 1)..].Split('/');
+        return !(parts.Length >= 4 && parts[2] == "worktree" && parts[1] != ".personal");
     }
 
     internal static BotApprovalRequest? ToRequest(JsonObject evt) => Str(evt, "kind") switch
