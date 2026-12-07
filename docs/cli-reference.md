@@ -285,6 +285,7 @@ fuseraft repl [options]
 | `--sandbox <MODE>` | `path` | Where shell commands run. `path`: on this machine, in the launch folder. `container`: in a podman or docker container with the project mounted and no network; file tools stay behind the path sandbox. Not on native Windows. See [Shell in a Container](shell-container.md). Default with `repl.sandbox`. |
 | `--sandbox-network` | off | Give the shell container a network. Needs `--sandbox container`. |
 | `--sandbox-image <IMAGE>` | the dev container's image, else a general one | Image for the shell container. Needs `--sandbox container`. |
+| `--bot <name>` | — | Run as one of this project's [bots](bots.md): its instructions, goal, notes and tools are added, its approvals are its own (your saved `repl.yolo` and `repl.approvalPolicy` don't apply), and the session is recorded as the bot's. `fuseraft bot chat` runs this, resuming the bot's session. |
 | `--include <dir>` | — | Add an additional allowed root directory alongside the launch directory, for a session spanning more than one project tree. Repeatable (`--include ../shared-lib --include ../other-service`). Shown in the startup banner as `Included:` and listed for the model in its system prompt. Ignored (with a warning) under `--yolo`, since there's no sandbox to add to. See [Filesystem sandbox](security.md#filesystem-sandbox) for how a path outside every allowed root is handled — a HITL grant on demand, not just a hard error. |
 
 A `repl.*` default from `fuseraft settings` only ever *adds* to what a flag for this invocation already requests — e.g. `repl.noBanner: true` can't be un-set from the command line; there's no `--banner` flag to force it back on for one run.
@@ -2372,6 +2373,110 @@ next_run: 2026-05-18T02:00:00+00:00
 ```
 
 Jobs can be edited by hand — `fuseraft schedule run` reads the YAML fresh on each tick. Set `enabled: false` to temporarily pause a job without removing it.
+
+---
+
+## `fuseraft bot`
+
+Create, run and answer [bots](bots.md): long-lived agents with a goal, triggers that wake them, their own notes and an inbox. A bot only wakes once you've enabled it (`bot new` enables the bot it creates). Enable each bot in one place only: see [One ticker per bot](bots.md#one-ticker-per-bot). Bot files are `.fuseraft/bots/<name>.md` in the current directory; their state is under `~/.fuseraft/bots/`. Every command works on the bots of the current directory.
+
+### `fuseraft bot new`
+
+```
+fuseraft bot new <name> [options]
+```
+
+Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. Edit its instructions afterwards.
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-d, --description <text>` | asked | One line saying what the bot is for. Required; asked for at a terminal. |
+| `-g, --goal <text>` | asked | The ongoing outcome it works toward. Required; asked for at a terminal. |
+| `-m, --model <id>` | your model | Model to run it on. |
+| `--tools <list>` | read-only | Comma-separated tool names, or `*` for the REPL's usual set. |
+| `--cron <expr>` | — | Wake on this cron schedule, in local time. Repeatable. |
+| `--event <name>` | — | Wake on `ciFailed`, `issueOpened` or `mail`. Repeatable. |
+| `--allow <rule>` | — | Allow a tool call while nobody is watching: a tool or plugin name, `shell`, or `shell: <command prefix>`. Repeatable. |
+| `--worktree` | off | Give it its own git worktree on branch `bots/<name>`. |
+| `--json` | off | Print the new [Bot](protocol.md#bot) as one JSON object. |
+
+### `fuseraft bot list` / `show` / `log`
+
+```
+fuseraft bot list [--json]
+fuseraft bot show <name> [--json]
+fuseraft bot log <name> [-n <count>] [--json]
+```
+
+`list` shows each bot's triggers (with the next cron time), last wake, wakes used today and pending inbox items. `show` adds its settings, notes, inbox and last five wakes. `log` prints its wakes newest first (default 10), with each one's outcome, denials, changed files and report.
+
+### `fuseraft bot enable`
+
+```
+fuseraft bot enable <name> [--yes] [--json]
+```
+
+Shows what the bot may do with nobody asked (model, tools, allowed calls, triggers, workspace, budget, and warnings for GitHub-woken bots and rules that allow any code), and enables it once you agree. Until then, and again after any of those change in its file, `bot tick` skips it and `bot wake` refuses. `--yes` enables without asking and is required when nobody is at the terminal. `--json` enables without asking and prints the [Bot](protocol.md#bot): the host is expected to have shown the person the bot first. See [Enabling a bot](bots.md#enabling-a-bot).
+
+### `fuseraft bot wake`
+
+```
+fuseraft bot wake <name> [message] [--sandbox <mode>] [--sandbox-network] [--sandbox-image <image>] [--json]
+```
+
+Wakes the bot now and waits for the wake to end. The message is what you want done; without one, the bot checks on its goal. It counts against `budget.maxWakesPerDay`, and is stopped when it has used its tokens (`budget.maxTokens`, or what's left of `maxTokensPerDay`). Nothing is asked while it runs: approvals follow the bot's allow list, and the rest go to its inbox. Exits `1` when the wake didn't run (not enabled, busy, paused, out of budget), failed or timed out. `--sandbox` and its options run the bot's shell commands as `fuseraft repl` would ([Shell in a Container](shell-container.md)). `--json` prints the run.
+
+### `fuseraft bot tick`
+
+```
+fuseraft bot tick [--watch] [--interval <seconds>] [--dry-run] [--sandbox <mode>] [...]
+```
+
+Checks every bot's triggers and wakes the ones that are due, side by side, each at most once. Bots that aren't enabled, or have changed since, are skipped with a warning (said once with `--watch`). Paused and busy bots are skipped too. A trigger whose wake never started (no model configured, no worktree) stays due for the next tick. Without `--watch`, it checks once and exits, for cron or a systemd timer. With `--watch`, it checks every `--interval` seconds (default 60, at least 10) until Ctrl+C. `--dry-run` says which bots would wake and why, without waking them. The event triggers need the `gh` CLI, signed in.
+
+### `fuseraft bot chat`
+
+```
+fuseraft bot chat <name> [--plain] [--sandbox <mode>] [...]
+```
+
+Opens the REPL as the bot (`fuseraft repl --bot <name>`), resuming its session in its workspace, with you there to approve. No wake starts while the chat is open.
+
+### `fuseraft bot inbox`
+
+```
+fuseraft bot inbox [name] [--all] [--json]
+```
+
+What the bots are waiting on you for: tool calls their allow lists didn't cover, and questions. `--all` includes resolved items.
+
+### `fuseraft bot approve` / `deny` / `answer`
+
+```
+fuseraft bot approve <name> <id> [--always]
+fuseraft bot deny <name> <id> [reason]
+fuseraft bot answer <name> <id> <answer>
+```
+
+Resolves an inbox item. The bot is told at its next wake. `approve` lets that exact call through once. `--always` adds the item's rule (for a shell command, `shell: <program> <first argument>`) to the bot's grants. A chained, piped or redirected command can only be approved once. `deny`'s reason is passed to the bot. Each takes `--json` and prints the resolved [BotInboxItem](protocol.md#botinboxitem).
+
+### `fuseraft bot send`
+
+```
+fuseraft bot send <name> <message>
+```
+
+Leaves the bot a message for its next wake. A bot with an `event: mail` trigger is woken at the next tick.
+
+### `fuseraft bot pause` / `resume` / `rm`
+
+```
+fuseraft bot pause <name>
+fuseraft bot resume <name>
+fuseraft bot rm <name> [--yes] [--keep-state]
+```
+
+`pause` stops the bot's triggers waking it (`bot wake` refuses too) until `resume`. `rm` deletes the bot file and its state. Its worktree is removed only when it has no uncommitted changes. `--keep-state` deletes only the file. `rm` asks first unless `--yes`.
 
 ---
 

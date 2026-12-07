@@ -300,6 +300,8 @@ internal sealed class ReplSessionContext
     public volatile bool TitleUnsaved;
     // Generated from the first exchange (see ReplAutoTitle); shown when Title is null.
     public string? AutoTitle;
+    // Set by repl --bot: the bot whose session this is (ReplSessionSnapshot.Bot).
+    public string? Bot;
     public bool    AutoTitleStarted;
     // Bumped by /clear and /switch, so a title still being generated for the old conversation is dropped.
     public volatile int AutoTitleGeneration;

@@ -65,6 +65,36 @@ internal sealed class AcpReplProcess : IReplProcess
         return new AcpReplProcess(process);
     };
 
+    /// <summary>
+    /// Starts <c>fuseraft &lt;args&gt;</c> on the JSON bridge in <paramref name="cwd"/>, with <paramref name="env"/> set (a null
+    /// value removes the variable). Its stderr lines go to <paramref name="stderr"/>.
+    /// </summary>
+    internal static IReplProcess Start(IReadOnlyList<string> args, string cwd,
+        IReadOnlyDictionary<string, string?> env, Action<string> stderr)
+    {
+        var psi = SelfStartInfo(args);
+        psi.WorkingDirectory       = cwd;
+        psi.RedirectStandardInput  = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError  = true;
+        psi.StandardInputEncoding  = new UTF8Encoding(false);
+        psi.StandardOutputEncoding = Encoding.UTF8;
+        psi.StandardErrorEncoding  = Encoding.UTF8;
+        psi.UseShellExecute        = false;
+        foreach (var (key, value) in env)
+        {
+            if (value is null) psi.Environment.Remove(key);
+            else psi.Environment[key] = value;
+        }
+
+        var process = Process.Start(psi) ?? throw new InvalidOperationException("Could not start the fuseraft REPL.");
+        _ = Task.Run(async () =>
+        {
+            while (await process.StandardError.ReadLineAsync() is { } line) stderr(line);
+        });
+        return new AcpReplProcess(process);
+    }
+
     /// <summary>This fuseraft, run again: the apphost, or <c>dotnet fuseraft.dll</c> when that's how it was started.</summary>
     internal static ProcessStartInfo SelfStartInfo(IEnumerable<string> args)
     {

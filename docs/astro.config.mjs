@@ -63,6 +63,7 @@ export default defineConfig({
 						{ label: 'Harness Engineering', link: '/harness-engineering/' },
 						{ label: 'Spec-Driven Development', link: '/spec-driven/' },
 						{ label: 'Subagents', link: '/subagents/' },
+						{ label: 'Bots & Crews', link: '/bots/' },
 					],
 				},
 				{

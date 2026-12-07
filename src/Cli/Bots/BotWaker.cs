@@ -1,0 +1,428 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using fuseraft.Cli.Acp;
+using fuseraft.Cli.Commands.Repl;
+using fuseraft.Core.Bots;
+
+namespace fuseraft.Cli.Bots;
+
+/// <summary>Why a bot is being woken: the trigger's description, and what the bot should be told about it.</summary>
+/// <param name="Trigger">Shown in the run log: "schedule '0 9 * * 1-5'", "manual", "a failed CI run on main".</param>
+/// <param name="Message">What the bot is told, on top of the trigger.</param>
+/// <param name="Count">False for a wake that shouldn't count against the day's budget.</param>
+public sealed record BotWakeRequest(string Trigger, string? Message = null, bool Count = true);
+
+/// <summary>Starts the REPL a wake runs on: <c>fuseraft &lt;args&gt;</c> in a directory with extra environment.</summary>
+internal delegate IReplProcess BotReplLauncher(IReadOnlyList<string> args, string cwd, IReadOnlyDictionary<string, string?> env);
+
+/// <summary>
+/// Runs one wake of a bot: a <c>fuseraft repl --vscode --bot</c> child resuming the bot's session, given
+/// the wake as a <c>/goal</c> so the REPL's judge decides when the wake's work is done. Approvals are
+/// answered from the bot's allow list and the inbox's grants; anything else is denied and put in the
+/// inbox. Nobody is asked anything while it runs.
+/// </summary>
+internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clock = null)
+{
+    private readonly Func<DateTimeOffset> _now = clock ?? (() => DateTimeOffset.UtcNow);
+
+    /// <summary>Extra REPL arguments for every wake, such as <c>--sandbox container</c>.</summary>
+    public IReadOnlyList<string> ReplArgs { get; init; } = [];
+
+    /// <summary>Progress lines, for a terminal watching the wake.</summary>
+    public Action<string>? Progress { get; init; }
+
+    public static BotReplLauncher DefaultLauncher(Action<string> stderr) =>
+        (args, cwd, env) => AcpReplProcess.Start(args, cwd, env, stderr);
+
+    /// <summary>
+    /// Wakes the bot. Returns the run, or null with <paramref name="skipped"/> set when it didn't
+    /// run: busy, paused, or out of budget.
+    /// </summary>
+    public async Task<BotRun?> WakeAsync(BotDefinition bot, BotStore store, BotWakeRequest request,
+        CancellationToken ct, Func<Task<string>> workDir)
+    {
+        using var wakeLock = store.TryAcquireWakeLock("a wake");
+        if (wakeLock is null)
+        {
+            Skipped = $"{bot.Name} is busy ({store.WakeLockHolder() ?? "another wake or a chat"}).";
+            return null;
+        }
+        if (NotEnabledReason(bot, store) is { } notEnabled)
+        {
+            Skipped = notEnabled;
+            return null;
+        }
+        if (store.LoadState().Paused)
+        {
+            Skipped = $"{bot.Name} is paused. Run fuseraft bot resume {bot.Name}.";
+            return null;
+        }
+        if (store.TryCountWake(bot.Budget, _now(), bot.TimeZone, request.Count) is not { } allowance)
+        {
+            var s = store.LoadState();
+            Skipped = s.TokensToday >= bot.Budget.MaxTokensPerDay
+                ? $"{bot.Name} has used its {bot.Budget.MaxTokensPerDay:N0} tokens for today (budget.maxTokensPerDay)."
+                : $"{bot.Name} has used its {bot.Budget.MaxWakesPerDay} wakes for today (budget.maxWakesPerDay).";
+            return null;
+        }
+        _tokenAllowance = allowance;
+        _zone           = bot.TimeZone;
+        _wakeTokens     = 0;
+        _overBudget     = false;
+
+        var run = new BotRun
+        {
+            Id        = BotStore.NewId(store.LoadRuns().Select(r => r.Id)),
+            Trigger   = request.Trigger,
+            StartedAt = _now(),
+        };
+        // Written now as well as at the end, so a wake whose process is killed still shows in the log.
+        store.AppendRun(run);
+
+        string cwd;
+        try { cwd = await workDir(); }
+        catch (InvalidOperationException ex)
+        {
+            return Finish(store, run, BotOutcomes.Failed, error: ex.Message);
+        }
+
+        var (message, deliveredInbox, deliveredMail) = ComposeWakeMessage(bot, store, request);
+        var objective = message + "\n\nThis wake is done when the work above is finished, your notes are saved with bot_write_notes, " +
+                        "and your last reply is a short report of what changed and what's next. If the work needs something only a person can give " +
+                        "(an approval that was denied, a decision, an answer), it is blocked, not done. Work finished on your branch and left " +
+                        "for a person to review, merge or publish is done: handing it over is how a wake ends, not a block.";
+
+        var state = store.LoadState();
+        var args  = new List<string> { "repl", "--vscode", "--no-banner", "--bot", bot.Name };
+        if (await ResumableSessionAsync(state.SessionId, cwd, ct) is { } sid) args.AddRange(["--resume", sid]);
+        args.AddRange(ReplArgs);
+        var env = new Dictionary<string, string?>
+        {
+            [ReplBotMode.ProjectRootEnvVar] = store.ProjectRoot,
+            [ReplBotMode.RunIdEnvVar]       = run.Id,
+            [ReplJsonBridge.DiffsEnvVar]    = null,
+            [JsonBridgeHumanApprovalService.QuestionsEnvVar] = null,
+        };
+        foreach (var (k, v) in GitIdentity(bot.Name, await HasGitIdentityAsync(cwd, ct))) env[k] = v;
+
+        Progress?.Invoke($"waking {bot.Name}: {request.Trigger}");
+        await using var repl = launch(args, cwd, env);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromMinutes(bot.Budget.MaxMinutes));
+
+        var outcome = await PumpAsync(repl, bot, store, run, $"/goal --max {bot.Budget.MaxAudits} {objective}", timeout.Token);
+        if (outcome == BotOutcomes.TimedOut && ct.IsCancellationRequested) outcome = BotOutcomes.Interrupted;
+        if (_overBudget)
+        {
+            outcome = BotOutcomes.OverBudget;
+            run.Error ??= $"Stopped at {_wakeTokens:N0} tokens: the wake's budget was {_tokenAllowance:N0} (budget.maxTokens, budget.maxTokensPerDay).";
+        }
+
+        await repl.CloseAsync(TimeSpan.FromSeconds(15));
+
+        // What the wake was given is only spent once the bot has actually seen it.
+        if (run.SessionId is not null)
+        {
+            if (deliveredInbox.Count > 0)
+                store.UpdateInbox(items => { foreach (var i in items.Where(i => deliveredInbox.Contains(i.Id))) i.Delivered = true; return 0; });
+            BotMail.MarkRead(store, deliveredMail);
+        }
+
+        if (outcome == BotOutcomes.Blocked && run.Missing is { Length: > 0 } missing)
+            store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Question, Question = missing, CreatedAt = _now(), RunId = run.Id });
+
+        return Finish(store, run, outcome, run.Error);
+    }
+
+    /// <summary>
+    /// The bot's commits name it as their author, so its work is told apart from a person's. The committer stays whoever
+    /// git says it is; a machine with no git identity (a server, a container) gets the bot, or every commit would fail.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string?> GitIdentity(string botName, bool hasIdentity)
+    {
+        var email = $"{botName}@bots.fuseraft.invalid";
+        var env = new Dictionary<string, string?>
+        {
+            ["GIT_AUTHOR_NAME"]  = $"{botName} (fuseraft bot)",
+            ["GIT_AUTHOR_EMAIL"] = email,
+        };
+        if (!hasIdentity)
+        {
+            env["GIT_COMMITTER_NAME"]  = env["GIT_AUTHOR_NAME"];
+            env["GIT_COMMITTER_EMAIL"] = email;
+        }
+        return env;
+    }
+
+    private static async Task<bool> HasGitIdentityAsync(string cwd, CancellationToken ct)
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_COMMITTER_EMAIL"))) return true;
+        var (code, output) = await BotTriggers.DefaultRunner("git", ["config", "--get", "user.email"], cwd, ct);
+        return code == 0 && output.Trim().Length > 0;
+    }
+
+    /// <summary>Why the last <see cref="WakeAsync"/> returned null.</summary>
+    public string? Skipped { get; private set; }
+
+    /// <summary>Why the bot may not be woken here, or null: it must be enabled, and its file unchanged since.</summary>
+    public static string? NotEnabledReason(BotDefinition bot, BotStore store) => store.Enablement(bot) switch
+    {
+        BotEnablement.NotEnabled => $"{bot.Name} isn't enabled here. Review what it may do and turn it on with fuseraft bot enable {bot.Name}.",
+        BotEnablement.Changed    => $"{bot.Name}'s file changed since it was enabled (its model, tools, approvals, triggers, workspace or budget). " +
+                                    $"Review it and turn it back on with fuseraft bot enable {bot.Name}.",
+        _                        => null,
+    };
+
+    private TimeZoneInfo _zone = TimeZoneInfo.Utc;
+    private long _tokenAllowance = long.MaxValue;
+    private long _wakeTokens;
+    private bool _overBudget;
+
+    private BotRun Finish(BotStore store, BotRun run, string outcome, string? error = null)
+    {
+        run.Outcome = outcome;
+        run.Error   = error;
+        run.EndedAt = _now();
+        store.AppendRun(run);
+        var spent = Math.Max(_wakeTokens, run.InputTokens + run.OutputTokens);
+        if (spent > 0) store.CountTokens(spent, run.StartedAt, _zone);
+        Progress?.Invoke($"{store.BotName}: {outcome}{(error is null ? "" : $" ({error})")}");
+        return run;
+    }
+
+    private async Task<string> PumpAsync(IReplProcess repl, BotDefinition bot, BotStore store, BotRun run,
+        string input, CancellationToken ct)
+    {
+        var ready   = false;
+        var sent    = false;
+        var report  = new StringBuilder();
+        var freshReply = true;
+        var sawUsage   = false;
+        string? goalEnd = null;
+        var stray   = new List<string>();
+
+        using var reg = ct.Register(() =>
+        {
+            try { repl.WriteLineAsync("""{"type":"interrupt"}""").Wait(TimeSpan.FromSeconds(5)); }
+            catch (Exception) { }
+        });
+
+        try
+        {
+            while (await ReadAsync(repl, ct) is { } line)
+            {
+                JsonObject? evt;
+                try { evt = JsonNode.Parse(line) as JsonObject; }
+                catch (JsonException) { evt = null; }
+                if (evt is null)
+                {
+                    if (!string.IsNullOrWhiteSpace(line) && stray.Count < 10) stray.Add(line.Trim());
+                    continue;
+                }
+
+                switch (Str(evt, "type"))
+                {
+                    case "ready":
+                        ready = true;
+                        run.SessionId = Str(evt, "sessionId");
+                        break;
+                    case "status" when ready && !sent:
+                        sent = true;
+                        await repl.WriteLineAsync(JsonSerializer.Serialize(new { type = "user_input", text = input }));
+                        break;
+                    case "status" when sent:
+                        return goalEnd ?? Fail(run, "the wake ended without its goal being judged");
+                    case "turn_start":
+                        freshReply = true;
+                        break;
+                    case "token":
+                        // The report is the last reply: text the model writes before a tool call, or in an earlier turn, isn't it.
+                        if (freshReply) { report.Clear(); freshReply = false; }
+                        report.Append(Str(evt, "text"));
+                        run.Report = report.ToString().Trim();
+                        break;
+                    case "tool_call":
+                        run.ToolCalls++;
+                        freshReply = true;
+                        break;
+                    case "usage":
+                        // Per model call and the whole prompt each time; message_end's input leaves Anthropic's cache out.
+                        sawUsage = true;
+                        run.InputTokens  += Long(evt, "inputTokens");
+                        run.OutputTokens += Long(evt, "outputTokens");
+                        _wakeTokens = run.InputTokens + run.OutputTokens;
+                        await StopIfOverBudgetAsync(repl);
+                        break;
+                    case "message_end":
+                        freshReply = true;
+                        if (sawUsage) break;
+                        run.InputTokens  += Long(evt, "inputTokens");
+                        run.OutputTokens += Long(evt, "outputTokens");
+                        _wakeTokens = run.InputTokens + run.OutputTokens;
+                        await StopIfOverBudgetAsync(repl);
+                        break;
+                    case "file_changes" when evt["changes"] is JsonArray changes:
+                        foreach (var c in changes.OfType<JsonObject>())
+                            if (Str(c, "path") is { } p && !run.FilesChanged.Contains(p)) run.FilesChanged.Add(p);
+                        break;
+                    case "approval_request":
+                        await repl.WriteLineAsync(JsonSerializer.Serialize(Decide(bot, store, run, evt)));
+                        break;
+                    case "question":
+                        await repl.WriteLineAsync("""{"type":"question_response","answer":null}""");
+                        break;
+                    case "goal_audit":
+                        run.Score   = Double(evt, "score");
+                        run.Missing = Str(evt, "missing");
+                        Progress?.Invoke($"{bot.Name}: audit {Long(evt, "iteration")}/{Long(evt, "max")} ({run.Score:P0})");
+                        break;
+                    case "goal_end":
+                        goalEnd     = BotOutcomes.FromGoalEnd(Str(evt, "end") ?? "");
+                        run.Score   = Double(evt, "score") ?? run.Score;
+                        run.Missing = Str(evt, "missing") is { Length: > 0 } m ? m : null;
+                        break;
+                    case "error":
+                        run.Error = Str(evt, "text");
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            return BotOutcomes.TimedOut;
+        }
+
+        return Fail(run, run.Error ?? (stray.Count > 0 ? string.Join(" ", stray) : "the REPL exited"));
+    }
+
+    // Interrupted once: the REPL ends the turn and the goal, and the pump sees the goal end as usual.
+    private async Task StopIfOverBudgetAsync(IReplProcess repl)
+    {
+        if (_overBudget || _wakeTokens < _tokenAllowance) return;
+        _overBudget = true;
+        Progress?.Invoke($"over its token budget ({_wakeTokens:N0} of {_tokenAllowance:N0}): stopping");
+        await repl.WriteLineAsync("""{"type":"interrupt"}""");
+    }
+
+    private static string Fail(BotRun run, string why)
+    {
+        run.Error ??= why;
+        return BotOutcomes.Failed;
+    }
+
+    /// <summary>Answers one approval request: allowed by a rule or a grant, or denied and queued in the inbox.</summary>
+    internal object Decide(BotDefinition bot, BotStore store, BotRun run, JsonObject evt)
+    {
+        var request = ToRequest(evt);
+        var allowed = request is not null && !Protected(request) && store.UpdateState(state =>
+        {
+            if (BotApprovalRule.AnyAllows(bot.Allow, request) || BotApprovalRule.AnyAllows(state.Grants, request)) return true;
+            var once = state.OnceGrants.FindIndex(g => g == request);
+            if (once < 0) return false;
+            state.OnceGrants.RemoveAt(once);
+            return true;
+        });
+
+        if (!allowed)
+        {
+            var what = request?.Describe() ?? $"an unrecognised approval ({Str(evt, "kind")})";
+            run.Denied.Add(what);
+            Progress?.Invoke($"{bot.Name}: denied {what} (inbox)");
+            if (request is not null)
+                store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Approval, Request = request, CreatedAt = _now(), RunId = run.Id });
+        }
+        return new { type = "approval_response", approved = allowed };
+    }
+
+    /// <summary>
+    /// A write no rule allows: to a bot file (a bot that could rewrite one could grant itself anything; the change would
+    /// also turn it off) or into <c>.git</c>, whose hooks run on the next allowed <c>git_commit</c>. It goes to the inbox.
+    /// </summary>
+    internal static bool Protected(BotApprovalRequest request)
+    {
+        if (request.Kind == "shell_command") return false;
+        var path = "/" + request.Subject.Replace('\\', '/').Trim();
+        var cmp  = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path.Contains("/.git/", cmp) || path.EndsWith("/.git", cmp)
+            || path.Contains("/.fuseraft/bots/", cmp) || path.EndsWith("/.fuseraft/bots", cmp);
+    }
+
+    internal static BotApprovalRequest? ToRequest(JsonObject evt) => Str(evt, "kind") switch
+    {
+        "shell_command" => new BotApprovalRequest("shell_command", null, null, Str(evt, "command") ?? ""),
+        "file_write"    => new BotApprovalRequest("file_write", Str(evt, "plugin"), Str(evt, "action"), Str(evt, "path") ?? ""),
+        "tool_action"   => new BotApprovalRequest("tool_action", Str(evt, "plugin"), Str(evt, "action"), Str(evt, "detail") ?? ""),
+        _               => null,
+    };
+
+    /// <summary>
+    /// The message a wake starts with: what woke the bot, then everything that happened for it since
+    /// its last wake (answers from its inbox, messages from its crew).
+    /// </summary>
+    internal (string Message, List<string> Inbox, List<string> Mail) ComposeWakeMessage(
+        BotDefinition bot, BotStore store, BotWakeRequest request)
+    {
+        var local = TimeZoneInfo.ConvertTime(_now(), bot.TimeZone);
+        var sb = new StringBuilder($"[wake {local:yyyy-MM-dd HH:mm}] Woken by {request.Trigger}.");
+        if (!string.IsNullOrWhiteSpace(request.Message)) sb.Append("\n\n").Append(request.Message.Trim());
+
+        var resolved = store.LoadInbox()
+            .Where(i => i.Status != BotInboxStatus.Pending && !i.Delivered)
+            .ToList();
+        if (resolved.Count > 0)
+        {
+            sb.Append("\n\nFrom your inbox since your last wake:");
+            foreach (var item in resolved)
+            {
+                sb.Append("\n- ").Append(item.Status switch
+                {
+                    BotInboxStatus.Approved => $"Approved{(item.Always ? " from now on" : " once")}: {item.Describe()}. You may do it now.",
+                    BotInboxStatus.Denied   => $"Denied: {item.Describe()}.{(item.Answer is { Length: > 0 } why ? $" Reason: {why}" : "")} Don't try it another way.",
+                    _                       => $"Answered: \"{item.Describe()}\" → {item.Answer}",
+                });
+            }
+        }
+
+        var mail = BotMail.Unread(store);
+        if (mail.Count > 0)
+        {
+            sb.Append("\n\nMessages:");
+            foreach (var (_, m) in mail)
+                sb.Append($"\n- From {m.From} ({TimeZoneInfo.ConvertTime(m.SentAt, bot.TimeZone):MM-dd HH:mm}): {m.Text}");
+        }
+
+        return (sb.ToString(), [.. resolved.Select(i => i.Id)], [.. mail.Select(m => m.Path)]);
+    }
+
+    /// <summary>
+    /// The bot's session, when it can be resumed in <paramref name="cwd"/>. A session that ran elsewhere (the bot
+    /// moved to or from a worktree) would take the REPL back there, so the bot starts a new one; its notes carry over.
+    /// </summary>
+    internal static async Task<string?> ResumableSessionAsync(string? sessionId, string cwd, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(sessionId)) return null;
+        try
+        {
+            var snapshot = await ReplSessionSnapshot.LoadAsync(sessionId, ct);
+            if (snapshot is null) return null;
+            if (string.IsNullOrWhiteSpace(snapshot.Cwd)) return sessionId;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot.Cwd)),
+                                 Path.TrimEndingDirectorySeparator(Path.GetFullPath(cwd)), comparison) ? sessionId : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return null; }
+    }
+
+    private static async Task<string?> ReadAsync(IReplProcess repl, CancellationToken ct) =>
+        await repl.ReadLineAsync().WaitAsync(ct);
+
+    private static string? Str(JsonObject o, string key) =>
+        o[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    private static long Long(JsonObject o, string key) =>
+        o[key] is JsonValue v && v.TryGetValue<long>(out var n) ? n : 0;
+
+    private static double? Double(JsonObject o, string key) =>
+        o[key] is JsonValue v && v.TryGetValue<double>(out var d) ? d : null;
+}

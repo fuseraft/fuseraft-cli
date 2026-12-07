@@ -92,6 +92,9 @@ public sealed record ReplSessionSnapshot
 
     public SavedGoal?       Goal            { get; init; }
 
+    // The bot (fuseraft repl --bot) whose conversation this is: kept out of chat lists, and resumed only as that bot.
+    public string?          Bot             { get; init; }
+
     // -------------------------------------------------------------------------
 
     public static ReplSessionSnapshot Capture(
@@ -107,8 +110,10 @@ public sealed record ReplSessionSnapshot
         SavedGoal?       goal            = null,
         int?             lastExtractedTurnIndex = null,
         string?          title           = null,
-        string?          autoTitle       = null) => new()
+        string?          autoTitle       = null,
+        string?          bot             = null) => new()
     {
+        Bot             = bot,
         SessionId       = sessionId,
         Title           = title,
         AutoTitle       = autoTitle,

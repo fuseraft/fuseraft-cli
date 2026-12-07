@@ -89,6 +89,10 @@ public sealed class ReplSettings : CommandSettings
     [Description("Use the line-based REPL instead of the full-screen one. Piped input or output always gets it.")]
     public bool Plain { get; set; }
 
+    [CommandOption("--bot <NAME>")]
+    [Description("Run as one of this project's bots (.fuseraft/bots/<name>.md): its instructions, goal, notes and tools, resuming its session. fuseraft bot chat <name> does this for you.")]
+    public string? Bot { get; set; }
+
     [CommandOption("--include")]
     [Description("Add an additional allowed root directory beyond the primary sandbox root (the launch directory). Repeatable. Ignored under --yolo (already unsandboxed).")]
     public string[]? Include { get; set; }
@@ -104,7 +108,7 @@ public sealed class ReplSettings : CommandSettings
 public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<ReplSettings>
 {
     // The bridge's handshake: the first event a client sees, and the one carrying the protocol version.
-    internal static object ReadyEvent(string sessionId, string modelId, string? title, string? autoTitle) => new
+    internal static object ReadyEvent(string sessionId, string modelId, string? title, string? autoTitle, string? bot = null) => new
     {
         type            = "ready",
         protocolVersion = WireProtocol.Version,
@@ -112,6 +116,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         model           = modelId,
         title,
         autoTitle,
+        bot,
         midTurnCommands = ReplCommands.MidTurnCommands,
         commands        = ReplCommands.HostCommands,
     };
@@ -193,7 +198,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
     {
         var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cwd));
         return sessions
-            .Where(s => !string.IsNullOrWhiteSpace(s.Cwd) &&
+            .Where(s => s.Bot is null && !string.IsNullOrWhiteSpace(s.Cwd) &&
                         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(s.Cwd)), dir, PathComparison))
             .MaxBy(s => s.LastUpdatedAt);
     }
@@ -247,7 +252,37 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     return 1;
                 }
             }
+            if (snapshot.Bot is { } owner && !string.Equals(owner, settings.Bot?.Trim(), StringComparison.Ordinal))
+            {
+                var msg = $"Session {snapshot.SessionId} is the bot {owner}'s conversation. Talk to it with fuseraft bot chat {owner}.";
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = msg });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(msg)}[/]");
+                return 1;
+            }
             EnterSessionDirectory(snapshot.Cwd, jsonMode);
+        }
+
+        ReplBotMode? botMode = null;
+        using var botLock = new ReplBotMode.LockHolder();
+        if (!string.IsNullOrWhiteSpace(settings.Bot))
+        {
+            botMode = ReplBotMode.Load(settings.Bot.Trim(), Directory.GetCurrentDirectory(), out var botError);
+            if (botMode is null)
+            {
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = botError });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(botError ?? "Could not load the bot.")}[/]");
+                return 1;
+            }
+            if (string.IsNullOrWhiteSpace(settings.Model) && botMode.Bot.Model is { } botModel)
+                settings.Model = botModel;
+            botLock.Held = botMode.TryLockForChat(out var busy);
+            if (botLock.Held is null)
+            {
+                var msg = $"{botMode.Bot.Name} is busy ({busy}). Try again when it's done.";
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = msg });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(msg)}[/]");
+                return 1;
+            }
         }
 
         var keyStore = ApiKeyStoreFactory.Create();
@@ -361,7 +396,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             enabledPlugins.UnionWith(cfgPlugins);
         bool noBanner = settings.NoBanner || (userCfg?.Repl?.NoBanner ?? false);
         bool verbose  = settings.Verbose  || (userCfg?.Repl?.Verbose  ?? false);
-        bool yolo     = settings.Yolo     || (userCfg?.Repl?.Yolo     ?? false);
+        // A bot can run with nobody watching, so only an explicit --yolo opens it up, never the saved setting.
+        bool yolo     = settings.Yolo     || (botMode is null && (userCfg?.Repl?.Yolo ?? false));
 
         var toolsByCategory = new Dictionary<string, List<AIFunction>>(StringComparer.OrdinalIgnoreCase);
 
@@ -478,8 +514,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var fsDenyPatterns       = DefaultSecurityPolicy.MergeFileSystemDeny(securityConfig?.FileSystemPermissions, securityConfig?.DenyCredentialFiles ?? true);
         // "Always" and "never" answers (see ReplApprovals), starting from the ones saved for this directory, and the
         // approval policy, whose model is set once the session's is known.
-        var approvalPolicy = new ReplApprovalPolicy { Setting = userCfg?.Repl?.ApprovalPolicy };
-        var approvals = new ReplApprovals(ReplApprovalStore.ForWorkspace(Directory.GetCurrentDirectory()), Directory.GetCurrentDirectory(), approvalPolicy);
+        // A bot's approvals are its own: its allow list decides while nobody is watching, and the "always" and "never"
+        // answers given in its chats are kept with it, not with the project a person works in.
+        var approvalPolicy = new ReplApprovalPolicy { Setting = botMode is null ? userCfg?.Repl?.ApprovalPolicy : null };
+        var approvals = new ReplApprovals(
+            ReplApprovalStore.ForWorkspace(botMode?.Store.Root ?? Directory.GetCurrentDirectory()),
+            Directory.GetCurrentDirectory(), approvalPolicy);
         // A "never" holds with HITL off too: it's the user's own rule, not a prompt.
         // Started now so an image pull is under way before the first command; the ShellPlugin owns and removes it.
         var shellContainer = containerShell
@@ -710,6 +750,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             }
         }
 
+        if (botMode is not null && !settings.NoTools)
+            foreach (var (category, tools) in botMode.ToolCategories())
+                toolsByCategory[category] = [.. tools];
+
         // Built before the wrap loop below so subagent_explore/subagent_locate/subagent_delegate
         // get the same ToolResultLoggingFilter/ToolResultOffloadFilter treatment as every other
         // REPL tool, and so the model can call them directly instead of only via /explore, /locate,
@@ -798,6 +842,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             : null;
         var systemPrompt = new SystemPromptBuilder()
             .AddIdentity(modelId, initialTools.Count, settings.SystemPrompt)
+            .AddBot(botMode?.PromptBlock())
             .AddToolGuidance(initialTools.Count)
             .AddOsEnvironment()
             .AddIncludedRoots(includedRoots.Snapshot())
@@ -855,6 +900,18 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         approvalPolicy.CreateClient = () => ReplFactory.CreateSideCallClient(ctx);
         ctx.DisabledCategories.UnionWith(startOffCategories);
         ctx.DisabledTools.UnionWith(startOffTools);
+        if (botMode is not null)
+        {
+            botMode.ApplyTools(toolsByCategory, ctx.DisabledCategories, ctx.DisabledTools);
+            botMode.RecordSession(sessionId);
+            ctx.Bot = botMode.Bot.Name;
+            foreach (var unknown in botMode.UnknownTools(toolsByCategory))
+            {
+                var msg = $"{botMode.Bot.Name}: tools lists '{unknown}', which this session doesn't have.";
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = msg });
+                else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
+            }
+        }
         ctx.ChatOptions = ctx.BuildChatOptions();
         ctxForStdin = ctx;
         if (tui is not null)
@@ -977,7 +1034,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         if (jsonMode)
         {
-            ReplJsonBridge.Emit(ReadyEvent(sessionId, modelId, ctx.Title, ctx.AutoTitle));
+            ReplJsonBridge.Emit(ReadyEvent(sessionId, modelId, ctx.Title, ctx.AutoTitle, botMode?.Bot.Name));
             ReplJsonBridge.Emit(ReplToolState.Event(ctx, userCfg?.Repl));
         }
 

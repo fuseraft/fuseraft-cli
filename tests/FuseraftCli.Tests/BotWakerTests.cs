@@ -1,0 +1,310 @@
+using System.Text.Json.Nodes;
+using fuseraft.Cli.Bots;
+using fuseraft.Core.Bots;
+
+namespace FuseraftCli.Tests;
+
+[Collection("FuseraftHomeEnv")]
+public sealed class BotWakerTests : IDisposable
+{
+    private readonly BotTestHome _home = new();
+
+    public void Dispose() => _home.Dispose();
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+
+    /// <summary>A REPL that answers the wake's /goal with <paramref name="onGoal"/>, and approval responses with <paramref name="onApproval"/>.</summary>
+    private static FakeRepl Repl(Func<IEnumerable<object>> onGoal, Func<JsonObject, IEnumerable<object>>? onApproval = null)
+    {
+        var repl = new FakeRepl("sess0001");
+        repl.OnLine = line => (string?)line["type"] switch
+        {
+            "user_input"        => onGoal(),
+            "approval_response" => onApproval?.Invoke(line) ?? [],
+            _                   => [],
+        };
+        return repl;
+    }
+
+    private static IEnumerable<object> Finish(string end = "Complete", string reply = "Done.", double score = 0.95, string missing = "") =>
+    [
+        new { type = "turn_start" },
+        new { type = "token", text = "Narration before a tool. " },
+        new { type = "tool_call", id = "t1", name = "read_file", summary = "README.md" },
+        new { type = "token", text = reply },
+        new { type = "message_end", turnIndex = 1, toolCalls = Array.Empty<object>(), inputTokens = 100, outputTokens = 20 },
+        new { type = "goal_audit", iteration = 1, max = 5, score, complete = end == "Complete", blocked = end == "Blocked", missing },
+        new { type = "goal_end", objective = "x", end, audits = 1, score, missing },
+        new { type = "status" },
+    ];
+
+    private (BotWaker Waker, List<(IReadOnlyList<string> Args, string Cwd, IReadOnlyDictionary<string, string?> Env)> Launches) Waker(FakeRepl repl)
+    {
+        var launches = new List<(IReadOnlyList<string>, string, IReadOnlyDictionary<string, string?>)>();
+        var waker = new BotWaker((args, cwd, env) => { launches.Add((args, cwd, env)); return repl; }, () => Now);
+        return (waker, launches);
+    }
+
+    private Task<BotRun?> Wake(BotWaker waker, BotDefinition bot, string? message = null) =>
+        waker.WakeAsync(bot, _home.Store(bot.Name), new BotWakeRequest("manual", message), CancellationToken.None,
+            () => Task.FromResult(_home.Project));
+
+    [Fact]
+    public async Task A_complete_wake_is_logged_with_its_last_reply()
+    {
+        var bot  = _home.Bot("tidy", "budget: { maxAudits: 3 }");
+        var repl = Repl(() => Finish());
+        var (waker, launches) = Waker(repl);
+
+        var run = await Wake(waker, bot, "Tidy the README");
+
+        Assert.NotNull(run);
+        Assert.Equal(BotOutcomes.Complete, run.Outcome);
+        Assert.Equal("Done.", run.Report);
+        Assert.Equal("sess0001", run.SessionId);
+        Assert.Equal(1, run.ToolCalls);
+        Assert.Equal(120, run.InputTokens + run.OutputTokens);
+
+        var (args, cwd, env) = Assert.Single(launches);
+        Assert.Equal(["repl", "--vscode", "--no-banner", "--bot", "tidy"], args.Take(5));
+        Assert.Equal(_home.Project, cwd);
+        Assert.Equal(run.Id, env["FUSERAFT_BOT_RUN"]);
+
+        var input = (string)repl.Written.Single(w => (string?)w["type"] == "user_input")["text"]!;
+        Assert.StartsWith("/goal --max 3 [wake ", input);
+        Assert.Contains("Tidy the README", input);
+        Assert.True(repl.Closed);
+        Assert.Equal(run.Id, Assert.Single(_home.Store("tidy").LoadRuns()).Id);
+    }
+
+    [Fact]
+    public async Task Approvals_follow_the_allow_list_and_the_rest_go_to_the_inbox()
+    {
+        var bot  = _home.Bot("tidy", "approvals: { allow: [write_file, 'shell: dotnet test'] }");
+        var asks = new Queue<object>(
+        [
+            new { type = "approval_request", kind = "file_write", plugin = "FileSystem", action = "write_file", path = "README.md", oldContent = "", newContent = "x" },
+            new { type = "approval_request", kind = "shell_command", command = "dotnet test --no-build" },
+            new { type = "approval_request", kind = "shell_command", command = "git push origin main" },
+            new { type = "approval_request", kind = "route_approval", keyword = "x", sourceAgent = "a", targetAgent = "b" },
+        ]);
+        var repl = Repl(() => [asks.Dequeue()], _ => asks.Count > 0 ? [asks.Dequeue()] : Finish());
+        var (waker, _) = Waker(repl);
+
+        var run = await Wake(waker, bot);
+
+        var answers = repl.Written.Where(w => (string?)w["type"] == "approval_response").Select(w => (bool)w["approved"]!).ToList();
+        Assert.Equal([true, true, false, false], answers);
+        Assert.Equal(2, run!.Denied.Count);
+        var item = Assert.Single(_home.Store("tidy").LoadInbox());
+        Assert.Equal("git push origin main", item.Request!.Subject);
+        Assert.Equal(run.Id, item.RunId);
+    }
+
+    [Fact]
+    public async Task A_once_grant_is_used_up()
+    {
+        var bot     = _home.Bot("tidy");
+        var request = new BotApprovalRequest("shell_command", null, null, "make deploy");
+        _home.Store("tidy").UpdateState(s => s.OnceGrants.Add(request));
+        var asks = new Queue<object>(
+        [
+            new { type = "approval_request", kind = "shell_command", command = "make deploy" },
+            new { type = "approval_request", kind = "shell_command", command = "make deploy" },
+        ]);
+        var repl = Repl(() => [asks.Dequeue()], _ => asks.Count > 0 ? [asks.Dequeue()] : Finish());
+
+        await Wake(Waker(repl).Waker, bot);
+
+        var answers = repl.Written.Where(w => (string?)w["type"] == "approval_response").Select(w => (bool)w["approved"]!).ToList();
+        Assert.Equal([true, false], answers);
+        Assert.Empty(_home.Store("tidy").LoadState().OnceGrants);
+    }
+
+    [Fact]
+    public async Task A_blocked_wake_leaves_its_question_in_the_inbox()
+    {
+        var bot = _home.Bot("tidy");
+        var run = await Wake(Waker(Repl(() => Finish("Blocked", missing: "Which branch should I target?"))).Waker, bot);
+
+        Assert.Equal(BotOutcomes.Blocked, run!.Outcome);
+        var item = Assert.Single(_home.Store("tidy").LoadInbox());
+        Assert.Equal("Which branch should I target?", item.Question);
+    }
+
+    [Fact]
+    public async Task Inbox_answers_and_mail_are_given_to_the_next_wake_once()
+    {
+        var bot   = _home.Bot("tidy");
+        var store = _home.Store("tidy");
+        store.AddToInbox(new BotInboxItem { Kind = BotInboxKinds.Question, Question = "Which branch?" });
+        store.UpdateInbox(items => { items[0].Status = BotInboxStatus.Answered; items[0].Answer = "release"; return 0; });
+        BotMail.Send(store, "medic", "CI is red on main");
+
+        var first = Repl(() => Finish());
+        await Wake(Waker(first).Waker, bot);
+        var input = (string)first.Written.Single(w => (string?)w["type"] == "user_input")["text"]!;
+        Assert.Contains("\"Which branch?\" → release", input);
+        Assert.Contains("From medic", input);
+        Assert.Contains("CI is red on main", input);
+
+        var second = Repl(() => Finish());
+        await Wake(Waker(second).Waker, bot);
+        var again = (string)second.Written.Single(w => (string?)w["type"] == "user_input")["text"]!;
+        Assert.DoesNotContain("Which branch?", again);
+        Assert.DoesNotContain("CI is red", again);
+    }
+
+    [Fact]
+    public async Task A_paused_busy_or_spent_bot_does_not_wake()
+    {
+        var bot   = _home.Bot("tidy", "budget: { maxWakesPerDay: 1 }");
+        var store = _home.Store("tidy");
+
+        store.UpdateState(s => s.Paused = true);
+        var (paused, launches) = Waker(Repl(() => Finish()));
+        Assert.Null(await Wake(paused, bot));
+        Assert.Contains("paused", paused.Skipped);
+        store.UpdateState(s => s.Paused = false);
+
+        using (store.TryAcquireWakeLock("a chat"))
+        {
+            var busy = Waker(Repl(() => Finish())).Waker;
+            Assert.Null(await Wake(busy, bot));
+            Assert.Contains("busy", busy.Skipped);
+        }
+
+        Assert.NotNull(await Wake(Waker(Repl(() => Finish())).Waker, bot));
+        var spent = Waker(Repl(() => Finish())).Waker;
+        Assert.Null(await Wake(spent, bot));
+        Assert.Contains("maxWakesPerDay", spent.Skipped);
+        Assert.Empty(launches);
+    }
+
+    [Fact]
+    public async Task A_repl_that_exits_early_fails_the_wake_with_its_error()
+    {
+        var bot  = _home.Bot("tidy");
+        var repl = new FakeRepl(start: false);
+        repl.Emit(new { type = "error", text = "fuseraft is not configured." });
+        repl.Exit();
+
+        var run = await Wake(Waker(repl).Waker, bot);
+
+        Assert.Equal(BotOutcomes.Failed, run!.Outcome);
+        Assert.Contains("not configured", run.Error);
+    }
+
+    [Fact]
+    public async Task A_wake_that_ends_without_a_verdict_fails()
+    {
+        var bot = _home.Bot("tidy");
+        var run = await Wake(Waker(Repl(() => [new { type = "error", text = "--max must be" }, new { type = "status" }])).Waker, bot);
+        Assert.Equal(BotOutcomes.Failed, run!.Outcome);
+        Assert.Contains("--max must be", run.Error);
+    }
+
+    [Fact]
+    public async Task A_workspace_that_cannot_be_made_fails_the_wake()
+    {
+        var bot   = _home.Bot("tidy");
+        var waker = Waker(Repl(() => Finish())).Waker;
+        var run = await waker.WakeAsync(bot, _home.Store("tidy"), new BotWakeRequest("manual"), CancellationToken.None,
+            () => throw new InvalidOperationException("needs a git repository"));
+        Assert.Equal(BotOutcomes.Failed, run!.Outcome);
+        Assert.Contains("git repository", run.Error);
+    }
+
+    [Fact]
+    public async Task A_bot_that_isnt_enabled_or_has_changed_doesnt_wake()
+    {
+        var bot   = _home.Bot("tidy", enable: false);
+        var (waker, launches) = Waker(Repl(() => Finish()));
+
+        Assert.Null(await Wake(waker, bot));
+        Assert.Contains("isn't enabled here", waker.Skipped);
+
+        _home.Store("tidy").Enable(bot, Now);
+        var wider = _home.Bot("tidy", "approvals: { allow: [shell] }", enable: false);
+        Assert.Null(await Wake(waker, wider));
+        Assert.Contains("changed since it was enabled", waker.Skipped);
+        Assert.Empty(launches);
+        Assert.Empty(_home.Store("tidy").LoadRuns());
+    }
+
+    [Fact]
+    public async Task A_wake_over_its_token_budget_is_stopped_and_counted()
+    {
+        var bot  = _home.Bot("tidy", "budget: { maxTokens: 10000, maxTokensPerDay: 12000 }");
+        var repl = new FakeRepl("sess0001");
+        repl.OnLine = line => (string?)line["type"] switch
+        {
+            "user_input" =>
+            [
+                new { type = "turn_start" },
+                new { type = "usage", inputTokens = 6000, outputTokens = 100, cachedInputTokens = 0 },
+                new { type = "usage", inputTokens = 6500, outputTokens = 100, cachedInputTokens = 0 },
+            ],
+            "interrupt" =>
+            [
+                new { type = "message_end", turnIndex = 1, toolCalls = Array.Empty<object>(), inputTokens = 12500, outputTokens = 200 },
+                new { type = "goal_end", objective = "x", end = "Interrupted", audits = 0 },
+                new { type = "status" },
+            ],
+            _ => [],
+        };
+        var (waker, _) = Waker(repl);
+
+        var run = await Wake(waker, bot);
+
+        Assert.Equal(BotOutcomes.OverBudget, run!.Outcome);
+        Assert.Contains("10,000", run.Error);
+        Assert.Single(repl.Written, w => (string?)w["type"] == "interrupt");
+        Assert.Equal(12_700, _home.Store("tidy").LoadState().TokensToday);
+
+        Assert.Null(await Wake(Waker(Repl(() => Finish())).Waker, bot));
+    }
+
+    [Theory]
+    [InlineData("file_write", "write_file", ".fuseraft/bots/tidy.md")]
+    [InlineData("file_write", "write_file", "/work/project/.fuseraft/bots/other.md")]
+    [InlineData("file_write", "write_file", ".git/hooks/pre-commit")]
+    [InlineData("file_write", "patch_file", "C:\\work\\project\\.git\\config")]
+    [InlineData("tool_action", "delete_file", ".fuseraft/bots/tidy.md")]
+    public void No_rule_allows_writing_a_bot_file_or_into_git(string kind, string action, string path)
+    {
+        var bot     = _home.Bot("tidy", "approvals: { allow: [write_file, patch_file, delete_file, FileSystem] }");
+        var evt     = new JsonObject { ["type"] = "approval_request", ["kind"] = kind, ["plugin"] = "FileSystem", ["action"] = action,
+                                       [kind == "file_write" ? "path" : "detail"] = path };
+        var waker   = Waker(Repl(() => Finish())).Waker;
+
+        var answer = System.Text.Json.JsonSerializer.SerializeToNode(waker.Decide(bot, _home.Store("tidy"), new BotRun(), evt))!;
+
+        Assert.False((bool)answer["approved"]!);
+        Assert.Single(_home.Store("tidy").LoadInbox());
+    }
+
+    [Fact]
+    public void Writing_elsewhere_is_still_allowed()
+    {
+        var bot = _home.Bot("tidy", "approvals: { allow: [write_file] }");
+        var evt = new JsonObject { ["type"] = "approval_request", ["kind"] = "file_write", ["plugin"] = "FileSystem", ["action"] = "write_file",
+                                   ["path"] = "docs/.gitignore-notes.md" };
+
+        var answer = System.Text.Json.JsonSerializer.SerializeToNode(Waker(Repl(() => Finish())).Waker.Decide(bot, _home.Store("tidy"), new BotRun(), evt))!;
+
+        Assert.True((bool)answer["approved"]!);
+    }
+
+    [Fact]
+    public void A_bots_commits_name_it_and_it_commits_where_git_has_no_identity()
+    {
+        var withIdentity = BotWaker.GitIdentity("medic", hasIdentity: true);
+        Assert.Equal("medic (fuseraft bot)", withIdentity["GIT_AUTHOR_NAME"]);
+        Assert.Equal("medic@bots.fuseraft.invalid", withIdentity["GIT_AUTHOR_EMAIL"]);
+        Assert.False(withIdentity.ContainsKey("GIT_COMMITTER_EMAIL"));
+
+        var without = BotWaker.GitIdentity("medic", hasIdentity: false);
+        Assert.Equal("medic@bots.fuseraft.invalid", without["GIT_COMMITTER_EMAIL"]);
+    }
+}
