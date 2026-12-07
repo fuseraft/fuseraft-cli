@@ -2413,6 +2413,15 @@ fuseraft bot log <name> [-n <count>] [--json]
 
 `list` shows each bot's triggers (with the next cron time), last wake, wakes used today and pending inbox items. `show` adds its settings, notes, inbox and last five wakes. `log` prints its wakes newest first (default 10), with each one's outcome, denials, changed files and report.
 
+### `fuseraft bot audit`
+
+```
+fuseraft bot audit <name> [-n <count>] [--json]
+fuseraft bot audit <name> --verify [--expect <hash>] [--json]
+```
+
+Prints the bot's audit log, oldest first (the last 50 lines by default): every call its rules allowed, asked about or refused, with the rule; inbox answers with who gave them; chat calls; wakes; enables. `--verify` checks the hash chain instead, prints its head, and exits 1 when a line was changed, inserted, removed or moved. `--expect <hash>` also fails unless that line, a head printed earlier (its first 12 characters are enough), is still in the log. `--json` prints the entries as a list, or the check as `{bot, intact, lines, head, problem}`. See [The audit log](bots.md#the-audit-log).
+
 ### `fuseraft bot enable`
 
 ```

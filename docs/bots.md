@@ -267,6 +267,8 @@ None of these is a guarantee, so for a bot that GitHub events wake and that has 
 
 **Shell rules match a command's start.** `shell: dotnet test` also allows `dotnet test` with any arguments, and some commands' arguments can run other programs (`git -c core.sshCommand=…`, `npm test -- …` with a test script that takes options). Allow the narrowest command that does the job. Remember that allowing a test or build command runs whatever code the project's tests and build scripts contain.
 
+**Every decision is logged.** See [The audit log](#the-audit-log).
+
 **Budgets bound time and tokens.** `maxTokens` stops a wake once it has used that many tokens, and `maxTokensPerDay` stops new wakes once the day's are spent, so a day's spend is at most `maxTokensPerDay` tokens on the bot's model. A wake that reads a long CI log, runs a large test suite and fixes what it finds can use a few million tokens, most of them cached input on providers that cache. Check `fuseraft bot log` while you get to know a bot, and set its budget and `model:` with its wake rate in mind. Subagents a bot starts (`subagent_explore` and the like) run on their own model calls, which the budget doesn't count.
 
 ---
@@ -312,6 +314,26 @@ The [VS Code extension](https://marketplace.visualstudio.com/items?itemName=fuse
 
 Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs as the terminal does, mark personal bots, and say where the project's crew runs, with a button to take it over or hand it off. Neither checks triggers: leave `fuseraft bot tick --watch` (or `bot serve`) running for that. fuseraft-web also shows the bots on other machines, through [`bot serve`](#every-machine-on-one-page).
 
+### The audit log
+
+Each bot keeps an audit log: every call its rules allowed, asked about or refused, with the rule that decided; every answer from the inbox, with who gave it; every call in `bot chat`; every wake; and every `bot enable`, with what it allowed. The waker writes it, outside the bot's model.
+
+```bash
+$ fuseraft bot audit ci-medic
+12-07 09:00:02 woke: a failed CI run on main [wake 3f9a1c]
+12-07 09:01:40 allowed run `dotnet test` (allow: shell: dotnet test) [wake 3f9a1c]
+12-07 09:03:12 refused run `git push --force origin main` (built-in: a force, delete or mirror push …) [wake 3f9a1c]
+12-07 09:03:30 asked run `gh pr merge 41` (ask: shell: gh pr merge) [wake 3f9a1c]
+12-07 09:20:05 approved run `gh pr merge 41` (once) by alice (token web) [inbox 3f9a1c]
+
+$ fuseraft bot audit ci-medic --verify
+✓ 214 lines, chain intact. Head 9c41e07d2b5a (keep it somewhere else and check against it later with --expect)
+```
+
+The log is append-only and hash-chained: each line carries the SHA-256 of the line before it and of itself. Editing, inserting, removing or reordering a line breaks the chain from there on, and `--verify` names the line. A log cut short, or written again from the start, still has an intact chain: check it against a head you kept somewhere else with `--verify --expect <hash>`, which fails unless that line is still there. A dashboard reading [`GET /bots/{name}/audit`](protocol.md#bot-serve) can keep the head for you.
+
+The log is in the bot's state folder, which no rule lets the bot's file tools write. Its shell runs as you, though, so for a bot that may run shell commands, run its wakes with `--sandbox container` (its shell then can't reach your home folder) or keep the heads off the machine.
+
 ---
 
 ## Where things are
@@ -321,7 +343,7 @@ Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs
 | Bot files | `.fuseraft/bots/<name>.md` in the project (commit them) |
 | Personal bot files | `~/.fuseraft/bots/<project>/.personal/<name>.md` |
 | Where the crew runs | `refs/fuseraft/crew/lease` on `origin`; this machine's last check in `~/.fuseraft/bots/<project>/crew.json` |
-| Notes, run log, inbox, mail, state | `~/.fuseraft/bots/<project>/<name>/`: `notes.md`, `runs.jsonl`, `inbox.json`, `mail/`, `state.json` |
+| Notes, run log, audit log, inbox, mail, state | `~/.fuseraft/bots/<project>/<name>/`: `notes.md`, `runs.jsonl`, `audit.jsonl`, `inbox.json`, `mail/`, `state.json` |
 | Worktree | `~/.fuseraft/bots/<project>/<name>/worktree` on branch `bots/<name>` |
 | Session | A normal REPL session (`fuseraft sessions --repl`), resumed by every wake |
 
@@ -343,6 +365,7 @@ Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs
 | `fuseraft bot approve\|deny\|answer <name> <id>` | Resolve an inbox item. |
 | `fuseraft bot send <name> <message>` | Leave it a message. |
 | `fuseraft bot log <name>` | Its wakes and their reports. |
+| `fuseraft bot audit <name> [--verify]` | Every decision about what it did, and who made it; `--verify` checks the log wasn't edited. |
 | `fuseraft bot pause\|resume <name>` | Stop or restart its triggers. |
 | `fuseraft bot rm <name>` | Remove it. |
 | `fuseraft crew` | Which machine runs the project's crew. |

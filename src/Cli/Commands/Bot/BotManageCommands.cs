@@ -100,7 +100,7 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         var store = new BotStore(BotCli.ProjectRoot, bot.Name);
         store.EnsureNotes();
         // Whoever creates a bot has just chosen what it may do; a bot file that arrives any other way waits for bot enable.
-        store.Enable(bot, DateTimeOffset.UtcNow);
+        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.LocalUser);
 
         var exposure = string.Join(" ", new[] { BotCli.ExposureWarning(bot), BotCli.AnyCodeWarning(bot) }.OfType<string>()) is { Length: > 0 } w ? w : null;
         if (settings.Json)
@@ -353,7 +353,7 @@ public sealed class BotEnableCommand : Command<BotEnableSettings>
                 if (!AnsiConsole.Confirm($"Let {Markup.Escape(b.Name)} run here with these?", defaultValue: false)) return 1;
             }
         }
-        store.Enable(bot, DateTimeOffset.UtcNow);
+        store.Enable(bot, DateTimeOffset.UtcNow, BotCli.LocalUser);
         if (settings.Json) return WireProtocol.WriteItem(WireBot.From(bot, store, DateTimeOffset.UtcNow, withNotes: false));
         AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(bot.Name)} is enabled. A change to what it may do turns it off until you enable it again.");
         return 0;

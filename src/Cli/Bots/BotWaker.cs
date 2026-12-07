@@ -80,6 +80,8 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         };
         // Written now as well as at the end, so a wake whose process is killed still shows in the log.
         store.AppendRun(run);
+        BotAudit.Append(store, new BotAuditEntry { At = run.StartedAt, Event = BotAuditEvents.Wake, RunId = run.Id, Where = "wake",
+                                                   Detail = run.Trigger });
 
         string cwd;
         try { cwd = await workDir(); }
@@ -186,6 +188,8 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         run.Error   = error;
         run.EndedAt = _now();
         store.AppendRun(run);
+        BotAudit.Append(store, new BotAuditEntry { At = run.EndedAt.Value, Event = BotAuditEvents.WakeEnd, RunId = run.Id, Where = "wake",
+                                                   Detail = error is null ? outcome : $"{outcome}: {error}" });
         var spent = Math.Max(_wakeTokens, run.InputTokens + run.OutputTokens);
         if (spent > 0) store.CountTokens(spent, run.StartedAt, _zone);
         Progress?.Invoke($"{store.BotName}: {outcome}{(error is null ? "" : $" ({error})")}");
@@ -323,6 +327,17 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
             : BotPolicy.Refusal(bot, request) is { } refused ? refused
             : Protected(request) ? BotJudgement.Ask
             : store.UpdateState(state => BotPolicy.Judge(bot, state, request));
+
+        BotAudit.Append(store, new BotAuditEntry
+        {
+            At      = _now(),
+            Event   = judgement.Verdict switch { BotVerdict.Allow => BotAuditEvents.Allowed, BotVerdict.Refuse => BotAuditEvents.Refused, _ => BotAuditEvents.Asked },
+            RunId   = run.Id,
+            Where   = "wake",
+            Request = request,
+            Rule    = judgement.Rule ?? (judgement.Verdict == BotVerdict.Inbox ? (request is not null && Protected(request) ? "protected path" : "no rule allows it") : null),
+            Detail  = request is null ? $"unrecognised approval ({Str(evt, "kind")})" : null,
+        });
 
         if (judgement.Verdict != BotVerdict.Allow)
         {

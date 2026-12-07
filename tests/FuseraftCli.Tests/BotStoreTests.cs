@@ -149,7 +149,7 @@ public sealed class BotStoreTests : IDisposable
         var bot   = _home.Bot("tidy", "approvals: { allow: [write_file] }", enable: false);
         Assert.Equal(BotEnablement.NotEnabled, store.Enablement(bot));
 
-        store.Enable(bot, DateTimeOffset.UtcNow);
+        store.Enable(bot, DateTimeOffset.UtcNow, "tester");
         Assert.Equal(BotEnablement.Enabled, store.Enablement(bot));
 
         var reworded = _home.Bot("tidy", "approvals: { allow: [write_file] }", description: "Tidies", goal: "Tidier", enable: false);

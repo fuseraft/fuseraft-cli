@@ -36,6 +36,20 @@ internal static class BotHttpEndpoints
             });
         });
 
+        // The audit log, from a sequence number on, with the chain's check. A dashboard that keeps the head it last saw can
+        // pass it back as ?expect= to learn whether the log was cut short or rewritten since.
+        app.MapGet("/bots/{name}/audit", (string name, long? after, string? expect) =>
+        {
+            if (Find(root, name) is not var (bot, store)) return Error(404, $"No bot named '{name}' here.");
+            var check = BotAudit.Verify(store, string.IsNullOrWhiteSpace(expect) ? null : expect.Trim());
+            return Json(new
+            {
+                protocolVersion = WireProtocol.Version,
+                check   = new WireBotAuditCheck(bot.Name, check.Intact, check.Lines, check.Head, check.Problem),
+                entries = BotAudit.Read(store, Math.Max(0, after ?? 0)).TakeLast(500),
+            });
+        });
+
         app.MapPost("/bots/{name}/inbox/{id}", async (HttpContext ctx, string name, string id) =>
         {
             if (Refuse(ctx) is { } refused) return refused;

@@ -36,8 +36,8 @@ public static class BotPolicy
         if (Refusal(bot, request) is { } refused) return refused;
 
         var asks = FirstCovering(bot.Ask, request);
-        if (asks is null && (BotApprovalRule.AnyAllows(bot.Allow, request) || BotApprovalRule.AnyAllows(state.Grants, request)))
-            return new BotJudgement(BotVerdict.Allow);
+        if (asks is null && FirstAllowing(bot.Allow, request) is { } allowed) return new BotJudgement(BotVerdict.Allow, $"allow: {allowed}");
+        if (asks is null && FirstAllowing(state.Grants, request) is { } granted) return new BotJudgement(BotVerdict.Allow, $"approved always: {granted}");
 
         var once = state.OnceGrants.FindIndex(g => g == request);
         if (once >= 0)
@@ -56,6 +56,9 @@ public static class BotPolicy
 
     /// <summary>Whether an <c>ask</c> rule covers the call: such a call can only ever be approved once.</summary>
     public static bool Asks(BotDefinition bot, BotApprovalRequest request) => FirstCovering(bot.Ask, request) is not null;
+
+    private static string? FirstAllowing(IEnumerable<string> rules, BotApprovalRequest request) =>
+        rules.FirstOrDefault(r => BotApprovalRule.Parse(r) is { } rule && rule.Allows(request));
 
     private static string? FirstCovering(IEnumerable<string> rules, BotApprovalRequest request) =>
         rules.FirstOrDefault(r => BotApprovalRule.Parse(r, paths: true) is { } rule && Covers(rule, request));

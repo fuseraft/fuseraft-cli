@@ -224,7 +224,7 @@ public sealed class BotWakerTests : IDisposable
         Assert.Null(await Wake(waker, bot));
         Assert.Contains("isn't enabled here", waker.Skipped);
 
-        _home.Store("tidy").Enable(bot, Now);
+        _home.Store("tidy").Enable(bot, Now, "tester");
         var wider = _home.Bot("tidy", "approvals: { allow: [shell] }", enable: false);
         Assert.Null(await Wake(waker, wider));
         Assert.Contains("changed since it was enabled", waker.Skipped);
@@ -296,6 +296,8 @@ public sealed class BotWakerTests : IDisposable
         Assert.False((bool)answer["approved"]!);
         Assert.Empty(_home.Store("tidy").LoadInbox());
         Assert.Contains("refused: deny: shell: terraform destroy", Assert.Single(run.Denied));
+        var logged = BotAudit.Read(_home.Store("tidy")).Last();
+        Assert.Equal((BotAuditEvents.Refused, "deny: shell: terraform destroy", "terraform destroy"), (logged.Event, logged.Rule, logged.Request!.Subject));
     }
 
     [Fact]
@@ -310,6 +312,7 @@ public sealed class BotWakerTests : IDisposable
         Assert.False((bool)answer["approved"]!);
         Assert.Single(_home.Store("tidy").LoadInbox());
         Assert.Contains("ask: shell: gh release", Assert.Single(run.Denied));
+        Assert.Equal((BotAuditEvents.Asked, "ask: shell: gh release"), (BotAudit.Read(_home.Store("tidy")).Last().Event, BotAudit.Read(_home.Store("tidy")).Last().Rule));
     }
 
     [Fact]
@@ -322,6 +325,7 @@ public sealed class BotWakerTests : IDisposable
         var answer = System.Text.Json.JsonSerializer.SerializeToNode(Waker(Repl(() => Finish())).Waker.Decide(bot, _home.Store("tidy"), new BotRun(), evt))!;
 
         Assert.True((bool)answer["approved"]!);
+        Assert.Equal((BotAuditEvents.Allowed, "allow: write_file"), (BotAudit.Read(_home.Store("tidy")).Last().Event, BotAudit.Read(_home.Store("tidy")).Last().Rule));
     }
 
     [Theory]

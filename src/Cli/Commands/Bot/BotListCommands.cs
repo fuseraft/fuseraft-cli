@@ -45,6 +45,9 @@ internal static class BotCli
             ? $"{bot.Name} may run any code with nobody asked ({string.Join(", ", rules)}): a shell or interpreter allowed with any arguments allows everything."
             : null;
 
+    /// <summary>Who's at this terminal, for the audit log where no crew label is at hand.</summary>
+    public static string LocalUser => $"{Environment.UserName} on {Environment.MachineName}";
+
     public static (BotDefinition Bot, BotStore Store)? Find(string name, bool json)
     {
         try

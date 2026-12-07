@@ -591,6 +591,11 @@ app.Configure(cfg =>
             .WithExample(["bot", "tick"])
             .WithExample(["bot", "tick", "--watch"]);
 
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.BotAuditCommand>("audit")
+            .WithDescription("A bot's audit log: every call its rules allowed, asked about or refused, and who answered. --verify checks it wasn't edited.")
+            .WithExample(["bot", "audit", "ci-medic"])
+            .WithExample(["bot", "audit", "ci-medic", "--verify"]);
+
         branch.AddCommand<fuseraft.Cli.Commands.Bot.BotServeCommand>("serve")
             .WithDescription("Run the project's bots on this machine and serve them to a dashboard such as fuseraft-web (GET /bots).")
             .WithExample(["bot", "serve"])

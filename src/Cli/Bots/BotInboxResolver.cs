@@ -52,6 +52,17 @@ internal static class BotInboxResolver
                 if (item.Always && request.SuggestedRule() is { } rule) { if (!s.Grants.Contains(rule)) s.Grants.Add(rule); }
                 else s.OnceGrants.Add(request);
             });
+        BotAudit.Append(store, new BotAuditEntry
+        {
+            At      = item.ResolvedAt ?? DateTimeOffset.UtcNow,
+            Event   = item.Status switch { BotInboxStatus.Approved => BotAuditEvents.Approved, BotInboxStatus.Denied => BotAuditEvents.Denied, _ => BotAuditEvents.Answered },
+            RunId   = item.RunId,
+            Where   = "inbox",
+            Request = item.Request,
+            Rule    = item.Status == BotInboxStatus.Approved ? (item.Always ? $"always: {item.Request?.SuggestedRule()}" : "once") : null,
+            By      = by,
+            Detail  = item.Kind == BotInboxKinds.Question ? $"{item.Question} → {item.Answer}" : item.Answer,
+        });
         return item;
     }
 }

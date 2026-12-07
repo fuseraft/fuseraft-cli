@@ -546,18 +546,36 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         {
             if (!botChat || fuseraft.Core.Bots.BotPolicy.Refusal(botMode!.Bot, request) is not { } refused) return false;
             var text = $"{botMode.Bot.Name} may never {request.Describe()}: {refused.Rule}.";
+            fuseraft.Core.Bots.BotAudit.Append(botMode.Store, new() { At = DateTimeOffset.UtcNow, Event = fuseraft.Core.Bots.BotAuditEvents.Refused,
+                                                                     Where = "chat", Request = request, Rule = refused.Rule, By = fuseraft.Cli.Commands.Bot.BotCli.LocalUser });
             if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text });
             else AnsiConsole.MarkupLine($"[yellow]⊘ {Markup.Escape(text)}[/]");
             return true;
+        }
+        // In a bot's chat, every call is logged with what the person there decided.
+        async Task<bool> BotChat(fuseraft.Core.Bots.BotApprovalRequest request, Func<Task<bool>> decide)
+        {
+            if (BotRefuses(request)) return false;
+            var ok = await decide();
+            if (botChat)
+                fuseraft.Core.Bots.BotAudit.Append(botMode!.Store, new()
+                {
+                    At      = DateTimeOffset.UtcNow,
+                    Event   = ok ? fuseraft.Core.Bots.BotAuditEvents.Allowed : fuseraft.Core.Bots.BotAuditEvents.Denied,
+                    Where   = "chat",
+                    Request = request,
+                    Rule    = hitlState.Enabled ? null : "approvals off in the chat",
+                    By      = fuseraft.Cli.Commands.Bot.BotCli.LocalUser,
+                });
+            return ok;
         }
 
         using ShellPlugin? shellPlugin  = settings.NoTools ? null : new ShellPlugin(
             sandboxRoot:    sandboxRoot,
             shellPolicy:    effectiveShellPolicy,
-            approveCommand: ApprovalScope.Guard(cmd => BotRefuses(new("shell_command", null, null, cmd)) ? Task.FromResult(false)
-                : hitlState.RequiresShellApproval(cmd)
+            approveCommand: ApprovalScope.Guard(cmd => BotChat(new("shell_command", null, null, cmd), () => hitlState.RequiresShellApproval(cmd)
                 ? approvals.ShellAsync(cmd, offer => approvalService.PromptShellCommandAsync(cmd, offer))
-                : Task.FromResult(!approvals.ShellDenied(cmd))),
+                : Task.FromResult(!approvals.ShellDenied(cmd)))),
             includedRoots:  includedRoots,
             blockCredentialFiles: securityConfig?.DenyCredentialFiles ?? true,
             denyPatterns:   fsDenyPatterns,
@@ -566,11 +584,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // Same y/N gate as ShellPlugin's approveCommand above, generalized to the mutating
         // FileSystem/Git/Http tools — see IHumanApprovalService.PromptToolActionAsync.
         Func<string, Func<string, string, Task<bool>>> approveToolAction = pluginName =>
-            ApprovalScope.Guard((action, detail) => BotRefuses(new("tool_action", pluginName, action, detail)) ? Task.FromResult(false)
-                : hitlState.Enabled
+            ApprovalScope.Guard((action, detail) => BotChat(new("tool_action", pluginName, action, detail), () => hitlState.Enabled
                 ? approvals.ToolActionAsync(pluginName, action, detail,
                     offer => approvalService.PromptToolActionAsync(pluginName, action, detail, offer))
-                : Task.FromResult(!approvals.ToolDenied(pluginName, action, detail)));
+                : Task.FromResult(!approvals.ToolDenied(pluginName, action, detail))));
 
         // Diff-aware counterpart to approveToolAction, used only by write_file/patch_file
         // (see IHumanApprovalService.PromptFileWriteAsync) so the approval prompt can render
@@ -592,12 +609,11 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     if (bridgeDiffs && oldContent.Length + newContent.Length <= ReplJsonBridge.MaxToolOutputChars)
                         fileWriteDiffs[Path.GetFullPath(path)] = (oldContent, newContent);
                 }
-                if (BotRefuses(new("file_write", "FileSystem", action, path))) return Task.FromResult(false);
-                return hitlState.Enabled
+                return BotChat(new("file_write", "FileSystem", action, path), () => hitlState.Enabled
                     ? approvals.FileWriteAsync(path,
                         offer => approvalService.PromptFileWriteAsync(action, path, oldContent, newContent, offer),
                         summary: $"{action} {path}\n{UnifiedDiff.Build(oldContent, newContent).Text}")
-                    : Task.FromResult(true);
+                    : Task.FromResult(true));
             });
         SubagentPlugin? subagent        = null;
         IReadOnlyList<string> agentProblems = [];
