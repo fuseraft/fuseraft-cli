@@ -44,8 +44,9 @@ internal sealed class BotTestHome : IDisposable
         try
         {
             if (!Directory.Exists(dir)) return;
-            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
-                File.SetAttributes(f, FileAttributes.Normal);
+            if (OperatingSystem.IsWindows())
+                foreach (var f in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+                    File.SetAttributes(f, FileAttributes.Normal);
             Directory.Delete(dir, recursive: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
