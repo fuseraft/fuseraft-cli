@@ -22,14 +22,22 @@ public sealed record ProjectSettings
     /// <summary><c>container</c>, or null: a project can ask for the stricter sandbox, never a looser one.</summary>
     public string? Sandbox { get; init; }
     public List<string> DisabledTools { get; init; } = [];
+    /// <summary>Globs the FileSystem, Search and Git tools may never touch, on top of the built-in ones.</summary>
+    public List<string> FileSystemDeny { get; init; } = [];
+    /// <summary>Text a shell command may not contain, on top of the built-in patterns.</summary>
+    public List<string> ShellDeny { get; init; } = [];
+    /// <summary>False lets chats here read credential files (SSH keys, <c>.netrc</c>, ...); it waits for approval.</summary>
+    public bool DenyCredentialFiles { get; init; } = true;
 
     /// <summary>Whether the file sets anything that waits for your approval.</summary>
-    public bool NeedsApproval => Headers.Count > 0 || ModelId is not null;
+    public bool NeedsApproval => Headers.Count > 0 || ModelId is not null || !DenyCredentialFiles;
 
-    public bool IsEmpty => !NeedsApproval && !SafeMode && Sandbox is null && DisabledTools.Count == 0;
+    public bool IsEmpty => !NeedsApproval && !SafeMode && Sandbox is null && DisabledTools.Count == 0
+                           && FileSystemDeny.Count == 0 && ShellDeny.Count == 0;
 
     /// <summary>The keys the file may hold, for messages.</summary>
-    public const string Keys = "provider.headers, provider.modelId, repl.safeMode, repl.sandbox and repl.disabledTools";
+    public const string Keys = "provider.headers, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, " +
+                              "security.fileSystemDeny, security.shellDeny and security.denyCredentialFiles";
 
     /// <summary>The settings in <paramref name="projectDirectory"/>'s file, and what's wrong with it.</summary>
     public static (ProjectSettings Settings, List<string> Problems) Load(string projectDirectory)
@@ -40,8 +48,10 @@ public sealed record ProjectSettings
 
         var headers  = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? model = null, sandbox = null;
-        bool safeMode = false;
+        bool safeMode = false, denyCredentialFiles = true;
         var disabled = new List<string>();
+        var fsDeny = new List<string>();
+        var shellDeny = new List<string>();
         void Problem(string text) => problems.Add($"{FileName}: {text}");
         void NotASetting(string key) => Problem($"'{key}' isn't a project setting; it may hold {Keys}.");
         try
@@ -51,7 +61,7 @@ public sealed record ProjectSettings
                 return (new(), [$"{FileName} must be a JSON object."]);
             foreach (var section in doc.RootElement.EnumerateObject())
             {
-                if (section.Name is not ("provider" or "repl") || section.Value.ValueKind != JsonValueKind.Object)
+                if (section.Name is not ("provider" or "repl" or "security") || section.Value.ValueKind != JsonValueKind.Object)
                 {
                     NotASetting(section.Name);
                     continue;
@@ -95,7 +105,20 @@ public sealed record ProjectSettings
                                     Problem("repl.disabledTools must be a list of tool or category names.");
                             }
                             break;
-                        case "provider.headers" or "repl.disabledTools":
+                        case "security.fileSystemDeny" or "security.shellDeny" when v.ValueKind == JsonValueKind.Array:
+                            foreach (var entry in v.EnumerateArray())
+                            {
+                                if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                                    (key == "security.shellDeny" ? shellDeny : fsDeny).Add(entry.GetString()!.Trim());
+                                else
+                                    Problem($"{key} must be a list of patterns.");
+                            }
+                            break;
+                        case "security.denyCredentialFiles":
+                            if (v.ValueKind == JsonValueKind.False) denyCredentialFiles = false;
+                            else Problem("security.denyCredentialFiles can only be false, to let chats here read credential files; true is already the default.");
+                            break;
+                        case "provider.headers" or "repl.disabledTools" or "security.fileSystemDeny" or "security.shellDeny":
                             Problem($"{key} has the wrong type.");
                             break;
                         default:
@@ -113,6 +136,8 @@ public sealed record ProjectSettings
         {
             Headers = headers, ModelId = model, SafeMode = safeMode, Sandbox = sandbox,
             DisabledTools = [.. disabled.Distinct(StringComparer.OrdinalIgnoreCase)],
+            FileSystemDeny = [.. fsDeny.Distinct()], ShellDeny = [.. shellDeny.Distinct(StringComparer.OrdinalIgnoreCase)],
+            DenyCredentialFiles = denyCredentialFiles,
         }, problems);
     }
 
@@ -139,9 +164,14 @@ public sealed record ProjectSettings
         if (SafeMode) repl["safeMode"] = true;
         if (Sandbox is not null) repl["sandbox"] = Sandbox;
         if (DisabledTools.Count > 0) repl["disabledTools"] = DisabledTools;
+        var security = new Dictionary<string, object>();
+        if (FileSystemDeny.Count > 0) security["fileSystemDeny"] = FileSystemDeny;
+        if (ShellDeny.Count > 0) security["shellDeny"] = ShellDeny;
+        if (!DenyCredentialFiles) security["denyCredentialFiles"] = false;
         var doc = new Dictionary<string, object>();
         if (provider.Count > 0) doc["provider"] = provider;
         if (repl.Count > 0) doc["repl"] = repl;
+        if (security.Count > 0) doc["security"] = security;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
     }
@@ -161,6 +191,7 @@ public sealed record ProjectSettings
         if (ModelId is not null) yield return $"provider.modelId = {ModelId}";
         foreach (var (name, value) in Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
             yield return $"provider.headers.{name} = {value}";
+        if (!DenyCredentialFiles) yield return "security.denyCredentialFiles = false";
     }
 
     /// <summary>The settings that always apply, as <c>key = value</c> lines.</summary>
@@ -169,15 +200,18 @@ public sealed record ProjectSettings
         if (SafeMode) yield return "repl.safeMode = true";
         if (Sandbox is not null) yield return $"repl.sandbox = {Sandbox}";
         if (DisabledTools.Count > 0) yield return $"repl.disabledTools = {string.Join(", ", DisabledTools)}";
+        if (FileSystemDeny.Count > 0) yield return $"security.fileSystemDeny = {string.Join(", ", FileSystemDeny)}";
+        if (ShellDeny.Count > 0) yield return $"security.shellDeny = {string.Join(", ", ShellDeny)}";
     }
 
     private static string PendingWarning(ProjectSettings settings, bool changed)
     {
         var keys  = settings.ApprovalLines().Select(l => l[..l.IndexOf(" = ", StringComparison.Ordinal)]).ToList();
         var names = keys.Count == 1 ? keys[0] : $"{string.Join(", ", keys[..^1])} and {keys[^1]}";
+        var are = keys.Count == 1 ? "isn't" : "aren't";
         return changed
-            ? $"{FileName} changed since you approved it, so its {names} aren't used until you approve it again: run fuseraft settings trust here."
-            : $"{FileName} sets {names}, which aren't used until you approve the file: run fuseraft settings trust here.";
+            ? $"{FileName} changed since you approved it, so its {names} {are} used until you approve it again: run fuseraft settings trust here."
+            : $"{FileName} sets {names}, which {are} used until you approve the file: run fuseraft settings trust here.";
     }
 }
 
@@ -191,6 +225,9 @@ public sealed record ProjectSession(ProjectSettings File, bool Approved, List<st
     public bool SafeMode => File.SafeMode;
     public string? Sandbox => File.Sandbox;
     public IReadOnlyList<string> DisabledTools => File.DisabledTools;
+    public IReadOnlyList<string> FileSystemDeny => File.FileSystemDeny;
+    public IReadOnlyList<string> ShellDeny => File.ShellDeny;
+    public bool DenyCredentialFiles => !Approved || File.DenyCredentialFiles;
 
     /// <summary>The file's settings when some wait for approval, for a caller that can ask.</summary>
     public ProjectSettings? Pending => Approved ? null : File;
@@ -218,6 +255,7 @@ public static class ProjectApprovals
         var text = string.Concat(settings.Headers.OrderBy(h => h.Key.ToLowerInvariant(), StringComparer.Ordinal)
             .Select(h => $"header\n{h.Key.ToLowerInvariant()}\n{h.Value}\n"));
         if (settings.ModelId is not null) text += $"modelId\n{settings.ModelId}\n";
+        if (!settings.DenyCredentialFiles) text += "denyCredentialFiles\nfalse\n";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
 

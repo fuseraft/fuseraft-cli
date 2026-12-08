@@ -28,7 +28,7 @@ public sealed class SettingsSetSettings : CommandSettings
     public bool Json { get; set; }
 
     [CommandOption("--project")]
-    [Description("Set it in this project's .fuseraft/settings.json instead of the global config: provider.headers.<name>, provider.modelId, repl.safeMode, repl.sandbox or repl.disabledTools. Headers and the model are used once you approve the file (fuseraft settings trust).")]
+    [Description("Set it in this project's .fuseraft/settings.json instead of the global config: provider.headers.<name>, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, security.fileSystemDeny, security.shellDeny or security.denyCredentialFiles. Headers, the model and reading credential files wait until you approve the file (fuseraft settings trust).")]
     public bool Project { get; set; }
 }
 
@@ -115,6 +115,17 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             case "repl.disabledtools":
                 (after, kind) = (before with { DisabledTools = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
+                break;
+            case "security.filesystemdeny":
+            case "security.shelldeny":
+                List<string> patterns = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
+                (after, kind) = (key.Equals("security.shellDeny", StringComparison.OrdinalIgnoreCase)
+                    ? before with { ShellDeny = patterns }
+                    : before with { FileSystemDeny = patterns }, "list");
+                break;
+            case "security.denycredentialfiles":
+                if (!clear && !bool.TryParse(value, out _)) return Fail("security.denyCredentialFiles takes true or false.");
+                (after, kind) = (before with { DenyCredentialFiles = clear || bool.Parse(value) }, "bool");
                 break;
             default:
                 return Fail($"--project sets only {ProjectSettings.Keys} ({SettingsCatalog.HeaderPrefix}<name> for a header).");

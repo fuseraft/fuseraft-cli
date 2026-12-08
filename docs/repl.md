@@ -119,6 +119,9 @@ A project can carry settings for everyone who works on it, in `.fuseraft/setting
 | `repl.safeMode` | `true` starts every chat here in `/safe-mode` | No |
 | `repl.sandbox` | `container` runs shell commands in a [container](shell-container.md) | No |
 | `repl.disabledTools` | Tools or tool categories chats here start with off | No |
+| `security.fileSystemDeny` | Globs the file, search and Git tools may never touch, such as `secrets/**` (see [deny rules](security.md#filesystem-permissions-read--write--deny-globs)) | No |
+| `security.shellDeny` | Text a shell command may not contain, such as `terraform apply` | No |
+| `security.denyCredentialFiles` | `false` lets chats here read [credential files](security.md#credential-files) such as SSH keys; `.env` stays blocked | Yes |
 
 ```bash
 fuseraft settings set --project provider.modelId claude-haiku-4-5
@@ -133,7 +136,7 @@ fuseraft settings set --project repl.safeMode ""     # remove a setting
 }
 ```
 
-**Settings that cost money or send data somewhere wait for your approval.** The file arrives with a clone, so headers and the model are used only once you've seen them:
+**Settings that cost money, send data somewhere or lift a protection wait for your approval.** The file arrives with a clone, so headers, the model and `security.denyCredentialFiles` are used only once you've seen them:
 
 ```bash
 fuseraft settings trust            # shows what the file sets, and asks
@@ -145,11 +148,11 @@ fuseraft settings trust --revoke   # stops using them
 
 An approval is for exactly the settings that need it. If they change (a pull switches the model, or adds a header), they stop being used until you approve the file again, the same rule as [enabling a bot](bots.md#enabling-a-bot). They're used wherever the same settings turn up, such as another clone of the project or a bot's worktree. Your own `fuseraft settings set --project` keeps a file you'd approved (or one that needed no approval) approved. Approvals are kept in `~/.fuseraft/trusted-settings.json`, and a bot can't write that file, the global config or a bot file.
 
-**Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox and turn tools off, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools into your global defaults, and `/tools reset` keeps them off.
+**Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox, turn tools off and add deny rules, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools into your global defaults, and `/tools reset` keeps them off.
 
 **What never comes from a project:** your keys, endpoint and provider, how the REPL looks, `repl.yolo`, and turning approvals off. The file holds literal values only (`${VAR}` is refused, so a cloned project can't make fuseraft read your environment), and anything else in it is reported and ignored.
 
-What wins, from strongest: flags for this run (`--model`, `--sandbox`, `--yolo`, and a bot's own `model`), then the project's settings, then your global config. `fuseraft settings show` lists the project's settings in their own section, and whether they're approved. Team files run with `fuseraft run` name their own models and tools, so only a project's headers apply there.
+What wins, from strongest: flags for this run (`--model`, `--sandbox`, `--yolo`, and a bot's own `model`), then the project's settings, then your global config. `fuseraft settings show` lists the project's settings in their own section, and whether they're approved. Team files run with `fuseraft run` name their own models, tools and `security:`, so only a project's headers apply there. A project's team file also adds its `security:` deny rules and shell policy to chats, but its `denyCredentialFiles: false` doesn't apply to them.
 
 ---
 

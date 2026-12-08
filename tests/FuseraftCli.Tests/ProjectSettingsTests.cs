@@ -97,7 +97,8 @@ public sealed class ProjectSettingsTests : IDisposable
     {
         WriteFile("""
             {"provider":{"headers":{"x-litellm-tags":"${HOME}","x-ok":"fine"},"endpoint":"https://elsewhere.example","modelId":""},
-             "repl":{"safeMode":false,"sandbox":"path","yolo":true,"disabledTools":"Shell"},"theme":{}}
+             "repl":{"safeMode":false,"sandbox":"path","yolo":true,"disabledTools":"Shell"},"theme":{},
+             "security":{"denyCredentialFiles":true,"shellDeny":[1],"allowPrivateHosts":true}}
             """);
 
         var (settings, problems) = ProjectSettings.Load(_project);
@@ -114,6 +115,25 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.Contains(problems, p => p.Contains("'repl.yolo'"));
         Assert.Contains(problems, p => p.Contains("wrong type"));
         Assert.Contains(problems, p => p.Contains("'theme'"));
+        Assert.Contains(problems, p => p.Contains("already the default"));
+        Assert.Contains(problems, p => p.Contains("list of patterns"));
+        Assert.Contains(problems, p => p.Contains("'security.allowPrivateHosts'"));
+    }
+
+    [Fact]
+    public void Deny_rules_keep_an_approval_but_opening_credential_files_needs_a_new_one()
+    {
+        WriteFile("""{"provider":{"headers":{"x-litellm-tags":"payments"}}}""");
+        ProjectApprovals.Approve(_project, ProjectSettings.Load(_project).Settings);
+
+        WriteFile("""{"provider":{"headers":{"x-litellm-tags":"payments"}},"security":{"fileSystemDeny":["secrets/**"],"shellDeny":["rm -rf"]}}""");
+        Assert.True(ProjectSettings.Session(_project).Approved);
+
+        WriteFile("""{"provider":{"headers":{"x-litellm-tags":"payments"}},"security":{"denyCredentialFiles":false}}""");
+        var session = ProjectSettings.Session(_project);
+        Assert.False(session.Approved);
+        Assert.True(session.DenyCredentialFiles);
+        Assert.Contains(session.Warnings, w => w.Contains("security.denyCredentialFiles"));
     }
 
     [Fact]
@@ -126,6 +146,8 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.Equal(0, Set("repl.safeMode", "true"));
         Assert.Equal(0, Set("repl.sandbox", "container"));
         Assert.Equal(0, Set("repl.disabledTools", "Shell, git_push"));
+        Assert.Equal(0, Set("security.fileSystemDeny", "secrets/**"));
+        Assert.Equal(0, Set("security.shellDeny", "kubectl delete"));
         Assert.Equal(1, Set("repl.yolo", "true"));
         Assert.Equal(1, Set("provider.headers.Authorization", "Bearer x"));
 
@@ -136,6 +158,8 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.True(session.SafeMode);
         Assert.Equal("container", session.Sandbox);
         Assert.Equal(["Shell", "git_push"], session.DisabledTools);
+        Assert.Equal(["secrets/**"], session.FileSystemDeny);
+        Assert.Equal(["kubectl delete"], session.ShellDeny);
 
         WriteFile("""{"provider":{"modelId":"pricey-model"}}""");
         Assert.Equal(0, Set("repl.safeMode", "true"));

@@ -78,6 +78,8 @@ public sealed class SettingsTrustCommand : Command<SettingsTrustSettings>
             AnsiConsole.MarkupLine("[dim]Headers go with every model request to your provider.endpoint, and a gateway may bill, route or log by them.[/]");
         if (project.ModelId is not null)
             AnsiConsole.MarkupLine("[dim]The model is used on your provider, with your key, unless you pass --model.[/]");
+        if (!project.DenyCredentialFiles)
+            AnsiConsole.MarkupLine("[yellow]Chats here could read credential files: SSH private keys, .aws/credentials, .netrc, .pgpass, .git-credentials. .env stays blocked.[/]");
         if (project.RestrictionLines().ToList() is { Count: > 0 } restrictions)
             AnsiConsole.MarkupLine($"[dim]It also restricts chats, which applies either way: {Markup.Escape(string.Join("; ", restrictions))}.[/]");
         AnsiConsole.MarkupLine("[dim]Approve only settings you'd have written yourself.[/]");

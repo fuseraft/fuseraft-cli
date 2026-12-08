@@ -170,6 +170,12 @@ security:
   denyCredentialFiles: false
 ```
 
+That applies to `fuseraft run` with that team file. In `fuseraft repl` (and VS Code, fuseraft-web and bots), a project file can't turn the protection off by itself, since it can come with a clone: a team file's `denyCredentialFiles: false` is ignored there, with a warning. Set it in the project's settings instead, which waits for your approval (see [Project settings](repl.md#project-settings)):
+
+```bash
+fuseraft settings set --project security.denyCredentialFiles false
+```
+
 ### A deny rule is never a prompt
 
 Leaving the sandbox is a boundary a human can choose to widen (the REPL offers a y/N prompt to grant a directory for the session). A **deny rule is not a boundary**: it is an explicit "never", and no prompt is ever offered for it — the agent simply gets `[DENIED] … matches a FileSystem deny rule`. The same holds for a protected file *outside* the sandbox, and for a protected file inside a directory you have already granted. Approving one prompt cannot read, overwrite, copy, move, or delete a `.env` or a credentials file.
