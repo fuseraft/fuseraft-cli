@@ -26,6 +26,10 @@ public sealed class SettingsSetSettings : CommandSettings
     [CommandOption("--json")]
     [Description("Print the updated setting, or the error, as one JSON object on stdout (see docs/protocol.md).")]
     public bool Json { get; set; }
+
+    [CommandOption("--project")]
+    [Description("Set a provider.headers.<name> header in this project's .fuseraft/settings.json instead of the global config. A project's settings are used once you approve them (fuseraft settings trust).")]
+    public bool Project { get; set; }
 }
 
 /// <summary>
@@ -46,6 +50,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
 
         var key   = settings.Key.Trim();
         var value = settings.Value ?? string.Empty;
+
+        if (settings.Project) return SetProjectHeader(key, value, settings.Json);
 
         var (existing, _) = UserConfigStore.Load();
         var config = existing ?? new UserConfig();
@@ -69,11 +75,49 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         return 0;
     }
 
+    // A project may set only headers, with literal values: the file is committed, and can come with a clone.
+    private static int SetProjectHeader(string key, string value, bool json)
+    {
+        int Fail(string error)
+        {
+            if (json) return WireProtocol.WriteError(error);
+            AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(error)}");
+            return 1;
+        }
+        if (SettingsCatalog.HeaderName(key) is not { } name)
+            return Fail($"--project sets only {SettingsCatalog.HeaderPrefix}<name>, the headers a project adds to model requests.");
+        var cwd = Directory.GetCurrentDirectory();
+        var (headers, problems) = ModelHeaders.LoadProject(cwd);
+        if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ModelHeaders.ProjectFile)))
+            return Fail($"{problems[0]} Fix the file first.");
+        // Your own edit to a file you'd approved (or that didn't exist) stays approved; one you hadn't still needs you to look.
+        var yours = headers.Count == 0 || ProjectApprovals.IsApproved(headers);
+        if (string.IsNullOrEmpty(value)) headers.Remove(name);
+        else if (ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
+        else headers[name] = value;
+        ModelHeaders.SaveProject(cwd, headers);
+        if (yours && headers.Count > 0) ProjectApprovals.Approve(cwd, headers);
+
+        if (json)
+            return WireProtocol.WriteItem(new WireSetting(key, "text", "A header this project adds to model requests.",
+                string.IsNullOrEmpty(value) ? null : value, null, null, null, null, true));
+        var shown = string.IsNullOrEmpty(value) ? "[dim](removed)[/]" : Markup.Escape(value);
+        AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(key)} = {shown}  [dim](saved to {Markup.Escape(ModelHeaders.ProjectFile)})[/]");
+        if (!yours)
+            AnsiConsole.MarkupLine("[yellow]![/] This project's settings aren't approved, so they aren't sent. Review them with [bold]fuseraft settings trust[/].");
+        return 0;
+    }
+
     /// <summary>Sets <paramref name="key"/> on <paramref name="config"/>; the error to show, or null once it's set.</summary>
     internal static string? Apply(UserConfig config, string key, string value)
     {
         if (SettingsCatalog.Find(key) is not { } info)
             return $"Unknown setting key: {key}";
+        if (SettingsCatalog.HeaderName(key) is { } header)
+        {
+            if (string.IsNullOrEmpty(value)) return Assign(() => config.Headers.Remove(header));
+            return ModelHeaders.Check(header, value, allowVariables: true) ?? Assign(() => config.Headers[header] = value);
+        }
         if (CheckTyped(info, value) is { } typeError)
             return typeError;
 
@@ -285,7 +329,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
     private static void PrintValidKeys()
     {
         AnsiConsole.MarkupLine("[dim]Valid keys:[/]");
-        foreach (var info in SettingsCatalog.All)
+        foreach (var info in SettingsCatalog.All.Append(SettingsCatalog.Header("<name>")))
         {
             var hints = new List<string>();
             if (info.Kind == SettingKind.Bool) hints.Add("true/false");

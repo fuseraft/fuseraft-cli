@@ -1,3 +1,4 @@
+using fuseraft.Infrastructure;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -371,6 +372,10 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         var cmp  = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         if (path.Contains("/.git/", cmp) || path.EndsWith("/.git", cmp)
             || path.Contains("/.fuseraft/bots/", cmp) || path.EndsWith("/.fuseraft/bots", cmp))
+            return true;
+
+        // What decides what any session may do: the global config and the project settings you approved.
+        if (path.Equals(Norm(FuseraftPaths.GlobalConfig), cmp) || path.Equals(Norm(ProjectApprovals.FilePath), cmp))
             return true;
 
         // Bots' state in the fuseraft home: personal bot files, grants, inboxes, mail. Only a bot's worktree is work.

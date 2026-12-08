@@ -119,6 +119,12 @@ public record ModelConfig
     public string? ReasoningEffort { get; init; }
 
     /// <summary>
+    /// Headers sent with this model's requests, only to its own endpoint, such as a gateway's <c>x-litellm-tags</c>.
+    /// Values may use <c>${VAR}</c>, read when the model's client is made.
+    /// </summary>
+    public Dictionary<string, string>? Headers { get; init; }
+
+    /// <summary>
     /// Ordered list of fallover models to try when this model fails with a classifiable error.
     /// Each entry supports the same shorthand as <see cref="ModelId"/> (a plain string in YAML).
     /// The primary model is always tried first; fallover models are tried in order.

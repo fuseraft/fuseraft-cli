@@ -47,7 +47,7 @@ A command that returns one thing uses `"item":{ ... }` in place of `items`. An e
 | `fuseraft plugins --json` | [Plugin](#plugin) | `--plugin <name>` filters; no match is an error envelope. |
 | `fuseraft models --json` | [Model](#model) | Queries the configured provider. Never starts the setup wizard; unconfigured is an error envelope. |
 | `fuseraft models --json --provider <p> --endpoint <url>` | [Model](#model) | Queries that connection instead, with the key in `FUSERAFT_API_KEY` (none for a local server), without reading the config. Either flag alone works: `--provider` defaults to the provider's public endpoint, and `--endpoint` alone is OpenAI-compatible. No model is `current`. |
-| `fuseraft settings show --json` | [Setting](#setting) | Every key `fuseraft settings set` takes, in display order. With no config yet, every `value` is `null`. |
+| `fuseraft settings show --json` | [Setting](#setting) | Every key `fuseraft settings set` takes, in display order, then one `provider.headers.<name>` entry per global header set. With no config yet, every `value` is `null`. |
 | `fuseraft settings tools --json` | [ToolCategory](#toolcategory) | The chat tools new chats start with on or off, by category. |
 | `fuseraft settings set <key> <value> --json` | [Setting](#setting) (as `item`) | The setting after the change. An unknown key or a rejected value is an error envelope, and nothing is saved. |
 | `fuseraft config --list --json` | [ConfigSummary](#configsummary) | `--dir` picks the directory (default `.fuseraft/config`). Files in an `agents/` folder are skipped. |

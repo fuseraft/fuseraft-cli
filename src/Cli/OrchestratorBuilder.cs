@@ -695,8 +695,12 @@ public static class OrchestratorBuilder
             : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalProviderErrors, projectSlug);
         var userConfig        = UserConfigStore.Load().Config;
         FileLedger.Shared.TrackedFiles = userConfig?.Files?.TrackedFiles ?? FilesConfig.DefaultTrackedFiles;
+        var sessionHeaders = ModelHeaders.ForSession(userConfig, Directory.GetCurrentDirectory());
+        var transport = TransportOptions.From(userConfig).WithSessionHeaders(userConfig, sessionHeaders);
+        foreach (var warning in sessionHeaders.Warnings)
+            loggerFactory.CreateLogger(nameof(OrchestratorBuilder)).LogWarning("{Warning}", warning);
         var chatClientFactory = new ChatClientFactory(config.Models.Count > 0 ? config.Models : null, providerErrorLog, eventEmitter, loggerFactory,
-            TransportOptions.From(userConfig));
+            transport);
 
         // Eagerly resolve every agent's model config so that undefined aliases
         // (e.g. "fast" not declared in the Models registry) fail here at startup

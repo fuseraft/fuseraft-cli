@@ -926,6 +926,15 @@
                 "null"
               ]
             },
+            "headers": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
             "falloverModels": {
               "type": [
                 "array",
