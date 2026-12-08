@@ -76,8 +76,12 @@ public sealed class SettingsTrustCommand : Command<SettingsTrustSettings>
         foreach (var line in project.ApprovalLines()) AnsiConsole.MarkupLine($"  {Markup.Escape(line)}");
         if (project.Headers.Count > 0)
             AnsiConsole.MarkupLine("[dim]Headers go with every model request to your provider.endpoint, and a gateway may bill, route or log by them.[/]");
-        if (project.ModelId is not null)
-            AnsiConsole.MarkupLine("[dim]The model is used on your provider, with your key, unless you pass --model.[/]");
+        if (project.ModelId is not null || project.SubagentModel is not null || project.MemoryModel is not null)
+            AnsiConsole.MarkupLine("[dim]Models run on your provider, with your key; --model still picks the chat's.[/]");
+        if (project.ApprovalPolicy is { } policy && !ProjectSettings.IsOff(policy))
+            AnsiConsole.MarkupLine("[yellow]The approval policy lets tool calls it allows run without asking you.[/]");
+        if (project.Plugins.Count > 0)
+            AnsiConsole.MarkupLine("[dim]Plugins give the model more tools, such as HTTP requests or deleting files.[/]");
         if (!project.DenyCredentialFiles)
             AnsiConsole.MarkupLine("[yellow]Chats here could read credential files: SSH private keys, .aws/credentials, .netrc, .pgpass, .git-credentials. .env stays blocked.[/]");
         if (project.RestrictionLines().ToList() is { Count: > 0 } restrictions)

@@ -160,6 +160,11 @@ internal sealed class ReplSessionContext
     public IReadOnlySet<string> FlagPlugins { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     // The project's repl.disabledTools: chats here start with them off, /tools reset keeps them off, /tools save leaves them out.
     public IReadOnlyList<string> ProjectDisabledTools { get; init; } = [];
+    // The project's approved repl.plugins: on like --plugins, but /tools save leaves them out.
+    public IReadOnlyList<string> ProjectPlugins { get; init; } = [];
+    // The project's repl.maxTurnInputTokens, which only lowers the user's cap, and its approved memory.model.
+    public int? ProjectMaxTurnInputTokens { get; init; }
+    public string? ProjectMemoryModel { get; init; }
     public ChatOptions? ChatOptions;
 
     // Per-plugin capability restrictions set via /tools restrict, using the same
@@ -344,7 +349,7 @@ internal sealed class ReplSessionContext
     public readonly List<ITurnResettable> TurnResettables = [];
 
     /// <summary>Tunable thresholds from the global config's <c>repl</c> section; re-read after <c>/provider setup</c> swaps <see cref="UserCfg"/>.</summary>
-    internal ReplLimits Limits => ReplLimits.From(UserCfg?.Repl);
+    internal ReplLimits Limits => ReplLimits.From(UserCfg?.Repl).CappedAt(ProjectMaxTurnInputTokens);
 
     public ReplSessionContext(
         string cwd, string sessionId, DateTime startedAt, string modelId, ModelConfig modelConfig,

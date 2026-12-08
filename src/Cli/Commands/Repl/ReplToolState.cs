@@ -89,8 +89,10 @@ internal static class ReplToolState
         bool InThisChat(string entry) => ctx.ToolsByCategory.ContainsKey(entry) || toolNames.Contains(entry);
 
         var plugins = (repl?.Plugins ?? []).Where(p => !ctx.ToolsByCategory.ContainsKey(p)).ToList();
+        var savedPlugins = new HashSet<string>(repl?.Plugins ?? [], StringComparer.OrdinalIgnoreCase);
         plugins.AddRange(ReplToolCatalog.Categories
             .Where(c => c.Optional && ctx.ToolsByCategory.ContainsKey(c.Name) && !userDisabled.Contains(c.Name))
+            .Where(c => savedPlugins.Contains(c.Name) || !ctx.ProjectPlugins.Contains(c.Name, StringComparer.OrdinalIgnoreCase))
             .Select(c => c.Name));
 
         var disabled = (repl?.DisabledTools ?? []).Where(e => !InThisChat(e)).ToList();
