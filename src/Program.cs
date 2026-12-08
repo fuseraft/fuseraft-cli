@@ -175,6 +175,7 @@ services.AddTransient<KeychainCommand>();
 services.AddTransient<ModelsCommand>();
 services.AddTransient<SettingsShowCommand>();
 services.AddTransient<SettingsSetCommand>();
+services.AddTransient<SettingsTrustCommand>();
 
 // Use CommandApp<ReplCommand> so bare `fuseraft` drops straight into the REPL.
 var registrar = new ServiceCollectionRegistrar(services);
@@ -503,7 +504,13 @@ app.Configure(cfg =>
             .WithExample(["settings", "set"])
             .WithExample(["settings", "set", "sampling.temperature", "0.7"])
             .WithExample(["settings", "set", "repl.noBanner", "true"])
-            .WithExample(["settings", "set", "sampling.temperature", "\"\""]);
+            .WithExample(["settings", "set", "sampling.temperature", "\"\""])
+            .WithExample(["settings", "set", "--project", "provider.headers.x-litellm-tags", "payments-api"]);
+
+        branch.AddCommand<SettingsTrustCommand>("trust")
+            .WithDescription("Review and approve this project's .fuseraft/settings.json; its settings aren't used until you do, or after it changes.")
+            .WithExample(["settings", "trust"])
+            .WithExample(["settings", "trust", "--revoke"]);
     });
 
     cfg.AddBranch("graph", branch =>

@@ -695,8 +695,9 @@ public static class OrchestratorBuilder
             : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalProviderErrors, projectSlug);
         var userConfig        = UserConfigStore.Load().Config;
         FileLedger.Shared.TrackedFiles = userConfig?.Files?.TrackedFiles ?? FilesConfig.DefaultTrackedFiles;
-        var transport = TransportOptions.From(userConfig).WithSessionHeaders(userConfig, Directory.GetCurrentDirectory(), out var headerWarnings);
-        foreach (var warning in headerWarnings)
+        var sessionHeaders = ModelHeaders.ForSession(userConfig, Directory.GetCurrentDirectory());
+        var transport = TransportOptions.From(userConfig).WithSessionHeaders(userConfig, sessionHeaders);
+        foreach (var warning in sessionHeaders.Warnings)
             loggerFactory.CreateLogger(nameof(OrchestratorBuilder)).LogWarning("{Warning}", warning);
         var chatClientFactory = new ChatClientFactory(config.Models.Count > 0 ? config.Models : null, providerErrorLog, eventEmitter, loggerFactory,
             transport);

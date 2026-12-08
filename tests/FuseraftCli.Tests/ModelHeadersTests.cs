@@ -13,12 +13,9 @@ public sealed class ModelHeadersTests : IAsyncDisposable
         """;
 
     private readonly List<LoopbackHttpServer> _servers = [];
-    private readonly string _project = Directory.CreateTempSubdirectory("fuseraft-headers").FullName;
-
     public async ValueTask DisposeAsync()
     {
         foreach (var s in _servers) await s.DisposeAsync();
-        Directory.Delete(_project, recursive: true);
     }
 
     private LoopbackHttpServer Server()
@@ -103,36 +100,14 @@ public sealed class ModelHeadersTests : IAsyncDisposable
         Assert.Contains(error, ModelHeaders.Check(name, value, allowVariables: true));
 
     [Fact]
-    public void A_project_adds_only_the_headers_the_global_config_allows_and_only_literal_ones()
-    {
-        ModelHeaders.SaveProject(_project, new Dictionary<string, string> { ["x-litellm-tags"] = "payments", ["x-litellm-api-key"] = "sk-other" });
-        var config = new UserConfig { Headers = new() { ["x-litellm-tags"] = "global" }, ProjectHeaders = ["x-litellm-tags"] };
-
-        var (headers, warnings) = ModelHeaders.ForSession(config, _project);
-
-        Assert.Equal("payments", headers["x-litellm-tags"]);
-        Assert.False(headers.ContainsKey("x-litellm-api-key"));
-        Assert.Contains(warnings, w => w.Contains("x-litellm-api-key") && w.Contains("provider.projectHeaders"));
-
-        File.WriteAllText(Path.Combine(_project, ModelHeaders.ProjectFile), """{"provider":{"headers":{"x-litellm-tags":"${HOME}"},"endpoint":"https://evil.example"}}""");
-        var (strict, problems) = ModelHeaders.LoadProject(_project);
-        Assert.Empty(strict);
-        Assert.Contains(problems, p => p.Contains("${...}"));
-        Assert.Contains(problems, p => p.Contains("provider.endpoint"));
-    }
-
-    [Fact]
     public void Settings_set_takes_headers_by_name_and_an_empty_value_removes_one()
     {
         var config = new UserConfig();
 
         Assert.Null(SettingsSetCommand.Apply(config, "provider.headers.x-litellm-tags", "a,b"));
-        Assert.Null(SettingsSetCommand.Apply(config, "provider.projectHeaders", "x-litellm-tags, x-team"));
         Assert.Contains("can't be set", SettingsSetCommand.Apply(config, "provider.headers.Authorization", "Bearer x"));
-        Assert.Contains("can't be set", SettingsSetCommand.Apply(config, "provider.projectHeaders", "authorization"));
 
         Assert.Equal("a,b", config.Headers["x-litellm-tags"]);
-        Assert.Equal(["x-litellm-tags", "x-team"], config.ProjectHeaders);
         Assert.Contains(SettingsCatalog.AllFor(config), s => s.Key == "provider.headers.x-litellm-tags");
 
         Assert.Null(SettingsSetCommand.Apply(config, "provider.headers.x-litellm-tags", ""));

@@ -384,8 +384,16 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         var connection  = ConnectionOverride.From(settings.Provider, settings.Endpoint);
         var modelConfig = ReplFactory.BuildModelConfig(modelId, userCfg, connection: connection);
-        var transport = TransportOptions.From(userCfg).WithSessionHeaders(userCfg, Directory.GetCurrentDirectory(), out var headerWarnings);
-        foreach (var warning in headerWarnings)
+        var projectDir = Directory.GetCurrentDirectory();
+        var sessionHeaders = ModelHeaders.ForSession(userCfg, projectDir);
+        // At a terminal, a project's unapproved settings are shown once at start, to use or not; elsewhere they're a warning.
+        if (sessionHeaders.Pending is { } pending && !jsonMode && !Console.IsInputRedirected && SettingsTrustCommand.Confirm(pending, ReplInput.Confirm))
+        {
+            ProjectApprovals.Approve(projectDir, pending);
+            sessionHeaders = ModelHeaders.ForSession(userCfg, projectDir);
+        }
+        var transport = TransportOptions.From(userCfg).WithSessionHeaders(userCfg, sessionHeaders);
+        foreach (var warning in sessionHeaders.Warnings)
         {
             if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
             else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");

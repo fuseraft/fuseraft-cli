@@ -85,13 +85,11 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("provider.ollamaContextLength",      config.OllamaContextLength?.ToString() ?? Dim("(from the model, up to 32768)"));
         foreach (var (name, value) in config.Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
             Row(SettingsCatalog.HeaderPrefix + name, Markup.Escape(value));
-        Row("provider.projectHeaders", config.ProjectHeaders.Count > 0 ? Markup.Escape(string.Join(", ", config.ProjectHeaders)) : Dim("(none: projects add no headers)"));
         var (projectHeaders, projectProblems) = ModelHeaders.LoadProject(Directory.GetCurrentDirectory());
+        var approved = projectHeaders.Count > 0 && ProjectApprovals.IsApproved(projectHeaders);
         foreach (var (name, value) in projectHeaders.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            var sent = config.ProjectHeaders.Contains(name, StringComparer.OrdinalIgnoreCase);
-            Row($"{SettingsCatalog.HeaderPrefix}{name}", $"{Markup.Escape(value)} [dim](this project{(sent ? "" : ", not sent: not in provider.projectHeaders")})[/]");
-        }
+            Row($"{SettingsCatalog.HeaderPrefix}{name}",
+                $"{Markup.Escape(value)} [dim](this project{(approved ? "" : ", not approved: fuseraft settings trust")})[/]");
         foreach (var problem in projectProblems) Row("project", $"[yellow]{Markup.Escape(problem)}[/]");
 
         Section("Sampling");

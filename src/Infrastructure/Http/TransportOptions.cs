@@ -37,13 +37,10 @@ public sealed record TransportOptions
     /// <summary>The origin of the global config's endpoint, which <see cref="Headers"/> were set for.</summary>
     public string HeadersOrigin { get; init; } = string.Empty;
 
-    /// <summary>
-    /// These options with the global config's and <paramref name="projectDirectory"/>'s headers (see
-    /// <see cref="ModelHeaders.ForSession"/>); <paramref name="warnings"/> says what was left out and why.
-    /// </summary>
-    public TransportOptions WithSessionHeaders(UserConfig? cfg, string projectDirectory, out List<string> warnings)
+    /// <summary>These options with <paramref name="session"/>'s headers, for the global config's endpoint.</summary>
+    public TransportOptions WithSessionHeaders(UserConfig? cfg, SessionHeaders session)
     {
-        (var headers, warnings) = ModelHeaders.ForSession(cfg, projectDirectory);
+        var headers = session.Headers;
         var origin = cfg is null ? string.Empty
             : KeyStore.ProviderKeys.Origin(ChatClientFactory.EndpointFor(cfg.ModelId, cfg.Provider, cfg.Endpoint));
         return this with { Headers = headers, HeadersOrigin = origin };

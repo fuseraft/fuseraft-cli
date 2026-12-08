@@ -3219,6 +3219,7 @@ View or edit the global `~/.fuseraft/config` file — provider, sampling, REPL, 
 fuseraft settings show [--json]
 fuseraft settings tools [--json]
 fuseraft settings set [key] [value] [--json] [--project]
+fuseraft settings trust [--yes] [--revoke] [--json]
 ```
 
 ### `fuseraft settings show`
@@ -3250,7 +3251,7 @@ Sets one field by a dotted, case-insensitive key. Loads the existing config (or 
 |----------|-------------|
 | `[key]` | Dotted setting key, e.g. `sampling.temperature`. Omit it to list every key. |
 | `[value]` | New value. Omit or pass an empty string (`""`) to clear a value back to its default. A `true`/`false` setting, `provider.modelId` and `repl.resumeReplayTurns` can't be cleared; set them to the value you want. |
-| `--project` | Set a `provider.headers.<name>` header in the current directory's `.fuseraft/settings.json` instead of the global config. Only headers can be set this way, with literal values, and one is sent only if `provider.projectHeaders` lists its name. See [Custom request headers](models.md#custom-request-headers). |
+| `--project` | Set a `provider.headers.<name>` header in the current directory's `.fuseraft/settings.json` instead of the global config. Only headers can be set this way, with literal values. A file you'd approved, or a new one, stays approved; see [`fuseraft settings trust`](#fuseraft-settings-trust). |
 
 Numbers are checked against the range in the table below, and `repl.dock` against its two choices, before anything is saved. With `--json`, the updated [Setting](protocol.md#setting) is printed as `item`, or a rejected value as an error envelope.
 
@@ -3267,7 +3268,6 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `provider.maxRetries` | Retries of a transient HTTP failure (429, 5xx, network) per model call, 0–10 (default `3`), or `""` to reset. Setting it also switches off the OpenAI/Azure SDK's own stacked retries, so `0` means exactly one attempt |
 | `provider.ollamaContextLength` | Context window in tokens (`num_ctx`) to ask an Ollama server for, 2048–1048576, or `""` to reset to the model's own `num_ctx`, else its trained window up to 32768 — see [Ollama](models.md#ollama--local-models-via-ollama) |
 | `provider.headers.<name>` | A header sent with every request to `provider.endpoint`, e.g. `provider.headers.x-litellm-tags`. `${VAR}` reads an environment variable; `""` removes it. With `--project`, it's set in the project's `.fuseraft/settings.json` instead. See [Custom request headers](models.md#custom-request-headers) |
-| `provider.projectHeaders` | Header names a project's `.fuseraft/settings.json` may set, comma-separated (default none) |
 | `sampling.temperature` | `0.0`–`2.0`, or `""` to clear |
 | `sampling.topP` | `0.0`–`1.0`, or `""` to clear |
 | `sampling.seed` | Integer, or `""` to clear |
@@ -3360,3 +3360,13 @@ Settings are read when the REPL starts, so `settings set` from another shell doe
 ### Migrating from the old flat config
 
 Configs created before this file was sectioned (a flat `{"modelId": ..., "endpoint": ..., "provider": ...}` object, and — if you'd added MCP servers — a separate `~/.fuseraft/repl-mcp-servers.json`) are migrated automatically and transparently the first time any `fuseraft` command runs: the fields are mapped into the new `provider`/`repl` sections, any standalone MCP servers file is folded into `mcpServers` and deleted, and the file is rewritten in place. No action needed — just run `fuseraft settings show` afterward to confirm.
+
+### `fuseraft settings trust`
+
+Shows what the current directory's `.fuseraft/settings.json` would change (for now, the headers it adds to model requests) and asks whether to use it. A project's settings aren't used until you approve them, and stop being used when the file changes, until you approve it again. See [Custom request headers](models.md#custom-request-headers).
+
+| Option | Description |
+|--------|-------------|
+| `--yes` | Approve without asking. |
+| `--revoke` | Withdraw this project's approval, so its settings stop being used. |
+| `--json` | Print `{"approved": …, "message": …}` as one item on stdout, or an error. Needs `--yes` or `--revoke`. |

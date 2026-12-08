@@ -344,6 +344,13 @@ public sealed class BotWakerTests : IDisposable
     }
 
     [Fact]
+    public void A_bot_cant_write_the_global_config_or_the_project_settings_youve_approved()
+    {
+        Assert.True(BotWaker.Protected(new BotApprovalRequest("file_write", "FileSystem", "write_file", fuseraft.Core.FuseraftPaths.GlobalConfig)));
+        Assert.True(BotWaker.Protected(new BotApprovalRequest("file_write", "FileSystem", "write_file", fuseraft.Infrastructure.ProjectApprovals.FilePath)));
+    }
+
+    [Fact]
     public void A_bots_commits_name_it_and_it_commits_where_git_has_no_identity()
     {
         var withIdentity = BotWaker.GitIdentity("medic", hasIdentity: true);

@@ -40,11 +40,12 @@ public static partial class ModelHeaders
     }
 
     /// <summary>
-    /// The global headers and the project's, for requests to the global endpoint: those in the project's
-    /// <see cref="ProjectFile"/> only when <see cref="UserConfig.ProjectHeaders"/> lists their names, since that file can
-    /// come with a clone. A project header replaces a global one of the same name. Problems come back as warnings.
+    /// The global headers and the project's, for requests to the global endpoint. The project's are used only once you
+    /// approve its <see cref="ProjectFile"/> as it is now (see <see cref="ProjectApprovals"/>), since that file can come
+    /// with a clone; a project header replaces a global one of the same name. <c>Pending</c> is the project's headers
+    /// when they're waiting for approval, for a caller that can ask; problems come back as warnings.
     /// </summary>
-    public static (Dictionary<string, string> Headers, List<string> Warnings) ForSession(UserConfig? config, string projectDirectory)
+    public static SessionHeaders ForSession(UserConfig? config, string projectDirectory)
     {
         var headers  = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var warnings = new List<string>();
@@ -56,15 +57,23 @@ public static partial class ModelHeaders
 
         var (project, problems) = LoadProject(projectDirectory);
         warnings.AddRange(problems);
-        var allowed = new HashSet<string>(config?.ProjectHeaders ?? [], StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, value) in project)
+        if (project.Count == 0) return new(headers, warnings, null);
+        if (ProjectApprovals.IsApproved(project))
         {
-            if (!allowed.Contains(name))
-                warnings.Add($"{ProjectFile} sets the {name} header, which isn't sent: a project may set only the headers " +
-                             $"provider.projectHeaders lists. Allow it with: fuseraft settings set provider.projectHeaders {name}");
-            else headers[name] = value;
+            foreach (var (name, value) in project) headers[name] = value;
+            return new(headers, warnings, null);
         }
-        return (headers, warnings);
+        warnings.Add(PendingWarning(project, ProjectApprovals.WasApproved(projectDirectory)));
+        return new(headers, warnings, project);
+    }
+
+    /// <summary>What to tell someone whose project headers aren't used yet.</summary>
+    public static string PendingWarning(IReadOnlyDictionary<string, string> project, bool changed)
+    {
+        var names = string.Join(", ", project.Keys.Order(StringComparer.OrdinalIgnoreCase));
+        return changed
+            ? $"{ProjectFile} changed since you approved it, so its headers ({names}) aren't sent until you approve it again: run fuseraft settings trust here."
+            : $"{ProjectFile} sets headers ({names}) that aren't sent until you approve the file: run fuseraft settings trust here.";
     }
 
     /// <summary>The headers in <paramref name="projectDirectory"/>'s <see cref="ProjectFile"/>, and what's wrong with it.</summary>
@@ -154,6 +163,81 @@ public static partial class ModelHeaders
 
     [GeneratedRegex(@"\$\{([^}]+)\}")]
     private static partial Regex VariablePattern();
+}
+
+/// <summary>The headers a session sends to the global endpoint, what's wrong, and the project's headers awaiting approval.</summary>
+public sealed record SessionHeaders(
+    Dictionary<string, string> Headers, List<string> Warnings, IReadOnlyDictionary<string, string>? Pending);
+
+/// <summary>
+/// The project settings files you approved, in <c>~/.fuseraft/trusted-settings.json</c>, by what they set: a file is used
+/// when its settings are exactly ones you approved, wherever it is (another clone, a bot's worktree), and stops being
+/// used when it changes, until you approve it again. The same rule as enabling a bot.
+/// </summary>
+public static class ProjectApprovals
+{
+    private sealed record Approval(string Path, string Fingerprint, DateTimeOffset At);
+
+    public static string FilePath => Path.Combine(fuseraft.Core.FuseraftPaths.GlobalRoot, "trusted-settings.json");
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    /// <summary>A short hash of exactly what <paramref name="headers"/> set: names case-insensitively, values as written.</summary>
+    public static string Fingerprint(IReadOnlyDictionary<string, string> headers)
+    {
+        var text = string.Concat(headers.OrderBy(h => h.Key.ToLowerInvariant(), StringComparer.Ordinal)
+            .Select(h => $"header\n{h.Key.ToLowerInvariant()}\n{h.Value}\n"));
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..16];
+    }
+
+    public static bool IsApproved(IReadOnlyDictionary<string, string> headers)
+    {
+        var fingerprint = Fingerprint(headers);
+        return Load().Any(a => a.Fingerprint == fingerprint);
+    }
+
+    /// <summary>Whether some version of <paramref name="projectDirectory"/>'s file was approved there.</summary>
+    public static bool WasApproved(string projectDirectory) => Load().Any(a => a.Path == Full(projectDirectory));
+
+    /// <summary>Approves <paramref name="headers"/>, as <paramref name="projectDirectory"/>'s file sets them now, replacing its earlier approval.</summary>
+    public static void Approve(string projectDirectory, IReadOnlyDictionary<string, string> headers)
+    {
+        var path = Full(projectDirectory);
+        Save([.. Load().Where(a => a.Path != path), new Approval(path, Fingerprint(headers), DateTimeOffset.UtcNow)]);
+    }
+
+    /// <summary>Withdraws <paramref name="projectDirectory"/>'s approval; false when it had none.</summary>
+    public static bool Revoke(string projectDirectory)
+    {
+        var path = Full(projectDirectory);
+        var all  = Load();
+        if (all.All(a => a.Path != path)) return false;
+        Save([.. all.Where(a => a.Path != path)]);
+        return true;
+    }
+
+    private static string Full(string dir) => System.IO.Path.TrimEndingDirectorySeparator(System.IO.Path.GetFullPath(dir));
+
+    private static List<Approval> Load()
+    {
+        try
+        {
+            return File.Exists(FilePath) ? JsonSerializer.Deserialize<List<Approval>>(File.ReadAllText(FilePath), Json) ?? [] : [];
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static void Save(List<Approval> approvals)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(FilePath)!);
+        var temp = FilePath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(approvals, Json));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        File.Move(temp, FilePath, overwrite: true);
+    }
 }
 
 /// <summary>Adds a model's headers to its requests, only to its own endpoint's origin, replacing any of the same name.</summary>

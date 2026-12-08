@@ -28,7 +28,7 @@ public sealed class SettingsSetSettings : CommandSettings
     public bool Json { get; set; }
 
     [CommandOption("--project")]
-    [Description("Set a provider.headers.<name> header in this project's .fuseraft/settings.json instead of the global config. It's sent only if provider.projectHeaders lists its name.")]
+    [Description("Set a provider.headers.<name> header in this project's .fuseraft/settings.json instead of the global config. A project's settings are used once you approve them (fuseraft settings trust).")]
     public bool Project { get; set; }
 }
 
@@ -90,19 +90,21 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         var (headers, problems) = ModelHeaders.LoadProject(cwd);
         if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ModelHeaders.ProjectFile)))
             return Fail($"{problems[0]} Fix the file first.");
+        // Your own edit to a file you'd approved (or that didn't exist) stays approved; one you hadn't still needs you to look.
+        var yours = headers.Count == 0 || ProjectApprovals.IsApproved(headers);
         if (string.IsNullOrEmpty(value)) headers.Remove(name);
         else if (ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
         else headers[name] = value;
         ModelHeaders.SaveProject(cwd, headers);
+        if (yours && headers.Count > 0) ProjectApprovals.Approve(cwd, headers);
 
-        var allowed = UserConfigStore.Load().Config?.ProjectHeaders.Contains(name, StringComparer.OrdinalIgnoreCase) == true;
         if (json)
             return WireProtocol.WriteItem(new WireSetting(key, "text", "A header this project adds to model requests.",
                 string.IsNullOrEmpty(value) ? null : value, null, null, null, null, true));
         var shown = string.IsNullOrEmpty(value) ? "[dim](removed)[/]" : Markup.Escape(value);
         AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(key)} = {shown}  [dim](saved to {Markup.Escape(ModelHeaders.ProjectFile)})[/]");
-        if (!allowed && !string.IsNullOrEmpty(value))
-            AnsiConsole.MarkupLine($"[yellow]![/] It isn't sent until you allow projects to set it: [bold]fuseraft settings set provider.projectHeaders {Markup.Escape(name)}[/]");
+        if (!yours)
+            AnsiConsole.MarkupLine("[yellow]![/] This project's settings aren't approved, so they aren't sent. Review them with [bold]fuseraft settings trust[/].");
         return 0;
     }
 
@@ -128,13 +130,6 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "provider.requesttimeoutseconds"    => AssignIntRange(v => config.RequestTimeoutSeconds = v, value, TransportOptions.MinRequestTimeoutSeconds, TransportOptions.MaxRequestTimeoutSeconds),
             "provider.streamidletimeoutseconds" => AssignIntRange(v => config.StreamIdleTimeoutSeconds = v, value, TransportOptions.MinStreamIdleTimeoutSeconds, TransportOptions.MaxStreamIdleTimeoutSeconds),
             "provider.maxretries"      => AssignIntRange(v => config.MaxRetries = v, value, 0, TransportOptions.MaxRetriesLimit),
-            "provider.projectheaders"  => value
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(n => ModelHeaders.Check(n, "", allowVariables: false))
-                    .FirstOrDefault(e => e is not null)
-                ?? Assign(() => config.ProjectHeaders = value
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList()),
             "provider.ollamacontextlength" => AssignIntRange(v => config.OllamaContextLength = v, value, TransportOptions.MinOllamaContextLength, TransportOptions.MaxOllamaContextLength),
 
             "sampling.temperature"     => AssignNullableDouble(v => config.Sampling.Temperature = v, value),

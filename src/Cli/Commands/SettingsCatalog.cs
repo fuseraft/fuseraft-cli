@@ -43,10 +43,6 @@ public static class SettingsCatalog
             "Context window in tokens (num_ctx) to ask an Ollama server for. Leave empty to use the model's own num_ctx, else its trained window up to 32768.",
             c => Int(c.OllamaContextLength), Min: TransportOptions.MinOllamaContextLength, Max: TransportOptions.MaxOllamaContextLength),
 
-        new("provider.projectHeaders", SettingKind.List,
-            "Headers a project's .fuseraft/settings.json may add to requests to provider.endpoint, comma-separated, e.g. x-litellm-tags. A project file can come with a clone, so none by default.",
-            c => c.ProjectHeaders.Count > 0 ? string.Join(",", c.ProjectHeaders) : null),
-
         new("sampling.temperature",     SettingKind.Number,  "Sampling temperature. Unset uses the provider's default.", c => Num(c.Sampling.Temperature), Min: 0, Max: 2),
         new("sampling.topP",            SettingKind.Number,  "Nucleus sampling cutoff. Unset uses the provider's default.", c => Num(c.Sampling.TopP), Min: 0, Max: 1),
         new("sampling.seed",            SettingKind.Integer, "Sampling seed, for providers that support one.", c => Long(c.Sampling.Seed)),
