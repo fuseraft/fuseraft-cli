@@ -10,9 +10,13 @@ namespace fuseraft.Cli.Commands.Repl;
 /// </summary>
 internal static class ReplToolState
 {
-    /// <summary>What a chat starts with off: optional plugins nobody turned on, and every <c>repl.disabledTools</c> entry it has.</summary>
+    /// <summary>
+    /// What a chat starts with off: optional plugins nobody turned on, and every <c>repl.disabledTools</c> entry it has,
+    /// the global config's and the project's.
+    /// </summary>
     internal static (HashSet<string> Categories, HashSet<string> Tools) Defaults(
-        ReplDefaultsConfig? repl, IEnumerable<string> flagPlugins, IReadOnlyDictionary<string, List<AIFunction>> toolsByCategory)
+        ReplDefaultsConfig? repl, IEnumerable<string> flagPlugins, IReadOnlyDictionary<string, List<AIFunction>> toolsByCategory,
+        IEnumerable<string>? projectDisabled = null)
     {
         var on = new HashSet<string>(flagPlugins, StringComparer.OrdinalIgnoreCase);
         if (repl?.Plugins is { } plugins) on.UnionWith(plugins);
@@ -24,7 +28,7 @@ internal static class ReplToolState
                 categories.Add(category);
 
         var toolNames = new HashSet<string>(toolsByCategory.Values.SelectMany(v => v).Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in repl?.DisabledTools ?? [])
+        foreach (var entry in (repl?.DisabledTools ?? []).Concat(projectDisabled ?? []))
         {
             if (toolsByCategory.Keys.FirstOrDefault(k => k.Equals(entry, StringComparison.OrdinalIgnoreCase)) is { } category)
                 categories.Add(category);
@@ -37,7 +41,7 @@ internal static class ReplToolState
     /// <summary>Puts the chat's tools back to its saved defaults, keeping safe mode's blocks while it's on.</summary>
     internal static void ApplyDefaults(ReplSessionContext ctx, ReplDefaultsConfig? repl)
     {
-        var (categories, tools) = Defaults(repl, ctx.FlagPlugins, ctx.ToolsByCategory);
+        var (categories, tools) = Defaults(repl, ctx.FlagPlugins, ctx.ToolsByCategory, ctx.ProjectDisabledTools);
         SetUserDisabled(ctx, categories);
         ctx.DisabledTools.Clear();
         ctx.DisabledTools.UnionWith(tools);
@@ -93,13 +97,16 @@ internal static class ReplToolState
         disabled.AddRange(ctx.ToolsByCategory.Keys.Where(c => userDisabled.Contains(c) && !ReplToolCatalog.OptionalPlugins.Contains(c)));
         disabled.AddRange(ctx.ToolsByCategory.Values.SelectMany(v => v).Select(f => f.Name)
             .Where(ctx.DisabledTools.Contains).Distinct(StringComparer.OrdinalIgnoreCase));
+        // What only the project turned off stays the project's: saving doesn't copy it into every other project's chats.
+        var savedBefore = new HashSet<string>(repl?.DisabledTools ?? [], StringComparer.OrdinalIgnoreCase);
+        disabled.RemoveAll(e => ctx.ProjectDisabledTools.Contains(e, StringComparer.OrdinalIgnoreCase) && !savedBefore.Contains(e));
         return (plugins, disabled);
     }
 
     /// <summary>Whether a new chat would start with the tools this one has on now.</summary>
     internal static bool MatchesDefaults(ReplSessionContext ctx, ReplDefaultsConfig? repl)
     {
-        var (categories, tools) = Defaults(repl, ctx.FlagPlugins, ctx.ToolsByCategory);
+        var (categories, tools) = Defaults(repl, ctx.FlagPlugins, ctx.ToolsByCategory, ctx.ProjectDisabledTools);
         return categories.SetEquals(UserDisabled(ctx)) && tools.SetEquals(ctx.DisabledTools);
     }
 

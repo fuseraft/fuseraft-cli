@@ -33,7 +33,7 @@ public sealed class SettingsTrustCommand : Command<SettingsTrustSettings>
         int Done(string message, bool ok = true)
         {
             if (settings.Json)
-                return ok ? WireProtocol.WriteItem(new { approved = ProjectApprovals.IsApproved(ModelHeaders.LoadProject(cwd).Headers), message })
+                return ok ? WireProtocol.WriteItem(new { approved = ProjectSettings.Session(cwd).Approved, message })
                           : WireProtocol.WriteError(message);
             AnsiConsole.MarkupLine($"{(ok ? "[green]✓[/]" : "[red]✗[/]")} {Markup.Escape(message)}");
             return ok ? 0 : 1;
@@ -44,24 +44,25 @@ public sealed class SettingsTrustCommand : Command<SettingsTrustSettings>
                 ? "This project's settings are no longer approved, and aren't used."
                 : "This project's settings weren't approved here.");
 
-        var (headers, problems) = ModelHeaders.LoadProject(cwd);
+        var (project, problems) = ProjectSettings.Load(cwd);
         if (!settings.Json)
             foreach (var problem in problems) AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(problem)}");
-        if (headers.Count == 0)
-            return Done($"There's nothing to approve: {ModelHeaders.ProjectFile} sets no settings here.", ok: problems.Count == 0);
-        if (ProjectApprovals.IsApproved(headers))
+        if (!project.NeedsApproval)
+            return Done(project.IsEmpty
+                ? $"There's nothing to approve: {ProjectSettings.FileName} sets no settings here."
+                : "There's nothing to approve: this project's settings only restrict what a chat can do, and always apply.",
+                ok: problems.Count == 0);
+        if (ProjectApprovals.IsApproved(project))
         {
-            ProjectApprovals.Approve(cwd, headers);
+            ProjectApprovals.Approve(cwd, project);
             return Done("This project's settings are already approved.");
         }
         if (settings.Json && !settings.Yes)
             return Done("--json needs --yes: there's no one to ask.", ok: false);
 
-        if (!settings.Yes)
-        {
-            if (!Confirm(headers)) return Done("Not approved; this project's settings aren't used.", ok: false);
-        }
-        ProjectApprovals.Approve(cwd, headers);
+        if (!settings.Yes && !Confirm(project))
+            return Done("Not approved; this project's settings aren't used.", ok: false);
+        ProjectApprovals.Approve(cwd, project);
         return Done("Approved. This project's settings are used until its file changes.");
     }
 
@@ -69,12 +70,17 @@ public sealed class SettingsTrustCommand : Command<SettingsTrustSettings>
     /// Shows what the project's file sets and asks whether to use it, with <paramref name="ask"/> when given (the REPL's
     /// own prompt); false when no one can be asked.
     /// </summary>
-    internal static bool Confirm(IReadOnlyDictionary<string, string> headers, Func<string, bool>? ask = null)
+    internal static bool Confirm(ProjectSettings project, Func<string, bool>? ask = null)
     {
-        AnsiConsole.MarkupLine($"[bold]{Markup.Escape(ModelHeaders.ProjectFile)}[/] would send these headers with every model request to your provider.endpoint:");
-        foreach (var (name, value) in headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
-            AnsiConsole.MarkupLine($"  [bold]{Markup.Escape(name)}[/]: {Markup.Escape(value)}");
-        AnsiConsole.MarkupLine("[dim]A gateway may bill, route or log by its headers. Approve only settings you'd have written yourself.[/]");
+        AnsiConsole.MarkupLine($"[bold]{Markup.Escape(ProjectSettings.FileName)}[/] would change these settings here:");
+        foreach (var line in project.ApprovalLines()) AnsiConsole.MarkupLine($"  {Markup.Escape(line)}");
+        if (project.Headers.Count > 0)
+            AnsiConsole.MarkupLine("[dim]Headers go with every model request to your provider.endpoint, and a gateway may bill, route or log by them.[/]");
+        if (project.ModelId is not null)
+            AnsiConsole.MarkupLine("[dim]The model is used on your provider, with your key, unless you pass --model.[/]");
+        if (project.RestrictionLines().ToList() is { Count: > 0 } restrictions)
+            AnsiConsole.MarkupLine($"[dim]It also restricts chats, which applies either way: {Markup.Escape(string.Join("; ", restrictions))}.[/]");
+        AnsiConsole.MarkupLine("[dim]Approve only settings you'd have written yourself.[/]");
         if (Console.IsInputRedirected) return false;
         return ask is null
             ? AnsiConsole.Confirm("Use these settings in this project?", defaultValue: false)

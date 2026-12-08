@@ -85,13 +85,6 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("provider.ollamaContextLength",      config.OllamaContextLength?.ToString() ?? Dim("(from the model, up to 32768)"));
         foreach (var (name, value) in config.Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
             Row(SettingsCatalog.HeaderPrefix + name, Markup.Escape(value));
-        var (projectHeaders, projectProblems) = ModelHeaders.LoadProject(Directory.GetCurrentDirectory());
-        var approved = projectHeaders.Count > 0 && ProjectApprovals.IsApproved(projectHeaders);
-        foreach (var (name, value) in projectHeaders.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
-            Row($"{SettingsCatalog.HeaderPrefix}{name}",
-                $"{Markup.Escape(value)} [dim](this project{(approved ? "" : ", not approved: fuseraft settings trust")})[/]");
-        foreach (var problem in projectProblems) Row("project", $"[yellow]{Markup.Escape(problem)}[/]");
-
         Section("Sampling");
         Row("sampling.temperature",     config.Sampling.Temperature?.ToString("0.00") ?? Dim("(provider default)"));
         Row("sampling.topP",            config.Sampling.TopP?.ToString("0.00")        ?? Dim("(provider default)"));
@@ -191,6 +184,24 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
 
         AnsiConsole.Write(new Rule($"[bold]Global config[/] [dim]{Markup.Escape(UserConfigStore.ConfigPath)}[/]").LeftJustified());
         AnsiConsole.WriteLine();
+        var project = ProjectSettings.Session(Directory.GetCurrentDirectory());
+        if (!project.File.IsEmpty || project.Warnings.Count > 0)
+        {
+            Section($"This project ({ProjectSettings.FileName})");
+            var mark = project.Approved ? "" : " [dim](not approved: fuseraft settings trust)[/]";
+            foreach (var line in project.File.ApprovalLines())
+            {
+                var at = line.IndexOf(" = ", StringComparison.Ordinal);
+                Row(line[..at], Markup.Escape(line[(at + 3)..]) + mark);
+            }
+            foreach (var line in project.File.RestrictionLines())
+            {
+                var at = line.IndexOf(" = ", StringComparison.Ordinal);
+                Row(line[..at], Markup.Escape(line[(at + 3)..]));
+            }
+            foreach (var warning in project.Warnings.Where(w => !w.Contains("settings trust")))
+                Row("problem", $"[yellow]{Markup.Escape(warning)}[/]");
+        }
         AnsiConsole.Write(table);
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("[dim]Change a value with[/] fuseraft settings set <key> <value>[dim]; pass \"\" to reset it. Run[/] fuseraft settings set [dim]alone to list every key.[/]");

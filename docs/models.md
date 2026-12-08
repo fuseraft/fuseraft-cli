@@ -163,10 +163,11 @@ Gateways often read extra headers: LiteLLM's `x-litellm-tags` for spend tracking
    fuseraft settings set provider.headers.x-team ""              # remove it
    ```
 
-2. **Per project**, in `.fuseraft/settings.json` in the directory fuseraft runs in, so each project can carry its own tags:
+2. **Per project**, in `.fuseraft/settings.json` in the directory fuseraft runs in, so each project can carry its own tags. They're used once you approve the file (see [Project settings](repl.md#project-settings)):
 
    ```bash
    fuseraft settings set --project provider.headers.x-litellm-tags "payments-api"
+   fuseraft settings trust    # on another machine, or after someone else changes the file
    ```
 
    ```json
@@ -177,23 +178,9 @@ Gateways often read extra headers: LiteLLM's `x-litellm-tags` for spend tracking
    }
    ```
 
-   Commit the file, and everyone who works on the project sends the same tags.
+   Commit the file, and everyone who works on the project sends the same tags. Some gateway headers change who pays for a request or where it goes (such as `x-litellm-api-key`, or a gateway's routing config), which is why a project's headers wait for your approval. Values are literal: put a header that needs a secret, or `${VAR}`, in `~/.fuseraft/config`.
 
 3. **Per model**, in a team file's `headers` under `models.<name>` or an agent's inline `model` (see [ModelConfig fields](#modelconfig-fields)).
-
-**A project's settings are used once you approve them.** A project's `.fuseraft/settings.json` arrives with a clone, and some gateway headers change who pays for a request or where it goes (such as `x-litellm-api-key`, or a gateway's routing config). So fuseraft uses a project's settings only after you've seen them:
-
-```bash
-fuseraft settings trust            # shows what the file sets, and asks
-fuseraft settings trust --yes      # approves without asking, e.g. in a script
-fuseraft settings trust --revoke   # stops using them
-```
-
-`fuseraft repl` at a terminal asks the same question when it starts in a project whose settings you haven't approved. Elsewhere (VS Code, fuseraft-web, `fuseraft run`, a bot's wake), a project's unapproved settings are left out, with a warning saying to run `fuseraft settings trust`.
-
-An approval is for exactly what the file sets. If the file changes (a pull adds a header, or someone edits one), its settings stop being used until you approve it again, the same rule as [enabling a bot](bots.md#enabling-a-bot). Settings you approved are used wherever the same file turns up, such as another clone of the project or a bot's worktree. Your own `fuseraft settings set --project` keeps a file you'd approved (or a new one) approved. Approvals are kept in `~/.fuseraft/trusted-settings.json`, and a bot can't write that file, the global config or a bot file.
-
-A project file holds literal values only: `${VAR}` is refused there, so a cloned project can't make fuseraft read your environment. Put a header that needs a secret in `~/.fuseraft/config`. The file takes only `provider.headers` for now: anything else in it is reported and ignored.
 
 **Headers go only where they were set.** Global and project headers go only to the global `provider.endpoint` (or, when it's empty, the provider's own server for `provider.modelId`). A model on another endpoint, such as a team-file model or one picked with `/model`, doesn't get them. A model's own `headers` go only to its own endpoint. Credentials and the headers fuseraft sets itself (`Authorization`, `x-api-key`, `api-key`, `Cookie`, `Content-Type`, `Host`, `x-litellm-session-id`, `x-grok-conv-id`, …) can't be set, and a value with a line break is refused.
 

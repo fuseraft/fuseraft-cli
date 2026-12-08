@@ -360,6 +360,23 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             }
         }
 
+        // A project's settings: at a terminal, the ones waiting for approval are shown once, to use or not; elsewhere
+        // they're a warning. --model, and a bot's own model, beat a project's.
+        var projectDir = Directory.GetCurrentDirectory();
+        var project    = ProjectSettings.Session(projectDir);
+        if (project.Pending is { } pending && !jsonMode && !Console.IsInputRedirected && SettingsTrustCommand.Confirm(pending, ReplInput.Confirm))
+        {
+            ProjectApprovals.Approve(projectDir, pending);
+            project = ProjectSettings.Session(projectDir);
+        }
+        foreach (var warning in project.Warnings)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
+            else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");
+        }
+        if (string.IsNullOrWhiteSpace(settings.Model) && project.ModelId is { } projectModel)
+            modelId = projectModel;
+
         if (string.IsNullOrEmpty(modelId))
         {
             if (jsonMode)
@@ -384,14 +401,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         var connection  = ConnectionOverride.From(settings.Provider, settings.Endpoint);
         var modelConfig = ReplFactory.BuildModelConfig(modelId, userCfg, connection: connection);
-        var projectDir = Directory.GetCurrentDirectory();
-        var sessionHeaders = ModelHeaders.ForSession(userCfg, projectDir);
-        // At a terminal, a project's unapproved settings are shown once at start, to use or not; elsewhere they're a warning.
-        if (sessionHeaders.Pending is { } pending && !jsonMode && !Console.IsInputRedirected && SettingsTrustCommand.Confirm(pending, ReplInput.Confirm))
-        {
-            ProjectApprovals.Approve(projectDir, pending);
-            sessionHeaders = ModelHeaders.ForSession(userCfg, projectDir);
-        }
+        var sessionHeaders = ModelHeaders.ForSession(userCfg, project);
         var transport = TransportOptions.From(userCfg).WithSessionHeaders(userCfg, sessionHeaders);
         foreach (var warning in sessionHeaders.Warnings)
         {
@@ -436,9 +446,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // fully unconstrained, matching pre-safety-default behavior.
         string? sandboxRoot = yolo ? null : Directory.GetCurrentDirectory();
 
-        var sandboxMode = (settings.Sandbox ?? userCfg?.Repl?.Sandbox ?? "path").Trim().ToLowerInvariant();
+        // A project can ask for the container; only an explicit --sandbox overrides it.
+        var sandboxMode = (settings.Sandbox ?? project.Sandbox ?? userCfg?.Repl?.Sandbox ?? "path").Trim().ToLowerInvariant();
+        var fromProject = settings.Sandbox is null && project.Sandbox is not null;
         string? sandboxError =
             sandboxMode is not ("path" or "container") ? $"--sandbox must be path or container, not '{settings.Sandbox ?? userCfg?.Repl?.Sandbox}'."
+            : fromProject && OperatingSystem.IsWindows() ? $"{ProjectSettings.FileName} asks for repl.sandbox container, which runs on Linux and macOS. Run fuseraft inside WSL, or pass --sandbox path to run without it."
             : sandboxMode == "path" && (settings.SandboxNetwork || settings.SandboxImage is not null) ? "--sandbox-network and --sandbox-image need --sandbox container."
             : sandboxMode == "container" && OperatingSystem.IsWindows() ? "--sandbox container runs on Linux and macOS. On Windows, run fuseraft inside WSL."
             : null;
@@ -866,7 +879,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         // Recompute now that Subagent and the optional plugins are registered, counting only what the saved
         // defaults leave on, so the session-start event, system prompt, and startup banner report the true count.
-        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, settings.EnabledPlugins, toolsByCategory);
+        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, settings.EnabledPlugins, toolsByCategory, project.DisabledTools);
         initialTools = toolsByCategory.Where(kv => !startOffCategories.Contains(kv.Key))
             .SelectMany(kv => kv.Value).Where(f => !startOffTools.Contains(f.Name)).ToList();
 
@@ -940,6 +953,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ToolArtifactStore = toolArtifactStore,
             Connection     = connection,
             FlagPlugins    = settings.EnabledPlugins,
+            ProjectDisabledTools = [.. project.DisabledTools],
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
         approvalPolicy.Emitter      = emitter;
@@ -984,6 +998,20 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // Skipped in the VS Code webview bridge, matching how NoBanner is jsonMode-gated above.
         if (!jsonMode && !yolo && userCfg?.Repl?.SafeModeDefault == true)
             await ReplCommands.CmdSafeModeAsync(ctx, "on");
+        // A project's safe mode holds in every host, and against a saved repl.yolo; only an explicit --yolo skips it.
+        if (project.SafeMode && !settings.Yolo && !ctx.SafeMode)
+        {
+            if (jsonMode)
+            {
+                await ReplConsole.QuietlyAsync(() => ReplCommands.CmdSafeModeAsync(ctx, "on"));
+                ReplJsonBridge.Emit(new { type = "info", text = $"Safe mode is on: {ProjectSettings.FileName} asks for it." });
+            }
+            else
+            {
+                await ReplCommands.CmdSafeModeAsync(ctx, "on");
+                AnsiConsole.MarkupLine($"[dim]({Markup.Escape(ProjectSettings.FileName)} asks for safe mode.)[/]");
+            }
+        }
 
         if (!settings.NoTools)
         {
