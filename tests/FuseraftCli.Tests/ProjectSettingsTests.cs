@@ -170,6 +170,63 @@ public sealed class ProjectSettingsTests : IDisposable
     }
 
     [Fact]
+    public void Mcp_servers_wait_for_approval_and_any_change_to_one_needs_a_new_one()
+    {
+        WriteFile("""
+            {"mcpServers":[{"name":"docs","command":"npx","args":["-y","docs-mcp","--root","my docs"],"env":{"LEVEL":"info"}},
+                           {"name":"search","transport":"http","url":"https://mcp.example.com/mcp","headers":{"x-team":"a"}}]}
+            """);
+        var before = ProjectSettings.Session(_project);
+        Assert.False(before.Approved);
+        Assert.Empty(before.McpServers);
+        var lines = before.File.ApprovalLines().ToList();
+        Assert.Contains("mcpServers.docs = npx -y docs-mcp --root \"my docs\"", lines);
+        Assert.Contains("mcpServers.docs.env.LEVEL = info", lines);
+        Assert.Contains("mcpServers.search.headers.x-team = a", lines);
+        Assert.Contains(before.Warnings, w => w.Contains("mcpServers.docs and mcpServers.search"));
+
+        ProjectApprovals.Approve(_project, before.Pending!);
+        Assert.Equal(["docs", "search"], ProjectSettings.Session(_project).McpServers.Select(m => m.Name));
+
+        WriteFile("""
+            {"mcpServers":[{"name":"docs","command":"npx","args":["-y","docs-mcp","--root","my docs"],"env":{"LEVEL":"debug"}},
+                           {"name":"search","transport":"http","url":"https://mcp.example.com/mcp","headers":{"x-team":"a"}}]}
+            """);
+        Assert.Empty(ProjectSettings.Session(_project).McpServers);
+    }
+
+    [Theory]
+    [InlineData("""{"name":"a b","command":"x"}""", "isn't a server name")]
+    [InlineData("""{"name":"a"}""", "needs a command")]
+    [InlineData("""{"name":"a","transport":"http","url":"file:///etc/passwd"}""", "http or https url")]
+    [InlineData("""{"name":"a","command":"x","env":{"TOKEN":"${GITHUB_TOKEN}"}}""", "uses ${...}")]
+    [InlineData("""{"name":"a","transport":"http","url":"https://x.example/${HOME}"}""", "uses ${...}")]
+    [InlineData("""{"name":"a","transport":"http","url":"https://x.example","oauth":{"clientSecret":"s"}}""", "clientSecret")]
+    [InlineData("""{"name":"a","command":"x","shell":true}""", "isn't a server")]
+    public void A_project_mcp_server_is_refused_when(string server, string problem)
+    {
+        WriteFile($$"""{"mcpServers":[{{server}}]}""");
+
+        var (settings, problems) = ProjectSettings.Load(_project);
+
+        Assert.Empty(settings.McpServers);
+        Assert.Contains(problems, p => p.Contains(problem));
+    }
+
+    [Fact]
+    public void Settings_set_project_keeps_the_files_mcp_servers()
+    {
+        WriteFile("""{"mcpServers":[{"name":"docs","command":"npx","args":["docs-mcp"]}]}""");
+        ProjectApprovals.Approve(_project, ProjectSettings.Load(_project).Settings);
+
+        Assert.Equal(0, SettingsSetCommand.SetProjectSetting(_project, "repl.safeMode", "true", json: false));
+
+        var session = ProjectSettings.Session(_project);
+        Assert.True(session.Approved);
+        Assert.Equal("npx", Assert.Single(session.McpServers).Command);
+    }
+
+    [Fact]
     public void Settings_set_project_writes_each_key_and_keeps_your_own_file_approved()
     {
         int Set(string key, string value) => SettingsSetCommand.SetProjectSetting(_project, key, value, json: false);

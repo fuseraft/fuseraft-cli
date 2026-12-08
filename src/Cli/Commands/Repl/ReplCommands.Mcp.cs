@@ -85,6 +85,7 @@ internal static partial class ReplCommands
             var stopped = ctx.McpManager?.IsRunning(name) == false;
             AnsiConsole.MarkupLine($"  [bold cyan]{Markup.Escape(name)}[/] [dim]({tools.Count} tool(s))[/]" +
                 (IsManagedOnly(name) ? " [dim]· provided by the launcher[/]" : "") +
+                (IsProjectOnly(ctx, name) ? " [dim]· from this project[/]" : "") +
                 (stopped ? $" [yellow]not running[/] [dim]— /mcp reconnect {Markup.Escape(name)}[/]" : ""));
             foreach (var t in tools)
                 AnsiConsole.MarkupLine($"    [dim]·[/] {Markup.Escape(t.Name)}");
@@ -96,6 +97,11 @@ internal static partial class ReplCommands
     private static bool IsManagedOnly(string name) =>
         ManagedMcpServers.Load(out _).Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
         && !ReplMcpServerStore.Load().Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    // Came from the project's .fuseraft/settings.json, not your own config or the launcher.
+    private static bool IsProjectOnly(ReplSessionContext ctx, string name) =>
+        ctx.ProjectMcpServers.Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+        && !ManagedMcpServers.Merge(ReplMcpServerStore.Load(), ManagedMcpServers.Load(out _)).Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
     private static async Task<CommandResult> CmdMcpAddAsync(
         ReplSessionContext ctx, string arg, CancellationToken cancellationToken)
@@ -283,7 +289,7 @@ internal static partial class ReplCommands
 
         // One that failed at startup isn't in the manager, so it's looked up where it came from.
         var config = ctx.McpManager?.ConfigOf(name) ?? ManagedMcpServers.Merge(ReplMcpServerStore.Load(), ManagedMcpServers.Load(out _))
-            .FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            .Concat(ctx.ProjectMcpServers).FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (config is null)
         {
             AnsiConsole.MarkupLine(
@@ -482,6 +488,7 @@ internal static partial class ReplCommands
 
         var category = $"{McpCategoryPrefix}{name}";
         var managedOnly = IsManagedOnly(name);
+        var projectOnly = IsProjectOnly(ctx, name);
         var saved   = ReplMcpServerStore.Load();
         var removed = saved.Where(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
 
@@ -533,6 +540,8 @@ internal static partial class ReplCommands
                 : $"[green]Removed '{Markup.Escape(name)}'[/] [dim]from your saved servers.[/]");
         if (managedOnly)
             AnsiConsole.MarkupLine("[dim]Whatever launched fuseraft provides it, so it's back in your next session.[/]");
+        if (projectOnly)
+            AnsiConsole.MarkupLine($"[dim]This project's {Markup.Escape(fuseraft.Infrastructure.ProjectSettings.FileName)} provides it, so it's back in your next session here. Remove it from that file, or run[/] [bold]fuseraft settings trust --revoke[/][dim].[/]");
         return CommandResult.Continue;
     }
 }

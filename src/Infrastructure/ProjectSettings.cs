@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using fuseraft.Core;
+using fuseraft.Core.Models.Config;
 
 namespace fuseraft.Infrastructure;
 
@@ -11,7 +14,7 @@ namespace fuseraft.Infrastructure;
 /// only restrict (<c>repl.safeMode</c>, <c>repl.sandbox</c>, <c>repl.disabledTools</c>) always apply. Anything else in
 /// the file is reported and ignored: your keys, endpoint and look never come from a project.
 /// </summary>
-public sealed record ProjectSettings
+public sealed partial record ProjectSettings
 {
     /// <summary>The project file, relative to the directory fuseraft runs in.</summary>
     public static readonly string FileName = Path.Combine(".fuseraft", "settings.json");
@@ -38,6 +41,19 @@ public sealed record ProjectSettings
     public string? SubagentModel { get; init; }
     /// <summary>The model for saving memories and titling chats; it waits for approval.</summary>
     public string? MemoryModel { get; init; }
+    /// <summary>MCP servers chats here connect to, after yours; they wait for approval.</summary>
+    public List<McpServerConfig> McpServers { get; init; } = [];
+
+    private static readonly JsonSerializerOptions McpRead = new()
+    {
+        PropertyNameCaseInsensitive = true, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
+    private static readonly JsonSerializerOptions McpWrite = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+    internal static readonly JsonSerializerOptions McpCanonical = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     private bool PolicyLoosens => ApprovalPolicy is not null && !IsOff(ApprovalPolicy);
 
@@ -45,14 +61,15 @@ public sealed record ProjectSettings
 
     /// <summary>Whether the file sets anything that waits for your approval.</summary>
     public bool NeedsApproval => Headers.Count > 0 || ModelId is not null || !DenyCredentialFiles
-                                 || PolicyLoosens || Plugins.Count > 0 || SubagentModel is not null || MemoryModel is not null;
+                                 || PolicyLoosens || Plugins.Count > 0 || SubagentModel is not null || MemoryModel is not null
+                                 || McpServers.Count > 0;
 
     public bool IsEmpty => !NeedsApproval && !SafeMode && Sandbox is null && DisabledTools.Count == 0
                            && FileSystemDeny.Count == 0 && ShellDeny.Count == 0 && MaxTurnInputTokens is null && ApprovalPolicy is null;
 
     /// <summary>The keys the file may hold, for messages.</summary>
     public const string Keys = "provider.headers, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, " +
-                              "repl.maxTurnInputTokens, repl.approvalPolicy, repl.plugins, subagent.model, memory.model, " +
+                              "repl.maxTurnInputTokens, repl.approvalPolicy, repl.plugins, subagent.model, memory.model, mcpServers, " +
                               "security.fileSystemDeny, security.shellDeny and security.denyCredentialFiles";
 
     /// <summary>The settings in <paramref name="projectDirectory"/>'s file, and what's wrong with it.</summary>
@@ -66,6 +83,7 @@ public sealed record ProjectSettings
         string? model = null, sandbox = null, policy = null, subagentModel = null, memoryModel = null;
         int? maxTurnInput = null;
         var plugins = new List<string>();
+        var mcpServers = new List<McpServerConfig>();
         bool safeMode = false, denyCredentialFiles = true;
         var disabled = new List<string>();
         var fsDeny = new List<string>();
@@ -79,6 +97,12 @@ public sealed record ProjectSettings
                 return (new(), [$"{FileName} must be a JSON object."]);
             foreach (var section in doc.RootElement.EnumerateObject())
             {
+                if (section.Name == "mcpServers")
+                {
+                    if (section.Value.ValueKind != JsonValueKind.Array) Problem("mcpServers must be a list of servers.");
+                    else foreach (var entry in section.Value.EnumerateArray()) ReadMcpServer(entry, mcpServers, Problem);
+                    continue;
+                }
                 if (section.Name is not ("provider" or "repl" or "security" or "subagent" or "memory") || section.Value.ValueKind != JsonValueKind.Object)
                 {
                     NotASetting(section.Name);
@@ -171,9 +195,55 @@ public sealed record ProjectSettings
             DenyCredentialFiles = denyCredentialFiles,
             MaxTurnInputTokens = maxTurnInput, ApprovalPolicy = policy,
             Plugins = [.. plugins.Distinct(StringComparer.OrdinalIgnoreCase)],
-            SubagentModel = subagentModel, MemoryModel = memoryModel,
+            SubagentModel = subagentModel, MemoryModel = memoryModel, McpServers = mcpServers,
         }, problems);
     }
+
+    private static void ReadMcpServer(JsonElement entry, List<McpServerConfig> servers, Action<string> problem)
+    {
+        McpServerConfig? server;
+        try { server = entry.Deserialize<McpServerConfig>(McpRead); }
+        catch (JsonException ex)
+        {
+            problem($"an mcpServers entry isn't a server: {ex.Message}");
+            return;
+        }
+        if (server is null) return;
+        if (CheckMcpServer(server) is { } error) problem($"mcpServers: {error}");
+        else if (servers.Any(s => s.Name.Equals(server.Name, StringComparison.OrdinalIgnoreCase)))
+            problem($"mcpServers names {server.Name} twice.");
+        else servers.Add(server);
+    }
+
+    /// <summary>Why <paramref name="server"/> can't be a project's MCP server, or null.</summary>
+    public static string? CheckMcpServer(McpServerConfig server)
+    {
+        if (!McpNamePattern().IsMatch(server.Name))
+            return $"'{server.Name}' isn't a server name: use letters, digits, '-', '_' and '.'.";
+        var stdio = server.Transport.Equals("stdio", StringComparison.OrdinalIgnoreCase);
+        if (!stdio && !server.Transport.Equals("http", StringComparison.OrdinalIgnoreCase))
+            return $"{server.Name}: transport must be stdio or http.";
+        if (stdio && string.IsNullOrWhiteSpace(server.Command)) return $"{server.Name}: a stdio server needs a command.";
+        if (!stdio && (!Uri.TryCreate(server.Url, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http")))
+            return $"{server.Name}: an http server needs an http or https url.";
+        if (server.OAuth?.ClientSecret is not null)
+            return $"{server.Name}: oauth.clientSecret can't be in a project file, which is committed.";
+        string?[] values = [server.Command, server.Url, server.WorkingDirectory, .. server.Args, .. server.Env.Values, .. server.Headers.Values];
+        if (values.Any(v => v?.Contains("${") == true))
+            return $"{server.Name} uses ${{...}}, which a project file can't: a server that needs a secret belongs in your own config (/mcp add).";
+        if (values.Any(v => v?.Any(c => c is '\r' or '\n' or '\0') == true))
+            return $"{server.Name} has a line break in a value.";
+        return null;
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_.-]{1,64}$")]
+    private static partial Regex McpNamePattern();
+
+    /// <summary>How a server starts or where it is, for showing before you approve it.</summary>
+    public static string Describe(McpServerConfig server) =>
+        server.Transport.Equals("http", StringComparison.OrdinalIgnoreCase)
+            ? server.Url!
+            : string.Join(' ', new[] { server.Command! }.Concat(server.Args.Select(a => a.Any(char.IsWhiteSpace) || a.Length == 0 ? $"\"{a}\"" : a)));
 
     /// <summary>Why <paramref name="model"/> can't be a project's <paramref name="key"/>, or null.</summary>
     public static string? CheckModel(string model, string key = "provider.modelId") =>
@@ -211,6 +281,7 @@ public sealed record ProjectSettings
         if (security.Count > 0) doc["security"] = security;
         if (SubagentModel is not null) doc["subagent"] = new Dictionary<string, object> { ["model"] = SubagentModel };
         if (MemoryModel is not null) doc["memory"] = new Dictionary<string, object> { ["model"] = MemoryModel };
+        if (McpServers.Count > 0) doc["mcpServers"] = JsonSerializer.SerializeToElement(McpServers, McpWrite);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
     }
@@ -235,6 +306,13 @@ public sealed record ProjectSettings
         if (Plugins.Count > 0) yield return $"repl.plugins = {string.Join(", ", Plugins)}";
         if (SubagentModel is not null) yield return $"subagent.model = {SubagentModel}";
         if (MemoryModel is not null) yield return $"memory.model = {MemoryModel}";
+        foreach (var server in McpServers)
+        {
+            yield return $"mcpServers.{server.Name} = {Describe(server)}";
+            if (server.WorkingDirectory is { } dir) yield return $"mcpServers.{server.Name}.workingDirectory = {dir}";
+            foreach (var (key, value) in server.Env) yield return $"mcpServers.{server.Name}.env.{key} = {value}";
+            foreach (var (key, value) in server.Headers) yield return $"mcpServers.{server.Name}.headers.{key} = {value}";
+        }
     }
 
     /// <summary>The settings that always apply, as <c>key = value</c> lines.</summary>
@@ -251,7 +329,8 @@ public sealed record ProjectSettings
 
     private static string PendingWarning(ProjectSettings settings, bool changed)
     {
-        var keys  = settings.ApprovalLines().Select(l => l[..l.IndexOf(" = ", StringComparison.Ordinal)]).ToList();
+        var keys  = settings.ApprovalLines().Select(l => l[..l.IndexOf(" = ", StringComparison.Ordinal)])
+            .Where(k => !k.StartsWith("mcpServers.", StringComparison.Ordinal) || k.Count(c => c == '.') == 1).ToList();
         var names = keys.Count == 1 ? keys[0] : $"{string.Join(", ", keys[..^1])} and {keys[^1]}";
         var are = keys.Count == 1 ? "isn't" : "aren't";
         return changed
@@ -279,6 +358,7 @@ public sealed record ProjectSession(ProjectSettings File, bool Approved, List<st
     public IReadOnlyList<string> Plugins => Approved ? File.Plugins : [];
     public string? SubagentModel => Approved ? File.SubagentModel : null;
     public string? MemoryModel => Approved ? File.MemoryModel : null;
+    public IReadOnlyList<McpServerConfig> McpServers => Approved ? File.McpServers : [];
 
     /// <summary>The file's settings when some wait for approval, for a caller that can ask.</summary>
     public ProjectSettings? Pending => Approved ? null : File;
@@ -312,6 +392,8 @@ public static class ProjectApprovals
             text += $"plugin\n{plugin}\n";
         if (settings.SubagentModel is not null) text += $"subagentModel\n{settings.SubagentModel}\n";
         if (settings.MemoryModel is not null) text += $"memoryModel\n{settings.MemoryModel}\n";
+        if (settings.McpServers.Count > 0)
+            text += $"mcpServers\n{JsonSerializer.Serialize(settings.McpServers.OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase), ProjectSettings.McpCanonical)}\n";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
 
