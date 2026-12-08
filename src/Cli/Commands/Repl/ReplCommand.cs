@@ -536,9 +536,15 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // DefaultSecurityPolicy is merged in unconditionally (not just when that file exists)
         // so "don't leak secrets into context" holds even for a project with no security
         // config at all — the same baseline PluginRegistry.Configure applies for orchestration.
-        var securityConfig       = TryLoadDefaultSecurityConfig();
-        var effectiveShellPolicy = DefaultSecurityPolicy.MergeShellPolicy(securityConfig?.ShellPolicy);
-        var fsDenyPatterns       = DefaultSecurityPolicy.MergeFileSystemDeny(securityConfig?.FileSystemPermissions, securityConfig?.DenyCredentialFiles ?? true);
+        var securityWarnings     = new List<string>();
+        var security             = ReplSecurity.For(TryLoadDefaultSecurityConfig(), project, securityWarnings);
+        var effectiveShellPolicy = security.ShellPolicy;
+        var fsDenyPatterns       = security.FileSystemDeny;
+        foreach (var warning in securityWarnings)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
+            else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");
+        }
         // "Always" and "never" answers (see ReplApprovals), starting from the ones saved for this directory, and the
         // approval policy, whose model is set once the session's is known.
         // A bot's approvals are its own: its allow list decides while nobody is watching, and the "always" and "never"
@@ -604,7 +610,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 ? approvals.ShellAsync(cmd, offer => approvalService.PromptShellCommandAsync(cmd, offer))
                 : Task.FromResult(!approvals.ShellDenied(cmd)))),
             includedRoots:  includedRoots,
-            blockCredentialFiles: securityConfig?.DenyCredentialFiles ?? true,
+            blockCredentialFiles: security.DenyCredentialFiles,
             denyPatterns:   fsDenyPatterns,
             container:      shellContainer);
 

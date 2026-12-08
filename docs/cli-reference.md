@@ -3251,7 +3251,7 @@ Sets one field by a dotted, case-insensitive key. Loads the existing config (or 
 |----------|-------------|
 | `[key]` | Dotted setting key, e.g. `sampling.temperature`. Omit it to list every key. |
 | `[value]` | New value. Omit or pass an empty string (`""`) to clear a value back to its default. A `true`/`false` setting, `provider.modelId` and `repl.resumeReplayTurns` can't be cleared; set them to the value you want. |
-| `--project` | Set it in the current directory's `.fuseraft/settings.json` instead of the global config: `provider.headers.<name>`, `provider.modelId`, `repl.safeMode`, `repl.sandbox` (`container`) or `repl.disabledTools`, with literal values. An empty value removes it. A file you'd approved, or one that needed no approval, stays approved; see [Project settings](repl.md#project-settings). |
+| `--project` | Set it in the current directory's `.fuseraft/settings.json` instead of the global config: `provider.headers.<name>`, `provider.modelId`, `repl.safeMode`, `repl.sandbox` (`container`), `repl.disabledTools`, `security.fileSystemDeny`, `security.shellDeny` or `security.denyCredentialFiles`, with literal values. An empty value removes it. A file you'd approved, or one that needed no approval, stays approved; see [Project settings](repl.md#project-settings). |
 
 Numbers are checked against the range in the table below, and `repl.dock` against its two choices, before anything is saved. With `--json`, the updated [Setting](protocol.md#setting) is printed as `item`, or a rejected value as an error envelope.
 
@@ -3363,7 +3363,7 @@ Configs created before this file was sectioned (a flat `{"modelId": ..., "endpoi
 
 ### `fuseraft settings trust`
 
-Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers and model aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools) always apply. See [Project settings](repl.md#project-settings).
+Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers, model and `security.denyCredentialFiles` aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools, deny rules) always apply. See [Project settings](repl.md#project-settings).
 
 | Option | Description |
 |--------|-------------|
