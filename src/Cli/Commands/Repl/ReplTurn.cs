@@ -2450,9 +2450,7 @@ internal static class ReplTurn
     {
         var history   = ctx.History.ToList();
         var turnIndex = ctx.TurnIndex;
-        var memoryModelCfg = ctx.UserCfg?.Memory is { Model: { Length: > 0 } mm } mem
-            ? ReplFactory.ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, mm, mem.Provider, mem.Endpoint, mem.ApiKeyEnvVar)
-            : ctx.ModelConfig;
+        var memoryModelCfg = ReplFactory.MemoryModel(ctx);
         var mc = ctx.Factory.Create(memoryModelCfg);
         using var _ = mc as IDisposable;
         var existing             = await ctx.MemoryStore.LoadAllAsync(ctx.Cwd, ct);

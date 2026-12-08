@@ -28,7 +28,7 @@ public sealed class SettingsSetSettings : CommandSettings
     public bool Json { get; set; }
 
     [CommandOption("--project")]
-    [Description("Set it in this project's .fuseraft/settings.json instead of the global config: provider.headers.<name>, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, security.fileSystemDeny, security.shellDeny or security.denyCredentialFiles. Headers, the model and reading credential files wait until you approve the file (fuseraft settings trust).")]
+    [Description("Set it in this project's .fuseraft/settings.json instead of the global config: provider.headers.<name>, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, repl.maxTurnInputTokens, repl.approvalPolicy, repl.plugins, subagent.model, memory.model, security.fileSystemDeny, security.shellDeny or security.denyCredentialFiles. Settings that cost money or loosen a protection wait until you approve the file (fuseraft settings trust).")]
     public bool Project { get; set; }
 }
 
@@ -114,6 +114,27 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 break;
             case "repl.disabledtools":
                 (after, kind) = (before with { DisabledTools = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
+                break;
+            case "subagent.model":
+            case "memory.model":
+                if (!clear && ProjectSettings.CheckModel(value, key) is { } sideModelError) return Fail(sideModelError);
+                (after, kind) = (key.StartsWith("subagent", StringComparison.OrdinalIgnoreCase)
+                    ? before with { SubagentModel = clear ? null : value.Trim() }
+                    : before with { MemoryModel = clear ? null : value.Trim() }, "text");
+                break;
+            case "repl.maxturninputtokens":
+                if (!clear && (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cap) || cap <= 0))
+                    return Fail("repl.maxTurnInputTokens must be a positive whole number.");
+                (after, kind) = (before with { MaxTurnInputTokens = clear ? null : int.Parse(value, CultureInfo.InvariantCulture) }, "integer");
+                break;
+            case "repl.approvalpolicy":
+                if (!clear && (value.Length > 2000 || value.Any(c => char.IsControl(c) && c != '\n')))
+                    return Fail("repl.approvalPolicy is longer than 2000 characters, or has a control character in it.");
+                (after, kind) = (before with { ApprovalPolicy = clear ? null : value.Trim() }, "text");
+                break;
+            case "repl.plugins":
+                (after, kind) = (before with { Plugins = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                     .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
                 break;
             case "security.filesystemdeny":

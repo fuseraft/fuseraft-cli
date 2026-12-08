@@ -98,7 +98,8 @@ public sealed class ProjectSettingsTests : IDisposable
         WriteFile("""
             {"provider":{"headers":{"x-litellm-tags":"${HOME}","x-ok":"fine"},"endpoint":"https://elsewhere.example","modelId":""},
              "repl":{"safeMode":false,"sandbox":"path","yolo":true,"disabledTools":"Shell"},"theme":{},
-             "security":{"denyCredentialFiles":true,"shellDeny":[1],"allowPrivateHosts":true}}
+             "security":{"denyCredentialFiles":true,"shellDeny":[1],"allowPrivateHosts":true},
+             "memory":{"model":"","autoSave":true},"subagent":{"endpoint":"https://elsewhere.example"}}
             """);
 
         var (settings, problems) = ProjectSettings.Load(_project);
@@ -118,6 +119,9 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.Contains(problems, p => p.Contains("already the default"));
         Assert.Contains(problems, p => p.Contains("list of patterns"));
         Assert.Contains(problems, p => p.Contains("'security.allowPrivateHosts'"));
+        Assert.Contains(problems, p => p.Contains("memory.model is empty"));
+        Assert.Contains(problems, p => p.Contains("'memory.autoSave'"));
+        Assert.Contains(problems, p => p.Contains("'subagent.endpoint'"));
     }
 
     [Fact]
@@ -137,6 +141,35 @@ public sealed class ProjectSettingsTests : IDisposable
     }
 
     [Fact]
+    public void Policies_plugins_and_side_models_wait_for_approval_while_a_lower_cap_and_policy_off_apply_at_once()
+    {
+        WriteFile("""
+            {"repl":{"maxTurnInputTokens":200000,"approvalPolicy":"writes under ./out are fine","plugins":["Http"]},
+             "subagent":{"model":"cheap-sub"},"memory":{"model":"cheap-memory"}}
+            """);
+        var before = ProjectSettings.Session(_project);
+        Assert.False(before.Approved);
+        Assert.Equal(200_000, before.MaxTurnInputTokens);
+        Assert.Null(before.ApprovalPolicy);
+        Assert.Empty(before.Plugins);
+        Assert.Null(before.SubagentModel);
+        Assert.Null(before.MemoryModel);
+
+        ProjectApprovals.Approve(_project, before.Pending!);
+        var after = ProjectSettings.Session(_project);
+        Assert.Equal("writes under ./out are fine", after.ApprovalPolicy);
+        Assert.Equal(["Http"], after.Plugins);
+        Assert.Equal("cheap-sub", after.SubagentModel);
+        Assert.Equal("cheap-memory", after.MemoryModel);
+
+        WriteFile("""{"repl":{"approvalPolicy":"off","maxTurnInputTokens":100000}}""");
+        var off = ProjectSettings.Session(_project);
+        Assert.True(off.Approved);
+        Assert.Equal("off", off.ApprovalPolicy);
+        Assert.Equal(100_000, off.MaxTurnInputTokens);
+    }
+
+    [Fact]
     public void Settings_set_project_writes_each_key_and_keeps_your_own_file_approved()
     {
         int Set(string key, string value) => SettingsSetCommand.SetProjectSetting(_project, key, value, json: false);
@@ -148,6 +181,12 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.Equal(0, Set("repl.disabledTools", "Shell, git_push"));
         Assert.Equal(0, Set("security.fileSystemDeny", "secrets/**"));
         Assert.Equal(0, Set("security.shellDeny", "kubectl delete"));
+        Assert.Equal(0, Set("repl.maxTurnInputTokens", "200000"));
+        Assert.Equal(0, Set("repl.approvalPolicy", "smart"));
+        Assert.Equal(0, Set("repl.plugins", "Http, Scratchpad"));
+        Assert.Equal(0, Set("subagent.model", "cheap-sub"));
+        Assert.Equal(0, Set("memory.model", "cheap-memory"));
+        Assert.Equal(1, Set("repl.maxTurnInputTokens", "0"));
         Assert.Equal(1, Set("repl.yolo", "true"));
         Assert.Equal(1, Set("provider.headers.Authorization", "Bearer x"));
 
@@ -160,6 +199,11 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.Equal(["Shell", "git_push"], session.DisabledTools);
         Assert.Equal(["secrets/**"], session.FileSystemDeny);
         Assert.Equal(["kubectl delete"], session.ShellDeny);
+        Assert.Equal(200_000, session.MaxTurnInputTokens);
+        Assert.Equal("smart", session.ApprovalPolicy);
+        Assert.Equal(["Http", "Scratchpad"], session.Plugins);
+        Assert.Equal("cheap-sub", session.SubagentModel);
+        Assert.Equal("cheap-memory", session.MemoryModel);
 
         WriteFile("""{"provider":{"modelId":"pricey-model"}}""");
         Assert.Equal(0, Set("repl.safeMode", "true"));

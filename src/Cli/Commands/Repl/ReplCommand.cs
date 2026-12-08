@@ -415,7 +415,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // this invocation already request, never take something away — e.g. a configured
         // `noBanner: true` can't be un-set from the command line, matching how --plugins
         // and --no-banner behave everywhere else (flags enable, they don't disable a default).
-        var enabledPlugins = new HashSet<string>(settings.EnabledPlugins, StringComparer.OrdinalIgnoreCase);
+        // A project's approved repl.plugins start on like --plugins.
+        var startPlugins   = new HashSet<string>(settings.EnabledPlugins.Concat(project.Plugins), StringComparer.OrdinalIgnoreCase);
+        var enabledPlugins = new HashSet<string>(startPlugins, StringComparer.OrdinalIgnoreCase);
         if (userCfg?.Repl?.Plugins is { Count: > 0 } cfgPlugins)
             enabledPlugins.UnionWith(cfgPlugins);
         bool noBanner = settings.NoBanner || (userCfg?.Repl?.NoBanner ?? false);
@@ -549,7 +551,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // approval policy, whose model is set once the session's is known.
         // A bot's approvals are its own: its allow list decides while nobody is watching, and the "always" and "never"
         // answers given in its chats are kept with it, not with the project a person works in.
-        var approvalPolicy = new ReplApprovalPolicy { Setting = botMode is null ? userCfg?.Repl?.ApprovalPolicy : null };
+        var approvalPolicy = new ReplApprovalPolicy { Setting = botMode is null ? project.ApprovalPolicy ?? userCfg?.Repl?.ApprovalPolicy : null };
         var approvals = new ReplApprovals(
             ReplApprovalStore.ForWorkspace(botMode?.Store.Root ?? Directory.GetCurrentDirectory()),
             Directory.GetCurrentDirectory(), approvalPolicy);
@@ -733,7 +735,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         IChatClient client;
         try
         {
-            client = ReplFactory.BuildClient(modelConfig, factory, initialTools.Count > 0, adaptiveTrimTracker, emitter, tools: initialTools, limits: ReplLimits.From(userCfg?.Repl));
+            client = ReplFactory.BuildClient(modelConfig, factory, initialTools.Count > 0, adaptiveTrimTracker, emitter, tools: initialTools, limits: ReplLimits.From(userCfg?.Repl).CappedAt(project.MaxTurnInputTokens));
         }
         catch (Exception ex)
         {
@@ -845,8 +847,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // Allow subagent tool calls (/explore, /locate, /delegate) to run on a different,
             // cheaper model than the main REPL chat — mirrors AgentConfig.SubagentModel, which
             // does the same for orchestration agents.
-            var subagentModelCfg = userCfg?.Subagent is { Model: { Length: > 0 } sam } sub
-                ? ReplFactory.ResolveOverrideModel(factory, modelConfig, sam, sub.Provider, sub.Endpoint, sub.ApiKeyEnvVar)
+            var subagentModel    = project.SubagentModel ?? userCfg?.Subagent?.Model;
+            var subagentModelCfg = !string.IsNullOrEmpty(subagentModel)
+                ? ReplFactory.ResolveOverrideModel(factory, modelConfig, subagentModel, userCfg?.Subagent?.Provider, userCfg?.Subagent?.Endpoint, userCfg?.Subagent?.ApiKeyEnvVar)
                 : modelConfig;
 
             // User-defined agents (.fuseraft/agents/*.md, .agents/agents/*.md, and the user-level
@@ -885,7 +888,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         // Recompute now that Subagent and the optional plugins are registered, counting only what the saved
         // defaults leave on, so the session-start event, system prompt, and startup banner report the true count.
-        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, settings.EnabledPlugins, toolsByCategory, project.DisabledTools);
+        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, startPlugins, toolsByCategory, project.DisabledTools);
         initialTools = toolsByCategory.Where(kv => !startOffCategories.Contains(kv.Key))
             .SelectMany(kv => kv.Value).Where(f => !startOffTools.Contains(f.Name)).ToList();
 
@@ -958,7 +961,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             Yolo           = yolo,
             ToolArtifactStore = toolArtifactStore,
             Connection     = connection,
-            FlagPlugins    = settings.EnabledPlugins,
+            FlagPlugins    = startPlugins,
+            ProjectPlugins = [.. project.Plugins],
+            ProjectMaxTurnInputTokens = project.MaxTurnInputTokens,
+            ProjectMemoryModel = project.MemoryModel,
             ProjectDisabledTools = [.. project.DisabledTools],
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);

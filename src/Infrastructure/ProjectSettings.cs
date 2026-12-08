@@ -28,15 +28,31 @@ public sealed record ProjectSettings
     public List<string> ShellDeny { get; init; } = [];
     /// <summary>False lets chats here read credential files (SSH keys, <c>.netrc</c>, ...); it waits for approval.</summary>
     public bool DenyCredentialFiles { get; init; } = true;
+    /// <summary>A lower cap on the uncached input tokens one turn may spend; it only ever lowers yours.</summary>
+    public int? MaxTurnInputTokens { get; init; }
+    /// <summary>The approval policy for chats here: <c>off</c> always applies, anything else waits for approval.</summary>
+    public string? ApprovalPolicy { get; init; }
+    /// <summary>Optional plugins chats here start with on; they wait for approval.</summary>
+    public List<string> Plugins { get; init; } = [];
+    /// <summary>The model for <c>/explore</c>, <c>/locate</c> and <c>/delegate</c>; it waits for approval.</summary>
+    public string? SubagentModel { get; init; }
+    /// <summary>The model for saving memories and titling chats; it waits for approval.</summary>
+    public string? MemoryModel { get; init; }
+
+    private bool PolicyLoosens => ApprovalPolicy is not null && !IsOff(ApprovalPolicy);
+
+    internal static bool IsOff(string policy) => policy.Trim().Equals("off", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Whether the file sets anything that waits for your approval.</summary>
-    public bool NeedsApproval => Headers.Count > 0 || ModelId is not null || !DenyCredentialFiles;
+    public bool NeedsApproval => Headers.Count > 0 || ModelId is not null || !DenyCredentialFiles
+                                 || PolicyLoosens || Plugins.Count > 0 || SubagentModel is not null || MemoryModel is not null;
 
     public bool IsEmpty => !NeedsApproval && !SafeMode && Sandbox is null && DisabledTools.Count == 0
-                           && FileSystemDeny.Count == 0 && ShellDeny.Count == 0;
+                           && FileSystemDeny.Count == 0 && ShellDeny.Count == 0 && MaxTurnInputTokens is null && ApprovalPolicy is null;
 
     /// <summary>The keys the file may hold, for messages.</summary>
     public const string Keys = "provider.headers, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, " +
+                              "repl.maxTurnInputTokens, repl.approvalPolicy, repl.plugins, subagent.model, memory.model, " +
                               "security.fileSystemDeny, security.shellDeny and security.denyCredentialFiles";
 
     /// <summary>The settings in <paramref name="projectDirectory"/>'s file, and what's wrong with it.</summary>
@@ -47,7 +63,9 @@ public sealed record ProjectSettings
         if (!File.Exists(path)) return (new(), problems);
 
         var headers  = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string? model = null, sandbox = null;
+        string? model = null, sandbox = null, policy = null, subagentModel = null, memoryModel = null;
+        int? maxTurnInput = null;
+        var plugins = new List<string>();
         bool safeMode = false, denyCredentialFiles = true;
         var disabled = new List<string>();
         var fsDeny = new List<string>();
@@ -61,7 +79,7 @@ public sealed record ProjectSettings
                 return (new(), [$"{FileName} must be a JSON object."]);
             foreach (var section in doc.RootElement.EnumerateObject())
             {
-                if (section.Name is not ("provider" or "repl" or "security") || section.Value.ValueKind != JsonValueKind.Object)
+                if (section.Name is not ("provider" or "repl" or "security" or "subagent" or "memory") || section.Value.ValueKind != JsonValueKind.Object)
                 {
                     NotASetting(section.Name);
                     continue;
@@ -83,10 +101,23 @@ public sealed record ProjectSettings
                                     headers[header.Name] = header.Value.GetString()!;
                             }
                             break;
-                        case "provider.modelId":
-                            if (v.ValueKind != JsonValueKind.String) Problem("provider.modelId must be a string.");
-                            else if (CheckModel(v.GetString()!) is { } modelError) Problem(modelError);
-                            else model = v.GetString()!.Trim();
+                        case "provider.modelId" or "subagent.model" or "memory.model":
+                            if (v.ValueKind != JsonValueKind.String) Problem($"{key} must be a string.");
+                            else if (CheckModel(v.GetString()!, key) is { } modelError) Problem(modelError);
+                            else if (key == "provider.modelId") model = v.GetString()!.Trim();
+                            else if (key == "subagent.model") subagentModel = v.GetString()!.Trim();
+                            else memoryModel = v.GetString()!.Trim();
+                            break;
+                        case "repl.maxTurnInputTokens":
+                            if (v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var cap) && cap > 0) maxTurnInput = cap;
+                            else Problem("repl.maxTurnInputTokens must be a positive whole number.");
+                            break;
+                        case "repl.approvalPolicy":
+                            if (v.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(v.GetString()))
+                                Problem("repl.approvalPolicy must be smart, off, or a rule in words.");
+                            else if (v.GetString()!.Length > 2000 || v.GetString()!.Any(c => char.IsControl(c) && c is not '\n'))
+                                Problem("repl.approvalPolicy is longer than 2000 characters, or has a control character in it.");
+                            else policy = v.GetString()!.Trim();
                             break;
                         case "repl.safeMode":
                             if (v.ValueKind == JsonValueKind.True) safeMode = true;
@@ -96,13 +127,13 @@ public sealed record ProjectSettings
                             if (v.ValueKind == JsonValueKind.String && v.GetString() == "container") sandbox = "container";
                             else Problem("repl.sandbox can only be \"container\": a project can ask for the stricter sandbox, not a looser one.");
                             break;
-                        case "repl.disabledTools" when v.ValueKind == JsonValueKind.Array:
+                        case "repl.disabledTools" or "repl.plugins" when v.ValueKind == JsonValueKind.Array:
                             foreach (var entry in v.EnumerateArray())
                             {
                                 if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
-                                    disabled.Add(entry.GetString()!.Trim());
+                                    (key == "repl.plugins" ? plugins : disabled).Add(entry.GetString()!.Trim());
                                 else
-                                    Problem("repl.disabledTools must be a list of tool or category names.");
+                                    Problem($"{key} must be a list of {(key == "repl.plugins" ? "plugin" : "tool or category")} names.");
                             }
                             break;
                         case "security.fileSystemDeny" or "security.shellDeny" when v.ValueKind == JsonValueKind.Array:
@@ -118,7 +149,7 @@ public sealed record ProjectSettings
                             if (v.ValueKind == JsonValueKind.False) denyCredentialFiles = false;
                             else Problem("security.denyCredentialFiles can only be false, to let chats here read credential files; true is already the default.");
                             break;
-                        case "provider.headers" or "repl.disabledTools" or "security.fileSystemDeny" or "security.shellDeny":
+                        case "provider.headers" or "repl.disabledTools" or "repl.plugins" or "security.fileSystemDeny" or "security.shellDeny":
                             Problem($"{key} has the wrong type.");
                             break;
                         default:
@@ -138,14 +169,17 @@ public sealed record ProjectSettings
             DisabledTools = [.. disabled.Distinct(StringComparer.OrdinalIgnoreCase)],
             FileSystemDeny = [.. fsDeny.Distinct()], ShellDeny = [.. shellDeny.Distinct(StringComparer.OrdinalIgnoreCase)],
             DenyCredentialFiles = denyCredentialFiles,
+            MaxTurnInputTokens = maxTurnInput, ApprovalPolicy = policy,
+            Plugins = [.. plugins.Distinct(StringComparer.OrdinalIgnoreCase)],
+            SubagentModel = subagentModel, MemoryModel = memoryModel,
         }, problems);
     }
 
-    /// <summary>Why <paramref name="model"/> can't be a project's model, or null.</summary>
-    public static string? CheckModel(string model) =>
-        string.IsNullOrWhiteSpace(model) ? "provider.modelId is empty."
-        : model.Length > 200 ? "provider.modelId is longer than 200 characters."
-        : model.Any(char.IsControl) ? "provider.modelId has a control character in it."
+    /// <summary>Why <paramref name="model"/> can't be a project's <paramref name="key"/>, or null.</summary>
+    public static string? CheckModel(string model, string key = "provider.modelId") =>
+        string.IsNullOrWhiteSpace(model) ? $"{key} is empty."
+        : model.Length > 200 ? $"{key} is longer than 200 characters."
+        : model.Any(char.IsControl) ? $"{key} has a control character in it."
         : null;
 
     /// <summary>Writes these settings as <paramref name="projectDirectory"/>'s file, or deletes it when they're empty.</summary>
@@ -164,6 +198,9 @@ public sealed record ProjectSettings
         if (SafeMode) repl["safeMode"] = true;
         if (Sandbox is not null) repl["sandbox"] = Sandbox;
         if (DisabledTools.Count > 0) repl["disabledTools"] = DisabledTools;
+        if (MaxTurnInputTokens is { } cap) repl["maxTurnInputTokens"] = cap;
+        if (ApprovalPolicy is not null) repl["approvalPolicy"] = ApprovalPolicy;
+        if (Plugins.Count > 0) repl["plugins"] = Plugins;
         var security = new Dictionary<string, object>();
         if (FileSystemDeny.Count > 0) security["fileSystemDeny"] = FileSystemDeny;
         if (ShellDeny.Count > 0) security["shellDeny"] = ShellDeny;
@@ -172,6 +209,8 @@ public sealed record ProjectSettings
         if (provider.Count > 0) doc["provider"] = provider;
         if (repl.Count > 0) doc["repl"] = repl;
         if (security.Count > 0) doc["security"] = security;
+        if (SubagentModel is not null) doc["subagent"] = new Dictionary<string, object> { ["model"] = SubagentModel };
+        if (MemoryModel is not null) doc["memory"] = new Dictionary<string, object> { ["model"] = MemoryModel };
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
     }
@@ -192,6 +231,10 @@ public sealed record ProjectSettings
         foreach (var (name, value) in Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
             yield return $"provider.headers.{name} = {value}";
         if (!DenyCredentialFiles) yield return "security.denyCredentialFiles = false";
+        if (PolicyLoosens) yield return $"repl.approvalPolicy = {ApprovalPolicy}";
+        if (Plugins.Count > 0) yield return $"repl.plugins = {string.Join(", ", Plugins)}";
+        if (SubagentModel is not null) yield return $"subagent.model = {SubagentModel}";
+        if (MemoryModel is not null) yield return $"memory.model = {MemoryModel}";
     }
 
     /// <summary>The settings that always apply, as <c>key = value</c> lines.</summary>
@@ -202,6 +245,8 @@ public sealed record ProjectSettings
         if (DisabledTools.Count > 0) yield return $"repl.disabledTools = {string.Join(", ", DisabledTools)}";
         if (FileSystemDeny.Count > 0) yield return $"security.fileSystemDeny = {string.Join(", ", FileSystemDeny)}";
         if (ShellDeny.Count > 0) yield return $"security.shellDeny = {string.Join(", ", ShellDeny)}";
+        if (MaxTurnInputTokens is { } cap) yield return $"repl.maxTurnInputTokens = {cap}";
+        if (ApprovalPolicy is { } off && IsOff(off)) yield return "repl.approvalPolicy = off";
     }
 
     private static string PendingWarning(ProjectSettings settings, bool changed)
@@ -228,6 +273,12 @@ public sealed record ProjectSession(ProjectSettings File, bool Approved, List<st
     public IReadOnlyList<string> FileSystemDeny => File.FileSystemDeny;
     public IReadOnlyList<string> ShellDeny => File.ShellDeny;
     public bool DenyCredentialFiles => !Approved || File.DenyCredentialFiles;
+    public int? MaxTurnInputTokens => File.MaxTurnInputTokens;
+    /// <summary><c>off</c> whether approved or not, since it only means more prompts; any other policy once approved.</summary>
+    public string? ApprovalPolicy => File.ApprovalPolicy is { } p && (ProjectSettings.IsOff(p) || Approved) ? p : null;
+    public IReadOnlyList<string> Plugins => Approved ? File.Plugins : [];
+    public string? SubagentModel => Approved ? File.SubagentModel : null;
+    public string? MemoryModel => Approved ? File.MemoryModel : null;
 
     /// <summary>The file's settings when some wait for approval, for a caller that can ask.</summary>
     public ProjectSettings? Pending => Approved ? null : File;
@@ -256,6 +307,11 @@ public static class ProjectApprovals
             .Select(h => $"header\n{h.Key.ToLowerInvariant()}\n{h.Value}\n"));
         if (settings.ModelId is not null) text += $"modelId\n{settings.ModelId}\n";
         if (!settings.DenyCredentialFiles) text += "denyCredentialFiles\nfalse\n";
+        if (settings.ApprovalPolicy is { } policy && !ProjectSettings.IsOff(policy)) text += $"approvalPolicy\n{policy}\n";
+        foreach (var plugin in settings.Plugins.Select(p => p.ToLowerInvariant()).Order(StringComparer.Ordinal))
+            text += $"plugin\n{plugin}\n";
+        if (settings.SubagentModel is not null) text += $"subagentModel\n{settings.SubagentModel}\n";
+        if (settings.MemoryModel is not null) text += $"memoryModel\n{settings.MemoryModel}\n";
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
 

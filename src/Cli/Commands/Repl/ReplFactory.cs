@@ -118,12 +118,16 @@ internal static class ReplFactory
     /// A client for a cheap side call (naming a chat, judging a call against the approval policy): on the
     /// <c>memory.model</c> override when the user set one, otherwise the chat's own model.
     /// </summary>
-    internal static IChatClient CreateSideCallClient(ReplSessionContext ctx)
+    internal static IChatClient CreateSideCallClient(ReplSessionContext ctx) => ctx.Factory.Create(MemoryModel(ctx));
+
+    /// <summary>The model for side calls and saving memories: the project's <c>memory.model</c>, the user's, or the chat's.</summary>
+    internal static ModelConfig MemoryModel(ReplSessionContext ctx)
     {
-        var modelCfg = ctx.UserCfg?.Memory is { Model: { Length: > 0 } mm } mem
-            ? ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, mm, mem.Provider, mem.Endpoint, mem.ApiKeyEnvVar)
-            : ctx.ModelConfig;
-        return ctx.Factory.Create(modelCfg);
+        var mem   = ctx.UserCfg?.Memory;
+        var model = ctx.ProjectMemoryModel ?? mem?.Model;
+        return string.IsNullOrEmpty(model)
+            ? ctx.ModelConfig
+            : ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, model, mem?.Provider, mem?.Endpoint, mem?.ApiKeyEnvVar);
     }
 
     // addFunctionInvocation controls whether the FunctionInvokingChatClient middleware is

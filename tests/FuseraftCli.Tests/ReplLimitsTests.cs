@@ -6,6 +6,16 @@ namespace FuseraftCli.Tests;
 public sealed class ReplLimitsTests
 {
     [Fact]
+    public void A_projects_turn_cap_only_ever_lowers_the_limit()
+    {
+        var limits = ReplLimits.From(new() { MaxTurnInputTokens = 500_000 });
+
+        Assert.Equal(200_000, limits.CappedAt(200_000).MaxTurnInputTokens);
+        Assert.Equal(500_000, limits.CappedAt(900_000).MaxTurnInputTokens);
+        Assert.Equal(500_000, limits.CappedAt(null).MaxTurnInputTokens);
+    }
+
+    [Fact]
     public void NoConfig_UsesTheBuiltInDefaults()
     {
         var l = ReplLimits.From(null);

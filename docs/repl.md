@@ -119,6 +119,11 @@ A project can carry settings for everyone who works on it, in `.fuseraft/setting
 | `repl.safeMode` | `true` starts every chat here in `/safe-mode` | No |
 | `repl.sandbox` | `container` runs shell commands in a [container](shell-container.md) | No |
 | `repl.disabledTools` | Tools or tool categories chats here start with off | No |
+| `repl.maxTurnInputTokens` | A lower cap on the uncached input tokens one turn may spend; it never raises yours | No |
+| `repl.approvalPolicy` | The [approval policy](cli-reference.md#approval-policy-hitl-smart-hitl-policy) for chats here, e.g. `writes under ./out are fine`. `off` (every call asks) applies at once | Yes, except `off` |
+| `repl.plugins` | Optional plugins chats here start with on (`Extended`, `Http`, `Scratchpad`) | Yes |
+| `subagent.model` | The model for `/explore`, `/locate` and `/delegate`, on your subagent provider | Yes |
+| `memory.model` | The model for saving memories, titling chats and judging calls against the approval policy | Yes |
 | `security.fileSystemDeny` | Globs the file, search and Git tools may never touch, such as `secrets/**` (see [deny rules](security.md#filesystem-permissions-read--write--deny-globs)) | No |
 | `security.shellDeny` | Text a shell command may not contain, such as `terraform apply` | No |
 | `security.denyCredentialFiles` | `false` lets chats here read [credential files](security.md#credential-files) such as SSH keys; `.env` stays blocked | Yes |
@@ -136,7 +141,7 @@ fuseraft settings set --project repl.safeMode ""     # remove a setting
 }
 ```
 
-**Settings that cost money, send data somewhere or lift a protection wait for your approval.** The file arrives with a clone, so headers, the model and `security.denyCredentialFiles` are used only once you've seen them:
+**Settings that cost money, send data somewhere or lift a protection wait for your approval.** The file arrives with a clone, so headers, models, plugins, an approval policy and `security.denyCredentialFiles` are used only once you've seen them:
 
 ```bash
 fuseraft settings trust            # shows what the file sets, and asks
@@ -148,7 +153,7 @@ fuseraft settings trust --revoke   # stops using them
 
 An approval is for exactly the settings that need it. If they change (a pull switches the model, or adds a header), they stop being used until you approve the file again, the same rule as [enabling a bot](bots.md#enabling-a-bot). They're used wherever the same settings turn up, such as another clone of the project or a bot's worktree. Your own `fuseraft settings set --project` keeps a file you'd approved (or one that needed no approval) approved. Approvals are kept in `~/.fuseraft/trusted-settings.json`, and a bot can't write that file, the global config or a bot file.
 
-**Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox, turn tools off and add deny rules, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools into your global defaults, and `/tools reset` keeps them off.
+**Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox, turn tools off, add deny rules, lower the turn's token cap and turn the approval policy off, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools or plugins into your global defaults, and `/tools reset` keeps them as the project set them. A bot ignores a project's approval policy, as it does yours.
 
 **What never comes from a project:** your keys, endpoint and provider, how the REPL looks, `repl.yolo`, and turning approvals off. The file holds literal values only (`${VAR}` is refused, so a cloned project can't make fuseraft read your environment), and anything else in it is reported and ignored.
 
