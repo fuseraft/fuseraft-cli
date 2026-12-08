@@ -748,7 +748,7 @@ Naming a file or directory with `@` hands it to the model with your message (`wh
 
 The terminal bell rings when a turn finishes or a question waits after you've been away from the keyboard for 10 seconds; `fuseraft settings set repl.bell false` turns it off.
 
-**Themes and docking.** `/theme` lists color themes (default, bright, light, mono, rust, and any in `~/.fuseraft/themes/`) and `/theme <name>` switches for the session; keep one with `fuseraft settings set repl.theme <name>`. `/theme save <name>` writes the current colors to a theme file to edit. Theme files use the same format as [anchor's](https://fuseraft.ai/anchor/guides/themes/), and the repository's `themes/` folder has samples to copy in. `repl.colors` in `~/.fuseraft/config` sets single roles on top of the theme (`"colors": { "accent": "bold magenta" }`). `/dock top` moves the prompt and status line to the top of the screen; keep it with `fuseraft settings set repl.dock top`.
+**Themes and docking.** `/theme` lists color themes (default, bright, light, mono, rust, and any in `~/.fuseraft/themes/`) and `/theme <name>` switches for the session; keep one with `fuseraft settings set repl.theme <name>`. `/theme save <name>` writes the current colors to a theme file to edit. Theme files use the same format as [anchor's](https://fuseraft.ai/anchor/guides/themes/), and the repository's `themes/` folder has samples to copy in. `repl.colors` in `~/.fuseraft/config` sets single roles on top of the theme (`"colors": { "accent": "bold magenta" }`). `/dock top` moves the prompt and status line to the top of the screen; keep it with `fuseraft settings set repl.dock top`. The conversation, prompt and status line sit two columns in from each side of the terminal; change it with `fuseraft settings set repl.margin <0-8>` (0 uses the full width). A terminal narrower than about 60 columns gets no margin.
 
 With `--plain`, or when stdin or stdout is piped, the REPL reads plain lines instead, with history navigation and in-line editing:
 
@@ -3279,6 +3279,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.resumeReplayTurns` | Integer ≥ 0 — how many recent turns to re-display when a session is resumed with `--resume` or `/switch` (default `3`; `0` turns it off, and `/replay` still works on demand) |
 | `repl.theme` | Full-screen REPL color theme: `default`, `bright`, `light`, `mono`, `rust`, or a file in `~/.fuseraft/themes`; `""` resets |
 | `repl.dock` | `bottom` (default) or `top`: where the full-screen REPL puts the prompt; `""` resets |
+| `repl.margin` | `0`–`8` (default `2`): blank columns the full-screen REPL leaves at each side; `""` resets |
 | `repl.bell` | `true`/`false`: ring the bell when a turn ends or a question waits while you're away (default `true`) |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |
 | `repl.deferTools` | Integer ≥ 0 — past this many MCP tools, their schemas aren't sent until the model loads the ones it needs with `find_tools` (default `20`; `0` never defers). See [MCP — Deferred tools](mcp.md#deferred-tools) |

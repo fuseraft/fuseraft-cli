@@ -76,7 +76,15 @@ internal sealed partial class ReplTui : IReplScreen
 
     public Func<string, bool>? Interject { private get; set; }
 
-    public int Width => Math.Max(20, _app.Screen.Width - 1);
+    public int Width => Math.Max(20, _app.Screen.Width - 1 - 2 * Margin);
+
+    internal const int MaxMargin = 8, DefaultMargin = 2;
+    readonly int _margin;
+
+    /// <summary>The blank columns at each side, dropped when the terminal is too narrow to spare them.</summary>
+    int Margin => MarginFor(_app.Screen.Width, _margin);
+
+    internal static int MarginFor(int screenWidth, int margin) => screenWidth - 2 * margin >= 60 ? margin : 0;
 
     /// <summary>The session's skills, for $name completion.</summary>
     public Func<IReadOnlyList<string>>? Skills { set => _completion.Skills = value; }
@@ -88,6 +96,7 @@ internal sealed partial class ReplTui : IReplScreen
     {
         _app = app;
         _bell = settings.Bell ?? true;
+        _margin = Math.Clamp(settings.Margin ?? DefaultMargin, 0, MaxMargin);
         _renderer = new TuiRenderer(_transcript, () => Width);
         _console = AnsiConsole.Create(new AnsiConsoleSettings
         {
@@ -580,9 +589,18 @@ internal sealed partial class ReplTui : IReplScreen
     // The prompt's area grows with the draft (or the panel), and the transcript gets what's left.
     void Layout()
     {
-        if (_prompt.Viewport.Y > 0 && _prompt.Rows(_app.Screen.Width - 2) <= MaxPromptRows)
+        var margin = Margin;
+        foreach (var view in new View[] { _view, _outputView, _caret, _suggest, _queue, _panel, _status })
+        {
+            view.X = margin;
+            if (view != _caret) view.Width = Dim.Fill(margin);
+        }
+        _prompt.X = margin + 2;
+        _prompt.Width = Dim.Fill(margin);
+        var promptWidth = _app.Screen.Width - 2 - 2 * margin;
+        if (_prompt.Viewport.Y > 0 && _prompt.Rows(promptWidth) <= MaxPromptRows)
             _prompt.Viewport = _prompt.Viewport with { Y = 0 };
-        var rows = _panel.Visible ? _panel.Needed() : Math.Clamp(_prompt.Rows(_app.Screen.Width - 2), 1, MaxPromptRows);
+        var rows = _panel.Visible ? _panel.Needed() : Math.Clamp(_prompt.Rows(promptWidth), 1, MaxPromptRows);
         var suggested = _panel.Visible ? 0 : Math.Min(_prompt.Suggestions.Count, PromptCompletion.MaxShown);
         var frame = Arrange(_dock, _app.Screen.Height, rows, suggested, _queue.Rows);
         _queue.Visible = _queue.Rows > 0;

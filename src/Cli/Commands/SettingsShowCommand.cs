@@ -97,6 +97,7 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("repl.contextBudget",  repl.ContextBudget?.ToString() ?? Dim("(heuristic)"));
         Row("repl.theme",          repl.Theme is null ? Dim("default") : Markup.Escape(repl.Theme));
         Row("repl.dock",           repl.Dock is null ? Default("bottom") : Markup.Escape(repl.Dock));
+        Row("repl.margin",         repl.Margin is { } margin ? margin.ToString() : Default("2"));
         Row("repl.bell",           OnOff(repl.Bell ?? true));
         Row("repl.autoTitle",      OnOff(repl.AutoTitle ?? true));
         Row("repl.noBanner",       OnOff(repl.NoBanner));

@@ -285,4 +285,15 @@ public sealed class SettingsSetTuningTests : IDisposable
 
         Assert.Equal(["Endpoint"], written);
     }
+
+    [Fact]
+    public void Repl_margin_takes_0_to_8_and_clears_back_to_the_default()
+    {
+        var config = new UserConfig();
+        Assert.Null(SettingsSetCommand.Apply(config, "repl.margin", "4"));
+        Assert.Equal(4, config.Repl.Margin);
+        Assert.Contains("from 0 to 8", SettingsSetCommand.Apply(config, "repl.margin", "9"));
+        Assert.Null(SettingsSetCommand.Apply(config, "repl.margin", ""));
+        Assert.Null(config.Repl.Margin);
+    }
 }
