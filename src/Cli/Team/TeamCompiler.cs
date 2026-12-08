@@ -47,6 +47,16 @@ public static class TeamCompiler
     /// <summary>The state name an edge to <c>end</c> targets.</summary>
     public const string EndState = "end";
 
+    // A header the CLI owns, or one that would break the request, is a load error rather than a surprise at the first call.
+    private static void CheckHeaders(ModelConfig model, string at)
+    {
+        foreach (var (name, value) in model.Headers ?? [])
+            if (fuseraft.Infrastructure.ModelHeaders.Check(name, value, allowVariables: true) is { } error)
+                throw new TeamConfigException($"{at}.headers: {error}");
+        for (var i = 0; i < (model.FalloverModels?.Count ?? 0); i++)
+            CheckHeaders(model.FalloverModels![i], $"{at}.falloverModels[{i}]");
+    }
+
     private static readonly string[] Patterns = ["magentic", "adversarial", "mapreduce", "scattergather"];
 
     internal static readonly HashSet<string> AdvancedTopLevel = new(StringComparer.OrdinalIgnoreCase)
@@ -94,6 +104,8 @@ public static class TeamCompiler
 
         if (advanced.Verifier is { AgentName: { Length: > 0 } verifierName } && !team.Agents.ContainsKey(verifierName))
             throw new TeamConfigException($"advanced.verifier.agentName: '{verifierName}' isn't declared under agents.");
+
+        foreach (var (name, m) in team.Models) CheckHeaders(m, $"models.{name}");
 
         var validation = new ValidationConfig();
         validation = validation with
@@ -452,6 +464,7 @@ public static class TeamCompiler
             { ValueKind: JsonValueKind.String } alias => new ModelConfig { ModelId = alias.GetString()! },
             { } obj => TeamConfigLoader.Deserialize<ModelConfig>(obj, $"{at}.model"),
         };
+        CheckHeaders(model, $"{at}.model");
 
         var baseAgent = new AgentConfig();
         if (agent.Advanced is { ValueKind: JsonValueKind.Object } adv)

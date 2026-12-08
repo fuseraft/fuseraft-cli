@@ -31,7 +31,7 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         if (settings.Json)
         {
             var current = config ?? new UserConfig();
-            return WireProtocol.WriteList(SettingsCatalog.All.Select(s => WireSetting.From(s, current)));
+            return WireProtocol.WriteList(SettingsCatalog.AllFor(current).Select(s => WireSetting.From(s, current)));
         }
         if (config is null)
         {
@@ -83,6 +83,16 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("provider.streamIdleTimeoutSeconds", Tuned(config.StreamIdleTimeoutSeconds, TransportOptions.DefaultStreamIdleTimeoutSeconds, v => $"{v}s"));
         Row("provider.maxRetries",               Tuned(config.MaxRetries,               TransportOptions.DefaultMaxRetries,               v => v.ToString()));
         Row("provider.ollamaContextLength",      config.OllamaContextLength?.ToString() ?? Dim("(from the model, up to 32768)"));
+        foreach (var (name, value) in config.Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
+            Row(SettingsCatalog.HeaderPrefix + name, Markup.Escape(value));
+        Row("provider.projectHeaders", config.ProjectHeaders.Count > 0 ? Markup.Escape(string.Join(", ", config.ProjectHeaders)) : Dim("(none: projects add no headers)"));
+        var (projectHeaders, projectProblems) = ModelHeaders.LoadProject(Directory.GetCurrentDirectory());
+        foreach (var (name, value) in projectHeaders.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var sent = config.ProjectHeaders.Contains(name, StringComparer.OrdinalIgnoreCase);
+            Row($"{SettingsCatalog.HeaderPrefix}{name}", $"{Markup.Escape(value)} [dim](this project{(sent ? "" : ", not sent: not in provider.projectHeaders")})[/]");
+        }
+        foreach (var problem in projectProblems) Row("project", $"[yellow]{Markup.Escape(problem)}[/]");
 
         Section("Sampling");
         Row("sampling.temperature",     config.Sampling.Temperature?.ToString("0.00") ?? Dim("(provider default)"));

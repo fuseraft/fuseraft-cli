@@ -33,6 +33,14 @@ public sealed class UserConfig
     [JsonPropertyName("ollamaContextLength")]
     public int? OllamaContextLength { get; set; }
 
+    /// <summary>Headers sent with every request to the endpoint above, such as a gateway's <c>x-litellm-tags</c>. Values may use <c>${VAR}</c>.</summary>
+    [JsonPropertyName("headers")]
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Header names a project's <c>.fuseraft/settings.json</c> may set; it can come with a clone, so none by default.</summary>
+    [JsonPropertyName("projectHeaders")]
+    public List<string> ProjectHeaders { get; set; } = [];
+
     [JsonPropertyName("skillCuration")]
     public SkillCurationConfig? SkillCuration { get; set; }
 

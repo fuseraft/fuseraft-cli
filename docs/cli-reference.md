@@ -3218,7 +3218,7 @@ View or edit the global `~/.fuseraft/config` file — provider, sampling, REPL, 
 ```
 fuseraft settings show [--json]
 fuseraft settings tools [--json]
-fuseraft settings set [key] [value] [--json]
+fuseraft settings set [key] [value] [--json] [--project]
 ```
 
 ### `fuseraft settings show`
@@ -3250,6 +3250,7 @@ Sets one field by a dotted, case-insensitive key. Loads the existing config (or 
 |----------|-------------|
 | `[key]` | Dotted setting key, e.g. `sampling.temperature`. Omit it to list every key. |
 | `[value]` | New value. Omit or pass an empty string (`""`) to clear a value back to its default. A `true`/`false` setting, `provider.modelId` and `repl.resumeReplayTurns` can't be cleared; set them to the value you want. |
+| `--project` | Set a `provider.headers.<name>` header in the current directory's `.fuseraft/settings.json` instead of the global config. Only headers can be set this way, with literal values, and one is sent only if `provider.projectHeaders` lists its name. See [Custom request headers](models.md#custom-request-headers). |
 
 Numbers are checked against the range in the table below, and `repl.dock` against its two choices, before anything is saved. With `--json`, the updated [Setting](protocol.md#setting) is printed as `item`, or a rejected value as an error envelope.
 
@@ -3265,6 +3266,8 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `provider.streamIdleTimeoutSeconds` | Seconds a streaming reply may go without content before it is treated as stalled, 30–3600 (default `300`), or `""` to reset |
 | `provider.maxRetries` | Retries of a transient HTTP failure (429, 5xx, network) per model call, 0–10 (default `3`), or `""` to reset. Setting it also switches off the OpenAI/Azure SDK's own stacked retries, so `0` means exactly one attempt |
 | `provider.ollamaContextLength` | Context window in tokens (`num_ctx`) to ask an Ollama server for, 2048–1048576, or `""` to reset to the model's own `num_ctx`, else its trained window up to 32768 — see [Ollama](models.md#ollama--local-models-via-ollama) |
+| `provider.headers.<name>` | A header sent with every request to `provider.endpoint`, e.g. `provider.headers.x-litellm-tags`. `${VAR}` reads an environment variable; `""` removes it. With `--project`, it's set in the project's `.fuseraft/settings.json` instead. See [Custom request headers](models.md#custom-request-headers) |
+| `provider.projectHeaders` | Header names a project's `.fuseraft/settings.json` may set, comma-separated (default none) |
 | `sampling.temperature` | `0.0`–`2.0`, or `""` to clear |
 | `sampling.topP` | `0.0`–`1.0`, or `""` to clear |
 | `sampling.seed` | Integer, or `""` to clear |

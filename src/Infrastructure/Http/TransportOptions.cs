@@ -31,6 +31,24 @@ public sealed record TransportOptions
     /// <summary>The <c>num_ctx</c> asked of an Ollama server; null lets <c>OllamaServer</c> pick it from the model.</summary>
     public int? OllamaContextLength { get; init; }
 
+    /// <summary>Headers from the global config and the project, sent with requests to <see cref="HeadersOrigin"/> only.</summary>
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>The origin of the global config's endpoint, which <see cref="Headers"/> were set for.</summary>
+    public string HeadersOrigin { get; init; } = string.Empty;
+
+    /// <summary>
+    /// These options with the global config's and <paramref name="projectDirectory"/>'s headers (see
+    /// <see cref="ModelHeaders.ForSession"/>); <paramref name="warnings"/> says what was left out and why.
+    /// </summary>
+    public TransportOptions WithSessionHeaders(UserConfig? cfg, string projectDirectory, out List<string> warnings)
+    {
+        (var headers, warnings) = ModelHeaders.ForSession(cfg, projectDirectory);
+        var origin = cfg is null ? string.Empty
+            : KeyStore.ProviderKeys.Origin(ChatClientFactory.EndpointFor(cfg.ModelId, cfg.Provider, cfg.Endpoint));
+        return this with { Headers = headers, HeadersOrigin = origin };
+    }
+
     /// <summary>Never shorter than <see cref="StreamIdleTimeout"/>, or the byte-level check would fire first and make a raised idle window meaningless.</summary>
     public TimeSpan ByteIdleTimeout => StreamIdleTimeout > MinByteIdleTimeout ? StreamIdleTimeout : MinByteIdleTimeout;
 

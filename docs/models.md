@@ -71,6 +71,7 @@ Any field left empty falls back to auto-detection.
 | `maxPayloadBytes` | integer | `0` | Maximum serialized request body size in bytes. When set, the agent middleware estimates the outgoing JSON payload size (content × 1.2 + tool schemas × 1.1 + 2 KB envelope) before each API call and rejects it if it would exceed this limit — preventing HTTP 413 errors from upstream proxies (e.g. nginx). Set to your proxy's `client_max_body_size` minus ~10% headroom. `0` = no limit enforced. |
 | `temperature` | number | — | Sampling temperature (0.0–2.0). Omit for reasoning models that reject this parameter. |
 | `reasoningEffort` | string | — | Reasoning depth for models that support it (e.g. `grok-4.3`). Passed through verbatim — not validated against a fixed list, since accepted values are provider- and model-specific and keep growing (common: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Injected as `"reasoning": {"effort": "..."}` in the request. Omit for models that do not support this parameter. |
+| `headers` | map | — | Extra HTTP headers sent with this model's requests, such as a gateway's `x-litellm-tags`. Sent only to the model's own endpoint, and they win over the [global and project headers](#custom-request-headers). Values may use `${VAR}`. Credentials and headers fuseraft sets itself (`Authorization`, `x-api-key`, `Content-Type`, `x-litellm-session-id`, …) are refused at load. |
 | `falloverModels` | array | — | Ordered list of fallover models to try when this model fails with a classifiable error. Each entry supports the same shorthand as `modelId` (a plain string in YAML). See [Fallover chain](#fallover-chain). |
 | `falloverOn` | array | — | Error reasons that trigger fallover. Defaults to all recoverable reasons: `RateLimit`, `ContextExceeded`, `QuotaExceeded`, `ServerError`. `AuthError` is never fallover-able. Only relevant when `falloverModels` is set. |
 
@@ -149,6 +150,48 @@ Each accepts `""` to go back to the default.
 **Ollama** is built on its own HTTP client, with the same `provider.requestTimeoutSeconds` (20 minutes by default) rather than OllamaSharp's built-in 100 s, which a slow local model reading a long prompt could run out of before the first token. Ollama streams NDJSON rather than SSE, so `streamIdleTimeoutSeconds` and `maxRetries` don't apply to it.
 
 In the REPL a stream that drops mid-reply is also retried automatically, separately from the above — see `repl.maxStreamRetries` under [`fuseraft settings`](cli-reference.md#fuseraft-settings). A stall that trips the idle timeout counts as such a drop, so with the defaults a fully stalled model costs up to `5 min × (1 + 2 retries)` before the turn fails.
+
+### Custom request headers
+
+Gateways often read extra headers: LiteLLM's `x-litellm-tags` for spend tracking and tag routing, a team or cost-center header, and so on. fuseraft adds them to model requests from three places. A later one replaces an earlier one with the same name:
+
+1. **Global**, in `~/.fuseraft/config`: sent with every request to `provider.endpoint`.
+
+   ```bash
+   fuseraft settings set provider.headers.x-litellm-tags "cli,team-payments"
+   fuseraft settings set provider.headers.x-team '${TEAM_ID}'    # read from the environment
+   fuseraft settings set provider.headers.x-team ""              # remove it
+   ```
+
+2. **Per project**, in `.fuseraft/settings.json` in the directory fuseraft runs in, so each project can carry its own tags:
+
+   ```bash
+   fuseraft settings set --project provider.headers.x-litellm-tags "payments-api"
+   ```
+
+   ```json
+   {
+     "provider": {
+       "headers": { "x-litellm-tags": "payments-api" }
+     }
+   }
+   ```
+
+   Commit the file, and everyone who works on the project sends the same tags.
+
+3. **Per model**, in a team file's `headers` under `models.<name>` or an agent's inline `model` (see [ModelConfig fields](#modelconfig-fields)).
+
+**A project may set only the headers you allow.** A project's `.fuseraft/settings.json` arrives with a clone, and some gateway headers change who pays for a request or where it goes (such as `x-litellm-api-key`, or a gateway's routing config). So a project header is sent only when your global `provider.projectHeaders` lists its name:
+
+```bash
+fuseraft settings set provider.projectHeaders x-litellm-tags
+```
+
+Other project headers are left out, with a warning naming the setting that allows them. A project file holds literal values only: `${VAR}` is refused there, so a cloned project can't make fuseraft read your environment. Put a header that needs a secret in `~/.fuseraft/config`. The file takes only `provider.headers`: anything else in it is reported and ignored.
+
+**Headers go only where they were set.** Global and project headers go only to the global `provider.endpoint` (or, when it's empty, the provider's own server for `provider.modelId`). A model on another endpoint, such as a team-file model or one picked with `/model`, doesn't get them. A model's own `headers` go only to its own endpoint. Credentials and the headers fuseraft sets itself (`Authorization`, `x-api-key`, `api-key`, `Cookie`, `Content-Type`, `Host`, `x-litellm-session-id`, `x-grok-conv-id`, …) can't be set, and a value with a line break is refused.
+
+`fuseraft settings show` lists the global headers, `provider.projectHeaders`, and the current project's headers, with which of them are sent.
 
 ### OS keychain fallback
 

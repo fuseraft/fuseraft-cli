@@ -80,6 +80,8 @@ public static class UserConfigStore
                         StreamIdleTimeoutSeconds = onDisk.Provider?.StreamIdleTimeoutSeconds,
                         MaxRetries               = onDisk.Provider?.MaxRetries,
                         OllamaContextLength      = onDisk.Provider?.OllamaContextLength,
+                        Headers                  = new(onDisk.Provider?.Headers ?? [], StringComparer.OrdinalIgnoreCase),
+                        ProjectHeaders           = onDisk.Provider?.ProjectHeaders ?? [],
                         Sampling      = onDisk.Sampling      ?? new SamplingDefaultsConfig(),
                         Repl          = onDisk.Repl          ?? new ReplDefaultsConfig(),
                         McpServers    = onDisk.McpServers    ?? [],
@@ -164,6 +166,8 @@ public static class UserConfigStore
                 StreamIdleTimeoutSeconds = config.StreamIdleTimeoutSeconds,
                 MaxRetries               = config.MaxRetries,
                 OllamaContextLength      = config.OllamaContextLength,
+                Headers                  = config.Headers.Count > 0 ? new(config.Headers) : null,
+                ProjectHeaders           = config.ProjectHeaders.Count > 0 ? config.ProjectHeaders : null,
             },
             Sampling      = config.Sampling,
             Repl          = config.Repl,
@@ -249,6 +253,14 @@ public static class UserConfigStore
         [JsonPropertyName("ollamaContextLength")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? OllamaContextLength { get; set; }
+
+        [JsonPropertyName("headers")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? Headers { get; set; }
+
+        [JsonPropertyName("projectHeaders")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string>? ProjectHeaders { get; set; }
     }
 
     // Mirrors the pre-sectioning flat file exactly. Used only to migrate an existing config on

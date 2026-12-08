@@ -384,7 +384,13 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         var connection  = ConnectionOverride.From(settings.Provider, settings.Endpoint);
         var modelConfig = ReplFactory.BuildModelConfig(modelId, userCfg, connection: connection);
-        using var factory = new ChatClientFactory(transport: TransportOptions.From(userCfg));
+        var transport = TransportOptions.From(userCfg).WithSessionHeaders(userCfg, Directory.GetCurrentDirectory(), out var headerWarnings);
+        foreach (var warning in headerWarnings)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
+            else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");
+        }
+        using var factory = new ChatClientFactory(transport: transport);
         fuseraft.Infrastructure.Storage.ModelLimitStore.Enable(factory);
 
         // Persisted REPL defaults (UserConfig.Repl) can only add to what the CLI flags for

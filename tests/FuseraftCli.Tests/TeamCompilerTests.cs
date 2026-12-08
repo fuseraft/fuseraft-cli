@@ -640,4 +640,36 @@ public class TeamCompilerTests : IDisposable
     [Fact]
     public void ArtifactNamedLikeACheckInAnyCase_IsRejected() =>
         Assert.Contains("is also a check name", Fails(MinimalCamel.Replace("team: T", "team: T\nartifacts:\n  testReport: { path: r.json }")).Message);
+
+    [Fact]
+    public void Model_headers_compile_and_a_reserved_one_is_a_load_error()
+    {
+        var cfg = Compile("""
+            team: H
+            models:
+              gw: { modelId: m, endpoint: "https://gw.example/v1", headers: { x-litellm-tags: "team-a,cli" } }
+            agents:
+              A: { instructions: A, model: gw }
+            flow:
+              start: A
+              steps:
+                A:
+                  - to: end
+            """);
+        Assert.Equal("team-a,cli", cfg.Models["gw"].Headers!["x-litellm-tags"]);
+
+        var error = Fails("""
+            team: H
+            agents:
+              A:
+                instructions: A
+                model: { modelId: m, headers: { Authorization: "Bearer x" } }
+            flow:
+              start: A
+              steps:
+                A:
+                  - to: end
+            """);
+        Assert.Contains("agents.A.model.headers", error.Message);
+    }
 }

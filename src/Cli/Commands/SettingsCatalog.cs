@@ -43,6 +43,10 @@ public static class SettingsCatalog
             "Context window in tokens (num_ctx) to ask an Ollama server for. Leave empty to use the model's own num_ctx, else its trained window up to 32768.",
             c => Int(c.OllamaContextLength), Min: TransportOptions.MinOllamaContextLength, Max: TransportOptions.MaxOllamaContextLength),
 
+        new("provider.projectHeaders", SettingKind.List,
+            "Headers a project's .fuseraft/settings.json may add to requests to provider.endpoint, comma-separated, e.g. x-litellm-tags. A project file can come with a clone, so none by default.",
+            c => c.ProjectHeaders.Count > 0 ? string.Join(",", c.ProjectHeaders) : null),
+
         new("sampling.temperature",     SettingKind.Number,  "Sampling temperature. Unset uses the provider's default.", c => Num(c.Sampling.Temperature), Min: 0, Max: 2),
         new("sampling.topP",            SettingKind.Number,  "Nucleus sampling cutoff. Unset uses the provider's default.", c => Num(c.Sampling.TopP), Min: 0, Max: 1),
         new("sampling.seed",            SettingKind.Integer, "Sampling seed, for providers that support one.", c => Long(c.Sampling.Seed)),
@@ -125,8 +129,32 @@ public static class SettingsCatalog
         new("subagent.delegateTimeoutMinutes", SettingKind.Integer, "Time limit for /delegate, in minutes.", c => Int(c.Subagent?.DelegateTimeoutMinutes), "15", 1, SubagentConfig.MaxTimeoutMinutes),
     ];
 
-    public static SettingInfo? Find(string key) =>
-        All.FirstOrDefault(s => s.Key.Equals(key.Trim(), StringComparison.OrdinalIgnoreCase));
+    /// <summary>The prefix of a header sent with requests to <c>provider.endpoint</c>: <c>provider.headers.x-litellm-tags</c>.</summary>
+    public const string HeaderPrefix = "provider.headers.";
+
+    public static SettingInfo? Find(string key)
+    {
+        key = key.Trim();
+        if (HeaderName(key) is { } name)
+            return Header(name);
+        return All.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The header a <c>provider.headers.&lt;name&gt;</c> key names, or null for any other key.</summary>
+    public static string? HeaderName(string key) =>
+        key.StartsWith(HeaderPrefix, StringComparison.OrdinalIgnoreCase) && key.Length > HeaderPrefix.Length
+            ? key[HeaderPrefix.Length..]
+            : null;
+
+    /// <summary>The setting for one header: any name, so it's not in <see cref="All"/>.</summary>
+    public static SettingInfo Header(string name) =>
+        new(HeaderPrefix + name, SettingKind.Text,
+            $"The {name} header, sent with every request to provider.endpoint. ${{VAR}} reads an environment variable. \"\" removes it.",
+            c => c.Headers.GetValueOrDefault(name));
+
+    /// <summary>Every setting with the headers <paramref name="config"/> sets, for listing.</summary>
+    public static IEnumerable<SettingInfo> AllFor(UserConfig config) =>
+        All.Concat(config.Headers.Keys.Order(StringComparer.OrdinalIgnoreCase).Select(Header));
 
     static string? Blank(string? v) => string.IsNullOrEmpty(v) ? null : v;
     static string? Int(int? v) => v?.ToString(CultureInfo.InvariantCulture);
