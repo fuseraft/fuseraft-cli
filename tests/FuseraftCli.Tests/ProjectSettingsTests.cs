@@ -1,0 +1,148 @@
+using fuseraft.Cli.Commands;
+using fuseraft.Core;
+using fuseraft.Core.Models.Config;
+using fuseraft.Infrastructure;
+
+namespace FuseraftCli.Tests;
+
+/// <summary>A project's settings file: what it may hold, and which settings wait for approval, in a temp <c>FUSERAFT_HOME</c>.</summary>
+[Collection("FuseraftHomeEnv")]
+public sealed class ProjectSettingsTests : IDisposable
+{
+    private readonly string? _originalHome = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+    private readonly string _root = Directory.CreateTempSubdirectory("fuseraft-project-settings").FullName;
+    private readonly string _project;
+    private readonly UserConfig _config = new() { Headers = new() { ["x-litellm-tags"] = "global", ["x-team"] = "a" } };
+
+    public ProjectSettingsTests()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, Path.Combine(_root, "home"));
+        _project = Directory.CreateDirectory(Path.Combine(_root, "project")).FullName;
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _originalHome);
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private void WriteFile(string json)
+    {
+        Directory.CreateDirectory(Path.Combine(_project, ".fuseraft"));
+        File.WriteAllText(Path.Combine(_project, ProjectSettings.FileName), json);
+    }
+
+    private Dictionary<string, string> SessionHeaders() =>
+        ModelHeaders.ForSession(_config, ProjectSettings.Session(_project)).Headers;
+
+    [Fact]
+    public void Headers_and_the_model_wait_for_approval_then_apply_and_stop_when_they_change()
+    {
+        WriteFile("""{"provider":{"modelId":"cheap-model","headers":{"x-litellm-tags":"payments"}}}""");
+
+        var before = ProjectSettings.Session(_project);
+        Assert.False(before.Approved);
+        Assert.Null(before.ModelId);
+        Assert.Equal("global", SessionHeaders()["x-litellm-tags"]);
+        Assert.Contains(before.Warnings, w => w.Contains("provider.modelId") && w.Contains("fuseraft settings trust"));
+
+        ProjectApprovals.Approve(_project, before.Pending!);
+        var approved = ProjectSettings.Session(_project);
+        Assert.Equal("cheap-model", approved.ModelId);
+        Assert.Equal("payments", SessionHeaders()["x-litellm-tags"]);
+        Assert.Equal("a", SessionHeaders()["x-team"]);
+        Assert.Empty(approved.Warnings);
+
+        WriteFile("""{"provider":{"modelId":"pricey-model","headers":{"x-litellm-tags":"payments"}}}""");
+        var changed = ProjectSettings.Session(_project);
+        Assert.Null(changed.ModelId);
+        Assert.Equal("global", SessionHeaders()["x-litellm-tags"]);
+        Assert.Contains(changed.Warnings, w => w.Contains("changed since you approved it"));
+    }
+
+    [Fact]
+    public void Restrictions_apply_without_approval_and_tightening_an_approved_file_keeps_it_approved()
+    {
+        WriteFile("""{"repl":{"safeMode":true,"sandbox":"container","disabledTools":["Shell","git_push"]}}""");
+        var restricted = ProjectSettings.Session(_project);
+        Assert.True(restricted.Approved);
+        Assert.Null(restricted.Pending);
+        Assert.True(restricted.SafeMode);
+        Assert.Equal("container", restricted.Sandbox);
+        Assert.Equal(["Shell", "git_push"], restricted.DisabledTools);
+
+        WriteFile("""{"provider":{"modelId":"cheap-model"}}""");
+        ProjectApprovals.Approve(_project, ProjectSettings.Load(_project).Settings);
+        WriteFile("""{"provider":{"modelId":"cheap-model"},"repl":{"safeMode":true}}""");
+        Assert.Equal("cheap-model", ProjectSettings.Session(_project).ModelId);
+    }
+
+    [Fact]
+    public void An_approval_is_for_what_the_file_sets_so_another_clone_of_it_is_approved_and_revoking_withdraws_it()
+    {
+        WriteFile("""{"provider":{"headers":{"x-litellm-tags":"payments"}}}""");
+        ProjectApprovals.Approve(_project, ProjectSettings.Load(_project).Settings);
+        var clone = Directory.CreateDirectory(Path.Combine(_root, "worktree")).FullName;
+        new ProjectSettings { Headers = new(StringComparer.OrdinalIgnoreCase) { ["X-LiteLLM-Tags"] = "payments" } }.Save(clone);
+
+        Assert.Equal("payments", ModelHeaders.ForSession(_config, ProjectSettings.Session(clone)).Headers["x-litellm-tags"]);
+
+        Assert.True(ProjectApprovals.Revoke(_project));
+        Assert.NotNull(ProjectSettings.Session(clone).Pending);
+        Assert.False(ProjectApprovals.Revoke(_project));
+    }
+
+    [Fact]
+    public void A_project_file_can_only_tighten_and_holds_only_literal_project_keys()
+    {
+        WriteFile("""
+            {"provider":{"headers":{"x-litellm-tags":"${HOME}","x-ok":"fine"},"endpoint":"https://elsewhere.example","modelId":""},
+             "repl":{"safeMode":false,"sandbox":"path","yolo":true,"disabledTools":"Shell"},"theme":{}}
+            """);
+
+        var (settings, problems) = ProjectSettings.Load(_project);
+
+        Assert.Equal(["x-ok"], settings.Headers.Keys);
+        Assert.Null(settings.ModelId);
+        Assert.False(settings.SafeMode);
+        Assert.Null(settings.Sandbox);
+        Assert.Contains(problems, p => p.Contains("${...}"));
+        Assert.Contains(problems, p => p.Contains("'provider.endpoint'"));
+        Assert.Contains(problems, p => p.Contains("modelId is empty"));
+        Assert.Contains(problems, p => p.Contains("not off"));
+        Assert.Contains(problems, p => p.Contains("not a looser one"));
+        Assert.Contains(problems, p => p.Contains("'repl.yolo'"));
+        Assert.Contains(problems, p => p.Contains("wrong type"));
+        Assert.Contains(problems, p => p.Contains("'theme'"));
+    }
+
+    [Fact]
+    public void Settings_set_project_writes_each_key_and_keeps_your_own_file_approved()
+    {
+        int Set(string key, string value) => SettingsSetCommand.SetProjectSetting(_project, key, value, json: false);
+
+        Assert.Equal(0, Set("provider.modelId", "cheap-model"));
+        Assert.Equal(0, Set("provider.headers.x-litellm-tags", "payments"));
+        Assert.Equal(0, Set("repl.safeMode", "true"));
+        Assert.Equal(0, Set("repl.sandbox", "container"));
+        Assert.Equal(0, Set("repl.disabledTools", "Shell, git_push"));
+        Assert.Equal(1, Set("repl.yolo", "true"));
+        Assert.Equal(1, Set("provider.headers.Authorization", "Bearer x"));
+
+        var session = ProjectSettings.Session(_project);
+        Assert.True(session.Approved);
+        Assert.Equal("cheap-model", session.ModelId);
+        Assert.Equal("payments", session.Headers["x-litellm-tags"]);
+        Assert.True(session.SafeMode);
+        Assert.Equal("container", session.Sandbox);
+        Assert.Equal(["Shell", "git_push"], session.DisabledTools);
+
+        WriteFile("""{"provider":{"modelId":"pricey-model"}}""");
+        Assert.Equal(0, Set("repl.safeMode", "true"));
+        Assert.False(ProjectSettings.Session(_project).Approved);
+
+        Assert.Equal(0, Set("provider.modelId", ""));
+        Assert.Equal(0, Set("repl.safeMode", ""));
+        Assert.False(File.Exists(Path.Combine(_project, ProjectSettings.FileName)));
+    }
+}

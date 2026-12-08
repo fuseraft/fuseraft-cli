@@ -158,6 +158,8 @@ internal sealed class ReplSessionContext
     public readonly HashSet<string> DisabledTools = new(StringComparer.OrdinalIgnoreCase);
     // Optional plugins --plugins turned on for this run: /tools reset keeps them on, as the chat started with them.
     public IReadOnlySet<string> FlagPlugins { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    // The project's repl.disabledTools: chats here start with them off, /tools reset keeps them off, /tools save leaves them out.
+    public IReadOnlyList<string> ProjectDisabledTools { get; init; } = [];
     public ChatOptions? ChatOptions;
 
     // Per-plugin capability restrictions set via /tools restrict, using the same

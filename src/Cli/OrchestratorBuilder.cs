@@ -695,9 +695,11 @@ public static class OrchestratorBuilder
             : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalProviderErrors, projectSlug);
         var userConfig        = UserConfigStore.Load().Config;
         FileLedger.Shared.TrackedFiles = userConfig?.Files?.TrackedFiles ?? FilesConfig.DefaultTrackedFiles;
-        var sessionHeaders = ModelHeaders.ForSession(userConfig, Directory.GetCurrentDirectory());
+        // A team file names its own models and tools, so of a project's settings only its headers apply here.
+        var project        = ProjectSettings.Session(Directory.GetCurrentDirectory());
+        var sessionHeaders = ModelHeaders.ForSession(userConfig, project);
         var transport = TransportOptions.From(userConfig).WithSessionHeaders(userConfig, sessionHeaders);
-        foreach (var warning in sessionHeaders.Warnings)
+        foreach (var warning in project.Warnings.Concat(sessionHeaders.Warnings))
             loggerFactory.CreateLogger(nameof(OrchestratorBuilder)).LogWarning("{Warning}", warning);
         var chatClientFactory = new ChatClientFactory(config.Models.Count > 0 ? config.Models : null, providerErrorLog, eventEmitter, loggerFactory,
             transport);

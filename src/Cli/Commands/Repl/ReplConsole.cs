@@ -18,6 +18,21 @@ internal static class ReplConsole
     /// <summary>The reply mark as Spectre markup, with the space after it.</summary>
     internal const string ReplyMarkup = "[bold cyan]" + ReplyMark + "[/] ";
 
+    /// <summary>Runs <paramref name="action"/> with its console output thrown away, for the bridge, where stdout is the JSON stream.</summary>
+    internal static async Task QuietlyAsync<T>(Func<Task<T>> action)
+    {
+        var savedOut     = Console.Out;
+        var savedConsole = AnsiConsole.Console;
+        Console.SetOut(TextWriter.Null);
+        AnsiConsole.Console = AnsiConsole.Create(new AnsiConsoleSettings { Out = new AnsiConsoleOutput(TextWriter.Null), Ansi = AnsiSupport.No });
+        try { await action(); }
+        finally
+        {
+            Console.SetOut(savedOut);
+            AnsiConsole.Console = savedConsole;
+        }
+    }
+
     internal static readonly string[] SpinnerFrames = OperatingSystem.IsWindows()
         ? ["-", "\\", "|", "/"]
         : ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];

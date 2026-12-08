@@ -108,6 +108,51 @@ None of this touches read-only tools (`read_file`, `git_status`, `http_get`, ...
 
 ---
 
+## Project settings
+
+A project can carry settings for everyone who works on it, in `.fuseraft/settings.json` in the directory fuseraft runs in. It uses the same keys as `~/.fuseraft/config`, but takes only these:
+
+| Key | What it does | Needs your approval |
+|-----|--------------|---------------------|
+| `provider.headers.<name>` | Adds a header to model requests to your `provider.endpoint` (see [Custom request headers](models.md#custom-request-headers)) | Yes |
+| `provider.modelId` | The model chats here use, on your provider and with your key | Yes |
+| `repl.safeMode` | `true` starts every chat here in `/safe-mode` | No |
+| `repl.sandbox` | `container` runs shell commands in a [container](shell-container.md) | No |
+| `repl.disabledTools` | Tools or tool categories chats here start with off | No |
+
+```bash
+fuseraft settings set --project provider.modelId claude-haiku-4-5
+fuseraft settings set --project repl.disabledTools "Shell,git_push"
+fuseraft settings set --project repl.safeMode ""     # remove a setting
+```
+
+```json
+{
+  "provider": { "modelId": "claude-haiku-4-5" },
+  "repl": { "disabledTools": ["Shell", "git_push"] }
+}
+```
+
+**Settings that cost money or send data somewhere wait for your approval.** The file arrives with a clone, so headers and the model are used only once you've seen them:
+
+```bash
+fuseraft settings trust            # shows what the file sets, and asks
+fuseraft settings trust --yes      # approves without asking, e.g. in a script
+fuseraft settings trust --revoke   # stops using them
+```
+
+`fuseraft repl` at a terminal asks the same question when it starts in a project whose settings you haven't approved. Elsewhere (VS Code, fuseraft-web, `fuseraft run`, a bot's wake), they're left out, with a warning saying to run `fuseraft settings trust`.
+
+An approval is for exactly the settings that need it. If they change (a pull switches the model, or adds a header), they stop being used until you approve the file again, the same rule as [enabling a bot](bots.md#enabling-a-bot). They're used wherever the same settings turn up, such as another clone of the project or a bot's worktree. Your own `fuseraft settings set --project` keeps a file you'd approved (or one that needed no approval) approved. Approvals are kept in `~/.fuseraft/trusted-settings.json`, and a bot can't write that file, the global config or a bot file.
+
+**Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox and turn tools off, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools into your global defaults, and `/tools reset` keeps them off.
+
+**What never comes from a project:** your keys, endpoint and provider, how the REPL looks, `repl.yolo`, and turning approvals off. The file holds literal values only (`${VAR}` is refused, so a cloned project can't make fuseraft read your environment), and anything else in it is reported and ignored.
+
+What wins, from strongest: flags for this run (`--model`, `--sandbox`, `--yolo`, and a bot's own `model`), then the project's settings, then your global config. `fuseraft settings show` lists the project's settings in their own section, and whether they're approved. Team files run with `fuseraft run` name their own models and tools, so only a project's headers apply there.
+
+---
+
 ## Running commands yourself: the `!` shell escape
 
 The safety model above exists to gate what the *model* does unsupervised. It doesn't apply to you — prefix any line with `!` to run a real shell command directly, without leaving the REPL for another terminal:

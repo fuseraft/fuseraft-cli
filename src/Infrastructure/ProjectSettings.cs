@@ -1,0 +1,272 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using fuseraft.Core;
+
+namespace fuseraft.Infrastructure;
+
+/// <summary>
+/// A project's <c>.fuseraft/settings.json</c>, keyed like the global config. Settings that cost money or send data
+/// somewhere (<c>provider.headers</c>, <c>provider.modelId</c>) are used only once you approve the file; settings that
+/// only restrict (<c>repl.safeMode</c>, <c>repl.sandbox</c>, <c>repl.disabledTools</c>) always apply. Anything else in
+/// the file is reported and ignored: your keys, endpoint and look never come from a project.
+/// </summary>
+public sealed record ProjectSettings
+{
+    /// <summary>The project file, relative to the directory fuseraft runs in.</summary>
+    public static readonly string FileName = Path.Combine(".fuseraft", "settings.json");
+
+    public Dictionary<string, string> Headers { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? ModelId { get; init; }
+    public bool SafeMode { get; init; }
+    /// <summary><c>container</c>, or null: a project can ask for the stricter sandbox, never a looser one.</summary>
+    public string? Sandbox { get; init; }
+    public List<string> DisabledTools { get; init; } = [];
+
+    /// <summary>Whether the file sets anything that waits for your approval.</summary>
+    public bool NeedsApproval => Headers.Count > 0 || ModelId is not null;
+
+    public bool IsEmpty => !NeedsApproval && !SafeMode && Sandbox is null && DisabledTools.Count == 0;
+
+    /// <summary>The keys the file may hold, for messages.</summary>
+    public const string Keys = "provider.headers, provider.modelId, repl.safeMode, repl.sandbox and repl.disabledTools";
+
+    /// <summary>The settings in <paramref name="projectDirectory"/>'s file, and what's wrong with it.</summary>
+    public static (ProjectSettings Settings, List<string> Problems) Load(string projectDirectory)
+    {
+        var problems = new List<string>();
+        var path     = Path.Combine(projectDirectory, FileName);
+        if (!File.Exists(path)) return (new(), problems);
+
+        var headers  = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? model = null, sandbox = null;
+        bool safeMode = false;
+        var disabled = new List<string>();
+        void Problem(string text) => problems.Add($"{FileName}: {text}");
+        void NotASetting(string key) => Problem($"'{key}' isn't a project setting; it may hold {Keys}.");
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return (new(), [$"{FileName} must be a JSON object."]);
+            foreach (var section in doc.RootElement.EnumerateObject())
+            {
+                if (section.Name is not ("provider" or "repl") || section.Value.ValueKind != JsonValueKind.Object)
+                {
+                    NotASetting(section.Name);
+                    continue;
+                }
+                foreach (var field in section.Value.EnumerateObject())
+                {
+                    var key = $"{section.Name}.{field.Name}";
+                    var v   = field.Value;
+                    switch (key)
+                    {
+                        case "provider.headers" when v.ValueKind == JsonValueKind.Object:
+                            foreach (var header in v.EnumerateObject())
+                            {
+                                if (header.Value.ValueKind != JsonValueKind.String)
+                                    Problem($"the value of {header.Name} must be a string.");
+                                else if (ModelHeaders.Check(header.Name, header.Value.GetString()!, allowVariables: false) is { } error)
+                                    Problem(error);
+                                else
+                                    headers[header.Name] = header.Value.GetString()!;
+                            }
+                            break;
+                        case "provider.modelId":
+                            if (v.ValueKind != JsonValueKind.String) Problem("provider.modelId must be a string.");
+                            else if (CheckModel(v.GetString()!) is { } modelError) Problem(modelError);
+                            else model = v.GetString()!.Trim();
+                            break;
+                        case "repl.safeMode":
+                            if (v.ValueKind == JsonValueKind.True) safeMode = true;
+                            else Problem("repl.safeMode can only be true: a project can turn safe mode on, not off.");
+                            break;
+                        case "repl.sandbox":
+                            if (v.ValueKind == JsonValueKind.String && v.GetString() == "container") sandbox = "container";
+                            else Problem("repl.sandbox can only be \"container\": a project can ask for the stricter sandbox, not a looser one.");
+                            break;
+                        case "repl.disabledTools" when v.ValueKind == JsonValueKind.Array:
+                            foreach (var entry in v.EnumerateArray())
+                            {
+                                if (entry.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(entry.GetString()))
+                                    disabled.Add(entry.GetString()!.Trim());
+                                else
+                                    Problem("repl.disabledTools must be a list of tool or category names.");
+                            }
+                            break;
+                        case "provider.headers" or "repl.disabledTools":
+                            Problem($"{key} has the wrong type.");
+                            break;
+                        default:
+                            NotASetting(key);
+                            break;
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            problems.Add($"{FileName} couldn't be read: {ex.Message}");
+        }
+        return (new()
+        {
+            Headers = headers, ModelId = model, SafeMode = safeMode, Sandbox = sandbox,
+            DisabledTools = [.. disabled.Distinct(StringComparer.OrdinalIgnoreCase)],
+        }, problems);
+    }
+
+    /// <summary>Why <paramref name="model"/> can't be a project's model, or null.</summary>
+    public static string? CheckModel(string model) =>
+        string.IsNullOrWhiteSpace(model) ? "provider.modelId is empty."
+        : model.Length > 200 ? "provider.modelId is longer than 200 characters."
+        : model.Any(char.IsControl) ? "provider.modelId has a control character in it."
+        : null;
+
+    /// <summary>Writes these settings as <paramref name="projectDirectory"/>'s file, or deletes it when they're empty.</summary>
+    public void Save(string projectDirectory)
+    {
+        var path = Path.Combine(projectDirectory, FileName);
+        if (IsEmpty)
+        {
+            if (File.Exists(path)) File.Delete(path);
+            return;
+        }
+        var provider = new Dictionary<string, object>();
+        if (ModelId is not null) provider["modelId"] = ModelId;
+        if (Headers.Count > 0) provider["headers"] = Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase).ToDictionary();
+        var repl = new Dictionary<string, object>();
+        if (SafeMode) repl["safeMode"] = true;
+        if (Sandbox is not null) repl["sandbox"] = Sandbox;
+        if (DisabledTools.Count > 0) repl["disabledTools"] = DisabledTools;
+        var doc = new Dictionary<string, object>();
+        if (provider.Count > 0) doc["provider"] = provider;
+        if (repl.Count > 0) doc["repl"] = repl;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine);
+    }
+
+    /// <summary>What <paramref name="projectDirectory"/>'s file means for a session now, approval included.</summary>
+    public static ProjectSession Session(string projectDirectory)
+    {
+        var (settings, problems) = Load(projectDirectory);
+        var approved = !settings.NeedsApproval || ProjectApprovals.IsApproved(settings);
+        if (!approved) problems.Add(PendingWarning(settings, ProjectApprovals.WasApproved(projectDirectory)));
+        return new(settings, approved, problems);
+    }
+
+    /// <summary>The settings that wait for approval, as <c>key = value</c> lines.</summary>
+    public IEnumerable<string> ApprovalLines()
+    {
+        if (ModelId is not null) yield return $"provider.modelId = {ModelId}";
+        foreach (var (name, value) in Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
+            yield return $"provider.headers.{name} = {value}";
+    }
+
+    /// <summary>The settings that always apply, as <c>key = value</c> lines.</summary>
+    public IEnumerable<string> RestrictionLines()
+    {
+        if (SafeMode) yield return "repl.safeMode = true";
+        if (Sandbox is not null) yield return $"repl.sandbox = {Sandbox}";
+        if (DisabledTools.Count > 0) yield return $"repl.disabledTools = {string.Join(", ", DisabledTools)}";
+    }
+
+    private static string PendingWarning(ProjectSettings settings, bool changed)
+    {
+        var keys  = settings.ApprovalLines().Select(l => l[..l.IndexOf(" = ", StringComparison.Ordinal)]).ToList();
+        var names = keys.Count == 1 ? keys[0] : $"{string.Join(", ", keys[..^1])} and {keys[^1]}";
+        return changed
+            ? $"{FileName} changed since you approved it, so its {names} aren't used until you approve it again: run fuseraft settings trust here."
+            : $"{FileName} sets {names}, which aren't used until you approve the file: run fuseraft settings trust here.";
+    }
+}
+
+/// <summary>A project's settings as a session uses them: the approved ones, the restrictions, and what to warn about.</summary>
+public sealed record ProjectSession(ProjectSettings File, bool Approved, List<string> Warnings)
+{
+    public static readonly ProjectSession None = new(new ProjectSettings(), true, []);
+
+    public IReadOnlyDictionary<string, string> Headers => Approved ? File.Headers : new Dictionary<string, string>();
+    public string? ModelId => Approved ? File.ModelId : null;
+    public bool SafeMode => File.SafeMode;
+    public string? Sandbox => File.Sandbox;
+    public IReadOnlyList<string> DisabledTools => File.DisabledTools;
+
+    /// <summary>The file's settings when some wait for approval, for a caller that can ask.</summary>
+    public ProjectSettings? Pending => Approved ? null : File;
+}
+
+/// <summary>
+/// The project settings files you approved, in <c>~/.fuseraft/trusted-settings.json</c>, by what they set: a file is used
+/// when the settings that need approval are exactly ones you approved, wherever it is (another clone, a bot's worktree),
+/// and stops being used when they change, until you approve it again. The same rule as enabling a bot.
+/// </summary>
+public static class ProjectApprovals
+{
+    private sealed record Approval(string Path, string Fingerprint, DateTimeOffset At);
+
+    public static string FilePath => Path.Combine(FuseraftPaths.GlobalRoot, "trusted-settings.json");
+
+    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    /// <summary>
+    /// A short hash of the settings that need approval: header names case-insensitively, values as written. Restrictions
+    /// aren't in it, so tightening a file you approved keeps it approved.
+    /// </summary>
+    public static string Fingerprint(ProjectSettings settings)
+    {
+        var text = string.Concat(settings.Headers.OrderBy(h => h.Key.ToLowerInvariant(), StringComparer.Ordinal)
+            .Select(h => $"header\n{h.Key.ToLowerInvariant()}\n{h.Value}\n"));
+        if (settings.ModelId is not null) text += $"modelId\n{settings.ModelId}\n";
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
+    }
+
+    public static bool IsApproved(ProjectSettings settings)
+    {
+        var fingerprint = Fingerprint(settings);
+        return Load().Any(a => a.Fingerprint == fingerprint);
+    }
+
+    /// <summary>Whether some version of <paramref name="projectDirectory"/>'s file was approved there.</summary>
+    public static bool WasApproved(string projectDirectory) => Load().Any(a => a.Path == Full(projectDirectory));
+
+    /// <summary>Approves <paramref name="settings"/>, as <paramref name="projectDirectory"/>'s file sets them now, replacing its earlier approval.</summary>
+    public static void Approve(string projectDirectory, ProjectSettings settings)
+    {
+        var path = Full(projectDirectory);
+        Save([.. Load().Where(a => a.Path != path), new Approval(path, Fingerprint(settings), DateTimeOffset.UtcNow)]);
+    }
+
+    /// <summary>Withdraws <paramref name="projectDirectory"/>'s approval; false when it had none.</summary>
+    public static bool Revoke(string projectDirectory)
+    {
+        var path = Full(projectDirectory);
+        var all  = Load();
+        if (all.All(a => a.Path != path)) return false;
+        Save([.. all.Where(a => a.Path != path)]);
+        return true;
+    }
+
+    private static string Full(string dir) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+
+    private static List<Approval> Load()
+    {
+        try
+        {
+            return File.Exists(FilePath) ? JsonSerializer.Deserialize<List<Approval>>(File.ReadAllText(FilePath), Json) ?? [] : [];
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static void Save(List<Approval> approvals)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        var temp = FilePath + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(approvals, Json));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        File.Move(temp, FilePath, overwrite: true);
+    }
+}

@@ -28,7 +28,7 @@ public sealed class SettingsSetSettings : CommandSettings
     public bool Json { get; set; }
 
     [CommandOption("--project")]
-    [Description("Set a provider.headers.<name> header in this project's .fuseraft/settings.json instead of the global config. A project's settings are used once you approve them (fuseraft settings trust).")]
+    [Description("Set it in this project's .fuseraft/settings.json instead of the global config: provider.headers.<name>, provider.modelId, repl.safeMode, repl.sandbox or repl.disabledTools. Headers and the model are used once you approve the file (fuseraft settings trust).")]
     public bool Project { get; set; }
 }
 
@@ -51,7 +51,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         var key   = settings.Key.Trim();
         var value = settings.Value ?? string.Empty;
 
-        if (settings.Project) return SetProjectHeader(key, value, settings.Json);
+        if (settings.Project) return SetProjectSetting(Directory.GetCurrentDirectory(), key, value, settings.Json);
 
         var (existing, _) = UserConfigStore.Load();
         var config = existing ?? new UserConfig();
@@ -75,8 +75,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         return 0;
     }
 
-    // A project may set only headers, with literal values: the file is committed, and can come with a clone.
-    private static int SetProjectHeader(string key, string value, bool json)
+    // A project's file is committed and can come with a clone, so it takes only the keys ProjectSettings allows, literally.
+    internal static int SetProjectSetting(string cwd, string key, string value, bool json)
     {
         int Fail(string error)
         {
@@ -84,27 +84,54 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(error)}");
             return 1;
         }
-        if (SettingsCatalog.HeaderName(key) is not { } name)
-            return Fail($"--project sets only {SettingsCatalog.HeaderPrefix}<name>, the headers a project adds to model requests.");
-        var cwd = Directory.GetCurrentDirectory();
-        var (headers, problems) = ModelHeaders.LoadProject(cwd);
-        if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ModelHeaders.ProjectFile)))
+        var (before, problems) = ProjectSettings.Load(cwd);
+        if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ProjectSettings.FileName)))
             return Fail($"{problems[0]} Fix the file first.");
-        // Your own edit to a file you'd approved (or that didn't exist) stays approved; one you hadn't still needs you to look.
-        var yours = headers.Count == 0 || ProjectApprovals.IsApproved(headers);
-        if (string.IsNullOrEmpty(value)) headers.Remove(name);
-        else if (ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
-        else headers[name] = value;
-        ModelHeaders.SaveProject(cwd, headers);
-        if (yours && headers.Count > 0) ProjectApprovals.Approve(cwd, headers);
+
+        var clear = string.IsNullOrEmpty(value);
+        ProjectSettings after;
+        string kind;
+        if (SettingsCatalog.HeaderName(key) is { } name)
+        {
+            if (!clear && ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
+            var headers = new Dictionary<string, string>(before.Headers, StringComparer.OrdinalIgnoreCase);
+            if (clear) headers.Remove(name); else headers[name] = value;
+            (after, kind) = (before with { Headers = headers }, "text");
+        }
+        else switch (key.ToLowerInvariant())
+        {
+            case "provider.modelid":
+                if (!clear && ProjectSettings.CheckModel(value) is { } modelError) return Fail(modelError);
+                (after, kind) = (before with { ModelId = clear ? null : value.Trim() }, "text");
+                break;
+            case "repl.safemode":
+                if (!clear && !bool.TryParse(value, out _)) return Fail("repl.safeMode takes true or false.");
+                (after, kind) = (before with { SafeMode = !clear && bool.Parse(value) }, "bool");
+                break;
+            case "repl.sandbox":
+                if (!clear && value is not ("container" or "path")) return Fail("A project's repl.sandbox can only be container (or path, to remove it).");
+                (after, kind) = (before with { Sandbox = value == "container" ? "container" : null }, "choice");
+                break;
+            case "repl.disabledtools":
+                (after, kind) = (before with { DisabledTools = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
+                break;
+            default:
+                return Fail($"--project sets only {ProjectSettings.Keys} ({SettingsCatalog.HeaderPrefix}<name> for a header).");
+        }
+
+        // Your own edit to a file you'd approved (or that needed none) stays approved; one you hadn't still needs you to look.
+        var yours = !before.NeedsApproval || ProjectApprovals.IsApproved(before);
+        after.Save(cwd);
+        if (yours && after.NeedsApproval) ProjectApprovals.Approve(cwd, after);
 
         if (json)
-            return WireProtocol.WriteItem(new WireSetting(key, "text", "A header this project adds to model requests.",
-                string.IsNullOrEmpty(value) ? null : value, null, null, null, null, true));
-        var shown = string.IsNullOrEmpty(value) ? "[dim](removed)[/]" : Markup.Escape(value);
-        AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(key)} = {shown}  [dim](saved to {Markup.Escape(ModelHeaders.ProjectFile)})[/]");
-        if (!yours)
-            AnsiConsole.MarkupLine("[yellow]![/] This project's settings aren't approved, so they aren't sent. Review them with [bold]fuseraft settings trust[/].");
+            return WireProtocol.WriteItem(new WireSetting(key, kind, "A setting for this project only.",
+                clear ? null : value, null, null, null, null, true));
+        var shown = clear ? "[dim](removed)[/]" : Markup.Escape(value);
+        AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(key)} = {shown}  [dim](saved to {Markup.Escape(ProjectSettings.FileName)})[/]");
+        if (!yours && after.NeedsApproval)
+            AnsiConsole.MarkupLine("[yellow]![/] This project's settings aren't approved, so the ones that need approval aren't used. Review them with [bold]fuseraft settings trust[/].");
         return 0;
     }
 

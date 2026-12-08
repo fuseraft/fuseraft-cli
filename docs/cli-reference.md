@@ -3251,7 +3251,7 @@ Sets one field by a dotted, case-insensitive key. Loads the existing config (or 
 |----------|-------------|
 | `[key]` | Dotted setting key, e.g. `sampling.temperature`. Omit it to list every key. |
 | `[value]` | New value. Omit or pass an empty string (`""`) to clear a value back to its default. A `true`/`false` setting, `provider.modelId` and `repl.resumeReplayTurns` can't be cleared; set them to the value you want. |
-| `--project` | Set a `provider.headers.<name>` header in the current directory's `.fuseraft/settings.json` instead of the global config. Only headers can be set this way, with literal values. A file you'd approved, or a new one, stays approved; see [`fuseraft settings trust`](#fuseraft-settings-trust). |
+| `--project` | Set it in the current directory's `.fuseraft/settings.json` instead of the global config: `provider.headers.<name>`, `provider.modelId`, `repl.safeMode`, `repl.sandbox` (`container`) or `repl.disabledTools`, with literal values. An empty value removes it. A file you'd approved, or one that needed no approval, stays approved; see [Project settings](repl.md#project-settings). |
 
 Numbers are checked against the range in the table below, and `repl.dock` against its two choices, before anything is saved. With `--json`, the updated [Setting](protocol.md#setting) is printed as `item`, or a rejected value as an error envelope.
 
@@ -3363,7 +3363,7 @@ Configs created before this file was sectioned (a flat `{"modelId": ..., "endpoi
 
 ### `fuseraft settings trust`
 
-Shows what the current directory's `.fuseraft/settings.json` would change (for now, the headers it adds to model requests) and asks whether to use it. A project's settings aren't used until you approve them, and stop being used when the file changes, until you approve it again. See [Custom request headers](models.md#custom-request-headers).
+Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers and model aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools) always apply. See [Project settings](repl.md#project-settings).
 
 | Option | Description |
 |--------|-------------|

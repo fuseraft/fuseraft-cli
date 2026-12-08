@@ -39,7 +39,8 @@ public sealed class ReplToolStateTests : IDisposable
         ["mcp:docs"]   = [Tool("search_docs")],
     };
 
-    private ReplSessionContext NewContext(ReplDefaultsConfig? repl = null, IReadOnlySet<string>? flagPlugins = null)
+    private ReplSessionContext NewContext(ReplDefaultsConfig? repl = null, IReadOnlySet<string>? flagPlugins = null,
+        List<string>? projectDisabled = null)
     {
         var ctx = new ReplSessionContext(
             cwd: "/tmp", sessionId: "tools-session", startedAt: DateTime.UtcNow,
@@ -53,6 +54,7 @@ public sealed class ReplToolStateTests : IDisposable
             adaptiveTrimTracker: new())
         {
             FlagPlugins = flagPlugins ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+            ProjectDisabledTools = projectDisabled ?? [],
         };
         ReplToolState.ApplyDefaults(ctx, repl);
         _contexts.Add(ctx);
@@ -138,6 +140,26 @@ public sealed class ReplToolStateTests : IDisposable
         Assert.Equal(["mcp:other", "Shell", "git_commit"], saved.DisabledTools);
         Assert.True(ReplToolState.MatchesDefaults(ctx, saved));
         Assert.Equal("test-model", UserConfigStore.Load().Config!.ModelId);
+    }
+
+    [Fact]
+    public async Task A_projects_disabled_tools_start_off_survive_reset_and_arent_saved_as_your_defaults()
+    {
+        SaveConfig(new ReplDefaultsConfig { DisabledTools = ["git_commit"] });
+        var ctx = NewContext(UserConfigStore.Load().Config!.Repl, projectDisabled: ["shell", "git_commit", "read_file"]);
+        Assert.DoesNotContain("shell_run", Active(ctx));
+        Assert.DoesNotContain("read_file", Active(ctx));
+        Assert.True(ReplToolState.MatchesDefaults(ctx, UserConfigStore.Load().Config!.Repl));
+
+        await ReplCommands.HandleAsync(ctx, "/tools", "enable read_file", CancellationToken.None);
+        Assert.Contains("read_file", Active(ctx));
+        await ReplCommands.HandleAsync(ctx, "/tools", "disable http_get", CancellationToken.None);
+        await ReplCommands.HandleAsync(ctx, "/tools", "save", CancellationToken.None);
+        Assert.Equal(["git_commit", "http_get"], UserConfigStore.Load().Config!.Repl.DisabledTools);
+
+        await ReplCommands.HandleAsync(ctx, "/tools", "reset", CancellationToken.None);
+        Assert.DoesNotContain("shell_run", Active(ctx));
+        Assert.DoesNotContain("read_file", Active(ctx));
     }
 
     [Fact]
