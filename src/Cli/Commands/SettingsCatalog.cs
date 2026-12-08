@@ -51,6 +51,8 @@ public static class SettingsCatalog
         new("repl.contextBudget", SettingKind.Integer, "Working context budget in tokens. Leave empty to use the model's input limit as its provider reports it, or an estimate from its name.", c => Int(c.Repl.ContextBudget), Min: 1),
         new("repl.theme", SettingKind.Text, "Full-screen terminal REPL color theme: default, bright, light, mono, rust, or a file in ~/.fuseraft/themes.", c => c.Repl.Theme, "default"),
         new("repl.dock",  SettingKind.Choice, "Where the full-screen terminal REPL puts the prompt.", c => c.Repl.Dock, "bottom", Choices: ["bottom", "top"]),
+        new("repl.margin", SettingKind.Integer, "Blank columns the full-screen terminal REPL leaves at each side of the conversation and prompt. 0 uses the full width.",
+            c => Int(c.Repl.Margin), "2", 0, Max: fuseraft.Cli.Tui.ReplTui.MaxMargin),
         new("repl.bell",  SettingKind.Bool, "Ring the terminal bell when a turn ends or a question waits while you're away.", c => Bool(c.Repl.Bell), "true"),
         new("repl.autoTitle", SettingKind.Bool, "Name each chat from its first exchange, using memory.model if set.", c => Bool(c.Repl.AutoTitle), "true"),
         new("repl.approvalPolicy", SettingKind.Text, "With approvals on, a rule in plain words (\"read-only is fine, and writes under ./out\"), or smart for a built-in one: a small model lets through the calls it allows and asks for the rest. Empty or off: every call asks.",

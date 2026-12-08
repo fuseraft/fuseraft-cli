@@ -202,6 +202,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 ? Assign(() => config.Repl.Dock = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
                 : "repl.dock must be top or bottom.",
             "repl.bell"                => AssignBool(v => config.Repl.Bell = v, value),
+            "repl.margin"              => AssignIntRange(v => config.Repl.Margin = v, value, 0, fuseraft.Cli.Tui.ReplTui.MaxMargin),
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
             "repl.approvalpolicy"      => Assign(() => config.Repl.ApprovalPolicy =
                 string.IsNullOrWhiteSpace(value) || value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? null : value.Trim()),

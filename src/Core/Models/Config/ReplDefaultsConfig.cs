@@ -31,6 +31,10 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("dock")]
     public string? Dock { get; set; }
 
+    /// <summary>Blank columns the full-screen REPL leaves at each side of the conversation and prompt; 2 unless set.</summary>
+    [JsonPropertyName("margin")]
+    public int? Margin { get; set; }
+
     /// <summary>Whether the full-screen REPL rings the terminal bell when a turn ends or a question waits; on unless false.</summary>
     [JsonPropertyName("bell")]
     public bool? Bell { get; set; }
