@@ -795,7 +795,19 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             var managedMcp = ManagedMcpServers.Load(out var managedMcpError);
             if (managedMcpError is not null)
                 AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(managedMcpError)}[/]");
-            foreach (var server in ManagedMcpServers.Merge(ReplMcpServerStore.Load(), managedMcp))
+            var mcpServers = ManagedMcpServers.Merge(ReplMcpServerStore.Load(), managedMcp);
+            // A project's approved servers come after yours and the launcher's, which keep their names.
+            foreach (var server in project.McpServers)
+            {
+                if (mcpServers.Any(s => s.Name.Equals(server.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var msg = $"{ProjectSettings.FileName}'s MCP server {server.Name} isn't connected: you have a server of that name.";
+                    if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = msg });
+                    else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
+                }
+                else mcpServers.Add(server);
+            }
+            foreach (var server in mcpServers)
             {
                 try
                 {
@@ -812,7 +824,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 catch (Exception ex)
                 {
                     AnsiConsole.MarkupLine(
-                        $"[yellow]⚠ Could not connect saved MCP server '{Markup.Escape(server.Name)}':[/] {ReplCommands.ConnectFailure(ex, server)}");
+                        $"[yellow]⚠ Could not connect MCP server '{Markup.Escape(server.Name)}':[/] {ReplCommands.ConnectFailure(ex, server)}");
                 }
             }
         }
@@ -965,6 +977,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ProjectPlugins = [.. project.Plugins],
             ProjectMaxTurnInputTokens = project.MaxTurnInputTokens,
             ProjectMemoryModel = project.MemoryModel,
+            ProjectMcpServers = [.. project.McpServers],
             ProjectDisabledTools = [.. project.DisabledTools],
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);

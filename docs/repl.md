@@ -124,6 +124,7 @@ A project can carry settings for everyone who works on it, in `.fuseraft/setting
 | `repl.plugins` | Optional plugins chats here start with on (`Extended`, `Http`, `Scratchpad`) | Yes |
 | `subagent.model` | The model for `/explore`, `/locate` and `/delegate`, on your subagent provider | Yes |
 | `memory.model` | The model for saving memories, titling chats and judging calls against the approval policy | Yes |
+| `mcpServers` | [MCP servers](mcp.md) chats here connect to, after yours (see below) | Yes |
 | `security.fileSystemDeny` | Globs the file, search and Git tools may never touch, such as `secrets/**` (see [deny rules](security.md#filesystem-permissions-read--write--deny-globs)) | No |
 | `security.shellDeny` | Text a shell command may not contain, such as `terraform apply` | No |
 | `security.denyCredentialFiles` | `false` lets chats here read [credential files](security.md#credential-files) such as SSH keys; `.env` stays blocked | Yes |
@@ -152,6 +153,19 @@ fuseraft settings trust --revoke   # stops using them
 `fuseraft repl` at a terminal asks the same question when it starts in a project whose settings you haven't approved. Elsewhere (VS Code, fuseraft-web, `fuseraft run`, a bot's wake), they're left out, with a warning saying to run `fuseraft settings trust`.
 
 An approval is for exactly the settings that need it. If they change (a pull switches the model, or adds a header), they stop being used until you approve the file again, the same rule as [enabling a bot](bots.md#enabling-a-bot). They're used wherever the same settings turn up, such as another clone of the project or a bot's worktree. Your own `fuseraft settings set --project` keeps a file you'd approved (or one that needed no approval) approved. Approvals are kept in `~/.fuseraft/trusted-settings.json`, and a bot can't write that file, the global config or a bot file.
+
+**MCP servers** use the same fields as in a [team file](mcp.md#mcpserverconfig-fields), and you add them by editing the file:
+
+```json
+{
+  "mcpServers": [
+    { "name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"] },
+    { "name": "tickets", "transport": "http", "url": "https://mcp.acme.example/mcp" }
+  ]
+}
+```
+
+A server runs its command on your machine, as you, so the approval prompt shows each one's full command line or URL, with its environment, headers and working directory, and any change to them needs a new approval. Values are literal: `${VAR}` and `oauth.clientSecret` are refused, so a server that needs a secret belongs in your own config (`/mcp add`). A project server doesn't replace one of yours or the launcher's with the same name. `/mcp` marks it "from this project", and `/mcp remove` disconnects it for the chat; it's back next time unless you take it out of the file or run `fuseraft settings trust --revoke`.
 
 **Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox, turn tools off, add deny rules, lower the turn's token cap and turn the approval policy off, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools or plugins into your global defaults, and `/tools reset` keeps them as the project set them. A bot ignores a project's approval policy, as it does yours.
 

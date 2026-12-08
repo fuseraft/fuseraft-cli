@@ -165,6 +165,8 @@ internal sealed class ReplSessionContext
     // The project's repl.maxTurnInputTokens, which only lowers the user's cap, and its approved memory.model.
     public int? ProjectMaxTurnInputTokens { get; init; }
     public string? ProjectMemoryModel { get; init; }
+    // The project's approved mcpServers, for /mcp to say where one came from and to reconnect it.
+    public IReadOnlyList<McpServerConfig> ProjectMcpServers { get; init; } = [];
     public ChatOptions? ChatOptions;
 
     // Per-plugin capability restrictions set via /tools restrict, using the same

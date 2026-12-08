@@ -80,6 +80,8 @@ public sealed class SettingsTrustCommand : Command<SettingsTrustSettings>
             AnsiConsole.MarkupLine("[dim]Models run on your provider, with your key; --model still picks the chat's.[/]");
         if (project.ApprovalPolicy is { } policy && !ProjectSettings.IsOff(policy))
             AnsiConsole.MarkupLine("[yellow]The approval policy lets tool calls it allows run without asking you.[/]");
+        if (project.McpServers.Count > 0)
+            AnsiConsole.MarkupLine("[yellow]An MCP server runs that command on your machine, as you, or sends your chats' tool calls to that URL. Approve only ones you know.[/]");
         if (project.Plugins.Count > 0)
             AnsiConsole.MarkupLine("[dim]Plugins give the model more tools, such as HTTP requests or deleting files.[/]");
         if (!project.DenyCredentialFiles)

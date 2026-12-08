@@ -3363,7 +3363,7 @@ Configs created before this file was sectioned (a flat `{"modelId": ..., "endpoi
 
 ### `fuseraft settings trust`
 
-Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers, models, plugins, approval policy and `security.denyCredentialFiles` aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools, deny rules, a lower turn cap, `approvalPolicy: off`) always apply. See [Project settings](repl.md#project-settings).
+Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers, models, plugins, MCP servers, approval policy and `security.denyCredentialFiles` aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools, deny rules, a lower turn cap, `approvalPolicy: off`) always apply. See [Project settings](repl.md#project-settings).
 
 | Option | Description |
 |--------|-------------|
