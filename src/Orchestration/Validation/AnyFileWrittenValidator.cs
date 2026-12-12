@@ -6,7 +6,7 @@ using fuseraft.Core.Models;
 namespace fuseraft.Orchestration.Validation;
 
 /// <summary>
-/// Blocks a handoff unless the source agent completed real work during the current turn.
+/// Blocks a handoff unless the source agent completed real work during its current visit.
 /// "Real work" means at least one of:
 /// <list type="bullet">
 ///   <item>A <c>write_file</c> or <c>patch_file</c> tool call completed (the normal path), OR</item>
@@ -22,8 +22,8 @@ namespace fuseraft.Orchestration.Validation;
 /// Detection uses <see cref="FunctionResultContent"/> in <c>Role=Tool</c> messages (written
 /// by the agent infrastructure only after the plugin function returned) and
 /// <see cref="FunctionCallContent"/> in <c>Role=Assistant</c> messages (to recover the
-/// original command arguments via CallId). Both are scoped to the current turn — the search
-/// stops at the first <c>Role=User</c> message boundary.
+/// original command arguments via CallId). Both are scoped to the current visit — the search
+/// stops at the last transition marker or another agent's reply.
 /// </summary>
 public sealed class AnyFileWrittenValidator(
     string? shellFallbackPattern = null,
@@ -40,12 +40,12 @@ public sealed class AnyFileWrittenValidator(
         bool hasDepShell  = false;
         bool hasGitCommit = false;
 
-        for (int i = history.Count - 1; i >= 0; i--)
+        var visitStart = OrchestratorHelpers.CurrentVisitStart(history);
+        for (int i = history.Count - 1; i >= visitStart; i--)
         {
             var msg = history[i];
 
-            // User messages mark the boundary between turns — stop here.
-            if (msg.Role == ChatRole.User) break;
+            // Corrections don't end the agent's visit; evidence from its earlier tries still counts.
 
             if (msg.Role == ChatRole.Tool)
             {

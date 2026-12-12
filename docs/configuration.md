@@ -103,6 +103,7 @@ artifacts:
 **What fuseraft does with an artifact**
 
 - Agents list artifacts under `reads` and `writes`. fuseraft tells each agent the artifact's path and, for writers, its shape, so you never repeat them in `instructions`.
+- A write that leaves an artifact without a field a gate reads (a `filesWritten: brief.files_to_change` field, a required `shape` field) is answered with an error in the writer's own turn, so the writer fixes it rather than a later agent stalling on a file it can't change. If the artifact had every field before, that version is put back.
 - A `reads` artifact is included in the agent's context whenever the file exists.
 - A gate that names the artifact checks that it exists and matches its shape. See [Gates](#gates).
 
@@ -402,10 +403,10 @@ requires:
 | `testReport` | a test report artifact | The report exists and has results. Options: `noFailures` (default `true`): no result is `FAIL`. `hasAssertions` (default `true`): every `PASS` names a command that actually ran this run. |
 | `relatedTestsPass` | — | The tests related to the files changed this run pass. Needs `advanced.testSelector`. |
 | `acceptanceCriteriaPassed` | the brief artifact | Every acceptance criterion with `expected_output_contains` was met by a successful command's output this run. |
-| `reviewJudgement` | optionally, the brief artifact | The agent's last message holds a ```` ```json {"review": [...]} ```` block with a PASS/FAIL verdict and evidence per criterion, no FAIL, and a successful shell command this turn if any verdict is PASS. |
-| `anyFileWritten` | — | The agent wrote at least one file this turn. Option: `fallback`, a command pattern that also counts. |
+| `reviewJudgement` | optionally, the brief artifact | The agent's last message holds a ```` ```json {"review": [...]} ```` block with a PASS/FAIL verdict and evidence per criterion, no FAIL, and a successful shell command since the agent took over if any verdict is PASS. |
+| `anyFileWritten` | — | The agent wrote at least one file since it took over (corrections included). Option: `fallback`, a command pattern that also counts. |
 | `noRepeatedShellFailures` | a pattern | The agent's recent runs of matching commands aren't failing over and over. |
-| `sessionContextWritten` | — | The agent wrote a summary with `session_context_write` this turn. |
+| `sessionContextWritten` | — | The agent wrote a summary with `session_context_write` since it took over. |
 
 All gates on an edge must pass. Unknown check names, unknown options and references to undeclared artifacts are load errors.
 

@@ -131,6 +131,9 @@ public sealed class AgentOrchestrator(
     /// <inheritdoc/>
     public bool ReachedEnd { get; private set; }
 
+    /// <inheritdoc/>
+    public string? FinishedBy { get; private set; }
+
     /// <summary>
     /// Stamps the session ID onto routing/termination strategies so governance audit events
     /// carry a correlation ID. Called from the CLI after the checkpoint session ID is known.
@@ -333,6 +336,7 @@ public sealed class AgentOrchestrator(
         // A fan-out counts as one turn toward MaxTurns however many items it ran.
         int fanOutExtraTurns = priorHistory?.Count(m => m.Role == MessageRole.Assistant && !m.CountsAsTurn) ?? 0;
         ReachedEnd = false;
+        FinishedBy = null;
 
         // The turn cap runs after selection, so a handoff to end on the last allowed turn still finishes the run.
         bool TurnCapReached()
@@ -491,8 +495,10 @@ public sealed class AgentOrchestrator(
                     foreach (var m in mergedMessages)
                         history.Add(m);
 
-                    // Yield an AgentMessage per branch and accumulate token usage.
+                    // Record every branch before yielding any: the consumer may stop reading after a message
+                    // (to compact), and a later branch's turn_end would then never be emitted.
                     var branchIndex = 0;
+                    var branchMessages = new List<AgentMessage>();
                     foreach (var (branchAgent, branchResponse) in branchResults)
                     {
                         var branchMsg = new AgentMessage
@@ -531,8 +537,11 @@ public sealed class AgentOrchestrator(
                             }
                         }
 
-                        yield return branchMsg;
+                        branchMessages.Add(branchMsg);
                     }
+
+                    foreach (var branchMsg in branchMessages)
+                        yield return branchMsg;
 
                     if (config.MaxTotalTokens is { } pLimit && cumulativeTokens > pLimit)
                         throw new BudgetExceededException(cumulativeTokens, pLimit);
@@ -554,6 +563,7 @@ public sealed class AgentOrchestrator(
                     _ = eventEmitter.EmitAsync(EventTypes.TerminationSatisfied,
                         payload: new { turn, reason = "flow_complete" });
                 ReachedEnd = true;
+                FinishedBy = (selection as StateMachineSelectionStrategy)?.FinishedBy;
                 break;
             }
             if (TurnCapReached()) break;
@@ -671,6 +681,12 @@ public sealed class AgentOrchestrator(
             if (warnThreshold > 0 && agentMessage.Usage?.InputTokens is { } inputToks && inputToks > warnThreshold)
                 TokenBudgetWarning?.Invoke(agentMessage.AgentName, inputToks, warnThreshold);
 
+            // Record the turn (events, change log, memory) before yielding: the consumer may stop
+            // reading after this message to compact, and code after a yield then never runs. A turn
+            // left unrecorded made its commands and writes invisible to the next gate check, and
+            // credited them to whichever agent flushed next.
+            await PostTurnSideEffectsAsync(agentMessage, response, history, cancellationToken);
+
             // Yield before checking the budget so the agent's response is always visible
             // in the transcript even when this turn pushed over the limit — the work was
             // done and the tokens were already consumed regardless.
@@ -678,8 +694,6 @@ public sealed class AgentOrchestrator(
 
             if (config.MaxTotalTokens is { } limit && cumulativeTokens > limit)
                 throw new BudgetExceededException(cumulativeTokens, limit);
-
-            await PostTurnSideEffectsAsync(agentMessage, response, history, cancellationToken);
 
             // Periodic verifier: run the meta-agent every N turns to audit evidence, OR
             // immediately when a ConflictingEvidence / NoProgress correction was injected this
@@ -1014,6 +1028,17 @@ public sealed class AgentOrchestrator(
             if (vMsg.Role == ChatRole.Assistant && string.IsNullOrEmpty(vMsg.AuthorName))
                 vMsg.AuthorName = verifierAgent.Name;
             history.Add(vMsg);
+        }
+
+        // Flush under the verifier's name; left queued, its commands were credited to the next
+        // agent's turn and could satisfy that agent's commandSucceeded gate.
+        if (changeTracker is not null)
+        {
+            try { await changeTracker.FlushTurnAsync(verifierAgent.Name ?? AgentNames.Verifier, currentTurn, CancellationToken.None); }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "ChangeTracker flush failed for verifier turn {Turn}.", currentTurn);
+            }
         }
 
         // When the verifier reports a finding, inject an explicit correction message

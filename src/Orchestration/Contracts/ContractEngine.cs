@@ -487,12 +487,16 @@ public sealed class ContractEngine
         try
         {
             var raw = await File.ReadAllTextAsync(reportPath, ct);
-            report = JsonSerializer.Deserialize<TestReportDoc>(raw, JsonOpts);
+            report = JsonSerializer.Deserialize<TestReportDoc>(AgentJson.Repair(raw), JsonOpts);
         }
         catch (Exception ex)
         {
             return (false,
-                $"Contract '{contractName}' error: could not parse test report '{reportPath}': {ex.Message}");
+                $"Contract '{contractName}' error: could not parse test report '{reportPath}': {ex.Message}\n\n" +
+                "Rewrite it as valid JSON with write_file:\n" +
+                "1. Escape quotes inside strings as \\\" and backslashes as \\\\.\n" +
+                "2. Cite each result's command exactly as you ran it.\n" +
+                BuildTestReportTemplate(reportPath));
         }
 
         if (report?.Results is null || report.Results.Count == 0)
@@ -521,14 +525,16 @@ public sealed class ContractEngine
 
         if (pred.HasAssertions == true && _validationConfig?.ChangeLogPath is { } logPath)
         {
-            var succeededCommands = (await LoadSucceededCommandsAsync(ct))
+            // Any exit code counts: a negative test ("an unknown city exits 1") cites a command that
+            // ran and failed on purpose. Whether the criterion passed is the row's status, not this.
+            var ranCommands = (await LoadRunCommandsAsync(ct))
                 .Select(NormalizeWhitespace)
                 .ToList();
 
-            if (succeededCommands.Count > 0)
+            if (ranCommands.Count > 0)
             {
                 // Each result's claimed command must itself have actually run — i.e. it must be
-                // a substring of (or equal to) some command that succeeded. Only that direction
+                // a substring of (or equal to) some command that ran. Only that direction
                 // counts: a real "pytest" run does NOT verify a fabricated, more specific claim
                 // like "pytest tests/test_foo.py::test_bar" just because "pytest" appears inside
                 // it — that's exactly the per-test fabrication pattern this check exists to catch.
@@ -542,7 +548,7 @@ public sealed class ContractEngine
                             .Where(c => !string.IsNullOrWhiteSpace(c))
                             .Select(c => NormalizeWhitespace(c!));
                         return !claims.Any(rc =>
-                            succeededCommands.Any(sc => sc.Contains(rc, StringComparison.OrdinalIgnoreCase)));
+                            ranCommands.Any(sc => sc.Contains(rc, StringComparison.OrdinalIgnoreCase)));
                     })
                     .ToList();
 
@@ -570,7 +576,7 @@ public sealed class ContractEngine
 
         try
         {
-            var raw = await File.ReadAllTextAsync(briefPath, ct);
+            var raw = AgentJson.Repair(await File.ReadAllTextAsync(briefPath, ct));
             using var doc = JsonDocument.Parse(raw);
 
             // Accept both camelCase and PascalCase property names.
@@ -731,7 +737,15 @@ public sealed class ContractEngine
         if (_evidenceStore is not null)
             return (await _evidenceStore.GetSucceededCommandsAsync(ct)).ToList();
 
-        return await LoadSucceededCommandsFromChangeLogAsync(ct);
+        return await LoadCommandsFromChangeLogAsync(succeededOnly: true, ct);
+    }
+
+    private async Task<List<string>> LoadRunCommandsAsync(CancellationToken ct)
+    {
+        if (_evidenceStore is not null)
+            return (await _evidenceStore.GetRunCommandsAsync(ct)).ToList();
+
+        return await LoadCommandsFromChangeLogAsync(succeededOnly: false, ct);
     }
 
     private async Task<HashSet<string>> LoadWrittenFilesFromChangeLogAsync(CancellationToken ct)
@@ -759,7 +773,7 @@ public sealed class ContractEngine
         catch { return []; }
     }
 
-    private async Task<List<string>> LoadSucceededCommandsFromChangeLogAsync(CancellationToken ct)
+    private async Task<List<string>> LoadCommandsFromChangeLogAsync(bool succeededOnly, CancellationToken ct)
     {
         var logPath = _validationConfig?.ChangeLogPath;
         if (logPath is null || !File.Exists(logPath))
@@ -776,7 +790,7 @@ public sealed class ContractEngine
 
             return entries
                 .SelectMany(e => e.CommandsRun)
-                .Where(c => c.Succeeded && !string.IsNullOrWhiteSpace(c.Command))
+                .Where(c => (c.Succeeded || !succeededOnly) && !string.IsNullOrWhiteSpace(c.Command))
                 .Select(c => c.Command!)
                 .ToList();
         }
@@ -849,6 +863,7 @@ public sealed class ContractEngine
     // and returns the inner JSON so downstream parse code can work correctly.
     internal static string TryUnwrapDoubleSerializedJson(string raw)
     {
+        raw = AgentJson.Repair(raw);
         var trimmed = raw.AsSpan().Trim();
         if (trimmed.Length < 2 || trimmed[0] != '"') return raw;
         try

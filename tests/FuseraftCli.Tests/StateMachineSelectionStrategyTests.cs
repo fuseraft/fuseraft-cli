@@ -187,6 +187,18 @@ public sealed class StateMachineSelectionStrategyTests
     }
 
     [Fact]
+    public async Task RouteToEnd_RecordsWhoFinishedTheRun()
+    {
+        var sm = Machine(new TransitionConfig { To = "end", Signal = "end" }, op: null);
+        var history = new List<ChatMessage> { Handoff("Lead", "end") };
+        sm.SetHistory(history);
+        Assert.Null(sm.FinishedBy);
+
+        Assert.Null(await sm.SelectAsync(Pool, history));
+        Assert.Equal("Lead", sm.FinishedBy);
+    }
+
+    [Fact]
     public async Task Approve_NotRequested_NeverAsks()
     {
         var op = new Operator(approve: false);

@@ -48,6 +48,7 @@ public sealed class HandoffPlugin
     public const string GoalArgumentName        = "goal";
     public const string BackgroundArgumentName   = "background";
     public const string ConstraintsArgumentName  = "constraints";
+    public const string ReportArgumentName       = "report";
 
     [Description("Signal completion and hand off to the next workflow step. Must be the last tool call.")]
     public string Handoff(
@@ -58,6 +59,8 @@ public sealed class HandoffPlugin
         [Description("What you already learned, tried, or ruled out that the receiving agent needs to know. Do not assume it can see your reasoning.")]
         string? background = null,
         [Description("Explicit constraints the receiving agent must respect, one per line.")]
-        string? constraints = null)
+        string? constraints = null,
+        [Description("A block your route's checks read, such as the ```json review block, when it isn't in your reply text.")]
+        string? report = null)
         => route_keyword;
 }

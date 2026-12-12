@@ -56,7 +56,8 @@ public sealed class TeamPromptTests : IDisposable
         Assert.Contains("### What the checks need", reviewer);
         Assert.Contains("{\"review\": [{\"criterion\"", reviewer);
         Assert.Contains("one entry per acceptance criterion", reviewer);
-        Assert.Contains("shell_run you ran this turn", reviewer);
+        Assert.Contains("shell_run that succeeded since you took over", reviewer);
+        Assert.Contains("handoff's `report` argument", reviewer);
     }
 
     [Fact]

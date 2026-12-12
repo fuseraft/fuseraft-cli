@@ -6,7 +6,7 @@ namespace fuseraft.Orchestration.Validation;
 /// <summary>
 /// Blocks a handoff route unless the source agent called <c>session_context_write</c>
 /// (<see cref="fuseraft.Infrastructure.Plugins.SessionContextPlugin.WriteAsync"/>) during the
-/// current turn.
+/// current visit (its turns since it took over, corrections included).
 ///
 /// <para>
 /// Not auto-attached — opt in explicitly with <c>Validators: [RequireSessionContextWrite]</c>
@@ -27,12 +27,12 @@ public sealed class RequireSessionContextWriteValidator : IRoutingValidator
         IList<ChatMessage> history,
         CancellationToken cancellationToken = default)
     {
-        for (int i = history.Count - 1; i >= 0; i--)
+        var visitStart = OrchestratorHelpers.CurrentVisitStart(history);
+        for (int i = history.Count - 1; i >= visitStart; i--)
         {
             var msg = history[i];
 
-            // User messages mark the turn boundary — stop here.
-            if (msg.Role == ChatRole.User) break;
+            // Corrections don't end the agent's visit; evidence from its earlier tries still counts.
 
             if (msg.Role != ChatRole.Tool) continue;
 

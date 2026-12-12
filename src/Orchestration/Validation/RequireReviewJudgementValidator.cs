@@ -1,3 +1,4 @@
+using fuseraft.Orchestration.Contracts;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -46,15 +47,17 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
         IList<ChatMessage> history,
         CancellationToken cancellationToken = default)
     {
-        // Walk backward through the current turn to find the Reviewer's last text message.
-        for (int i = history.Count - 1; i >= 0; i--)
+        // The Reviewer's last text in this visit: a reply that only calls handoff after a correction
+        // is judged by the review block it already wrote.
+        var visitStart = OrchestratorHelpers.CurrentVisitStart(history);
+        for (int i = history.Count - 1; i >= visitStart; i--)
         {
             var msg = history[i];
-            if (msg.Role == ChatRole.User) break;
-            if (msg.Role == ChatRole.Tool)  continue;
+            if (msg.Role != ChatRole.Assistant) continue;
 
-            var content = msg.Text;
-            if (string.IsNullOrWhiteSpace(content)) continue;
+            var content = string.Join("\n\n", new[] { msg.Text, OrchestratorHelpers.HandoffReport(msg) }
+                .Where(t => !string.IsNullOrWhiteSpace(t)));
+            if (content.Length == 0) continue;
 
             // Found the Reviewer's last substantive message. Check for a review block.
             if (TryParseReviewBlock(content, out var judgement) && judgement!.Review is { Count: > 0 })
@@ -67,7 +70,7 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
 
                 if (!hasValidEntry) break; // fall through to the structured-block error below
 
-                // Require at least one successful shell_run in this Reviewer turn.
+                // Require at least one successful shell_run in this Reviewer visit.
                 // Code inspection alone cannot confirm behavioral or runtime criteria —
                 // the Reviewer must execute something (build, tests, or the use-case itself)
                 // and reference the output in their evidence.
@@ -98,11 +101,11 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
                 if (coverageError is not null)
                     return Task.FromResult(RoutingValidationResult.Fail(coverageError));
 
-                if (hasAnyPass && !CurrentTurnHasSuccessfulShellRun(history))
+                if (hasAnyPass && !CurrentVisitHasSuccessfulShellRun(history))
                 {
                     return Task.FromResult(RoutingValidationResult.Fail(
                         "Approval blocked: review contains PASS verdicts but no shell command " +
-                        "was successfully run this turn.\n\n" +
+                        "has succeeded since you took over.\n\n" +
                         "Code inspection alone is not sufficient — the Reviewer must execute " +
                         "something to confirm behavioral correctness:\n\n" +
                         "  1. Run a verification command with shell_run:\n" +
@@ -119,22 +122,19 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
             // The Reviewer's message is present but lacks a valid judgement block — fail.
             return Task.FromResult(RoutingValidationResult.Fail(
                 "Approval blocked: response has no structured review block.\n\n" +
-                "Add a ```json block before you hand off:\n\n" +
+                "Add a ```json block to your reply, or pass it as handoff's `report` argument:\n\n" +
                 "```json\n{ \"review\": [{ \"criterion\": \"...\"," +
                 " \"verdict\": \"PASS\", \"evidence\": \"...\" }] }\n```\n\n" +
                 "Cover every acceptance criterion. Use PASS or FAIL. Then hand off again."));
         }
 
-        // No Reviewer message found in history at all.
+        // No text from the Reviewer in this visit.
         return Task.FromResult(RoutingValidationResult.Fail(
-            "Approval blocked: your last reply had no text content at all — you called the " +
-            "routing tool without writing anything first. This validator reads your reply's " +
-            "visible text; a tool call alone, with no accompanying text, has nothing for it to " +
-            "check.\n\n" +
-            "Write the ```json review block as text in this same reply " +
-            "(before or alongside calling the handoff tool) — do not call handoff with an empty " +
-            "or missing text response, even if you believe you already reviewed everything in an " +
-            "earlier turn."));
+            "Approval blocked: no review block reached the check. Your replies had no visible text, " +
+            "and a review written only in your reasoning can't be read.\n\n" +
+            "1. Call handoff again with the review in its `report` argument:\n" +
+            "   {\"review\": [{\"criterion\": \"...\", \"verdict\": \"PASS\", \"evidence\": \"...\"}]}\n" +
+            "2. Give one entry per acceptance criterion; the evidence names what you ran."));
     }
 
     // When briefPath is set, loads acceptance_criteria count from brief.json and returns
@@ -150,7 +150,7 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
         try
         {
             var json = File.ReadAllText(briefPath);
-            var root = JsonNode.Parse(json);
+            var root = JsonNode.Parse(AgentJson.Repair(json));
             var arr  = root?["acceptance_criteria"] as JsonArray;
             criteriaCount = arr?.Count ?? 0;
         }
@@ -173,27 +173,23 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
             $"Then hand off again.";
     }
 
-    // Scans the current turn (back to the last user boundary) for a shell_run result
-    // that did not produce an error or non-zero exit code.
-    private static bool CurrentTurnHasSuccessfulShellRun(IList<ChatMessage> history)
+    // Scans the current visit for a shell_run result without an error or non-zero exit. A visit spans the
+    // agent's retries after corrections: a command it ran before a rejected handoff still ran.
+    private static bool CurrentVisitHasSuccessfulShellRun(IList<ChatMessage> history)
     {
-        // Phase 1: build a callId → functionName map from assistant messages in this turn.
+        var start = OrchestratorHelpers.CurrentVisitStart(history);
+
         var callIdToName = new Dictionary<string, string>(StringComparer.Ordinal);
-        for (int i = history.Count - 1; i >= 0; i--)
+        for (int i = start; i < history.Count; i++)
         {
-            if (history[i].Role == ChatRole.User) break;
             if (history[i].Role != ChatRole.Assistant) continue;
             foreach (var item in history[i].Contents)
-            {
                 if (item is FunctionCallContent fcc && fcc.CallId is not null && fcc.Name is not null)
                     callIdToName.TryAdd(fcc.CallId, fcc.Name);
-            }
         }
 
-        // Phase 2: find a shell_run result with no error/exit prefix.
-        for (int i = history.Count - 1; i >= 0; i--)
+        for (int i = start; i < history.Count; i++)
         {
-            if (history[i].Role == ChatRole.User) break;
             if (history[i].Role != ChatRole.Tool) continue;
 
             foreach (var item in history[i].Contents)
@@ -246,7 +242,7 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
         judgement = null;
         try
         {
-            judgement = JsonSerializer.Deserialize<ReviewJudgement>(json, JsonOpts);
+            judgement = JsonSerializer.Deserialize<ReviewJudgement>(AgentJson.Repair(json), JsonOpts);
             return judgement?.Review is not null;
         }
         catch { return false; }

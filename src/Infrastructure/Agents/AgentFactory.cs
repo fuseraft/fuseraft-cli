@@ -48,7 +48,8 @@ public sealed class AgentFactory(
     AgentSkillsProvider? skillsProvider = null,
     ToolResultArtifactStore? toolArtifactStore = null,
     AdaptiveTrimTracker? adaptiveTrimTracker = null,
-    FileLedger? fileLedger = null)
+    FileLedger? fileLedger = null,
+    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null)
 {
     private string? _sessionId;
     private readonly ILogger _logger =
@@ -82,7 +83,7 @@ public sealed class AgentFactory(
     // after construction completes, so it's unrestricted.
     private AgentMiddlewareBuilder? _middlewareBuilderLazy;
     private AgentMiddlewareBuilder _middlewareBuilder =>
-        _middlewareBuilderLazy ??= new(_logger, changeTracker, securityConfig, governanceKernel, adaptiveTrimTracker);
+        _middlewareBuilderLazy ??= new(_logger, changeTracker, securityConfig, governanceKernel, adaptiveTrimTracker, artifactGuard);
 
     /// <summary>
     /// Returns the number of tool functions registered for the named agent, or 0 if the

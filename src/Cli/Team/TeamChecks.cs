@@ -141,7 +141,7 @@ internal static class TeamChecks
                 state.NeedsTestSelector(at);
                 return new([new() { Type = PredicateType(check) }], "the tests related to the files you changed pass");
             case "anyFileWritten":
-                return Validator(ValidatorNames.RequireWriteFile, Opt("fallback"), "you wrote at least one file this turn");
+                return Validator(ValidatorNames.RequireWriteFile, Opt("fallback"), "you wrote at least one file since you took over");
             case "reviewJudgement":
                 if (Text() is { } reviewArt) NoteBriefArtifact(reviewArt, team, at, state, check);
                 return Validator(ValidatorNames.RequireReviewJudgement, null, "your review states a verdict backed by evidence") with
@@ -169,7 +169,9 @@ internal static class TeamChecks
         "`{\"review\": [{\"criterion\": \"...\", \"verdict\": \"PASS\", \"evidence\": \"...\"}]}`. " +
         "Give one entry per acceptance criterion in the brief; fewer entries than criteria fails the check. " +
         "Each entry needs the criterion, a verdict of exactly PASS or FAIL, and evidence naming what you ran or inspected. " +
-        "Any PASS needs a shell_run you ran this turn that succeeded; a result from an earlier turn doesn't count. " +
+        "If you hand off without writing that reply text, pass the same JSON as handoff's `report` argument; a review " +
+        "written only in your reasoning can't be checked. " +
+        "Any PASS needs a shell_run that succeeded since you took over. " +
         "If any criterion is FAIL, don't approve: take the route that sends the work back.";
 
     // The engine matches each claimed command against the commands that really ran; a Tester that ran one

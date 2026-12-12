@@ -90,7 +90,7 @@ flow:
           - testReport: testResults
 ```
 
-**Require a structured verdict to finish.** `reviewJudgement` stops a run ending on a vague "looks good": the Reviewer must give a PASS/FAIL verdict with evidence per acceptance criterion, and must have run something this turn if it claims PASS.
+**Require a structured verdict to finish.** `reviewJudgement` stops a run ending on a vague "looks good": the Reviewer must give a PASS/FAIL verdict with evidence per acceptance criterion, and must have run something since it took over if it claims PASS.
 
 ```yaml
     Reviewer:

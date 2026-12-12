@@ -116,6 +116,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
     /// <summary>Returns the name of the state the machine is currently in.</summary>
     public string CurrentState => _currentState;
 
+    /// <summary>The agent whose route to <c>end</c> finished the run; null until one does.</summary>
+    public string? FinishedBy { get; private set; }
+
     /// <summary>
     /// Overrides the current state. Used after compaction to restore the machine to the
     /// state it was in before the history was trimmed, preventing a spurious reset to the
@@ -381,6 +384,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     _logger.LogDebug("[StateMachine] Transition '{From}' → '{To}' reached the end of the flow",
                         _currentState, targetState);
                     _visitedStates.Add(_currentState);
+                    FinishedBy    = state.Agent;
                     _currentState = targetState;
                     return null;
                 }

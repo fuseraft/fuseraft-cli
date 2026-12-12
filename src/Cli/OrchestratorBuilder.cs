@@ -931,7 +931,8 @@ public static class OrchestratorBuilder
 
         var strategyFactory = new StrategyFactory(eventEmitter, loggerFactory, governanceKernel, evidenceStore, config.TestSelector, resolvedSandbox, humanApprovalService);
 
-        var agentFactory = new AgentFactory(chatClientFactory, infra.PluginRegistry, config.Security, changeTracker, config.Scratchpad, config.Chatroom, governanceKernel, infra.IdentityRegistry, eventEmitter, loggerFactory, BuildSkillsProvider(loggerFactory), infra.ToolArtifactStore, infra.AdaptiveTrimTracker, FileLedger.Shared);
+        var agentFactory = new AgentFactory(chatClientFactory, infra.PluginRegistry, config.Security, changeTracker, config.Scratchpad, config.Chatroom, governanceKernel, infra.IdentityRegistry, eventEmitter, loggerFactory, BuildSkillsProvider(loggerFactory), infra.ToolArtifactStore, infra.AdaptiveTrimTracker, FileLedger.Shared,
+            fuseraft.Orchestration.Contracts.ArtifactWriteGuard.For(config.Contracts, config.Validation?.BriefPath));
 
         // Context assembly pipeline: memory, the agent's view of history, and metrics for every agent turn.
         var pipelineLogger  = loggerFactory.CreateLogger<fuseraft.Orchestration.Context.ContextAssemblyPipeline>();

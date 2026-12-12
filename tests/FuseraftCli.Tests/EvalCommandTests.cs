@@ -253,6 +253,30 @@ public sealed class EvalCommandTests : IDisposable
         Assert.False(result.Passed);
     }
 
+    [Fact]
+    public void Score_FinisherRoutedByKeyword_ScoresItsReplyNotAnEarlierHandoff()
+    {
+        // The Reviewer ended the run with APPROVED in its reply, not a handoff call; the
+        // Developer's earlier handoff must not be scored as the result.
+        var messages = new List<AgentMessage>
+        {
+            new()
+            {
+                AgentName = "Developer", Content = "Implemented the change.", Role = "assistant",
+                ToolCalls = [new ToolCallRecord("handoff", "route_keyword=Reviewer", true)],
+            },
+            new() { AgentName = "Reviewer", Content = "All checks pass. APPROVED", Role = "assistant" },
+        };
+        var sessionResult = new SessionResult(true, null, messages, TimeSpan.FromMilliseconds(500), FinishedBy: "Reviewer");
+
+        var result = EvalCommand.Score(
+            new EvalCase { Id = "t1", ExpectRegex = [@"\bAPPROVED\b"] },
+            sessionResult,
+            "sid1");
+
+        Assert.True(result.Passed);
+    }
+
     // ── Score — forbidden_keywords ────────────────────────────────────────────
 
     [Fact]

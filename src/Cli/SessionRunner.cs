@@ -22,7 +22,8 @@ public sealed record SessionResult(
     bool Succeeded,
     string? ErrorMessage,
     List<AgentMessage> Messages,
-    TimeSpan Elapsed);
+    TimeSpan Elapsed,
+    string? FinishedBy = null);
 
 /// <summary>
 /// Runs the main agent streaming loop for a session, handling HITL mode,
@@ -306,7 +307,7 @@ public sealed class SessionRunner(
 
         await FinalizeSessionAsync(succeeded, errorMessage, task, sessionClock.Elapsed, checkpoint);
 
-        return new SessionResult(succeeded, errorMessage, messages, sessionClock.Elapsed);
+        return new SessionResult(succeeded, errorMessage, messages, sessionClock.Elapsed, orchestrator.FinishedBy);
     }
 
     /// <summary>

@@ -222,6 +222,100 @@ public sealed class RequireReviewJudgementValidatorTests : IDisposable
         Assert.False(result.IsValid);
     }
 
+    private const string PassBlock =
+        "```json\n{\"review\":[{\"criterion\":\"Feature works\",\"verdict\":\"PASS\",\"evidence\":\"ran it\"}]}\n```\n\nAPPROVED";
+
+    private static ChatMessage Correction() => new(ChatRole.User, "RETRY 2/3 — Approval blocked: ...");
+
+    private static ChatMessage HandoffOnly() =>
+        new(ChatRole.Assistant, [new FunctionCallContent("h1", "handoff", new Dictionary<string, object?> { ["route_keyword"] = "APPROVED" })])
+        { AuthorName = "Reviewer" };
+
+    // A correction re-invokes the Reviewer; the command it ran before the rejected handoff still ran.
+    [Fact]
+    public async Task ShellRunBeforeACorrection_StillCounts()
+    {
+        var (shCall, shResult) = ShellRunMsg();
+        var history = new List<ChatMessage>
+        {
+            UserMsg(), shCall, shResult, ReviewerMsg("Looks fine. APPROVED"),
+            Correction(), ReviewerMsg(PassBlock),
+        };
+
+        var result = await _validator.ValidateAsync(history);
+        Assert.True(result.IsValid, result.ErrorMessage);
+    }
+
+    // After a correction the Reviewer often just calls handoff again; the block it wrote this visit is judged.
+    [Fact]
+    public async Task HandoffWithoutText_AfterACorrection_JudgesTheBlockWrittenThisVisit()
+    {
+        var (shCall, shResult) = ShellRunMsg();
+        var history = new List<ChatMessage>
+        {
+            UserMsg(), ReviewerMsg(PassBlock), Correction(), shCall, shResult, HandoffOnly(),
+        };
+
+        var result = await _validator.ValidateAsync(history);
+        Assert.True(result.IsValid, result.ErrorMessage);
+    }
+
+    private static ChatMessage HandoffWithReport(string report) =>
+        new(ChatRole.Assistant, [new FunctionCallContent("h2", "handoff",
+            new Dictionary<string, object?> { ["route_keyword"] = "APPROVED", ["report"] = report })])
+        { AuthorName = "Reviewer" };
+
+    // Reasoning models write the verdict in reasoning and reply with a bare handoff; the report argument carries it.
+    [Fact]
+    public async Task ReviewInHandoffReport_Passes()
+    {
+        var (shCall, shResult) = ShellRunMsg();
+        var history = new List<ChatMessage>
+        {
+            UserMsg(), shCall, shResult,
+            HandoffWithReport("""{"review":[{"criterion":"Feature works","verdict":"PASS","evidence":"ran it"}]}"""),
+        };
+
+        var result = await _validator.ValidateAsync(history);
+        Assert.True(result.IsValid, result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task FailVerdictInHandoffReport_StillBlocks()
+    {
+        var (shCall, shResult) = ShellRunMsg();
+        var history = new List<ChatMessage>
+        {
+            UserMsg(), shCall, shResult,
+            HandoffWithReport("""{"review":[{"criterion":"Feature works","verdict":"FAIL","evidence":"exit 1"}]}"""),
+        };
+
+        var result = await _validator.ValidateAsync(history);
+        Assert.False(result.IsValid);
+        Assert.Contains("FAIL verdict", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task BareHandoffWithNoReview_ToldToUseTheReportArgument()
+    {
+        var result = await _validator.ValidateAsync([UserMsg(), HandoffOnly()]);
+
+        Assert.False(result.IsValid);
+        Assert.Contains("`report` argument", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ShellRunByThePreviousAgent_DoesNotCount()
+    {
+        var (shCall, shResult) = ShellRunMsg();
+        shCall.AuthorName = "Tester";
+        var history = new List<ChatMessage> { shCall, shResult, UserMsg(), ReviewerMsg(PassBlock) };
+
+        var result = await _validator.ValidateAsync(history);
+        Assert.False(result.IsValid);
+        Assert.Contains("since you took over", result.ErrorMessage);
+    }
+
     // Brief-aware criterion coverage tests
 
     [Fact]
