@@ -77,9 +77,6 @@ public sealed record BotApprovalRule(string? ShellPrefix, bool AnyShell, string?
             || Name.Equals(request.Plugin, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static bool AnyAllows(IEnumerable<string> rules, BotApprovalRequest request) =>
-        rules.Select(r => Parse(r)).Any(r => r is not null && r.Allows(request));
-
     /// <summary>A program that runs whatever code its arguments hold.</summary>
     internal static bool IsInterpreter(string program) => Interpreters.Contains(program);
 
