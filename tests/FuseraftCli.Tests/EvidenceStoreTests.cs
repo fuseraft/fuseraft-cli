@@ -1,5 +1,5 @@
 using fuseraft.Core.Models.Repository;
-using fuseraft.Orchestration.Knowledge;
+using fuseraft.Orchestration.Tracking;
 
 namespace FuseraftCli.Tests;
 

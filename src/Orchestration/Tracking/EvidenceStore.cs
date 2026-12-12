@@ -6,7 +6,7 @@ using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
 
-namespace fuseraft.Orchestration.Knowledge;
+namespace fuseraft.Orchestration.Tracking;
 
 /// <summary>
 /// Manages the structured evidence graph: a typed, queryable log of every observable

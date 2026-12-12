@@ -5,7 +5,7 @@ using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
 
-namespace fuseraft.Orchestration.Knowledge;
+namespace fuseraft.Orchestration.Tracking;
 
 /// <summary>
 /// Append-only intent log stored at <c>.fuseraft/intents.json</c>.

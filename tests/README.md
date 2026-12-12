@@ -38,4 +38,3 @@ dotnet test tests/FuseraftCli.Tests
 | `ShellPluginTests.cs` | `ShellPlugin` executes commands and surfaces results |
 | `StrategyFactoryTests.cs` | `StrategyFactory` resolves the right selection strategy per config |
 | `ValidateConfigCommandTests.cs` | `validate-config` CLI command catches malformed configs |
-| `KnowledgeLayerRoundTripTests.cs` | Full knowledge layer round-trip: graph build → ADR creation → graph traversal → broker context assembly → provenance claim recording; also covers `ConfidenceComputer` tiers and GC dry-run correctness |

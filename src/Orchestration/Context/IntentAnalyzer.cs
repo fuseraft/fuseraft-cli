@@ -1,4 +1,4 @@
-namespace fuseraft.Orchestration.Knowledge;
+namespace fuseraft.Orchestration.Context;
 
 /// <summary>
 /// Signals extracted from a task description by <see cref="IntentAnalyzer"/>.
@@ -19,8 +19,7 @@ public sealed record IntentSignals
 }
 
 /// <summary>
-/// Extracts intent signals from a task or brief description for use by
-/// <see cref="KnowledgeRetriever"/> when querying the knowledge layer.
+/// Extracts intent signals from a task or brief description; memory ranking uses them as relevance terms.
 ///
 /// <para>Three signal classes are extracted:</para>
 /// <list type="bullet">

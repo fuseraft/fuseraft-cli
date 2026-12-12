@@ -6,7 +6,7 @@ namespace fuseraft.Core;
 /// Parses .fuseraft/.fuseraftignore and answers whether a virtual path is ephemeral.
 /// Virtual paths strip the global root and project slug:
 ///   ~/.fuseraft/sessions/{slug}/{id}/read_cache.json  → "sessions/{id}/read_cache.json"
-///   ~/.fuseraft/state/{slug}/knowledge_findings.json  → "state/knowledge_findings.json"
+///   ~/.fuseraft/state/{slug}/evidence.json            → "state/evidence.json"
 ///   ~/.fuseraft/logs/{slug}/app.log                   → "logs/app.log"
 /// Gitignore semantics: last matching rule wins; "!" negates.
 /// </summary>

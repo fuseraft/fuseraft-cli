@@ -2,7 +2,7 @@ using System.Text.Json;
 using fuseraft.Cli.Commands.Memory;
 using fuseraft.Cli.Protocol;
 using fuseraft.Core;
-using fuseraft.Core.Models.Knowledge;
+using fuseraft.Core.Models.Memory;
 using fuseraft.Infrastructure.Memory;
 
 namespace FuseraftCli.Tests;

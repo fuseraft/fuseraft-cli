@@ -154,7 +154,7 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         }
 
         await EnsureGitignoreEntryAsync(cancellationToken);
-        var knowledgeScaffold = await ScaffoldKnowledgeAsync(cancellationToken);
+        var ignoreScaffold = await ScaffoldFuseraftIgnoreAsync(cancellationToken);
 
         var model    = scaffold.Values["model"] ?? string.Empty;
         var endpoint = scaffold.Values["endpoint"];
@@ -164,7 +164,7 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         AnsiConsole.MarkupLine($"[green]✓[/] Config written → [bold]{Markup.Escape(output)}[/]");
         foreach (var file in scaffold.OtherFiles)
             AnsiConsole.MarkupLine($"  [green]↳[/] {Markup.Escape(Path.GetRelativePath(Directory.GetCurrentDirectory(), file.Path))}");
-        foreach (var (path, created) in knowledgeScaffold)
+        foreach (var (path, created) in ignoreScaffold)
         {
             var icon  = created ? "[green]✓[/]" : "[dim]·[/]";
             var label = created ? string.Empty  : " [dim](already exists)[/]";
@@ -288,21 +288,11 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         return string.IsNullOrWhiteSpace(path) ? defaultPath : path;
     }
 
-    private static async Task<IReadOnlyList<(string Path, bool Created)>> ScaffoldKnowledgeAsync(
+    private static async Task<IReadOnlyList<(string Path, bool Created)>> ScaffoldFuseraftIgnoreAsync(
         CancellationToken cancellationToken)
     {
         var result = new List<(string, bool)>();
-
-        // Directories — always created (idempotent). Decision/Objective plugins
-        // write into these and don't create them on demand.
-        var dirs = new[]
-        {
-            ".fuseraft/knowledge/decisions",
-            ".fuseraft/knowledge/repository",
-            ".fuseraft/knowledge/objectives",
-        };
-        foreach (var d in dirs)
-            Directory.CreateDirectory(d);
+        Directory.CreateDirectory(".fuseraft");
 
         // .fuseraftignore — only if absent.
         const string ignorePath = ".fuseraft/.fuseraftignore";

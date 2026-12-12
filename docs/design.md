@@ -73,14 +73,12 @@ Infrastructure/
 
 Orchestration/
   AgentOrchestrator.cs       — The loop for Steps flows (state machine selector, gates, verifier)
-  ContextAssemblyPipeline.cs — Unified context assembly: intent → memory → knowledge → history → prompt; single entry point for all agent invocations
+  ContextAssemblyPipeline.cs — Unified context assembly: intent → memory → history → prompt; single entry point for all agent invocations
   ConversationCompactor.cs   — LLM-based history summarization; injects tool-call trace into summary prompt
   ChangeTracker.cs           — Intercepts tool calls to record file/shell/git activity
   ContextWindowFilter.cs     — Applies per-agent context window config to conversation history
   EventEmitter.cs            — Appends structured JSONL events to a log file (turn_end, context_assembly, reasoning, ...)
-  GraphExpansionRetriever.cs — One-hop graph traversal for KnowledgeWeight.High agents
-  KnowledgeRetriever.cs      — Queries IKnowledgeLayer + RepositoryMemoryStore + RepositoryKnowledgeStore
-  ObservationExtractor.cs    — Extracts entity-scoped findings from tool call results; builds compaction tool traces
+  ToolTrace.cs               — Builds the tool-call trace a compaction summary carries
   MemoryManager.cs           — Aggregates IMemoryProvider instances; PreTurnAsync builds the memory block for every agent turn
   Strategies/             — StateMachineSelectionStrategy and the StrategyFactory that builds it
   Validation/             — History-based validators that gate checks run through ContractEngine
@@ -223,16 +221,14 @@ The general-purpose path. Drives any selection strategy through a single `while(
 2. Call `IContextAssemblyPipeline.AssembleAsync` — single entry point for all context construction:
    - Extracts intent signals (keywords, symbols, failure patterns) from the task
    - Loads and relevance-ranks the agent's persistent memories
-   - Retrieves knowledge from the ADR registry, repository graph, repository memory, and session findings store
    - Applies the agent's `ContextWindow` filter to the shared history (or `ContextAssembler.AssembleForAgentAsync` when a `Context:` spec is declared)
-   - Injects session context and the knowledge artifact (`[Pipeline Knowledge]`) into the message list
+   - Injects session context into the message list
    - Returns `AssembledContext` containing the final message list and `ContextAssemblyMetrics`
 3. Call `agent.RunAsync(assembled.Messages, null, null, ct)` via the governance circuit breaker
 4. Append all response messages to shared history with `AuthorName` set — the selector always reads from the full history
-5. Persist entity-scoped observations to `RepositoryKnowledgeStore` (post-turn)
-6. Emit `context_assembly` event with assembly metrics
-7. Yield the final text response as an `AgentMessage`
-8. Select again; a `null` selection (an edge to `end` whose gates passed) ends the run
+5. Emit `context_assembly` event with assembly metrics
+6. Yield the final text response as an `AgentMessage`
+7. Select again; a `null` selection (an edge to `end` whose gates passed) ends the run
 
 **Execution model:**
 
@@ -240,10 +236,9 @@ The general-purpose path. Drives any selection strategy through a single `while(
 START
   → SelectAgent             (IAgentSelector.SelectAsync)
   → AssembleContext         (IContextAssemblyPipeline.AssembleAsync)
-      intent → memory → knowledge → history filter → artifact injection
+      intent → memory → history filter → session context
   → InvokeAgent             (agent.RunAsync via circuit breaker)
   → AppendHistory           (always writes to shared history for routing)
-  → PersistFindings         (RepositoryKnowledgeStore, post-turn)
   → EmitContextAssembly     (EventEmitter context_assembly event)
   → CheckTurnCap            (MaxTurns)
   → SelectAgent             (null at `end` → END)
@@ -394,8 +389,6 @@ Plugins are `AIFunction`-providing objects registered in `PluginRegistry` and re
 | `Json` | `json_format`, `json_minify`, `json_get`, `json_keys`, `json_search`, `json_to_text`, `json_validate`, `json_merge` |
 | `Document` | `document_extract_text`, `document_get_info`, `document_list_sheets`, `document_get_sheet` |
 | `Search` | `search_content`, `search_symbol`, `search_callers` — finding files by name is `list_files` (FileSystem) |
-| `Decision` | `decision_search`, `decision_read`, `decision_create`, `decision_supersede` — ADR registry |
-| `Graph` | `graph_search`, `graph_refs`, `graph_dependents` — repository semantic graph, all read-only |
 | `CodeExecution` | `code_execution_check_docker`, `code_execution_sandbox_run`, `code_execution_repl_start`, `code_execution_repl_exec`, `code_execution_repl_reset`, `code_execution_repl_stop` — Docker-sandboxed execution |
 | `Changes` | `changes_read`, `changes_read_latest` — read the JSONL change log for observability by downstream agents |
 | `Probe` | `probe_code`, `probe_assert_output`, `probe_compare_outputs`, `probe_run_hypothesis` — code execution and output verification |
@@ -424,8 +417,6 @@ Plugins are `AIFunction`-providing objects registered in `PluginRegistry` and re
 | `Chatroom` | `read` · `write` |
 | `Probe` | `run` (probe_code, probe_assert_output, probe_compare_outputs, probe_run_hypothesis) |
 | `CodeExecution` | `read` (check_docker) · `execute` (sandbox_run, repl_*) |
-| `Decision` | `read` (decision_search, decision_read) · `write` (decision_create, decision_supersede) |
-| `Graph` | `read` (graph_search, graph_refs, graph_dependents — all read-only) |
 
 Example — a Reviewer that inspects files and git history but cannot write, delete, or run commands:
 
@@ -520,7 +511,7 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 | `turn_start` | REPL (`ReplTurn`) | Agent name, turn index |
 | `turn_end` | `AgentOrchestrator` | Agent name, turn index, input/output tokens |
 | `reasoning` | `AgentOrchestrator` | Reasoning token content |
-| `context_assembly` | All orchestrators | `knowledge_retrieved`, `knowledge_included`, `memory_loaded`, `memory_included`, `artifacts`, `context_chars`, `system_prompt_chars`, `assembly_ms`, `context_chars_breakdown` (per-source: `system_prompt`, `memory`, `session_context`, `knowledge`, `history`), `tool_count`, `tool_schema_est_tokens` |
+| `context_assembly` | All orchestrators | `memory_loaded`, `memory_included`, `context_chars`, `system_prompt_chars`, `assembly_ms`, `context_chars_breakdown` (per-source: `system_prompt`, `memory`, `session_context`, `history`), `tool_count`, `tool_schema_est_tokens` |
 
 *Routing*
 

@@ -84,37 +84,6 @@ public static class ContextRebuilder
             sb.AppendLine();
         }
 
-        if (snapshot.ActiveAdrs.Count > 0)
-        {
-            sb.AppendLine("ACTIVE ARCHITECTURE DECISIONS:");
-            foreach (var adr in snapshot.ActiveAdrs)
-                sb.AppendLine($"  [{adr.Id}] {adr.Title} (status: {adr.Status})");
-            sb.AppendLine();
-        }
-
-        if (!string.IsNullOrWhiteSpace(snapshot.ObjectiveState))
-        {
-            sb.AppendLine("ACTIVE OBJECTIVES:");
-            sb.AppendLine(snapshot.ObjectiveState.TrimEnd());
-            sb.AppendLine();
-        }
-
-        if (snapshot.TopRepositoryMemories.Count > 0)
-        {
-            sb.AppendLine("REPOSITORY MEMORY (approved cross-session patterns):");
-            foreach (var mem in snapshot.TopRepositoryMemories)
-                sb.AppendLine($"  \u2022 {mem}");
-            sb.AppendLine();
-        }
-
-        if (snapshot.ExpiredProvenanceWarnings.Count > 0)
-        {
-            sb.AppendLine("EXPIRED PROVENANCE WARNINGS (re-verify before acting on these artifacts):");
-            foreach (var w in snapshot.ExpiredProvenanceWarnings)
-                sb.AppendLine($"  \u26a0 {w}");
-            sb.AppendLine();
-        }
-
         var stateHint = snapshot.CurrentStateName is not null
             ? $" Continue from step '{snapshot.CurrentStateName}'."
             : string.Empty;

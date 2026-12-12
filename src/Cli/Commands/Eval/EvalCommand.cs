@@ -229,7 +229,7 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
                     hitlMode: false, sessionId: sessionId);
 
                 var (orchestrator, config, mcpManager, compactor, changeTracker, eventEmitter,
-                     governanceKernel, skillCurator, repoMemoryExtractor, chatClientFactory, sessionMetrics, _, _) = built;
+                     governanceKernel, skillCurator, chatClientFactory, sessionMetrics, _, _) = built;
 
 
                 await using var _mcp = mcpManager;

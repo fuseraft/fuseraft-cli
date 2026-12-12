@@ -146,17 +146,6 @@ internal static class PluginCapabilityMap
         ["probe_compare_outputs"]          = ("Probe", "run"),
         ["probe_run_hypothesis"]           = ("Probe", "run"),
 
-        // Decision (ADR Registry)
-        ["decision_search"]                = ("Decision", "read"),
-        ["decision_read"]                  = ("Decision", "read"),
-        ["decision_create"]                = ("Decision", "write"),
-        ["decision_supersede"]             = ("Decision", "write"),
-
-        // Graph (repository semantic graph — all tools are read-only)
-        ["graph_search"]                   = ("Graph", "read"),
-        ["graph_refs"]                     = ("Graph", "read"),
-        ["graph_dependents"]               = ("Graph", "read"),
-
         // CodeExecution
         ["code_execution_check_docker"]    = ("CodeExecution", "read"),
         ["code_execution_sandbox_run"]     = ("CodeExecution", "execute"),

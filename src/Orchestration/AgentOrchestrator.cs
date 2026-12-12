@@ -31,8 +31,7 @@ public sealed class AgentOrchestrator(
     GovernanceKernel? governanceKernel = null,
     fuseraft.Infrastructure.Memory.MemoryManager? memoryManager = null,
     ContextAssembler? contextAssembler = null,
-    fuseraft.Core.Interfaces.IContextAssemblyPipeline? contextPipeline = null,
-    fuseraft.Infrastructure.Repository.RepositoryKnowledgeStore? repositoryKnowledgeStore = null) : IOrchestrator
+    fuseraft.Core.Interfaces.IContextAssemblyPipeline? contextPipeline = null) : IOrchestrator
 {
     // IOrchestrator
 
@@ -739,11 +738,8 @@ public sealed class AgentOrchestrator(
             turn:  turn,
             payload: new
             {
-                knowledge_retrieved      = metrics.KnowledgeItemsRetrieved,
-                knowledge_included       = metrics.KnowledgeItemsIncluded,
                 memory_loaded            = metrics.MemoryEntriesLoaded,
                 memory_included          = metrics.MemoryEntriesIncluded,
-                artifacts                = metrics.ArtifactsAssembled,
                 context_chars            = metrics.TotalContextChars,
                 system_prompt_chars      = metrics.SystemPromptChars,
                 assembly_ms              = (int)metrics.AssemblyDuration.TotalMilliseconds,
@@ -758,7 +754,6 @@ public sealed class AgentOrchestrator(
                     system_prompt    = metrics.SystemPromptChars,
                     memory           = metrics.MemoryChars,
                     session_context  = metrics.SessionContextChars,
-                    knowledge        = metrics.KnowledgeChars,
                     history          = metrics.HistoryChars,
                     history_breakdown = new
                     {
@@ -926,9 +921,8 @@ public sealed class AgentOrchestrator(
     }
 
     // Runs all post-yield side effects for a completed sequential agent turn:
-    // turn_end and reasoning telemetry, change-tracker flush, memory persistence,
-    // and repository knowledge store observations. Never throws — knowledge/change-tracker
-    // failures are logged and swallowed so session output is never disrupted.
+    // turn_end and reasoning telemetry, change-tracker flush and memory persistence.
+    // Change-tracker failures are logged and swallowed so session output is never disrupted.
     private async Task PostTurnSideEffectsAsync(
         AgentMessage msg,
         AgentResponse response,
@@ -987,31 +981,6 @@ public sealed class AgentOrchestrator(
 
         if (memoryManager is not null)
             await memoryManager.PostTurnAsync(msg.AgentName, [..history], cancellationToken);
-
-        if (repositoryKnowledgeStore is not null && !string.IsNullOrEmpty(_sessionId))
-        {
-            try
-            {
-                var observations = ObservationExtractor.Extract(
-                    (IReadOnlyList<Microsoft.Extensions.AI.ChatMessage>)response.Messages,
-                    msg.AgentName, msg.TurnIndex);
-                foreach (var obs in observations)
-                {
-                    if (string.IsNullOrWhiteSpace(obs.Entity)) continue;
-                    await repositoryKnowledgeStore.AddAsync(new RepositoryKnowledgeFinding
-                    {
-                        Entity     = obs.Entity!,
-                        Finding    = obs.Finding,
-                        Source     = _sessionId,
-                        Confidence = obs.Confidence,
-                        AgentName  = obs.AgentName,
-                        Kind       = obs.Source is "write_file" or "patch_file" or "delete_file"
-                                     ? "change" : "observation",
-                    }, CancellationToken.None);
-                }
-            }
-            catch { /* best-effort — never disrupt the session */ }
-        }
     }
 
     // Executes a single verifier turn: fires lifecycle hooks, assembles context via BuildContextAsync,

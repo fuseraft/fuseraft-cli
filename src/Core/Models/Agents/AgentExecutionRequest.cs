@@ -27,7 +27,7 @@ public sealed record AgentExecutionRequest
     /// </summary>
     public AgentDirective? Directive { get; init; }
 
-    /// <summary>Per-agent configuration (context window, knowledge weight, context sources, etc.).</summary>
+    /// <summary>Per-agent configuration (context window, isolation, context sources, etc.).</summary>
     public AgentConfig? AgentConfig { get; init; }
 
     /// <summary>Active session ID, used to resolve session-scoped paths.</summary>

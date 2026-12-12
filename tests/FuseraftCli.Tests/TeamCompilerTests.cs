@@ -323,6 +323,23 @@ public class TeamCompilerTests : IDisposable
     }
 
     [Fact]
+    public void KnowledgeWeight_IsRemoved()
+    {
+        var message = Fails(Minimal.Replace("Instructions: Write it.", "Instructions: Write it.\n    Advanced:\n      KnowledgeWeight: High")).Message;
+        Assert.Contains("advanced.knowledgeWeight: the knowledge layer was removed", message);
+    }
+
+    [Theory]
+    [InlineData("Decision", "reads:")]
+    [InlineData("Graph", "search_symbol")]
+    public void RemovedKnowledgeTool_SaysWhatToUseInstead(string tool, string instead)
+    {
+        var message = Fails(Minimal.Replace("Instructions: Write it.", $"Instructions: Write it.\n    Tools: [FileSystem, {tool}]")).Message;
+        Assert.Contains($"'{tool}' was removed with the knowledge layer", message);
+        Assert.Contains(instead, message);
+    }
+
+    [Fact]
     public void AdvancedFields_BindToRuntimeConfig()
     {
         var cfg = Compile(Minimal + """

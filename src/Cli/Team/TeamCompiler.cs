@@ -65,6 +65,12 @@ public static class TeamCompiler
         ["scattergather"] = ("a parallel edge (to: [A, B, C]) with a join agent", "parallel-experts"),
     };
 
+    private static readonly Dictionary<string, string> RemovedTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Decision"] = "record decisions in a file the team declares as an artifact, and list it under 'reads:' for the agents that need it.",
+        ["Graph"]    = "use the Search tools (search_content, search_symbol) to find references.",
+    };
+
     internal static readonly HashSet<string> AdvancedTopLevel = new(StringComparer.OrdinalIgnoreCase)
     {
         "systemPrompt", "systemPromptPath", "warnTurnTokens", "contextBudget", "compaction", "scratchpad",
@@ -75,7 +81,7 @@ public static class TeamCompiler
     internal static readonly HashSet<string> AdvancedAgent = new(StringComparer.OrdinalIgnoreCase)
     {
         "functionChoice", "trustScore", "contextWindow", "context", "skipExecutionState", "capabilities",
-        "maxToolCallsPerTurn", "maxInTurnContextTokens", "maxInTurnToolPairs", "deferTools", "knowledgeWeight",
+        "maxToolCallsPerTurn", "maxInTurnContextTokens", "maxInTurnToolPairs", "deferTools",
         "subagentModel", "subagentPlugins", "subagentMaxToolCalls",
     };
 
@@ -466,12 +472,20 @@ public static class TeamCompiler
         if (agent.Advanced is { ValueKind: JsonValueKind.Object } adv)
         {
             foreach (var p in adv.EnumerateObject())
-                if (!AdvancedAgent.Contains(p.Name))
+                if (p.Name.Equals("knowledgeWeight", StringComparison.OrdinalIgnoreCase))
+                    throw new TeamConfigException(
+                        $"{at}.advanced.knowledgeWeight: the knowledge layer was removed, so there is nothing to weigh; delete the field. " +
+                        "An agent sees its handoff and the artifacts it reads, or the conversation with 'sees: conversation'.");
+                else if (!AdvancedAgent.Contains(p.Name))
                     throw new TeamConfigException(
                         $"{at}.advanced: '{p.Name}' isn't an advanced agent field" +
                         (IsOwnedAgentField(p.Name) ? $"; set it on the agent itself." : $". Fields: {string.Join(", ", AdvancedAgent)}."));
             baseAgent = TeamConfigLoader.Deserialize<AgentConfig>(adv, $"{at}.advanced");
         }
+
+        foreach (var tool in agent.Tools)
+            if (RemovedTools.TryGetValue(tool, out var instead))
+                throw new TeamConfigException($"{at}.tools: '{tool}' was removed with the knowledge layer; {instead}");
 
         var tools = new List<string>(agent.Tools);
         var routes = flow.Routes.TryGetValue(name, out var r) ? r : null;

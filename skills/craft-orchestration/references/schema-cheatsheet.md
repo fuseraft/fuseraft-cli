@@ -68,7 +68,7 @@ advanced: {}
 | `instructions` | Required. Describe the work, not the routing. |
 | `agentFile` | Load fields from another YAML file; inline fields win. |
 | `remoteAgent` | `{ url, timeoutSeconds, headers }`. Can't be combined with `model`, `tools`, `sees`, `advanced`. |
-| `advanced` | `functionChoice` (auto/required/none), `maxInTurnToolPairs`, `maxToolCallsPerTurn`, `maxInTurnContextTokens`, `capabilities`, `contextWindow`, `context`, `trustScore`, `subagentModel`, `subagentPlugins`, `subagentMaxToolCalls`, `skipExecutionState`, `knowledgeWeight`. |
+| `advanced` | `functionChoice` (auto/required/none), `maxInTurnToolPairs`, `maxToolCallsPerTurn`, `maxInTurnContextTokens`, `capabilities`, `contextWindow`, `context`, `trustScore`, `subagentModel`, `subagentPlugins`, `subagentMaxToolCalls`, `skipExecutionState`. |
 
 ## Sees
 
@@ -204,8 +204,6 @@ Change tracking, the evidence graph, events and checkpoints are always on; there
 | `Compaction` | compact_conversation |
 | `Document` | document_extract_text, document_get_info, document_list_sheets |
 | `Investigation` | investigation_create_hypothesis, investigation_reject_hypothesis, … |
-| `Decision` | decision_search, decision_read (read); decision_create, decision_supersede (write) |
-| `Graph` | graph_search, graph_refs, graph_dependents — read-only; needs `fuseraft graph build` |
 | `Objective` | objective_create, objective_read, objective_update, objective_list, objective_link_task |
 
 ## Common providers

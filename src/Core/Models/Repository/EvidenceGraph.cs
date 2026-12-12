@@ -128,13 +128,6 @@ public record EvidenceNode
     /// <see cref="Path"/> carries the file where the reference occurs.
     /// </summary>
     public string? TargetFile { get; init; }
-
-    /// <summary>
-    /// ID of the <see cref="ClaimRecord"/> in the provenance registry that verifies the
-    /// observable outcome represented by this node. Null until a validator or the provenance
-    /// registry explicitly associates a claim with this node.
-    /// </summary>
-    public string? ProvenanceRef { get; init; }
 }
 
 /// <summary>

@@ -1,6 +1,4 @@
-using fuseraft.Infrastructure.Knowledge;
 using fuseraft.Infrastructure.Plugins;
-using fuseraft.Infrastructure.Repository;
 
 namespace FuseraftCli.Tests;
 
@@ -80,22 +78,6 @@ public sealed class PluginCapabilityMapCoverageTests : IDisposable
     {
         var plugin = new ChatroomPlugin("agent", Path.Combine(_tempDir, "chatroom.jsonl"));
         AssertAllCovered("Chatroom", plugin);
-    }
-
-    [Fact]
-    public void DecisionPlugin_EveryTool_HasACapabilityEntry()
-    {
-        var plugin = new DecisionPlugin(
-            new AdrRegistry(new AdrStore(Path.Combine(_tempDir, "decisions"))),
-            knowledgeLayer: null);
-        AssertAllCovered("Decision", plugin);
-    }
-
-    [Fact]
-    public void GraphPlugin_EveryTool_HasACapabilityEntry()
-    {
-        var plugin = new GraphPlugin(new RepositoryGraphStore(Path.Combine(_tempDir, "repository.graph")));
-        AssertAllCovered("Graph", plugin);
     }
 
     private static void AssertAllCovered(string pluginName, params object[] plugins)

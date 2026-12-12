@@ -208,13 +208,6 @@ public record AgentConfig
     public int? DeferTools { get; init; }
 
     /// <summary>
-    /// Controls how much knowledge retrieval the context assembly pipeline performs
-    /// for this agent. Retrieval is always on by default; <c>None</c> is the only
-    /// way to disable it for latency-sensitive agents.
-    /// </summary>
-    public KnowledgeWeight KnowledgeWeight { get; init; } = KnowledgeWeight.Default;
-
-    /// <summary>
     /// Optional model override for the subagent spawned by the <c>Subagent</c> plugin.
     /// When set, the subagent uses this model instead of inheriting the parent agent's model.
     /// Useful for cost control: a parent running on <c>claude-opus-4-7</c> can delegate
