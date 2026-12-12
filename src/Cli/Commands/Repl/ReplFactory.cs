@@ -18,7 +18,10 @@ internal static class ReplFactory
     /// <param name="connection">This session's <c>--provider</c>/<c>--endpoint</c>, which win over the config's.</param>
     internal static ModelConfig BuildModelConfig(string modelId, UserConfig? userCfg, string? reasoningEffort = null,
         ConnectionOverride? connection = null) =>
-        new()
+        // The config names xAI's own API, which can't serve --model claude-…: that model goes to its own vendor, with its own key.
+        connection is null && userCfg is not null && MovesVendor(userCfg, modelId)
+            ? new() { ModelId = modelId, ReasoningEffort = reasoningEffort }
+            : new()
         {
             ModelId         = modelId,
             // Overriding one of the pair drops the config's other half, which belonged to a different connection:
@@ -33,18 +36,29 @@ internal static class ReplFactory
         };
 
     /// <summary>
+    /// Whether <paramref name="modelId"/> belongs to another vendor than the vendor API <paramref name="userCfg"/> names. A key a host
+    /// injected stays on the host's server, so its session never moves.
+    /// </summary>
+    internal static bool MovesVendor(UserConfig userCfg, string modelId) =>
+        !(userCfg.ApiKey.Length > 0 && string.IsNullOrEmpty(userCfg.ApiKeyOrigin))
+        && ChatClientFactory.OtherVendorEndpoint(ChatClientFactory.EndpointFor(userCfg.ModelId, userCfg.Provider, userCfg.Endpoint), modelId) is not null;
+
+    /// <summary>
     /// The config for moving a session to <paramref name="modelId"/> (<c>/model</c>, <c>/switch</c>). A session whose connection was
     /// named stays on it with its key: an endpoint or provider set in the config or by a host (--endpoint, --provider), or a key a
     /// host injected without saying whose server it's for. That's the server /models lists, and a gateway lists other vendors'
-    /// models too. Only a session whose connection came from its model's name moves to the new model's provider, with that
-    /// provider's own key (its keychain entry or variable), never the current one.
+    /// models too. A session moves to the new model's provider, with that provider's own key (its keychain entry or variable),
+    /// never the current one, when its connection came from its model's name, or when it names a vendor's own API (api.x.ai)
+    /// and the new model is another vendor's, which that API can't serve.
     /// </summary>
     internal static async Task<ModelConfig> SwitchModelConfigAsync(ChatClientFactory factory, IApiKeyStore? keyStore,
         ModelConfig current, string modelId, string? reasoningEffort)
     {
         var next = current with { ModelId = modelId, ReasoningEffort = reasoningEffort };
-        var named = !string.IsNullOrEmpty(current.Endpoint) || !string.IsNullOrEmpty(current.Provider)
-                    || (!string.IsNullOrEmpty(current.ApiKey) && string.IsNullOrEmpty(current.ApiKeyOrigin));
+        var injected = !string.IsNullOrEmpty(current.ApiKey) && string.IsNullOrEmpty(current.ApiKeyOrigin);
+        var named = !string.IsNullOrEmpty(current.Endpoint) || !string.IsNullOrEmpty(current.Provider) || injected;
+        if (named && !injected && ChatClientFactory.OtherVendorEndpoint(factory.EndpointOf(current), modelId) is not null)
+            named = false;
         if (named)
             return string.IsNullOrEmpty(current.Endpoint) ? next with { Endpoint = factory.EndpointOf(current) } : next;
 
