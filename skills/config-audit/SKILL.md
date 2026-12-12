@@ -15,7 +15,7 @@ Use this skill when:
 - The user just wrote or changed a team file and wants a second opinion
 - The file passes `fuseraft validate` but the run behaves wrongly
 
-Do **not** use this skill to create a team from scratch; use `craft-orchestration`. If the file starts with `Orchestration:`, it's the old format: run `fuseraft migrate <file>` first and audit the result.
+Do **not** use this skill to create a team from scratch; use `craft-orchestration`. If the file starts with `Orchestration:`, it's an old format that no longer loads: rewrite it as a team file (with `craft-orchestration`) rather than auditing it.
 
 ## Workflow
 

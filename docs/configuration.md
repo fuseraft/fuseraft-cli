@@ -31,7 +31,7 @@ An agent with no `model` uses your default model from `~/.fuseraft/config`. See 
 
 **Keys are camelCase** (`maxTurns`, `onStuck`), as in every example here. Matching ignores case, so a file written in PascalCase still loads, but writing the same field twice in different cases is an error. Names you choose (agents, artifacts, model aliases, environment variables) are used exactly as written, and an artifact can't share a gate's name: call a test report artifact `testResults`, not `testReport`.
 
-> **Upgrading an older config?** Files that start with `Orchestration:` use the previous format, and agents that use `agentFile:` use the previous kind of agent file. Convert either with `fuseraft migrate <file>` (prints the result) or `fuseraft migrate <file> --write` (overwrites it and writes any new agent files). The converter keeps the leading comment block and notes anything it had to approximate.
+> **Older configs.** Files that start with `Orchestration:`, and agents that use `agentFile:`, are an earlier format that no longer loads. Rewrite them as a team file, with agents as markdown files.
 
 **Editor support.** `fuseraft schema` prints the team file's JSON Schema, which is also published at [`schema/team.schema.json`](https://raw.githubusercontent.com/fuseraft/fuseraft-cli/main/schema/team.schema.json). With the YAML language server (VS Code's YAML extension, for example), add this as the file's first line to get completion and inline errors:
 
@@ -409,7 +409,6 @@ requires:
 | `anyFileWritten` | — | The agent wrote at least one file this turn. Option: `fallback`, a command pattern that also counts. |
 | `noRepeatedShellFailures` | a pattern | The agent's recent runs of matching commands aren't failing over and over. |
 | `sessionContextWritten` | — | The agent wrote a summary with `session_context_write` this turn. |
-| `architecture` | — | The changes follow the project's declared architecture rules. |
 
 All gates on an edge must pass. Unknown check names, unknown options and references to undeclared artifacts are load errors.
 

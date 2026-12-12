@@ -113,9 +113,9 @@ The skill gathers requirements (what it does, when it triggers, where it lives),
 
 ### `knowledge-setup`
 
-Bootstraps the fuseraft knowledge layer in a new or existing project. Triggers when the user wants to set up ADR tracking, the repository semantic graph, architecture drift detection, or objective tracking — or when `Decision`, `Graph`, or `Objective` plugins are wired in a config but the backing stores have not been initialized.
+Bootstraps the fuseraft knowledge layer in a new or existing project. Triggers when the user wants to set up ADR tracking, the repository semantic graph, or objective tracking — or when `Decision`, `Graph`, or `Objective` plugins are wired in a config but the backing stores have not been initialized.
 
-The skill scaffolds `.fuseraft/knowledge/` via `fuseraft init`, builds the repository semantic graph with `fuseraft graph build`, guides authoring of `.fuseraft/architecture.yaml` for `fuseraft arch check`, tunes the lifecycle policy for `fuseraft knowledge gc`, and wires the knowledge plugins (`Decision`, `Graph`, `Objective`) to the right agents in the orchestration config.
+The skill scaffolds `.fuseraft/knowledge/` via `fuseraft init`, builds the repository semantic graph with `fuseraft graph build`, and wires the knowledge plugins (`Decision`, `Graph`, `Objective`) to the right agents in the orchestration config.
 
 ---
 

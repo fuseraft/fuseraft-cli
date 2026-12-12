@@ -6,21 +6,9 @@ using fuseraft.Orchestration;
 namespace FuseraftCli.Tests;
 
 /// <summary>
-/// Integration tests covering the full knowledge layer round-trip:
-/// write evidence → query graph → traverse to ADR → broker assembles context →
-/// validator emits claim → provenance recorded → lifecycle gc runs → nothing lost.
-///
-/// <para>
-/// Isolates <c>FUSERAFT_HOME</c> into <c>_root</c> because
-/// <c>KnowledgeLifecycleManager.CompactProvenanceAsync</c> computes its archive path via
-/// <c>FuseraftPaths.LocalProvenanceArchive</c> — global-root- and CWD-derived, not anything
-/// passed to this test's own (fully isolated) store instances. Without this, that one path
-/// silently escaped isolation: it resolved under the real <c>~/.fuseraft</c>, or — worse —
-/// under whatever temp dir some unrelated, concurrently-running test (in a different xUnit
-/// collection) happened to have <c>FUSERAFT_HOME</c> pointed at that instant, including once
-/// that other test's <c>Dispose()</c> deleted its temp tree out from under this test's in-flight
-/// write, producing an intermittent "Could not find file '...provenance.archive.json...tmp'".
-/// </para>
+/// Integration tests covering the knowledge layer round-trip: write evidence → query graph → traverse to ADR →
+/// broker assembles context → validator emits claim → provenance recorded. Isolates <c>FUSERAFT_HOME</c>, since
+/// some paths these stores touch are derived from the global root.
 /// </summary>
 [Collection("FuseraftHomeEnv")]
 public sealed class KnowledgeLayerRoundTripTests : IDisposable
@@ -227,43 +215,7 @@ public sealed class KnowledgeLayerRoundTripTests : IDisposable
         Assert.Equal("Verified", loaded!.Status);
     }
 
-    // ── Stage 8 — GC runs, fresh artifacts survive ────────────────────────────
-
-    [Fact]
-    public async Task Stage8_LifecycleGc_PreservesFreshArtifacts()
-    {
-        // Live (Accepted) ADR — must not be archived.
-        var adrId = _adrStore.NextId();
-        await _adrStore.SaveAsync(new AdrEntry { Id = adrId, Title = "Live decision", Status = "Accepted" });
-
-        // Fresh Verified claim — must not be archived or decayed.
-        var claim = await _knowledgeLayer.RecordClaimAsync(
-            claim:   "Fresh evidence",
-            support: [EvidenceClass.TestResult, EvidenceClass.ExitCode]);
-
-        // Connected graph node — must not be pruned as orphan.
-        WriteSourceFile("Svc.cs", "namespace T;\npublic class Svc { }\n");
-        await _graphBuilder.BuildAllAsync(_src);
-
-        var policy = new LifecyclePolicy
-        {
-            AdrRetentionDays            = 0,
-            MemoryReinforceWindowDays   = 90,
-            ConfidenceDecayDays         = 30,
-            OrphanedNodeGracePeriodDays = 7,
-        };
-        var gc     = new KnowledgeLifecycleManager(_adrStore, _memStore, _graphStore, _provenance);
-        var report = await gc.RunAsync(policy, apply: true);
-
-        Assert.DoesNotContain(adrId,    report.ArchivedDecisionIds);
-        Assert.DoesNotContain(claim.Id, report.DecayedClaimIds);
-        Assert.DoesNotContain(claim.Id, report.ArchivedProvenanceIds);
-
-        Assert.NotNull(await _adrStore.LoadAsync(adrId));
-        Assert.True(await _provenance.IsValidAsync(claim.Id));
-    }
-
-    // ── Full round-trip: all 8 stages in a single flow ────────────────────────
+    // ── Full round-trip: all stages in a single flow ────────────────────────
 
     [Fact]
     public async Task FullRoundTrip_AllStagesSucceed()
@@ -312,114 +264,7 @@ public sealed class KnowledgeLayerRoundTripTests : IDisposable
         // 7. Provenance IsValid returns true.
         Assert.True(await _provenance.IsValidAsync(claim.Id));
 
-        // 8. Lifecycle GC runs — nothing is lost.
-        var gc     = new KnowledgeLifecycleManager(_adrStore, _memStore, _graphStore, _provenance);
-        var report = await gc.RunAsync(new LifecyclePolicy
-        {
-            AdrRetentionDays            = 0,
-            ConfidenceDecayDays         = 30,
-            MemoryReinforceWindowDays   = 90,
-            OrphanedNodeGracePeriodDays = 7,
-        }, apply: true);
-
-        Assert.DoesNotContain(adrId,    report.ArchivedDecisionIds);
-        Assert.DoesNotContain(claim.Id, report.ArchivedProvenanceIds);
-        Assert.DoesNotContain(claim.Id, report.DecayedClaimIds);
-
-        Assert.NotNull(await _adrStore.LoadAsync(adrId));
-        Assert.True(await _provenance.IsValidAsync(claim.Id));
         Assert.NotNull((await _graphStore.LoadAsync()).FindById("file:AuthService.cs"));
-    }
-
-    // ── GC correctness: stale artifacts are archived/demoted ─────────────────
-
-    [Fact]
-    public async Task LifecycleGc_ArchivesSupersededAdr_LeavingItInArchive()
-    {
-        var adrId = _adrStore.NextId();
-        await _adrStore.SaveAsync(new AdrEntry
-        {
-            Id     = adrId,
-            Title  = "Old caching approach",
-            Status = "Superseded",
-        });
-
-        var gc     = new KnowledgeLifecycleManager(_adrStore, _memStore, _graphStore, _provenance);
-        var report = await gc.RunAsync(new LifecyclePolicy { AdrRetentionDays = 0 }, apply: true);
-
-        Assert.Contains(adrId, report.ArchivedDecisionIds);
-        Assert.Null(await _adrStore.LoadAsync(adrId));                  // gone from active
-        Assert.Contains(await _adrStore.LoadArchivedAsync(), e => e.Id == adrId); // preserved in archive
-    }
-
-    [Fact]
-    public async Task LifecycleGc_DemotesStaleMem_KeepsFreshMem()
-    {
-        var staleId = Guid.NewGuid().ToString("N");
-        var freshId = Guid.NewGuid().ToString("N");
-
-        await _memStore.SaveAsync(new RepositoryMemoryEntry
-        {
-            Id               = staleId,
-            Pattern          = "Always use async for I/O operations",
-            Status           = "Approved",
-            Confidence       = "Verified",
-            LastReinforcedAt = DateTimeOffset.UtcNow.AddDays(-100),
-        });
-        await _memStore.SaveAsync(new RepositoryMemoryEntry
-        {
-            Id               = freshId,
-            Pattern          = "Use guard clauses at method entry points",
-            Status           = "Approved",
-            Confidence       = "Verified",
-            LastReinforcedAt = DateTimeOffset.UtcNow.AddDays(-1),
-        });
-
-        var gc     = new KnowledgeLifecycleManager(_adrStore, _memStore, _graphStore, _provenance);
-        var report = await gc.RunAsync(
-            // MemoryCandidatePruningDays defaults to 180 — keep the stale entry at
-            // -100 days so it crosses the demotion window (90d) but not the pruning
-            // window (180d), ensuring we test demotion without triggering deletion.
-            new LifecyclePolicy { MemoryReinforceWindowDays = 90 }, apply: true);
-
-        Assert.Contains(staleId,    report.DemotedMemoryIds);
-        Assert.DoesNotContain(freshId, report.DemotedMemoryIds);
-
-        var all = await _memStore.LoadAllAsync();
-        Assert.Equal("Candidate", all.First(e => e.Id == staleId).Status);
-        Assert.Equal("Approved",  all.First(e => e.Id == freshId).Status);
-    }
-
-    [Fact]
-    public async Task LifecycleGc_ArchivesExpiredClaim_PreservesValidClaim()
-    {
-        // Record a claim that has already expired.
-        var expiredClaim = await _provenance.RecordAsync(new ClaimRecord
-        {
-            Claim     = "Old build passed",
-            Support   = [EvidenceClass.TestResult, EvidenceClass.ExitCode],
-            ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(-1),
-        });
-
-        // Record a fresh claim with no expiry.
-        var validClaim = await _provenance.RecordAsync(new ClaimRecord
-        {
-            Claim   = "Current build passes",
-            Support = [EvidenceClass.TestResult, EvidenceClass.ExitCode],
-        });
-
-        var gc     = new KnowledgeLifecycleManager(_adrStore, _memStore, _graphStore, _provenance);
-        var report = await gc.RunAsync(
-            new LifecyclePolicy { MaxProvenanceAgeDays = 0 }, apply: true);
-
-        Assert.Contains(expiredClaim.Id,    report.ArchivedProvenanceIds);
-        Assert.DoesNotContain(validClaim.Id, report.ArchivedProvenanceIds);
-
-        // Expired claim removed from active store → no longer valid.
-        Assert.Null(await _provenance.GetByIdAsync(expiredClaim.Id));
-
-        // Valid claim survives.
-        Assert.True(await _provenance.IsValidAsync(validClaim.Id));
     }
 
     [Fact]
@@ -443,22 +288,6 @@ public sealed class KnowledgeLayerRoundTripTests : IDisposable
 
         // No support → Guessed.
         Assert.Equal("Guessed", ConfidenceComputer.Compute([]));
-    }
-
-    [Fact]
-    public async Task LifecycleGc_DryRun_WritesNothing()
-    {
-        var adrId = _adrStore.NextId();
-        await _adrStore.SaveAsync(new AdrEntry { Id = adrId, Title = "Old", Status = "Superseded" });
-
-        var gc     = new KnowledgeLifecycleManager(_adrStore, _memStore, _graphStore, _provenance);
-        var report = await gc.RunAsync(new LifecyclePolicy { AdrRetentionDays = 0 }, apply: false);
-
-        // Dry-run reports what would happen...
-        Assert.Contains(adrId, report.ArchivedDecisionIds);
-
-        // ...but nothing was actually changed.
-        Assert.NotNull(await _adrStore.LoadAsync(adrId));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

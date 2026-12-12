@@ -25,7 +25,6 @@ internal static class TeamChecks
         ["anyFileWritten"]           = ["fallback"],
         ["reviewJudgement"]          = [],
         ["acceptanceCriteriaPassed"] = [],
-        ["architecture"]             = [],
         ["sessionContextWritten"]    = [],
         ["noRepeatedShellFailures"]  = [],
     };
@@ -155,8 +154,6 @@ internal static class TeamChecks
                 NoteBriefArtifact(art, team, at, state, check);
                 return Validator(ValidatorNames.RequireAcceptanceCriteriaPassed, null, $"every acceptance criterion in `{art}` has passed");
             }
-            case "architecture":
-                return Validator(ValidatorNames.ArchitectureValidator, null, "the change respects the project's architecture rules");
             case "sessionContextWritten":
                 return Validator(ValidatorNames.RequireSessionContextWrite, null, "you wrote a session context summary with session_context_write");
             case "noRepeatedShellFailures":

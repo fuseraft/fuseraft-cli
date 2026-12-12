@@ -11,7 +11,6 @@ internal static class ValidatorRegistry
     public static IRoutingValidator? Build(
         string name,
         ValidationConfig? validation,
-        string? sandboxRoot,
         string? requiredCommandPattern = null,
         string? shellFallbackPattern = null)
     {
@@ -26,8 +25,6 @@ internal static class ValidatorRegistry
             return new RequireReviewJudgementValidator(briefPath);
         if (name.Equals(ValidatorNames.RequireAcceptanceCriteriaPassed, StringComparison.OrdinalIgnoreCase) && briefPath is not null)
             return new RequireAcceptanceCriteriaPassedValidator(briefPath, changeLogPath);
-        if (name.Equals(ValidatorNames.ArchitectureValidator, StringComparison.OrdinalIgnoreCase))
-            return new ArchitectureValidator(projectRoot: sandboxRoot);
         if (name.Equals(ValidatorNames.RequireSessionContextWrite, StringComparison.OrdinalIgnoreCase))
             return new RequireSessionContextWriteValidator();
         return null;

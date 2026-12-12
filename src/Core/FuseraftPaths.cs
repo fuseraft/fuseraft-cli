@@ -144,7 +144,6 @@ public static class FuseraftPaths
     public const string LocalProvenance           = "~/.fuseraft/state/{project_slug}/provenance.json";
     public const string LocalFileVersions         = "~/.fuseraft/state/{project_slug}/file_versions.json";
     public const string LocalKnowledgeFindings    = "~/.fuseraft/state/{project_slug}/knowledge_findings.json";
-    public const string LocalProvenanceArchive    = "~/.fuseraft/state/{project_slug}/provenance.archive.json";
     public const string LocalRepositoryGraph      = "~/.fuseraft/state/{project_slug}/repository.graph";
     public const string LocalExecutionState       = "~/.fuseraft/state/{project_slug}/execution-state.json";
     public const string LocalInvestigationLog     = "~/.fuseraft/state/{project_slug}/investigation-log.json";
@@ -329,13 +328,8 @@ public static class FuseraftPaths
     // knowledge/repository/ (agent-managed hashes) is global; the rest are user-authored and local.
     public const string LocalKnowledge          = ".fuseraft/knowledge";
     public const string LocalDecisions          = ".fuseraft/knowledge/decisions";
-    public const string LocalDecisionsArchive   = ".fuseraft/knowledge/decisions/archive";
     public const string LocalRepositoryMemory   = "~/.fuseraft/knowledge/{project_slug}/repository";
     public const string LocalObjectives         = ".fuseraft/knowledge/objectives";
-    public const string LocalLifecycleConfig    = ".fuseraft/knowledge/lifecycle.yaml";
-
-    // Architecture drift detection — user-authored layer manifest.
-    public const string LocalArchitectureManifest = ".fuseraft/architecture.yaml";
 
     // checkpoints/ — session checkpoint files written when Checkpoint.Mode is set
     public const string LocalCheckpoints = ".fuseraft/checkpoints";

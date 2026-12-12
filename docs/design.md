@@ -147,7 +147,7 @@ All paths are configurable via their corresponding config keys. The table above 
 
 Users write a **team file** (`team`, `models`, `artifacts`, `agents`, `flow`, `limits`, `security`, `mcpServers`, `advanced`; see [Configuration](configuration.md)). Keys are written in camelCase and matched case-insensitively, so a PascalCase file still loads; a field written twice in different cases is an error. It is never executed directly. Loading runs in two stages:
 
-1. **`TeamConfigLoader`** reads YAML or JSON strictly: every unknown field is an error, a field written twice in different cases is an error, an agent written as a `.md` path is read from that file (frontmatter fields, body as instructions, checked as strictly as the team file), and an old `Orchestration:` file or an `agentFile:` agent is rejected with a pointer to `fuseraft migrate`.
+1. **`TeamConfigLoader`** reads YAML or JSON strictly: every unknown field is an error, a field written twice in different cases is an error, an agent written as a `.md` path is read from that file (frontmatter fields, body as instructions, checked as strictly as the team file), and an old `Orchestration:` file or an `agentFile:` agent is rejected.
 2. **`TeamCompiler`** compiles the `TeamConfig` into the runtime `OrchestrationConfig`, which everything below consumes.
 
 The compiler is where the format's "say each fact once" rule pays off:
@@ -419,7 +419,6 @@ Validators implement `IRoutingValidator` and run synchronously before a route or
 | `RequireReviewJudgementValidator` (`ReviewJudgement`) | Parses a structured `{"review":[{criterion, verdict, evidence}]}` block from the agent's reply; no FAIL, one entry per brief criterion, and a successful shell run this turn if any PASS |
 | `RequireAcceptanceCriteriaPassedValidator` (`AcceptanceCriteriaPassed`) | Every brief criterion with `expected_output_contains` was met by a successful command's output this run |
 | `ConsecutiveShellFailValidator` (`NoRepeatedShellFailures`) | Blocks the handoff when the same command has failed in recent turns, and tells the agent to hand off for replanning |
-| `ArchitectureValidator` (`Architecture`) | No architecture layer violations per `.fuseraft/architecture.yaml` |
 | `RequireSessionContextWriteValidator` (`SessionContextWritten`) | The agent called `session_context_write` this turn |
 
 The other gate checks (`FilesWritten`, `CommandSucceeded`, `TestReport`, `FileExists`, `ChecklistComplete`, `RelatedTestsPass`, artifact shapes) are `ContractEngine` predicates that read the change log and evidence graph directly.

@@ -155,7 +155,7 @@ public class ValidateConfigCommandTests : IDisposable
         var (exit, issues, _) = await Validate(Yaml("Orchestration:\n  Name: old\n"));
 
         Assert.Equal(1, exit);
-        HasError(issues, "fuseraft migrate");
+        HasError(issues, "no longer supported");
     }
 
     [Fact]

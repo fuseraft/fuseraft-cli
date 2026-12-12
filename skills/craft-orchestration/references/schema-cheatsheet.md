@@ -165,7 +165,6 @@ Pattern agents never call `handoff`; patterns end on their own.
 | `anyFileWritten` | The agent wrote a file this turn. Option `fallback: <pattern>`. |
 | `noRepeatedShellFailures: <pattern>` | Matching commands aren't failing turn after turn. |
 | `sessionContextWritten` | The agent called `session_context_write` this turn. |
-| `architecture` | Changes follow the project's architecture rules. |
 
 ## Advanced
 

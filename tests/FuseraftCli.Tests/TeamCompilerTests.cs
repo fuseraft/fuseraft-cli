@@ -323,7 +323,7 @@ public class TeamCompilerTests : IDisposable
 
     [Fact]
     public void OldFormat_IsRejectedWithMigrateHint() =>
-        Assert.Contains("fuseraft migrate", Fails("Orchestration:\n  Name: x\n").Message);
+        Assert.Contains("no longer supported", Fails("Orchestration:\n  Name: x\n").Message);
 
     [Fact]
     public void MissingTeamKey_IsRejected() =>
@@ -491,7 +491,7 @@ public class TeamCompilerTests : IDisposable
 
     [Fact]
     public void AgentFile_PointsToMigrate() =>
-        Assert.Contains("fuseraft migrate", Fails(Minimal.Replace("    Instructions: Write it.", "    agentFile: agents/w.yaml\n    Instructions: Write it.")).Message);
+        Assert.Contains("agent files are now markdown", Fails(Minimal.Replace("    Instructions: Write it.", "    agentFile: agents/w.yaml\n    Instructions: Write it.")).Message);
 
     [Fact]
     public void RemoteAgent_IsToldToWriteTheRouteName()

@@ -868,14 +868,12 @@ public static class OrchestratorBuilder
                 : (config.Validation?.ChangeLogPath ?? config.ChangeTracking?.Path);
 
             // Knowledge snapshot enricher: augments lossless/hybrid snapshots with ADR,
-            // objective, architecture-violation, memory, and provenance-expiry state.
+            // objective, memory, and provenance-expiry state.
             var snapshotEnricher = new fuseraft.Infrastructure.Knowledge.KnowledgeSnapshotEnricher(
                 adrRegistry:      knowledgeLayer.AdrRegistry,
                 objectiveManager: objectiveManager,
                 memoryStore:      new fuseraft.Infrastructure.Repository.RepositoryMemoryStore(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryMemory, projectSlug)),
-                provenance:       knowledgeLayer.ProvenanceRegistry,
-                manifestPath:     FuseraftPaths.LocalArchitectureManifest,
-                projectRoot:      knowledgeSandbox);
+                provenance:       knowledgeLayer.ProvenanceRegistry);
 
             compactor = new ConversationCompactor(
                 chatClientFactory.Create(summaryModel), compactionConfig,

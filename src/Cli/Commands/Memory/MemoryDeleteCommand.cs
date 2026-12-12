@@ -7,6 +7,7 @@ namespace fuseraft.Cli.Commands.Memory;
 
 // fuseraft memory delete <name>
 // fuseraft memory delete --all
+// fuseraft memory delete --everything
 
 public sealed class MemoryDeleteSettings : CommandSettings
 {
@@ -18,12 +19,16 @@ public sealed class MemoryDeleteSettings : CommandSettings
     [Description("Delete every stored memory instead of a single named entry.")]
     public bool All { get; init; }
 
+    [CommandOption("--everything")]
+    [Description("Delete all generated history for every project: logs, memories, sessions, run state, crash dumps and scratchpad. Provider config, API keys, schedules and installed skills are kept.")]
+    public bool Everything { get; init; }
+
     [CommandOption("--agent <agent>")]
     [Description("Target the named agent's memory store (~/.fuseraft/memory/agents/<agent>) instead of the REPL memory store.")]
     public string? Agent { get; init; }
 
     [CommandOption("-y|--yes")]
-    [Description("Skip the confirmation prompt when using --all.")]
+    [Description("Skip the confirmation prompt for --all or --everything.")]
     public bool Yes { get; init; }
 }
 
@@ -34,6 +39,16 @@ public sealed class MemoryDeleteCommand : AsyncCommand<MemoryDeleteSettings>
         MemoryDeleteSettings settings,
         CancellationToken cancellationToken)
     {
+        if (settings.Everything)
+        {
+            if (settings.All || !string.IsNullOrEmpty(settings.Name) || !string.IsNullOrEmpty(settings.Agent))
+            {
+                AnsiConsole.MarkupLine("[red]✗ --everything can't be combined with <name>, --all or --agent.[/]");
+                return 1;
+            }
+            return MemoryWipe.Run(settings.Yes);
+        }
+
         if (settings.All && !string.IsNullOrEmpty(settings.Name))
         {
             AnsiConsole.MarkupLine("[red]✗ Specify either <name> or --all, not both.[/]");
@@ -44,6 +59,7 @@ public sealed class MemoryDeleteCommand : AsyncCommand<MemoryDeleteSettings>
         {
             AnsiConsole.MarkupLine("[yellow]Usage: fuseraft memory delete <name>[/]");
             AnsiConsole.MarkupLine("[yellow]       fuseraft memory delete --all[/]");
+            AnsiConsole.MarkupLine("[yellow]       fuseraft memory delete --everything[/]");
             return 1;
         }
 

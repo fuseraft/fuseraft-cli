@@ -99,14 +99,6 @@ public static class ContextRebuilder
             sb.AppendLine();
         }
 
-        if (snapshot.ArchitectureViolations.Count > 0)
-        {
-            sb.AppendLine($"ARCHITECTURE VIOLATIONS ({snapshot.ArchitectureViolations.Count} at compaction time \u2014 verify before merging):");
-            foreach (var v in snapshot.ArchitectureViolations)
-                sb.AppendLine($"  \u26a0 {v}");
-            sb.AppendLine();
-        }
-
         if (snapshot.TopRepositoryMemories.Count > 0)
         {
             sb.AppendLine("REPOSITORY MEMORY (approved cross-session patterns):");
