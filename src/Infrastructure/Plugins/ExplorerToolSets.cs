@@ -17,7 +17,7 @@ namespace fuseraft.Infrastructure.Plugins;
 internal static class ExplorerToolSets
 {
     public static readonly IReadOnlySet<string> FileSystemRead = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "read_file", "list_files", "grep_file", "get_file_summary", "get_file_info" };
+        { "read_file", "list_files", "grep_file", "get_file_summary", "get_file_info", "inspect_file" };
 
     public static readonly IReadOnlySet<string> ShellRead = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         { "shell_run", "shell_get_env", "shell_which", "shell_get_working_directory" };

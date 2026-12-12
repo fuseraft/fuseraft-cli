@@ -350,7 +350,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 
 | Plugin | Tools |
 |--------|-------|
-| FileSystem | `read_file`, `write_file`, `patch_file`, `list_files`, `grep_file`, `get_file_info`, `create_directory` |
+| FileSystem | `read_file`, `write_file`, `patch_file`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `create_directory` |
 | Shell | `shell_run`, `shell_run_script`, `shell_get_env`, `shell_set_env`, `shell_which`, `shell_get_working_directory` |
 | Search | `search_content`, `search_symbol`, `search_callers` |
 | Git | `git_status`, `git_diff`, `git_log`, `git_show`, `git_branch_list`, `git_add`, `git_commit`, `git_stash_list` |

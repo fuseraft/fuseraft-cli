@@ -236,7 +236,7 @@ internal static class ReplTurnOutcome
     {
         // FileSystem (no prefix)
         "grep_file", "read_file", "list_directory", "list_files",
-        "get_file_summary", "get_file_info",
+        "get_file_summary", "get_file_info", "inspect_file",
         // Search
         "search_content", "search_symbol", "search_callers",
         // Git

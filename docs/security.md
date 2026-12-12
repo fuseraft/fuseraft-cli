@@ -22,7 +22,7 @@ security:
 
 | Plugin | Functions / Argument | Check type |
 |--------|----------------------|-----------|
-| `FileSystem` | `read_file`, `write_file`, `delete_file`, `list_files`, `grep_file`, `get_file_info`, `get_file_summary` — `path` / `directory` | Hard deny if resolved path is outside sandbox |
+| `FileSystem` | `read_file`, `write_file`, `delete_file`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `get_file_summary` — `path` / `directory` | Hard deny if resolved path is outside sandbox |
 | `FileSystem` | `patch_file`, `create_directory`, `delete_directory`, `set_permissions`, `copy_file`, `move_file` | Hard deny if resolved path is outside sandbox (always enforced, regardless of whether `fileSystemPermissions` globs are configured) |
 | `Shell` | `shell_run`, `shell_run_script` — `workingDirectory` | Hard deny if resolved path is outside sandbox |
 | `Shell` | `shell_run`, `shell_run_script` — `command` / `script` | Best-effort scan for absolute paths escaping sandbox |
@@ -74,7 +74,7 @@ The agent sees these as tool errors and can respond accordingly (typically by st
 
 The REPL sandbox above confines every `FileSystem`/`Shell`/`Git`/`Search` call to a single root by default — the launch directory. `--include <dir>` (repeatable) adds more allowed roots for the same session, so an agent can work across more than one project tree at once: `fuseraft repl --include ../shared-lib --include ../other-service`. The included roots are shown in the startup banner (`Included:`) and listed for the model in its system prompt, since tools scope one directory per call and don't search across roots automatically.
 
-A path outside every allowed root isn't only a hard deny in this case — `read_file`, `write_file`, `patch_file`, `grep_file`, `delete_file`, `get_file_info`, `get_file_summary`, `save_file_summary`, `set_permissions`, `create_directory`, `delete_directory`, `copy_file`, and `move_file` also offer a HITL prompt to grant it on the spot:
+A path outside every allowed root isn't only a hard deny in this case — `read_file`, `write_file`, `patch_file`, `grep_file`, `delete_file`, `get_file_info`, `inspect_file`, `get_file_summary`, `save_file_summary`, `set_permissions`, `create_directory`, `delete_directory`, `copy_file`, and `move_file` also offer a HITL prompt to grant it on the spot:
 
 ```
 ⏸ FileSystem action requested:
@@ -121,7 +121,7 @@ For every filesystem function call, the three lists are checked in this order:
 
 | Category | Functions | Notes |
 |----------|-----------|-------|
-| Content-read (Read glob applies) | `read_file`, `grep_file`, `get_file_summary` | Returns file content |
+| Content-read (Read glob applies) | `read_file`, `grep_file`, `get_file_summary`, `inspect_file` | Returns file content |
 | Metadata (Deny glob only, exempt from Read) | `list_files`, `list_directory`, `get_file_info` | Returns names / timestamps only, not content — use `deny` to restrict these |
 | Write ops (Write glob + envelope apply) | `write_file`, `patch_file`, `delete_file`, `create_directory`, `delete_directory`, `set_permissions` | |
 | Mixed read+write (Copy/Move) | `copy_file`, `move_file` | Read glob checked on `source`; Write glob and envelope checked on `destination` |

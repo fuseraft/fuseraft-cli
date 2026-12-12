@@ -21,7 +21,7 @@ internal static class ReplToolCatalog
     internal static readonly HashSet<string> CoreFileSystemTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "read_file", "write_file", "patch_file", "get_file_summary",
-        "list_files", "grep_file", "get_file_info", "create_directory",
+        "list_files", "grep_file", "get_file_info", "inspect_file", "create_directory",
     };
 
     internal static readonly HashSet<string> CoreShellTools = new(StringComparer.OrdinalIgnoreCase)
