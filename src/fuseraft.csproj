@@ -52,9 +52,9 @@
     <PackageReference Include="PdfPig" Version="0.1.16" />
 
     <!-- Structured logging -->
-    <PackageReference Include="Serilog.Extensions.Hosting" Version="11.0.0" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
-    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="11.0.1" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
+    <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
 
     <!-- Rich CLI: brings in Spectre.Console transitively -->
     <PackageReference Include="Spectre.Console.Cli" Version="0.57.2" />
@@ -68,9 +68,11 @@
 
     <!-- MCP client SDK, plus the ASP.NET Core hosting extensions (MapMcp/WithHttpTransport)
          used by `fuseraft serve` to expose fuseraft itself as an MCP server. -->
-    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
-    <PackageReference Include="YamlDotNet" Version="18.1.0" />
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <!-- Terminal.Gui pulls System.Text.Json 11.0.0 (CVE-2026-128145, CVE-2026-136570); drop once it brings 11.0.1 or later. -->
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
 
     <!-- SQLite — skill index FTS5 -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
