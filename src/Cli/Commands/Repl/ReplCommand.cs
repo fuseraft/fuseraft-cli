@@ -401,6 +401,16 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         var connection  = ConnectionOverride.From(settings.Provider, settings.Endpoint);
         var modelConfig = ReplFactory.BuildModelConfig(modelId, userCfg, connection: connection);
+        if (connection is null && userCfg is not null && ReplFactory.MovesVendor(userCfg, modelId)
+            && ChatClientFactory.EndpointFor(modelId, string.Empty, string.Empty) is var vendorEndpoint)
+        {
+            try
+            {
+                if (await ProviderKeys.RetrieveAsync(keyStore, vendorEndpoint) is { } vendorKey)
+                    modelConfig = modelConfig with { ApiKey = vendorKey, ApiKeyOrigin = ProviderKeys.Origin(vendorEndpoint) };
+            }
+            catch (KeyStoreUnavailableException) { }
+        }
         var sessionHeaders = ModelHeaders.ForSession(userCfg, project);
         var transport = TransportOptions.From(userCfg).WithSessionHeaders(userCfg, sessionHeaders);
         foreach (var warning in sessionHeaders.Warnings)

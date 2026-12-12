@@ -406,6 +406,24 @@ public sealed class ChatClientFactory(
     }
 
     /// <summary>The endpoint a model is called at: <paramref name="endpoint"/> if set, else what <see cref="Resolve"/> and the client pick.</summary>
+    private static readonly HashSet<string> VendorOrigins = new(
+        new[] { OpenAiEndpoint, AnthropicDefaultEndpoint, XaiEndpoint, GoogleEndpoint, MistralEndpoint, DeepSeekEndpoint }
+            .Select(ProviderKeys.Origin), StringComparer.Ordinal);
+
+    /// <summary>
+    /// The endpoint <paramref name="modelId"/>'s name says it is served at, when <paramref name="currentEndpoint"/> is a different
+    /// vendor's own API, which serves only that vendor's models; otherwise null. A gateway, a custom server or a local Ollama can
+    /// serve any name, so a model there stays there.
+    /// </summary>
+    public static string? OtherVendorEndpoint(string? currentEndpoint, string modelId)
+    {
+        var current = ProviderKeys.Origin(currentEndpoint);
+        if (!VendorOrigins.Contains(current)) return null;
+        var next = DetectFromPrefix(modelId)?.Endpoint;
+        var origin = ProviderKeys.Origin(next);
+        return VendorOrigins.Contains(origin) && origin != current ? next : null;
+    }
+
     public static string EndpointFor(string modelId, string provider, string endpoint)
     {
         if (!string.IsNullOrWhiteSpace(endpoint)) return endpoint.Trim();
