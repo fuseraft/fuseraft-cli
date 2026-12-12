@@ -134,7 +134,6 @@ public sealed class ServeHumanApprovalServiceTests
         Assert.Null(await service.PromptValidatorStuckAsync("Agent", "Validator", 3, "error"));
         Assert.Null(await service.PromptBlockerResolutionAsync("Agent", "blocked"));
         Assert.Null(await service.PromptPostSessionAsync());
-        Assert.Null(await service.PromptPlanReviewAsync("plan"));
     }
 
     // PromptRouteApprovalAsync gates RequireHumanApproval route/edge decisions — unlike the
@@ -146,7 +145,7 @@ public sealed class ServeHumanApprovalServiceTests
     public async Task ConcurrentGateCalls_AgainstTheSameOrigin_DoNotCrossAnswers()
     {
         // Regression coverage for GateAsync's serialization: two concurrent gate calls (e.g.
-        // from a ScatterGather/MapReduce orchestrator's parallel branches) must never have their
+        // from a parallel or fan-out edge's branches) must never have their
         // answers swapped, since IServeAttachSink's wire protocol has no per-request correlation.
         var service = new ServeHumanApprovalService(allowWhenUnattended: false);
         var origin = new SequencedSink([true, false]);

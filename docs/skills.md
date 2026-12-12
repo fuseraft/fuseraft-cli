@@ -111,14 +111,6 @@ The skill gathers requirements (what it does, when it triggers, where it lives),
 
 ---
 
-### `knowledge-setup`
-
-Bootstraps the fuseraft knowledge layer in a new or existing project. Triggers when the user wants to set up ADR tracking, the repository semantic graph, architecture drift detection, or objective tracking — or when `Decision`, `Graph`, or `Objective` plugins are wired in a config but the backing stores have not been initialized.
-
-The skill scaffolds `.fuseraft/knowledge/` via `fuseraft init`, builds the repository semantic graph with `fuseraft graph build`, guides authoring of `.fuseraft/architecture.yaml` for `fuseraft arch check`, tunes the lifecycle policy for `fuseraft knowledge gc`, and wires the knowledge plugins (`Decision`, `Graph`, `Objective`) to the right agents in the orchestration config.
-
----
-
 ### `repl-tmux-driver`
 
 Drives an interactive `fuseraft repl` session from outside via tmux, for live-testing REPL changes against a real model instead of relying on unit tests alone. Triggers when the user wants to dogfood the REPL agent on a real task, reproduce a REPL bug interactively, or verify `/safe-mode`, `/tools`, `/hitl`, or similar mode toggles against real agent-visible behavior.

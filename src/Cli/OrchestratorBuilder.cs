@@ -38,7 +38,6 @@ public sealed record OrchestratorBuildResult(
     EventEmitter?                EventEmitter,
     GovernanceKernel             GovernanceKernel,
     SkillCurator?                SkillCurator,
-    RepositoryMemoryExtractor?   RepositoryMemoryExtractor,
     ChatClientFactory            ChatClientFactory,
     fuseraft.Cli.Telemetry.SessionMetrics?    SessionMetrics    = null,
     AdaptiveTrimTracker?          AdaptiveTrimTracker = null,
@@ -48,17 +47,8 @@ public sealed record OrchestratorBuildResult(
     public AgentFactory? AgentFactory { get; init; }
 }
 
-/// <summary>
-/// Which orchestrator kind <c>Selection.Type</c> resolved to, bundled so
-/// <c>ValidateAndSelectStrategy</c> and <c>CreateOrchestrator</c> share one instance instead
-/// of each taking the same 6-7 bools as separate positional parameters.
-/// </summary>
-internal sealed record OrchestratorKindFlags(
-    bool HitlMode,
-    bool UseMagentic,
-    bool UseAdversarial,
-    bool UseMapReduce,
-    bool UseScatterGather);
+/// <summary>Run-wide switches shared by <c>ValidateAndSelectStrategy</c> and <c>CreateOrchestrator</c>.</summary>
+internal sealed record OrchestratorKindFlags(bool HitlMode);
 
 /// <summary>
 /// Shared infrastructure collaborators <c>CreateOrchestrator</c> threads into
@@ -77,23 +67,14 @@ internal sealed record OrchestratorInfraServices(
     fuseraft.Infrastructure.Tools.ToolResultArtifactStore ToolArtifactStore,
     AdaptiveTrimTracker AdaptiveTrimTracker);
 
-/// <summary>
-/// Knowledge/memory/evidence collaborators that feed <c>ContextBroker</c>/
-/// <c>ContextAssembler</c>/<c>ContextAssemblyPipeline</c> construction and the default
-/// <c>AgentOrchestrator</c> branch in <c>CreateOrchestrator</c>.
-/// </summary>
-internal sealed record OrchestratorKnowledgeServices(
-    fuseraft.Infrastructure.Knowledge.KnowledgeLayer KnowledgeLayer,
+/// <summary>Objective, memory and evidence collaborators for <c>ContextAssembler</c>, <c>ContextAssemblyPipeline</c> and <c>AgentOrchestrator</c>.</summary>
+internal sealed record OrchestratorContextServices(
     fuseraft.Infrastructure.Objectives.ObjectiveManager ObjectiveManager,
     EvidenceStore? EvidenceStore,
     MemoryManager? MemoryManager);
 
-/// <summary>
-/// Session/path identity inputs to <c>ContextAssembler</c> and the repository-memory store
-/// paths in <c>CreateOrchestrator</c>.
-/// </summary>
+/// <summary>Session/path identity inputs to <c>ContextAssembler</c> in <c>CreateOrchestrator</c>.</summary>
 internal sealed record OrchestratorSessionPaths(
-    string ProjectSlug,
     string? SessionId,
     string? ExecutionStatePath,
     string? InvestigationLogPath);
@@ -169,16 +150,11 @@ public static class OrchestratorBuilder
                 config, loggerFactory, configPath, projectSlug,
                 pluginRegistry, infra.EventEmitter);
 
-        bool useMagentic      = config.Selection.Type.Equals(OrchestratorTypes.Magentic,      StringComparison.OrdinalIgnoreCase);
-        bool useAdversarial   = config.Selection.Type.Equals(OrchestratorTypes.Adversarial,   StringComparison.OrdinalIgnoreCase);
-        bool useMapReduce     = config.Selection.Type.Equals(OrchestratorTypes.MapReduce,     StringComparison.OrdinalIgnoreCase);
-        bool useScatterGather = config.Selection.Type.Equals(OrchestratorTypes.ScatterGather, StringComparison.OrdinalIgnoreCase);
-        var kindFlags = new OrchestratorKindFlags(
-            hitlMode, useMagentic, useAdversarial, useMapReduce, useScatterGather);
+        var kindFlags = new OrchestratorKindFlags(hitlMode);
 
         var (configAfterStrategy, compactor, skillCurator) = await ValidateAndSelectStrategy(
             config, loggerFactory, chatClientFactory, kindFlags,
-            infra.KnowledgeLayer, infra.ObjectiveManager, infra.KnowledgeSandbox, projectSlug,
+            infra.ObjectiveManager,
             infra.IntentLog, infra.EvidenceStore, infra.ExecutionStatePath, infra.InvestigationLogPath,
             sessionId, readCachePath: infra.ReadCachePath, cancellationToken);
         config = configAfterStrategy;
@@ -198,16 +174,16 @@ public static class OrchestratorBuilder
             loggerFactory, chatClientFactory, pluginRegistry, governanceKernel,
             infra.ChangeTracker, infra.EventEmitter, identityRegistry, infra.ToolArtifactStore,
             adaptiveTrimTracker);
-        var knowledgeServices = new OrchestratorKnowledgeServices(
-            infra.KnowledgeLayer, infra.ObjectiveManager, infra.EvidenceStore,
+        var contextServices = new OrchestratorContextServices(
+            infra.ObjectiveManager, infra.EvidenceStore,
             MemoryManager.FromConfig(config.Memory));
         var sessionPaths = new OrchestratorSessionPaths(
-            projectSlug, sessionId, infra.ExecutionStatePath, infra.InvestigationLogPath);
+            sessionId, infra.ExecutionStatePath, infra.InvestigationLogPath);
 
-        var (orchestrator, repoMemoryExtractor, agentFactory) = CreateOrchestrator(
-            config, kindFlags, infraServices, knowledgeServices, sessionPaths, humanApprovalService);
+        var (orchestrator, agentFactory) = CreateOrchestrator(
+            config, kindFlags, infraServices, contextServices, sessionPaths, humanApprovalService);
 
-        return new OrchestratorBuildResult(orchestrator, config, infra.McpManager, compactor, infra.ChangeTracker, infra.EventEmitter, governanceKernel, skillCurator, repoMemoryExtractor, chatClientFactory, infra.SessionMetrics, adaptiveTrimTracker, infra.RebindSessionScopedState)
+        return new OrchestratorBuildResult(orchestrator, config, infra.McpManager, compactor, infra.ChangeTracker, infra.EventEmitter, governanceKernel, skillCurator, chatClientFactory, infra.SessionMetrics, adaptiveTrimTracker, infra.RebindSessionScopedState)
         {
             AgentFactory = agentFactory,
         };
@@ -317,7 +293,6 @@ public static class OrchestratorBuilder
         McpSessionManager McpManager,
         EventEmitter? EventEmitter,
         EvidenceStore? EvidenceStore,
-        fuseraft.Infrastructure.Knowledge.KnowledgeLayer KnowledgeLayer,
         ChangeTracker? ChangeTracker,
         IntentLog? IntentLog,
         StateProjector? StateProjector,
@@ -326,7 +301,6 @@ public static class OrchestratorBuilder
         fuseraft.Infrastructure.Tools.ToolResultArtifactStore ToolArtifactStore,
         fuseraft.Cli.Telemetry.SessionMetrics SessionMetrics,
         fuseraft.Infrastructure.Objectives.ObjectiveManager ObjectiveManager,
-        string KnowledgeSandbox,
         string? ReadCachePath,
         Action<string?> RebindSessionScopedState);
 
@@ -385,26 +359,8 @@ public static class OrchestratorBuilder
         if (config.EvidenceStore is { } esCfg)
             evidenceStore = new EvidenceStore(esCfg.Path, loggerFactory.CreateLogger<EvidenceStore>());
 
-        // Knowledge layer — single shared instance for the session.
-        // Wired here so the ChangeTracker (incremental graph rebuild) and ContextAssembler
-        // (adr_graph traversal) share the same underlying stores instead of creating
-        // independent instances that diverge mid-session.
-        var knowledgeSandbox   = config.Security?.FileSystemSandboxPath is { Length: > 0 } ks
-            ? FuseraftPaths.ExpandPath(ks)
-            : Directory.GetCurrentDirectory();
-        var knowledgeGraphPath = FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryGraph, projectSlug);
-        var objectiveStore = new fuseraft.Infrastructure.Objectives.ObjectiveStore(FuseraftPaths.LocalObjectives);
-        var objectiveManager = new fuseraft.Infrastructure.Objectives.ObjectiveManager(objectiveStore);
-
-        var knowledgeLayer = new fuseraft.Infrastructure.Knowledge.KnowledgeLayer(
-            new fuseraft.Infrastructure.Knowledge.AdrRegistry(
-                new fuseraft.Infrastructure.Knowledge.AdrStore(FuseraftPaths.LocalDecisions)),
-            new fuseraft.Infrastructure.Repository.RepositoryGraphStore(knowledgeGraphPath),
-            new fuseraft.Infrastructure.Repository.RepositoryGraphBuilder(
-                new fuseraft.Infrastructure.Repository.RepositoryGraphStore(knowledgeGraphPath),
-                knowledgeSandbox),
-            objectiveStore: objectiveStore);
-        pluginRegistry.ConfigureKnowledge(knowledgeLayer);
+        var objectiveManager = new fuseraft.Infrastructure.Objectives.ObjectiveManager(
+            new fuseraft.Infrastructure.Objectives.ObjectiveStore(FuseraftPaths.LocalObjectives));
 
         // Change tracking: hook a filter into every agent kernel that records tool results.
         // Pass eventEmitter, evidenceStore, and intentLog so tracked tool calls emit flat
@@ -430,7 +386,7 @@ public static class OrchestratorBuilder
 
             await stateProjector.InitializeAsync();
 
-            changeTracker = new ChangeTracker(ctConfig.Path, eventEmitter, evidenceStore, intentLog, loggerFactory.CreateLogger<ChangeTracker>(), knowledgeLayer.GraphBuilder, stateProjector, FileLedger.Shared);
+            changeTracker = new ChangeTracker(ctConfig.Path, eventEmitter, evidenceStore, intentLog, loggerFactory.CreateLogger<ChangeTracker>(), stateProjector, FileLedger.Shared);
             pluginRegistry.Register("Changes",      () => new ChangesPlugin(ctConfig.Path));
             pluginRegistry.Register("Investigation", () => new InvestigationPlugin(investigationLogPath, sessionId ?? string.Empty, stateProjector));
         }
@@ -560,9 +516,9 @@ public static class OrchestratorBuilder
         }
 
         return new InfrastructureResult(
-            config, mcpManager, eventEmitter, evidenceStore, knowledgeLayer,
+            config, mcpManager, eventEmitter, evidenceStore,
             changeTracker, intentLog, stateProjector, executionStatePath, investigationLogPath,
-            toolArtifactStore, sessionMetrics, objectiveManager, knowledgeSandbox, readCachePath,
+            toolArtifactStore, sessionMetrics, objectiveManager, readCachePath,
             RebindSessionScopedState);
     }
 
@@ -770,10 +726,7 @@ public static class OrchestratorBuilder
         ILoggerFactory loggerFactory,
         ChatClientFactory chatClientFactory,
         OrchestratorKindFlags flags,
-        fuseraft.Infrastructure.Knowledge.KnowledgeLayer knowledgeLayer,
         fuseraft.Infrastructure.Objectives.ObjectiveManager objectiveManager,
-        string knowledgeSandbox,
-        string projectSlug,
         IntentLog? intentLog,
         EvidenceStore? evidenceStore,
         string? executionStatePath,
@@ -782,17 +735,6 @@ public static class OrchestratorBuilder
         string? readCachePath,
         CancellationToken cancellationToken)
     {
-        // The team compiler has already validated the flow; only the manager model needs
-        // resolving here, since that needs the chat client factory.
-        if (config.Selection.Magentic?.Model is { } managerModel)
-        {
-            try { chatClientFactory.Resolve(managerModel); }
-            catch (InvalidOperationException ex)
-            {
-                throw new InvalidOperationException($"Magentic manager has an unresolvable model: {ex.Message}", ex);
-            }
-        }
-
         // For state-machine configs with an active StateProjector, prepend execution_state
         // and investigation_log as the first context sources for every agent that does not
         // already declare them. This ensures build failures, compiler errors, failed attempts,
@@ -860,28 +802,14 @@ public static class OrchestratorBuilder
                     $"less than advanced.compaction.triggerTurnCount ({compactionConfig.TriggerTurnCount}).");
 
             var summaryModel = compactionConfig.Model ?? config.Agents[0].Model;
-            // Magentic, adversarial, and map-reduce sessions have no brief.json or change log,
-            // so the workflow-specific resumption note is suppressed to avoid wasting tokens.
-            bool suppressResumptionNote = flags.UseMagentic || flags.UseAdversarial || flags.UseMapReduce || flags.UseScatterGather;
-            var resumptionNote = suppressResumptionNote ? null : ConversationCompactor.WorkflowResumptionNote;
-            var changeLogPath  = suppressResumptionNote ? null
-                : (config.Validation?.ChangeLogPath ?? config.ChangeTracking?.Path);
-
-            // Knowledge snapshot enricher: augments lossless/hybrid snapshots with ADR,
-            // objective, architecture-violation, memory, and provenance-expiry state.
-            var snapshotEnricher = new fuseraft.Infrastructure.Knowledge.KnowledgeSnapshotEnricher(
-                adrRegistry:      knowledgeLayer.AdrRegistry,
-                objectiveManager: objectiveManager,
-                memoryStore:      new fuseraft.Infrastructure.Repository.RepositoryMemoryStore(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryMemory, projectSlug)),
-                provenance:       knowledgeLayer.ProvenanceRegistry,
-                manifestPath:     FuseraftPaths.LocalArchitectureManifest,
-                projectRoot:      knowledgeSandbox);
+            var resumptionNote = ConversationCompactor.WorkflowResumptionNote;
+            var changeLogPath  = config.Validation?.ChangeLogPath ?? config.ChangeTracking?.Path;
 
             compactor = new ConversationCompactor(
                 chatClientFactory.Create(summaryModel), compactionConfig,
                 loggerFactory.CreateLogger<ConversationCompactor>(),
                 resumptionNote, changeLogPath, intentLog, config.Events?.Path, evidenceStore,
-                objectiveManager, snapshotEnricher, readCachePath,
+                objectiveManager, readCachePath,
                 executionStatePath: executionStatePath,
                 briefPath: config.Validation?.BriefPath);
 
@@ -966,11 +894,11 @@ public static class OrchestratorBuilder
     // CreateOrchestrator
     // -------------------------------------------------------------------------
 
-    private static (IOrchestrator Orchestrator, fuseraft.Infrastructure.Repository.RepositoryMemoryExtractor? RepoMemoryExtractor, AgentFactory AgentFactory) CreateOrchestrator(
+    private static (IOrchestrator Orchestrator, AgentFactory AgentFactory) CreateOrchestrator(
         OrchestrationConfig config,
         OrchestratorKindFlags flags,
         OrchestratorInfraServices infra,
-        OrchestratorKnowledgeServices knowledge,
+        OrchestratorContextServices context,
         OrchestratorSessionPaths sessionPaths,
         IHumanApprovalService? humanApprovalService)
     {
@@ -979,11 +907,9 @@ public static class OrchestratorBuilder
         var governanceKernel     = infra.GovernanceKernel;
         var changeTracker        = infra.ChangeTracker;
         var eventEmitter         = infra.EventEmitter;
-        var knowledgeLayer       = knowledge.KnowledgeLayer;
-        var objectiveManager     = knowledge.ObjectiveManager;
-        var evidenceStore        = knowledge.EvidenceStore;
-        var memoryManager        = knowledge.MemoryManager;
-        var projectSlug          = sessionPaths.ProjectSlug;
+        var objectiveManager     = context.ObjectiveManager;
+        var evidenceStore        = context.EvidenceStore;
+        var memoryManager        = context.MemoryManager;
         var sessionId            = sessionPaths.SessionId;
         var executionStatePath   = sessionPaths.ExecutionStatePath;
         var investigationLogPath = sessionPaths.InvestigationLogPath;
@@ -992,24 +918,12 @@ public static class OrchestratorBuilder
         var resolvedSandbox = config.Security?.FileSystemSandboxPath is { Length: > 0 } sbx
             ? FuseraftPaths.ExpandPath(sbx) : null;
 
-        // Context Broker (Gap 8): adaptive context pipeline backed by the shared knowledge layer.
-        var brokerMemoryStore = new fuseraft.Infrastructure.Repository.RepositoryMemoryStore(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryMemory, projectSlug));
-        var contextBroker = new fuseraft.Orchestration.Context.ContextBroker(
-            knowledgeLayer,
-            brokerMemoryStore,
-            knowledgeLayer.ProvenanceRegistry);
-
         // Shared assembler for agents' context sources (AgentConfig.Context). One instance so session ID updates propagate.
-        // Sources the graph store and ADR registry from the shared knowledge layer so
-        // adr_graph traversal sees the same state as the plugins and change tracker.
         var contextAssembler = new ContextAssembler(
             sandboxRoot:           resolvedSandbox,
             changeLogPath:         config.Validation?.ChangeLogPath,
             briefPath:             config.Validation?.BriefPath,
-            graphStore:            knowledgeLayer.GraphStore,
-            adrRegistry:           knowledgeLayer.AdrRegistry,
             objectiveManager:      objectiveManager,
-            contextBroker:         contextBroker,
             executionStatePath:    executionStatePath,
             investigationLogPath:  investigationLogPath);
         if (!string.IsNullOrEmpty(sessionId))
@@ -1019,91 +933,23 @@ public static class OrchestratorBuilder
 
         var agentFactory = new AgentFactory(chatClientFactory, infra.PluginRegistry, config.Security, changeTracker, config.Scratchpad, config.Chatroom, governanceKernel, infra.IdentityRegistry, eventEmitter, loggerFactory, BuildSkillsProvider(loggerFactory), infra.ToolArtifactStore, infra.AdaptiveTrimTracker, FileLedger.Shared);
 
-        // Unified context assembly pipeline — shared across all orchestrator types.
-        // Provides always-on knowledge retrieval, relevance-ranked memory, and metrics
-        // telemetry for every agent invocation regardless of which orchestrator is active.
-        var repoMemoryStore = new fuseraft.Infrastructure.Repository.RepositoryMemoryStore(
-            FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryMemory, projectSlug));
-        memoryManager?.AttachRepositoryMemory(repoMemoryStore);
-
-        var graphExpander   = new fuseraft.Orchestration.Knowledge.GraphExpansionRetriever(knowledgeLayer.GraphStore);
-        var knowledgeStore  = new fuseraft.Infrastructure.Repository.RepositoryKnowledgeStore(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalKnowledgeFindings, projectSlug));
+        // Context assembly pipeline: memory, the agent's view of history, and metrics for every agent turn.
         var pipelineLogger  = loggerFactory.CreateLogger<fuseraft.Orchestration.Context.ContextAssemblyPipeline>();
         var contextPipeline = new fuseraft.Orchestration.Context.ContextAssemblyPipeline(
-            knowledgeLayer:   knowledgeLayer,
             memoryManager:    memoryManager,
             contextAssembler: contextAssembler,
-            graphExpander:    graphExpander,
-            knowledgeStore:   knowledgeStore,
             eventEmitter:     eventEmitter,
             logger:           pipelineLogger);
         if (!string.IsNullOrEmpty(sessionId))
             contextPipeline.SetSessionId(sessionId);
 
-        // Each pattern has its own orchestrator; a Steps flow runs on AgentOrchestrator with
-        // the state machine selector.
-        IOrchestrator orchestrator;
+        IOrchestrator orchestrator = new AgentOrchestrator(config, agentFactory, strategyFactory, aoLogger, changeTracker, eventEmitter, governanceKernel, memoryManager, contextAssembler, contextPipeline)
+        {
+            ContextPolicy = infra.AdaptiveTrimTracker?.Policy,
+            ContextPins   = infra.AdaptiveTrimTracker?.Pins,
+        };
 
-        if (flags.UseAdversarial)
-        {
-            var advLogger = loggerFactory.CreateLogger<AdversarialOrchestrator>();
-            orchestrator  = new AdversarialOrchestrator(
-                config, agentFactory, advLogger,
-                changeTracker, eventEmitter, governanceKernel);
-        }
-        else if (flags.UseMapReduce)
-        {
-            var mrLogger = loggerFactory.CreateLogger<MapReduceOrchestrator>();
-            orchestrator  = new MapReduceOrchestrator(
-                config, agentFactory, mrLogger,
-                changeTracker, eventEmitter, governanceKernel,
-                flags.HitlMode ? humanApprovalService : null,
-                contextPipeline, knowledgeStore);
-        }
-        else if (flags.UseScatterGather)
-        {
-            var sgLogger = loggerFactory.CreateLogger<ScatterGatherOrchestrator>();
-            orchestrator  = new ScatterGatherOrchestrator(
-                config, agentFactory, sgLogger,
-                changeTracker, eventEmitter, governanceKernel,
-                flags.HitlMode ? humanApprovalService : null,
-                contextPipeline, knowledgeStore);
-        }
-        else if (flags.UseMagentic)
-        {
-            var magCfg        = config.Selection.Magentic!;           // validated above
-            var managerModel  = chatClientFactory.Resolve(magCfg.Model!);
-            var managerClient = chatClientFactory.Create(managerModel);
-            var magLogger     = loggerFactory.CreateLogger<MagenticOrchestrator>();
-
-            orchestrator = new MagenticOrchestrator(
-                config, agentFactory, managerClient, magLogger,
-                flags.HitlMode ? humanApprovalService : null,
-                changeTracker, eventEmitter, governanceKernel,
-                contextPipeline, knowledgeStore);
-        }
-        else
-        {
-            orchestrator = new AgentOrchestrator(config, agentFactory, strategyFactory, aoLogger, changeTracker, eventEmitter, governanceKernel, memoryManager, contextAssembler, contextPipeline, knowledgeStore)
-            {
-                ContextPolicy = infra.AdaptiveTrimTracker?.Policy,
-                ContextPins   = infra.AdaptiveTrimTracker?.Pins,
-            };
-        }
-
-        // Repository memory extractor — runs after the session to generate candidates.
-        // Requires an evidence store to query; skipped when evidence tracking is disabled.
-        fuseraft.Infrastructure.Repository.RepositoryMemoryExtractor? repoMemoryExtractor = null;
-        if (evidenceStore is not null)
-        {
-            var extractorStore = new fuseraft.Infrastructure.Repository.RepositoryMemoryStore(
-                FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryMemory, projectSlug));
-            repoMemoryExtractor = new fuseraft.Infrastructure.Repository.RepositoryMemoryExtractor(
-                evidenceStore, extractorStore);
-        }
-
-
-        return (orchestrator, repoMemoryExtractor, agentFactory);
+        return (orchestrator, agentFactory);
     }
 
     private static AgentSkillsProvider? BuildSkillsProvider(ILoggerFactory loggerFactory)

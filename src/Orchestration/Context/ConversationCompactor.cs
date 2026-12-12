@@ -30,7 +30,6 @@ public sealed class ConversationCompactor(
     string? eventsLogPath = null,
     EvidenceStore? evidenceStore = null,
     fuseraft.Infrastructure.Objectives.ObjectiveManager? objectiveManager = null,
-    fuseraft.Infrastructure.Knowledge.KnowledgeSnapshotEnricher? knowledgeEnricher = null,
     string? readCachePath = null,
     string? executionStatePath = null,
     string? briefPath = null)
@@ -273,7 +272,7 @@ public sealed class ConversationCompactor(
         string? intentFallbackNotice,
         CancellationToken cancellationToken)
     {
-        var snapshot      = await EnrichWithKnowledgeAsync(await snapshotter.SnapshotAsync(cancellationToken), cancellationToken);
+        var snapshot      = await snapshotter.SnapshotAsync(cancellationToken);
         var reconstructed = ContextRebuilder.BuildContextMessage(snapshot, toCompact[^1].TurnIndex);
         if (!string.IsNullOrEmpty(prefixBlock))
             reconstructed = reconstructed with
@@ -304,13 +303,13 @@ public sealed class ConversationCompactor(
         string? executionStateNote,
         CancellationToken cancellationToken)
     {
-        var snapshot      = await EnrichWithKnowledgeAsync(await snapshotter.SnapshotAsync(cancellationToken), cancellationToken);
+        var snapshot      = await snapshotter.SnapshotAsync(cancellationToken);
         var reconstructed = ContextRebuilder.BuildContextMessage(snapshot, toCompact[^1].TurnIndex);
 
         try
         {
             var clText         = ReadChangeLog();
-            var hybridTrace    = ObservationExtractor.BuildToolTraceBlock(toCompact);
+            var hybridTrace    = ToolTrace.BuildBlock(toCompact);
             var (summText, summUsage) = await GenerateSummaryShrinkingOnOverflowAsync(
                 task, filteredCompact, clText, hybridTrace, toCompact.Count, cancellationToken, executionStateNote);
 
@@ -356,7 +355,7 @@ public sealed class ConversationCompactor(
         CancellationToken cancellationToken)
     {
         var changeLogText = ReadChangeLog();
-        var toolTrace     = ObservationExtractor.BuildToolTraceBlock(toCompact);
+        var toolTrace     = ToolTrace.BuildBlock(toCompact);
 
         try
         {
@@ -390,16 +389,6 @@ public sealed class ConversationCompactor(
                 with { ToolCalls = AccumulateCompactedToolCalls(toCompact) };
             return (PrependFallbackNotice(fallback, intentFallbackNotice), toRetain);
         }
-    }
-
-    // Knowledge snapshot enrichment: applies knowledgeEnricher to a snapshot when available.
-    private async Task<ContextSnapshot> EnrichWithKnowledgeAsync(
-        ContextSnapshot snapshot,
-        CancellationToken cancellationToken)
-    {
-        if (knowledgeEnricher is not null)
-            snapshot = await knowledgeEnricher.EnrichAsync(snapshot, cancellationToken);
-        return snapshot;
     }
 
     // Internals
@@ -731,8 +720,7 @@ public sealed class ConversationCompactor(
     /// <summary>
     /// Resumption note appended to compaction summaries in workflow/agent sessions.
     /// Instructs agents to re-orient from brief.json and the change log before acting.
-    /// Not appropriate for Magentic sessions, which have no brief.json; pass
-    /// <c>resumptionNote: null</c> to the constructor to omit the footer entirely.
+    /// Pass <c>resumptionNote: null</c> to the constructor to omit the footer entirely.
     /// </summary>
     public const string WorkflowResumptionNote =
         "RESUMPTION NOTE: History compacted. Before acting: " +

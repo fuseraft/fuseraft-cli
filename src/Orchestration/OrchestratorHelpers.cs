@@ -135,6 +135,38 @@ internal static class OrchestratorHelpers
         };
     }
 
+    /// <summary>The branch results a join agent is waiting on: the merge after the last parallel marker naming it, until another agent works.</summary>
+    internal static IReadOnlyList<ChatMessage> PendingBranchResults(string agentName, IList<ChatMessage> history)
+    {
+        for (int i = history.Count - 1; i >= 0; i--)
+        {
+            var msg = history[i];
+            if (msg.Role == ChatRole.Assistant && !string.Equals(msg.AuthorName, agentName, StringComparison.OrdinalIgnoreCase))
+                return [];
+            if (msg.Role != ChatRole.User || ParallelJoinOf(msg.Text) is not { } join) continue;
+            if (!string.Equals(join, agentName, StringComparison.OrdinalIgnoreCase)) return [];
+
+            var results = new List<ChatMessage>();
+            for (int j = i + 1; j < history.Count && history[j].Role == ChatRole.User; j++)
+            {
+                var text = history[j].Text ?? "";
+                if (text.StartsWith("[fuseraft: ", StringComparison.Ordinal) && !text.StartsWith("[fuseraft: parallel merge", StringComparison.Ordinal))
+                    break;
+                results.Add(history[j]);
+            }
+            return results;
+        }
+        return [];
+    }
+
+    // The join agent named by a "[fuseraft: A → parallel(B, C) → J]" marker, or null for any other text.
+    private static string? ParallelJoinOf(string? text)
+    {
+        if (text is null || !text.StartsWith("[fuseraft: ", StringComparison.Ordinal) || !text.EndsWith(']')) return null;
+        var at = text.LastIndexOf(") → ", StringComparison.Ordinal);
+        return at > 0 && text.Contains(" → parallel(", StringComparison.Ordinal) ? text[(at + 4)..^1] : null;
+    }
+
     // Scans the tail of history for the most recent handoff() call and extracts its directive,
     // if any. Used where a directive must be recovered after the fact (e.g. at context-assembly
     // time) rather than at the moment the FunctionCallContent is first observed.

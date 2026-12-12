@@ -25,14 +25,10 @@ public static class ApiKeyValidator
         OrchestrationConfig config,
         CancellationToken cancellationToken = default)
     {
-        // Collect all ModelConfigs: one per agent + optional selection-strategy model
-        // + optional Magentic manager model.
+        // Collect one ModelConfig per agent.
         // Resolve aliases against the Models registry first so agents that reference
         // a named alias (e.g. "fast") get the endpoint and API key from the alias.
         var models = config.Agents.Select(a => ResolveAlias(a.Model, config.Models))
-            .Concat(config.Selection.Magentic?.Model is not null
-                ? [ResolveAlias(config.Selection.Magentic.Model, config.Models)]
-                : Array.Empty<ModelConfig>())
             .Where(m => !string.IsNullOrWhiteSpace(m.ApiKeyEnvVar))  // skip Ollama (no key)
             .GroupBy(m => m.ApiKeyEnvVar)   // deduplicate: only probe each key once
             .Select(g => g.First())

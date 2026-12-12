@@ -5,7 +5,7 @@ namespace FuseraftCli.Tests;
 /// environment variable into one xUnit collection so they run sequentially instead of racing
 /// each other. xUnit parallelizes across collections by default, and each test class is its own
 /// collection unless grouped like this — without it, <see cref="AgentFactoryTests"/> and
-/// <see cref="MagenticOrchestratorTests"/> independently set and clear (to <c>null</c>) the same
+/// <see cref="AgentToolResolverTests"/> independently set and clear (to <c>null</c>) the same
 /// variable in their constructors/<c>Dispose()</c>, so one class's teardown could clear the
 /// variable out from under the other's still-running test, producing an intermittent
 /// "API key environment variable 'FUSERAFT_TEST_API_KEY' is not set" failure with no relation to

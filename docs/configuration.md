@@ -31,7 +31,7 @@ An agent with no `model` uses your default model from `~/.fuseraft/config`. See 
 
 **Keys are camelCase** (`maxTurns`, `onStuck`), as in every example here. Matching ignores case, so a file written in PascalCase still loads, but writing the same field twice in different cases is an error. Names you choose (agents, artifacts, model aliases, environment variables) are used exactly as written, and an artifact can't share a gate's name: call a test report artifact `testResults`, not `testReport`.
 
-> **Upgrading an older config?** Files that start with `Orchestration:` use the previous format, and agents that use `agentFile:` use the previous kind of agent file. Convert either with `fuseraft migrate <file>` (prints the result) or `fuseraft migrate <file> --write` (overwrites it and writes any new agent files). The converter keeps the leading comment block and notes anything it had to approximate.
+> **Older configs.** Files that start with `Orchestration:`, and agents that use `agentFile:`, are an earlier format that no longer loads. Rewrite them as a team file, with agents as markdown files.
 
 **Editor support.** `fuseraft schema` prints the team file's JSON Schema, which is also published at [`schema/team.schema.json`](https://raw.githubusercontent.com/fuseraft/fuseraft-cli/main/schema/team.schema.json). With the YAML language server (VS Code's YAML extension, for example), add this as the file's first line to get completion and inline errors:
 
@@ -144,7 +144,7 @@ agents:
 | `sees` | Context each turn |
 |--------|-------------------|
 | `handoff` (default) | The task, or the `goal`/`background`/`constraints` the previous agent passed to `handoff`; the agent's `reads` artifacts; its own last few turns; and any correction addressed to it. It never sees other agents' transcripts. |
-| `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion, and for every agent in the `magentic` pattern (the default there). |
+| `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion. |
 | `fork` | The shared conversation, plus the handoff directive on top. |
 
 `handoff` keeps contexts small and stops agents copying each other's mistakes. It works because artifacts carry the durable facts and `handoff` carries the instructions.
@@ -178,7 +178,6 @@ Don't repeat any of that in `instructions`. Write about the work itself.
 | `subagentPlugins` | read-only set | Plugins the subagent may use. |
 | `subagentMaxToolCalls` | `20` | Round cap for `subagent_explore`. |
 | `skipExecutionState` | `false` | Don't prepend the build/test execution state to this agent's context. |
-| `knowledgeWeight` | — | Weighting for knowledge-layer retrieval. |
 
 ### Capabilities
 
@@ -207,8 +206,6 @@ Reviewer:
 | `Chatroom` | `read` · `write` |
 | `Probe` | `run` |
 | `CodeExecution` | `read` (code_execution_check_docker) · `execute` (sandbox_run, repl_*) |
-| `Decision` | `read` (decision_search, decision_read) · `write` (decision_create, decision_supersede) |
-| `Graph` | `read` (graph_search, graph_refs, graph_dependents) |
 
 Tools not in this map, such as MCP tools, always pass through.
 
@@ -301,7 +298,7 @@ Filters apply in order: `textOnly`/`excludeAgents`, then `maxTurnAge`, then `max
 
 ## `flow`
 
-`flow` takes one of two forms: **Steps**, where you draw the flow and gate each handoff, or a **Pattern** with built-in control logic.
+`flow` is a set of **steps**: you draw the flow and gate each handoff.
 
 ### Steps
 
@@ -342,14 +339,16 @@ flow:
 | `requires` | Gates that must pass before the handoff goes through. See [Gates](#gates). |
 | `onStuck` | An agent to call in after the gates on this edge fail twice in a row, e.g. a Developer to fix what a Tester can't. |
 | `name` | The route name the agent hands off with. Defaults to the target agent (or `end`); only needed when one step has two edges to the same agent. |
-| `join` | For a parallel `to`, the agent that runs after every branch finishes. Required with a list. |
-| `merge` | For a parallel `to`, how branch outputs are combined before `join`. |
+| `join` | For a parallel `to` or an `each` edge, the agent that runs after every branch finishes. Required with either. |
+| `merge` | For a parallel `to` or an `each` edge, how branch outputs are combined before `join`. |
+| `each` | Run the `to` agent once per item of a JSON list in an artifact, in parallel: `plan.items` (a field) or `plan` (the file is the list). Needs `join`. See [Fan-out](#fan-out). |
+| `maxConcurrency` | With `each`, the most items running at once. Default `4`; `0` is unlimited. |
 | `maxRevisits` | On a loop back to an earlier step, escalate after this many repeats. The escalation quotes the first artifact this step's agent `writes` (e.g. a review), so the earlier agent sees the outstanding objections. |
 | `approve` | `true` to have a person approve the handoff after its gates pass. A refusal sends the work back to the agent. Asked in the terminal, over `run --bridge`, or by `serve`; with no one to ask (piped stdin), the handoff goes through. |
 
 **How handoffs work.** Every agent in a `steps` flow gets the `handoff` tool. Its `route_keyword` argument only accepts the routes of the agent's current step, so a model can't name a route that doesn't exist. Before the handoff goes through, fuseraft runs the edge's gates; if one fails, the agent gets a message naming what's missing and runs again.
 
-**Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel branches.
+**Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel and fan-out branches.
 
 **Parallel branches**
 
@@ -360,25 +359,23 @@ Lead:
     merge: { strategy: union }
 ```
 
-`Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs.
+`Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs with their merged results.
 
-### Patterns
-
-| Pattern | Fields | Behaviour |
-|---------|--------|-----------|
-| `magentic` | `model`, `instructions`, `maxRoundCount` (20), `maxStallCount` (3), `maxResetCount` (2), `enablePlanReview` | A manager model plans, picks who works each round, and replans when progress stalls. |
-| `mapreduce` | `splitter`, `mapper`, `reducer`, `itemsJsonPath`, `maxConcurrency`, `maxSplitterRetries` | A splitter produces a JSON list of work items, a mapper runs on each in parallel, a reducer combines the results. |
-| `scattergather` | `participants`, `synthesizer`, `maxConcurrency` | Every participant gets the same task in parallel; a synthesizer combines their answers. |
-| `adversarial` | `stages` (`generator`, `critic`, `label`), `rounds` (3), `passKeyword` | Each stage pairs a generator with a critic that sees only the artifact under review. |
+**Fan-out**
 
 ```yaml
-flow:
-  pattern: magentic
-  model: reasoning
-  maxRoundCount: 20
+artifacts:
+  plan: { path: .fuseraft/artifacts/plan.json, shape: { items: [string] } }
+# ...
+Splitter:
+  - to: Mapper
+    each: plan.items
+    join: Reducer
 ```
 
-Patterns end on their own; `limits` still applies. In `magentic`, every agent sees the conversation, because the manager's loop depends on it. See [Strategies](strategies.md) for each pattern in depth.
+`Mapper` runs once per item of the list in `plan.items`, up to `maxConcurrency` at a time, and then `Reducer` runs with every result. The edge checks that the artifact exists, matches its shape and holds a list at `plan.items` before anything runs. A fan-out counts as one turn toward `limits.maxTurns`. See [Flows → Fan-out over a list](strategies.md#fan-out-over-a-list).
+
+There are no flow patterns. `magentic`, `adversarial`, `scattergather` and `mapreduce` were removed: each is a steps flow now, described in [Flows → Common shapes](strategies.md#common-shapes), and a team file that names one is rejected with a pointer to its recipe.
 
 ---
 
@@ -409,7 +406,6 @@ requires:
 | `anyFileWritten` | — | The agent wrote at least one file this turn. Option: `fallback`, a command pattern that also counts. |
 | `noRepeatedShellFailures` | a pattern | The agent's recent runs of matching commands aren't failing over and over. |
 | `sessionContextWritten` | — | The agent wrote a summary with `session_context_write` this turn. |
-| `architecture` | — | The changes follow the project's declared architecture rules. |
 
 All gates on an edge must pass. Unknown check names, unknown options and references to undeclared artifacts are load errors.
 
@@ -538,7 +534,7 @@ advanced:
 | Mode | Behaviour |
 |------|-----------|
 | `llm` | An LLM call summarizes the compacted turns. |
-| `lossless` | Rebuilds context from the evidence graph, gate results and the current step; no LLM call. Falls back to `llm` for pattern flows. |
+| `lossless` | Rebuilds context from the evidence graph, gate results and the current step; no LLM call. |
 | `hybrid` | `lossless` reconstruction followed by an LLM summary. |
 | `window` | Drops the oldest message pairs until the estimate fits `tokenBudget`; no summary. |
 | `intent` | Rebuilds a deterministic per-operation log from the intent log; no LLM call. |
@@ -819,6 +815,6 @@ Each event line looks like:
 { "ts": "2026-10-01T12:00:00Z", "session": "a3f92c1d", "agent": "Tester", "turn": 5, "event_type": "turn_end", "payload": { "input_tokens": 1200, "output_tokens": 340 } }
 ```
 
-Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `magentic_plan`, `magentic_replan`, `magentic_complete`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
+Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
 
 `context_assembly` reports how each agent's context was built: `context_strategy` is `artifact_spec` for `handoff` agents and `shared_history_fallback` for agents that see the conversation, and `empty_sources` lists declared sources that resolved to nothing, such as an artifact nobody wrote.

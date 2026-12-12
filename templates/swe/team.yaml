@@ -109,7 +109,6 @@ agents:
       - Search
       - SessionContext
       - Subagent
-      - Decision
       - Objective
       - Brief
       - Changes

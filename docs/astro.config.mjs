@@ -81,7 +81,6 @@ export default defineConfig({
 						{ label: 'Sessions', link: '/sessions/' },
 						{ label: 'Context Management', link: '/context-management/' },
 						{ label: 'Context Store', link: '/context-store/' },
-						{ label: 'Knowledge Layer', link: '/knowledge/' },
 					],
 				},
 				{

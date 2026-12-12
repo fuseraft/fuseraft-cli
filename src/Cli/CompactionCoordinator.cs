@@ -8,7 +8,6 @@ using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
 using fuseraft.Orchestration.Strategies;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli;
 
@@ -182,9 +181,6 @@ internal sealed class CompactionCoordinator(
         if (orchestrator is AgentOrchestrator ao && checkpoint.StateMachineState is { } smState)
             ao.SetResumeSnapshot(smState);
 
-        if (orchestrator is MagenticOrchestrator magentic && checkpoint.MagenticState is { } magState)
-            magentic.SetResumeState(magState);
-
         AnsiConsole.MarkupLine("[dim]History compacted — continuing session.[/]");
         return (checkpoint, ShouldBreak: false, ShouldContinue: true, ErrorMessage: null);
     }
@@ -220,7 +216,7 @@ internal sealed class CompactionCoordinator(
             lastConsumedHandoffOrdinal = smStrategy.LastConsumedHandoffOrdinal;
         }
 
-        if (orchestrator is not MagenticOrchestrator && eventEmitter is not null)
+        if (eventEmitter is not null)
             _ = eventEmitter.EmitAsync(EventTypes.CompactionResumeCandidate,
                 payload: new
                 {

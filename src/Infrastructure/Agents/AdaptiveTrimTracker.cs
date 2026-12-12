@@ -11,8 +11,8 @@ namespace fuseraft.Infrastructure.Agents;
 ///
 /// <para>
 /// <see cref="ConcurrentDictionary{TKey,TValue}"/> because this is written from inside agent
-/// execution, which can run concurrently across agents (graph parallel fan-out, map-reduce,
-/// scatter-gather) — unlike <c>ContextBudgetManager</c>'s per-turn state, which is only ever
+/// execution, which can run concurrently across agents (parallel and fan-out branches)
+/// — unlike <c>ContextBudgetManager</c>'s per-turn state, which is only ever
 /// touched from the session runner's single-threaded post-turn recording.
 /// </para>
 /// </summary>

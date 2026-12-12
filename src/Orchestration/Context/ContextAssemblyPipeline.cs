@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using fuseraft.Core;
@@ -15,11 +14,9 @@ namespace fuseraft.Orchestration.Context;
 ///
 /// <para>Pipeline stages:</para>
 /// <list type="number">
+///   <item>Intent analysis — keywords and symbols extracted from the task, to rank memory.</item>
 ///   <item>System prompt — agent instructions + relevance-ranked memory block.</item>
-///   <item>Intent analysis — keywords and symbols extracted from the task.</item>
-///   <item>Knowledge retrieval — always-on query of the knowledge layer (unless <c>KnowledgeWeight.None</c>).</item>
-///   <item>Graph expansion — one-hop neighbour traversal for <c>KnowledgeWeight.High</c> agents.</item>
-///   <item>Context budgeting — rank artifacts by confidence, trim to limits.</item>
+///   <item>History — the agent's view of the conversation, by its isolation.</item>
 ///   <item>Prompt construction — assemble the final message list.</item>
 /// </list>
 ///
@@ -28,9 +25,6 @@ namespace fuseraft.Orchestration.Context;
 /// </summary>
 public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
 {
-    private readonly IKnowledgeLayer?          _knowledgeLayer;
-    private readonly KnowledgeRetriever?       _retriever;
-    private readonly GraphExpansionRetriever?  _graphExpander;
     private readonly MemoryManager?            _memoryManager;
     private readonly ContextAssembler?         _contextAssembler;
     private readonly EventEmitter?             _emitter;
@@ -39,23 +33,12 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
     // Per-instance state, set by SetSessionId().
     private string _sessionId = string.Empty;
 
-    // Knowledge artifact budget: 6 000 chars (~1 500 tokens).
-    private const int KnowledgeBudgetChars = 6_000;
-
     public ContextAssemblyPipeline(
-        IKnowledgeLayer?          knowledgeLayer    = null,
         MemoryManager?            memoryManager     = null,
         ContextAssembler?         contextAssembler  = null,
-        GraphExpansionRetriever?  graphExpander     = null,
-        RepositoryKnowledgeStore? knowledgeStore    = null,
         EventEmitter?             eventEmitter      = null,
         ILogger<ContextAssemblyPipeline>? logger    = null)
     {
-        _knowledgeLayer   = knowledgeLayer;
-        _retriever        = knowledgeLayer is not null
-            ? new KnowledgeRetriever(knowledgeLayer, knowledgeStore: knowledgeStore)
-            : null;
-        _graphExpander    = graphExpander;
         _memoryManager    = memoryManager;
         _contextAssembler = contextAssembler;
         _emitter          = eventEmitter;
@@ -77,7 +60,6 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
         var task       = request.Task;
         var history    = request.SharedHistory;
         var agentCfg   = request.AgentConfig;
-        var weight     = agentCfg?.KnowledgeWeight ?? KnowledgeWeight.Default;
 
         // ── Stage 1: Intent Analysis ─────────────────────────────────────────
         var signals = IntentAnalyzer.Analyze(task);
@@ -93,31 +75,7 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
             : baseInstructions;
         var systemPrompt = BuildSystemPrompt(augmentedInstr, memoryBlock);
 
-        // ── Stage 4: Knowledge Retrieval ─────────────────────────────────────
-        var knowledgeItems    = new List<KnowledgeItem>();
-        var artifacts         = new List<ContextArtifact>();
-        int knRetrieved       = 0;
-        ContextArtifact? knowledgeArtifact = null;
-
-        if (weight != KnowledgeWeight.None && _retriever is not null && !signals.IsEmpty)
-        {
-            var (retrieved, retrievedCount) = await RetrieveKnowledgeAsync(agentName, signals, weight, ct);
-            knRetrieved = retrievedCount;
-            knowledgeItems.AddRange(retrieved);
-
-            if (knowledgeItems.Count > 0)
-            {
-                var block = FormatKnowledgeBlock(knowledgeItems);
-                knowledgeArtifact = new ContextArtifact(
-                    Type:     "knowledge",
-                    Title:    "Retrieved Knowledge",
-                    Content:  block,
-                    Priority: 90);
-                artifacts.Add(knowledgeArtifact);
-            }
-        }
-
-        // ── Stage 5: History / Context Assembly ──────────────────────────────
+        // ── Stage 4: History / Context Assembly ──────────────────────────────
         IReadOnlyList<ChatMessage> baseMessages;
         IReadOnlyList<ChatMessage> historyMessages = [];  // used for breakdown stats below
         int sessionContextChars = 0;
@@ -210,8 +168,8 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
             // ContextRebuilder. The IsCompactionSummary flag lives only on AgentMessage and is
             // lost when replayed into the shared ChatMessage history — detect by a marker that
             // is actually present in every summary format (unlike "RESUMPTION NOTE:", which is
-            // an optional trailing footer, not a prefix, and never appears at all for Magentic
-            // sessions or "intent" mode — this check could never fire). The CONVERSATION SUMMARY
+            // an optional trailing footer, not a prefix, and never appears at all in "intent"
+            // mode — this check could never fire). The CONVERSATION SUMMARY
             // header can itself be preceded by a prefix block (reasoning/symbol/objective/brief/
             // exploration), so these are substring checks, not StartsWith.
             if (!historyHasCompaction
@@ -224,49 +182,24 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
                 historyHasCompaction = true;
         }
 
-        // ── Stage 6: Artifact Injection ──────────────────────────────────────
+        // ── Stage 5: Prompt Construction ─────────────────────────────────────
         var finalMessages = new List<ChatMessage>();
         if (!string.IsNullOrWhiteSpace(systemPrompt))
             finalMessages.Add(new ChatMessage(ChatRole.System, systemPrompt));
 
         finalMessages.AddRange(baseMessages);
 
-        int knowledgeChars = 0;
-        if (knowledgeArtifact is not null)
-        {
-            bool hasExplicitBroker = agentCfg?.Context?.Any(s =>
-                s.Source.StartsWith("broker", StringComparison.OrdinalIgnoreCase)) == true;
-
-            if (!hasExplicitBroker)
-            {
-                var knowledgeText = $"[Pipeline Knowledge]\n\n{knowledgeArtifact.Content}";
-                bool alreadyPresent = baseMessages.Any(m =>
-                    m.Role == ChatRole.User &&
-                    string.Equals(m.Text, knowledgeText, StringComparison.Ordinal));
-
-                if (!alreadyPresent)
-                {
-                    knowledgeChars = knowledgeArtifact.Content.Length;
-                    finalMessages.Add(new ChatMessage(ChatRole.User, knowledgeText));
-                }
-            }
-        }
-
         sw.Stop();
         var budget  = TokenBudget.Unlimited;
         var metrics = new ContextAssemblyMetrics
         {
             AgentName                  = agentName,
-            KnowledgeItemsRetrieved    = knRetrieved,
-            KnowledgeItemsIncluded     = knowledgeItems.Count,
             MemoryEntriesLoaded        = memLoaded,
             MemoryEntriesIncluded      = memIncluded,
-            ArtifactsAssembled         = artifacts.Count,
             TotalContextChars          = finalMessages.Sum(m => m.Text?.Length ?? 0),
             SystemPromptChars          = systemPrompt.Length,
             MemoryChars                = memoryBlock?.Length ?? 0,
             SessionContextChars        = sessionContextChars,
-            KnowledgeChars             = knowledgeChars,
             HistoryChars               = historyChars,
             HistoryMessageCount        = historyMsgCount,
             HistoryUserCount           = historyUserCount,
@@ -280,14 +213,12 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
         };
 
         _logger?.LogDebug(
-            "[ContextPipeline] {Agent}: {MsgCount} messages, {KnIncluded}/{KnRetrieved} knowledge, " +
-            "{MemIncluded}/{MemLoaded} memory, {ArtCount} artifacts | weight={Weight} | {Ms}ms",
+            "[ContextPipeline] {Agent}: {MsgCount} messages, {MemIncluded}/{MemLoaded} memory | {Ms}ms",
             agentName, finalMessages.Count,
-            metrics.KnowledgeItemsIncluded, metrics.KnowledgeItemsRetrieved,
             metrics.MemoryEntriesIncluded, metrics.MemoryEntriesLoaded,
-            artifacts.Count, weight, (int)sw.Elapsed.TotalMilliseconds);
+            (int)sw.Elapsed.TotalMilliseconds);
 
-        return new AssembledContext(systemPrompt, finalMessages, artifacts, knowledgeItems, budget, metrics);
+        return new AssembledContext(systemPrompt, finalMessages, budget, metrics);
     }
 
     // ── Private helpers ──────────────────────────────────────────────────────
@@ -315,121 +246,6 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
         if (string.IsNullOrWhiteSpace(instructions))
             return memoryBlock;
         return $"{instructions}\n\n{memoryBlock}";
-    }
-
-    // Returns (included items, total retrieved before budgeting).
-    private async Task<(IReadOnlyList<KnowledgeItem> Items, int RetrievedCount)> RetrieveKnowledgeAsync(
-        string agentName,
-        IntentSignals signals,
-        KnowledgeWeight weight,
-        CancellationToken ct)
-    {
-        var queryCount = signals.ReferencedSymbols.Count + signals.Keywords.Count + signals.FailurePatterns.Count;
-        if (_emitter is not null)
-            _ = _emitter.EmitAsync(EventTypes.KnowledgeLookup, agent: agentName, payload: new
-            {
-                query_count      = queryCount,
-                symbols          = signals.ReferencedSymbols.Count,
-                keywords         = signals.Keywords.Count,
-                failure_patterns = signals.FailurePatterns.Count,
-                weight           = weight.ToString(),
-            });
-
-        var allSignals = signals;
-
-        // Graph expansion: for High-weight agents, expand seed symbols one hop.
-        if (weight >= KnowledgeWeight.High && _graphExpander is not null &&
-            signals.ReferencedSymbols.Count > 0)
-        {
-            try
-            {
-                var expanded = await _graphExpander.ExpandAsync(signals.ReferencedSymbols, ct: ct);
-                if (expanded.Count > 0)
-                {
-                    allSignals = new IntentSignals
-                    {
-                        Keywords          = signals.Keywords,
-                        ReferencedSymbols = signals.ReferencedSymbols.Concat(expanded)
-                                               .Distinct(StringComparer.OrdinalIgnoreCase)
-                                               .Take(20)
-                                               .ToList(),
-                        FailurePatterns   = signals.FailurePatterns,
-                    };
-                }
-            }
-            catch { /* graph expansion is best-effort */ }
-        }
-
-        IReadOnlyList<RetrievedItem> rawItems;
-        try   { rawItems = await _retriever!.RetrieveAsync(allSignals, ct); }
-        catch { return ([], 0); }
-
-        int retrievedCount = rawItems.Count;
-
-        // For Low weight, only include high-confidence items.
-        var filtered = weight == KnowledgeWeight.Low
-            ? rawItems.Where(r => r.ConfidenceTier is "Verified" or "Inferred").ToList()
-            : rawItems.Where(r => !r.IsExpired).ToList();
-
-        // Budget to KnowledgeBudgetChars.
-        var budgeted = ContextBudgeter.Budget(filtered, KnowledgeBudgetChars);
-
-        var items = budgeted
-            .Select(r => new KnowledgeItem(
-                Id:         r.Result.Id,
-                Kind:       r.Result.Kind.ToString(),
-                Title:      r.Result.Title ?? string.Empty,
-                Content:    r.Result.Summary ?? string.Empty,
-                Confidence: TierToConfidence(r.ConfidenceTier)))
-            .ToList();
-
-        if (_emitter is not null)
-        {
-            if (items.Count > 0)
-                _ = _emitter.EmitAsync(EventTypes.KnowledgeHit, agent: agentName, payload: new
-                {
-                    retrieved = retrievedCount,
-                    included  = items.Count,
-                });
-            else
-                _ = _emitter.EmitAsync(EventTypes.KnowledgeMiss, agent: agentName, payload: new
-                {
-                    retrieved   = retrievedCount,
-                    query_count = queryCount,
-                });
-        }
-
-        return (items, retrievedCount);
-    }
-
-    private static float TierToConfidence(string tier) => tier switch
-    {
-        "Verified" => 0.95f,
-        "Inferred" => 0.80f,
-        "Assumed"  => 0.60f,
-        _          => 0.40f,
-    };
-
-    private static string FormatKnowledgeBlock(IReadOnlyList<KnowledgeItem> items)
-    {
-        var sb = new StringBuilder();
-        sb.AppendLine("[Knowledge Broker — retrieved context]");
-
-        var byKind = items.GroupBy(i => i.Kind, StringComparer.OrdinalIgnoreCase).ToList();
-        foreach (var group in byKind.OrderBy(g => g.Key))
-        {
-            sb.AppendLine();
-            sb.AppendLine($"## {group.Key}");
-            foreach (var item in group)
-            {
-                sb.Append($"- {item.Title}");
-                if (!string.IsNullOrWhiteSpace(item.Content))
-                    sb.Append($": {item.Content}");
-                sb.AppendLine();
-            }
-        }
-
-        return sb.ToString().TrimEnd();
     }
 
     // Appends the session context file content after all history messages so it sits

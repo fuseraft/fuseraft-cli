@@ -28,10 +28,6 @@ public static class EventTypes
     public const string BackEdgeEscalation   = "back_edge_escalation";
     public const string ReplanBlocked        = "replan_blocked";
 
-    // ── Pattern phases (map-reduce, scatter-gather) ───────────────────────
-    public const string PhaseStart           = "phase_start";
-    public const string PhaseEnd             = "phase_end";
-
     // ── Parallel execution ───────────────────────────────────────────────────
     public const string ParallelStart        = "parallel_start";
     public const string ParallelMerge        = "parallel_merge";
@@ -98,17 +94,6 @@ public static class EventTypes
     public const string SubagentEnd      = "subagent_end";
     public const string SubagentToolCall = "subagent_tool_call";
 
-    // ── Magentic orchestrator ────────────────────────────────────────────────
-    public const string MagenticPlan     = "magentic_plan";
-    public const string MagenticComplete = "magentic_complete";
-    public const string MagenticReplan   = "magentic_replan";
-
-    // ── Adversarial orchestrator ─────────────────────────────────────────────
-    public const string AdversarialStageStart   = "adversarial_stage_start";
-    public const string AdversarialStagePass    = "adversarial_stage_pass";
-    public const string AdversarialStageTimeout = "adversarial_stage_timeout";
-    public const string AdversarialComplete     = "adversarial_complete";
-
     // ── Model invocation ─────────────────────────────────────────────────────
     public const string ModelCall     = "model_call";
     public const string ModelResponse = "model_response";
@@ -122,11 +107,6 @@ public static class EventTypes
     // ── Selection strategy ───────────────────────────────────────────────────
     public const string SelectionEvaluated = "selection_evaluated";
     public const string SelectionFallback  = "selection_fallback";
-
-    // ── Knowledge retrieval ──────────────────────────────────────────────────
-    public const string KnowledgeLookup = "knowledge_lookup";
-    public const string KnowledgeHit    = "knowledge_hit";
-    public const string KnowledgeMiss   = "knowledge_miss";
 
     // ── Artifact lifecycle ───────────────────────────────────────────────────
     public const string ArtifactCreated = "artifact_created";

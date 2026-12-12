@@ -133,7 +133,6 @@ public sealed class StateMachineSelectionStrategyTests
         public Task<bool> PromptShellCommandAsync(string command) => Task.FromResult(true);
         public Task<bool> PromptToolActionAsync(string plugin, string action, string detail) => Task.FromResult(true);
         public Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent) => Task.FromResult(true);
-        public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
     }
 
     private static AIAgent Agent(string name) => new ChatClientAgent(new NoopChatClient(), instructions: "x", name: name);
@@ -232,6 +231,49 @@ public sealed class StateMachineSelectionStrategyTests
 
             var batch = await sm.TrySelectParallelAsync(Pool, history);
             Assert.Equal(["A", "B"], batch!.Branches.Select(b => b.Agent.Name));
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static TransitionConfig FanOutEdge(string path, string? field) => new()
+    {
+        To = "Join", Targets = ["A"], Parallel = true, Signal = "A",
+        Each = new FanOutConfig { Path = path, Field = field, Source = "plan.items", MaxConcurrency = 2 },
+    };
+
+    [Fact]
+    public async Task FanOut_RunsTheTargetOncePerItem()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, """{"work": {"items": ["a.md", {"path": "b.md"}, 3]}}""");
+            var sm = Machine(FanOutEdge(file, "work.items"), null);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+
+            var batch = await sm.TrySelectParallelAsync(Pool, history);
+
+            Assert.Equal(["a.md", """{"path": "b.md"}""", "3"], batch!.Branches.Select(b => b.Item));
+            Assert.All(batch.Branches, b => Assert.Equal("A", b.Agent.Name));
+            Assert.Equal((2, "plan.items", "Join"), (batch.MaxConcurrency, batch.Each, batch.JoinState));
+            Assert.Contains(history, m => m.Text == "[fuseraft: Lead → parallel(A × 3) → Join]");
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task FanOut_FileThatIsAList_UsesIt()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, """["x", "y"]""");
+            var sm = Machine(FanOutEdge(file, null), null);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+
+            Assert.Equal(["x", "y"], (await sm.TrySelectParallelAsync(Pool, history))!.Branches.Select(b => b.Item));
         }
         finally { File.Delete(file); }
     }

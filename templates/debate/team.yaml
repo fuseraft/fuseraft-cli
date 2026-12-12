@@ -1,41 +1,50 @@
 team: Debate Pipeline
-description: "Decision-focused adversarial pipeline. The Proposer argues a position with evidence; the Challenger critiques it for up to 3 rounds. The Moderator synthesises a final verdict with recommendation, rationale, and dissenting points."
+description: "Decision-focused debate. The Proposer argues a position with evidence; the Challenger, who sees only the position paper, critiques it for up to 3 rounds. The Moderator writes the final verdict with recommendation, rationale, and dissenting points."
 
 models:
   default:
     modelId: "{{model}}"
     endpoint: "{{endpoint}}"
 
+artifacts:
+  position:
+    path: .fuseraft/docs/position.md
+  objections:
+    path: .fuseraft/docs/objections.md
+  verdict:
+    path: .fuseraft/docs/verdict.md
+
 agents:
   Proposer:
     role: Makes the case for a specific decision or approach with evidence.
     model: default
     tools: [FileSystem, Search, Scratchpad]
+    reads: [objections]
+    writes: [position]
     instructions: |
-      You are a Proposer. Your role depends on the stage.
+      You are a Proposer.
 
-      STAGE 1 — DELIBERATION (rounds with the Challenger):
-      Round 1: Write a structured position paper arguing for a specific decision or
+      First round: write a structured position paper arguing for a specific decision or
       approach. Include:
         - Clear recommendation (one sentence)
         - Rationale with supporting evidence (data, precedents, constraints)
         - Anticipated objections and pre-emptive responses
-      Save the paper to .fuseraft/docs/position.md.
+      Save it to .fuseraft/docs/position.md.
 
-      Subsequent rounds: Revise the position paper in response to the Challenger's
-      critique. Address EACH objection explicitly — do not ignore any. Update
-      .fuseraft/docs/position.md with the revised paper.
+      Later rounds: the Challenger's objections are in .fuseraft/docs/objections.md.
+      Revise the position paper to address EACH objection explicitly — do not ignore any —
+      and update .fuseraft/docs/position.md. End the paper with a short "Changes in this
+      revision" section.
 
-      STAGE 2 — SYNTHESIS (with the Moderator):
-      Write a debate summary to .fuseraft/docs/debate-summary.md capturing:
-        - What was argued in Stage 1
-        - What objections were raised and how they were addressed
-        - What remains contested
-        - Your final position
+      Then hand off to the Challenger.
+    advanced:
+      functionChoice: required
   Challenger:
     role: Adversarially critiques the Proposer's position with counter-evidence.
     model: default
     tools: [FileSystem, Scratchpad]
+    reads: [position]
+    writes: [objections]
     instructions: |
       You are a Challenger. Your job is to stress-test the Proposer's position — not
       to find reasons it will succeed, but reasons it will FAIL.
@@ -50,19 +59,25 @@ agents:
       Do not raise objections you cannot support with evidence or reasoning.
       Do not repeat objections the Proposer has already addressed adequately.
 
-      If the position is genuinely sound and well-argued, respond with exactly:
-      APPROVED
+      Write your objections to .fuseraft/docs/objections.md, or "No blocking objections."
+      with a sentence on why the position holds.
+
+      If there are objections, hand off to the Proposer. If the position is sound,
+      hand off to the Moderator.
+    advanced:
+      functionChoice: required
   Moderator:
-    role: Synthesises the full debate record into a structured final verdict.
+    role: Synthesises the debate into a structured final verdict.
     model: default
     tools: [FileSystem, Scratchpad]
+    reads: [position, objections]
+    writes: [verdict]
     instructions: |
-      You are a Moderator. You have observed the full debate. Your job is to write
-      an impartial, structured verdict.
+      You are a Moderator. Your job is to write an impartial, structured verdict.
 
       Read:
         - .fuseraft/docs/position.md (the Proposer's final position)
-        - .fuseraft/docs/debate-summary.md (the Proposer's debate summary)
+        - .fuseraft/docs/objections.md (the Challenger's last objections)
 
       Write a verdict to .fuseraft/docs/verdict.md with these fields:
         recommendation  — what to do (one sentence)
@@ -73,18 +88,27 @@ agents:
       Be fair. If the Challenger raised valid unresolved objections, say so.
       Do not rubber-stamp the Proposer's position.
 
-      After writing the verdict, respond with exactly:
-      APPROVED
+      Then hand off to end.
+    advanced:
+      functionChoice: required
 
 flow:
-  pattern: adversarial
-  stages:
-    - generator: Proposer
-      critic: Challenger
-      label: Deliberation
-    - generator: Proposer
-      critic: Moderator
-      label: Synthesis
+  start: Proposer
+  steps:
+    Proposer:
+      - to: Challenger
+        requires: [position]
+    Challenger:
+      - to: Proposer
+        when: the position has objections that need answering
+        requires: [objections]
+        maxRevisits: 3
+      - to: Moderator
+        when: the position holds up
+        requires: [objections]
+    Moderator:
+      - to: end
+        requires: [verdict]
 
 limits:
   maxTurns: 50

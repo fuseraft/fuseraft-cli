@@ -26,7 +26,7 @@ agents:
       models: { alias: {modelId, endpoint, apiKeyEnvVar, reasoningEffort, maxTokens} }
       artifacts: { name: {path, shape} }
       agents: { Name: {role, model, tools, reads, writes, sees, instructions, advanced} }
-      flow: start + steps, or a pattern
+      flow: start + steps
       limits: { maxTurns, maxTokens }
       security, mcpServers, advanced: optional
 
@@ -50,6 +50,7 @@ agents:
       start names the first agent. Under steps, each agent lists its edges:
         - to: <agent | end | [A, B] with join: C>
           when: <when to take it>
+          each: <artifact.field>   (optional: run to once per list item; needs join, maxConcurrency)
           requires: [<gates>]
           onStuck: <agent to call after repeated gate failures>
           approve: true   (optional: a person approves the handoff)
@@ -64,11 +65,11 @@ agents:
       - fileExists: <path>, checklistComplete: art.field, relatedTestsPass,
         acceptanceCriteriaPassed: <brief>, reviewJudgement, anyFileWritten
 
-      FLOW: PATTERNS
-      - pattern: magentic, model: <alias>; a manager decides who works next
-      - pattern: mapreduce, splitter, mapper, reducer
-      - pattern: scattergather, participants, synthesizer
-      - pattern: adversarial, stages: [{generator, critic}]
+      COMMON SHAPES WITH STEPS
+      - manager: a Manager with an edge to each worker; each worker's only edge goes back
+      - critic loop: generator -> critic; critic routes back with maxRevisits, or forward
+      - parallel experts: one edge to [A, B, C] with join: <synthesizer>
+      - map-reduce: splitter writes a list artifact; its edge has each: list.items, join: <reducer>
 
       RULES
       - Use only the fields and names above; never invent one.

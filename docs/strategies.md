@@ -1,14 +1,13 @@
 ---
 title: "Flows"
-description: "A team's Flow decides who works next. Steps draw the flow yourself, with gated handoffs; patterns give you built-in control logic for dynamic coordination and parallel work."
+description: "A team's Flow decides who works next: you draw it as steps, each agent's edges gated on evidence, with loops, parallel branches and fan-out over a list."
 ---
 
-A team's `flow` decides who works next. It takes one of two forms:
+A team's `flow` decides who works next. You draw it as **steps**: each agent lists the edges it may take, and gates on each edge block a handoff until the evidence exists. Edges can loop back, run several agents in parallel, or run one agent once per item of a list the run produces.
 
-- **Steps**: you draw the flow. Each agent lists the edges it may take, and gates on each edge block a handoff until the evidence exists. Use this for any pipeline you can sketch on a whiteboard.
-- **Patterns**: built-in control logic for shapes a fixed diagram can't express: a manager that decides who works each round (`magentic`), fan-out over a list of items (`mapreduce`), parallel experts (`scattergather`), and generate-and-critique loops (`adversarial`).
+A manager that picks who works next, a generate-and-critique loop, a panel of parallel experts and map-reduce over a list are all steps flows; see [Common shapes](#common-shapes).
 
-Field references for both are in [Configuration → Flow](configuration.md#flow).
+The field reference is in [Configuration → Flow](configuration.md#flow).
 
 ---
 
@@ -102,7 +101,24 @@ Architect:
     merge: { strategy: union }
 ```
 
-Each branch agent runs one turn at the same time, with its own snapshot of the history. Their outputs are merged, then the `join` agent runs. Branch agents don't need their own `steps` entry.
+Each branch agent runs one turn at the same time, with its own snapshot of the history. Their outputs are merged, then the `join` agent runs with the merged results and the run's task; the handoff that started the branches was addressed to them, so the join doesn't see it. Branch agents don't need their own `steps` entry.
+
+### Fan-out over a list
+
+```yaml
+Splitter:
+  - to: Mapper
+    each: plan.items
+    join: Reducer
+    maxConcurrency: 4
+```
+
+`each` names a JSON list in an artifact: `plan.items` is the `items` field of the `plan` artifact, and `plan` alone means the file itself is the list. The edge runs `Mapper` once per item, at most `maxConcurrency` at a time (default 4; `0` is unlimited), then the `join` agent runs with every result, each labelled with its item.
+
+- The edge's gates include the artifact's own (it exists and matches its `shape`) and a check that `each` points at a list, so a missing or malformed list sends the work back with a correction before anything runs.
+- Each branch is told its item (`Work on item 2 of 5 from plan.items: ...`), with the handoff that started the fan-out as background. A string item is passed as is; any other item as JSON.
+- An empty list runs no branches; the `join` agent still runs.
+- However many items it runs, a fan-out counts as one turn toward `limits.maxTurns`.
 
 ### When an agent gets stuck
 
@@ -117,111 +133,99 @@ Gate failures are classified and escalate per kind (missing evidence, conflictin
 
 ---
 
-## Patterns
+## Common shapes
 
-Patterns end on their own. `limits` still applies.
+Four shapes come up often enough to have a name. Each is an ordinary steps flow.
 
-### magentic
+### A manager and workers
 
-A manager model plans the work, then coordinates the team round by round: it picks who works next, gives them a concrete instruction, detects stalls, and replans when progress stops. Agents just do the work; they never call `handoff`.
+A Manager plans the work and hands each step to the right worker; every worker reports back to the Manager, which decides what happens next. Because the Manager keeps the default `sees: handoff`, it sees each worker's report (the `goal`, `background` and `constraints` of their handoff), never their transcripts. Its plan and progress live in an artifact it both reads and writes, so they survive compaction.
+
+```yaml
+artifacts:
+  ledger: { path: "~/.fuseraft/sessions/{project_slug}/{session_id}/ledger.md" }
+
+agents:
+  Manager:
+    reads: [ledger]
+    writes: [ledger]
+    instructions: |
+      Keep the ledger: task, facts, a numbered plan naming who does each step, and progress.
+      After each report, update it, then hand the next step to one worker, or finish.
+      If two reports in a row make no progress on the same step, rewrite the plan.
+  # Researcher, Developer, ...
+
+flow:
+  start: Manager
+  steps:
+    Manager:
+      - { to: Researcher, when: the next step needs information gathered, requires: [ledger] }
+      - { to: Developer,  when: the next step needs code written,         requires: [ledger] }
+      - { to: end,        when: the task is complete,                     requires: [ledger] }
+    Researcher: [{ to: Manager }]
+    Developer:  [{ to: Manager }]
+```
+
+`limits.maxTurns` caps how long the Manager can keep going. Add `approve: true` to the edge to `end` to sign off on the result. Because every worker routes back to `start`, don't run this shape with `--no-replan`. The `manager` template (`fuseraft init --template manager`) is a full example.
+
+### Generate and critique
+
+A generator writes an artifact; a critic that sees only that artifact either sends it back with objections or passes it on. The critic keeps `sees: handoff` and `reads` the artifact, so it is never primed by the generator's reasoning. `maxRevisits` bounds the loop: once the critic has sent the work back that many times, the generator is shown the outstanding objections from the critic's own artifact, and after two more escalations the run stops.
+
+```yaml
+agents:
+  Proposer:   { writes: [position], reads: [objections], instructions: ... }
+  Challenger: { reads: [position], writes: [objections], instructions: ... }
+
+flow:
+  start: Proposer
+  steps:
+    Proposer:
+      - { to: Challenger, requires: [position] }
+    Challenger:
+      - { to: Proposer, when: the position has objections, requires: [objections], maxRevisits: 3 }
+      - { to: end,      when: the position holds up,       requires: [objections] }
+```
+
+Chain several generator-critic pairs to build a multi-stage pipeline. The `debate` template is a full example.
+
+### Parallel experts
+
+To get independent answers to the same question, send one handoff to several agents at once with a parallel edge, and let a `join` agent reconcile them. Each branch runs one turn with its own snapshot of the history.
 
 ```yaml
 flow:
-  pattern: magentic
-  model: reasoning
-  maxRoundCount: 20
-  maxStallCount: 3
-  maxResetCount: 2
-  enablePlanReview: false
+  start: Lead
+  steps:
+    Lead:
+      - to: [LegalReviewer, TechnicalReviewer, BusinessReviewer]
+        join: Synthesizer
+        merge: { strategy: union }
+    Synthesizer:
+      - to: end
 ```
 
-1. **Orientation, once:** the manager summarizes the task, the known facts, an initial plan and the first step.
-2. **Each round:** the manager updates its progress ledger (is the task done? is the team stalling?), selects the best participant, and invokes it with a focused instruction.
-3. **Stalls:** after `maxStallCount` rounds without progress the manager replans; after `maxResetCount` replans the run ends with a stall message.
-4. **Completion:** the run ends when the ledger marks the task complete, or after `maxRoundCount` rounds.
+### Map-reduce
 
-| Field | Default | Description |
-|-------|---------|-------------|
-| `model` | — | Required. The manager's model; a reasoning-capable one is strongly recommended. |
-| `instructions` | built-in | Custom manager instructions. |
-| `maxRoundCount` | `20` | Cap on coordination rounds. |
-| `maxStallCount` | `3` | Rounds without progress before a replan. |
-| `maxResetCount` | `2` | Replans before the run ends. |
-| `enablePlanReview` | `false` | Pause after the initial plan for human review. |
-
-Every agent sees the shared conversation, since the manager's loop depends on it.
-
-### mapreduce
-
-A splitter breaks the input into items, a mapper processes each item in parallel, and a reducer combines the results.
+One agent splits the work into a list, another handles each item in parallel, and a third combines the results. The Splitter writes the list to an artifact; an edge with `each` runs the Mapper once per item. See [Fan-out over a list](#fan-out-over-a-list) for how it behaves.
 
 ```yaml
+artifacts:
+  plan: { path: .fuseraft/artifacts/plan.json, shape: { items: [string] } }
+
+agents:
+  Splitter: { writes: [plan], instructions: List the documents to analyse, one path per item. }
+  Mapper:   { tools: [FileSystem], instructions: Analyse the one document you are given and report its key findings. }
+  Reducer:  { instructions: Combine the findings into one summary. }
+
 flow:
-  pattern: mapreduce
-  splitter: Splitter
-  mapper: Mapper
-  reducer: Reducer
-  itemsJsonPath: items
-  maxConcurrency: 4
-  maxSplitterRetries: 3
+  start: Splitter
+  steps:
+    Splitter:
+      - { to: Mapper, each: plan.items, join: Reducer, maxConcurrency: 4 }
+    Reducer:
+      - to: end
 ```
-
-1. **Split:** the splitter's reply must contain a JSON object with an array at `itemsJsonPath` (dot paths allowed), e.g. `{"items": ["a", "b"]}`. It is retried up to `maxSplitterRetries` times.
-2. **Map:** the mapper runs once per item, with the item as its task and no history shared between items. `maxConcurrency` caps parallel runs; `0` means unlimited.
-3. **Reduce:** the reducer gets every mapper output and writes the final answer.
-
-| Field | Default | Description |
-|-------|---------|-------------|
-| `splitter`, `mapper`, `reducer` | — | Required agent names. |
-| `itemsJsonPath` | `items` | Path to the array in the splitter's JSON. |
-| `maxConcurrency` | `0` | Parallel mapper cap; `0` is unlimited. |
-| `maxSplitterRetries` | `3` | Split attempts before the run fails. |
-
-### scattergather
-
-Every participant gets the same task in parallel, each with its own context; a synthesizer combines their independent answers.
-
-```yaml
-flow:
-  pattern: scattergather
-  participants: [LegalReviewer, TechnicalReviewer, BusinessReviewer]
-  synthesizer: LeadReviewer
-  maxConcurrency: 0
-```
-
-Use it for multi-expert review, ensembles (several solutions, one picks or reconciles), diversity sampling and redundancy checks. The synthesizer receives each output labeled `[Participant: Name]`.
-
-| | scattergather | mapreduce | parallel Steps edge |
-|---|---|---|---|
-| Each agent receives | the same task | one item | the same handoff |
-| Agents | different per participant | one mapper for all items | different per branch |
-| Combined by | the synthesizer | the reducer | the `join` agent |
-
-### adversarial
-
-Generators produce artifacts; critics review them in a fully isolated context, seeing only their instructions and the artifact, never the generator's reasoning. Each stage loops generate, critique, revise, then hands its approved artifact to the next stage.
-
-```yaml
-flow:
-  pattern: adversarial
-  rounds: 3
-  passKeyword: APPROVED
-  stages:
-    - { generator: Planner,   critic: PlanReviewer, label: Planning }
-    - { generator: Developer, critic: CodeReviewer, label: Implementation }
-```
-
-1. The generator produces an artifact from the task and any earlier stages' artifacts.
-2. The critic reviews it with a fresh context. Writing `passKeyword` on its own line approves it and ends the stage.
-3. Otherwise the generator revises with the critique, up to `Rounds - 1` times. If no round approves, the last reviewed artifact moves on, with a warning event, so the pipeline never stalls.
-
-Instruct critics to either write the pass keyword or list specific, actionable defects, and nothing in between.
-
-| Field | Default | Description |
-|-------|---------|-------------|
-| `stages` | — | Required. Ordered `generator`/`critic` pairs, each with an optional `label`. |
-| `rounds` | `3` | Critique rounds per stage. |
-| `passKeyword` | `APPROVED` | What a critic writes on its own line to approve. |
 
 ---
 
@@ -231,7 +235,7 @@ Instruct critics to either write the pass keyword or list specific, actionable d
 |----------|-----|
 | A pipeline you can draw, with evidence at each handoff | Steps |
 | One agent doing a task | Steps with a single `- to: end` |
-| A model to decide who works next, round by round | `magentic` |
-| The same work done over many items | `mapreduce` |
-| Several independent opinions on one question | `scattergather` |
-| Drafts that must survive an independent critic | `adversarial`, or Steps with a critic agent and `maxRevisits` |
+| An agent to decide who works next, round by round | Steps: [a manager and workers](#a-manager-and-workers) |
+| The same work done over many items | Steps: [map-reduce](#map-reduce) |
+| Several independent opinions on one question | Steps: [parallel experts](#parallel-experts) |
+| Drafts that must survive an independent critic | Steps: [generate and critique](#generate-and-critique) |

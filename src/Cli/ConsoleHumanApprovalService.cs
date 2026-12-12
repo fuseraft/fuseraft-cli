@@ -196,16 +196,4 @@ public sealed class ConsoleHumanApprovalService : IHumanApprovalService
         AnsiConsole.MarkupLine($"[dim]  → {Markup.Escape(choice)}[/]");
         return choice;
     }
-
-    public Task<string?> PromptPlanReviewAsync(string planText)
-    {
-        using var _ = ReplConsole.SuspendSpinner();
-
-        AnsiConsole.MarkupLine($"\n[bold {ThemeDetector.Warning}]⏸ Magentic Plan Review[/]");
-        AnsiConsole.MarkupLine("[dim]─────────────────────────────────────────[/]");
-        AnsiConsole.MarkupLine(Markup.Escape(planText));
-        AnsiConsole.MarkupLine("[dim]─────────────────────────────────────────[/]");
-        var input = ReplInput.ReadLine("[dim]Press Enter to approve  ·  type feedback to request revisions:[/]  ")?.Trim() ?? string.Empty;
-        return Task.FromResult<string?>(string.IsNullOrEmpty(input) ? null : input);
-    }
 }

@@ -678,7 +678,7 @@ Restriction on Git removed.
 - `/tools restrict <plugin> <tag> [tag2 …]` — e.g. `/tools restrict Git read` leaves `git_status`/`git_diff`/`git_log`/… available but removes `git_commit`/`git_push`/`git_reset`/… from the model's tool schema entirely (not a runtime approval prompt — the tool is simply absent)
 - `/tools restrict` with no arguments shows active restrictions
 - `/tools unrestrict <plugin>` removes a plugin's restriction
-- Run `/tools restrict` with no arguments to see which plugin names have capability tags at all (`FileSystem`, `Shell`, `Git`, `Http`, `Json`, `Document`, `Search`, `Changes`, `Scratchpad`, `Chatroom`, `Probe`, `CodeExecution`, `Decision`, `Graph`) — plugins without fine-grained tags (`Todo`, `Subagent`, MCP servers, …) can only be turned on or off via `/tools disable`/`/tools enable`, not restricted by tag
+- Run `/tools restrict` with no arguments to see which plugin names have capability tags at all (`FileSystem`, `Shell`, `Git`, `Http`, `Json`, `Document`, `Search`, `Changes`, `Scratchpad`, `Chatroom`, `Probe`, `CodeExecution`) — plugins without fine-grained tags (`Todo`, `Subagent`, MCP servers, …) can only be turned on or off via `/tools disable`/`/tools enable`, not restricted by tag
 
 **Owning-plugin filtering reaches across category buckets.** Both `/tools restrict` and `/safe-mode` filter per-tool by which plugin actually owns the tool (`PluginCapabilityMap.GetPlugin`), not only by which REPL tool-category dictionary key currently holds it. That distinction matters once `--plugins Extended` is enabled: `git_push` and `shell_run_background` live in the `Extended` category, not `Git`/`Shell`, but both commands still block them. `/safe-mode` leaves FileSystem-owned Extended tools (e.g. `delete_file`) alone; use `/tools restrict FileSystem …` when you need that lock too.
 
@@ -1274,14 +1274,13 @@ fuseraft validate <path> [options]
 **Checks performed**
 
 1. The file exists and is valid YAML or JSON.
-2. It loads as a team file: every field is known, every agent, artifact and step a flow names is declared, every gate is a real check with valid options, artifact shapes are well formed, and the flow can reach `end`. A file in the old `Orchestration:` format is reported with a pointer to `fuseraft migrate`.
+2. It loads as a team file: every field is known, every agent, artifact and step a flow names is declared, every gate is a real check with valid options, artifact shapes are well formed, and the flow can reach `end`. A file in the old `Orchestration:` format, or one naming a removed `flow.pattern`, is reported as no longer supported.
 3. Every agent has a model, or a default model is set in `~/.fuseraft/config`; a model ID with no known provider prefix has an `endpoint`.
 4. `functionChoice`, `trustScore` and `contextWindow` values are in range.
-5. Pattern flows have sensible limits (e.g. `magentic` `maxRoundCount` ≥ 1, `mapreduce` `maxSplitterRetries` ≥ 1).
-6. `advanced` sections are consistent (e.g. `contextBudget.cutoverAt` needs `compaction`; `telemetry.otlpEndpoint` is a valid URI).
-7. MCP servers are complete for their transport, and `security.shellPolicy.AllowMode` is valid.
-8. With `--strict`: every tool group in an agent's `tools` is registered.
-9. For every `apiKeyEnvVar` referenced: the environment variable is set in this shell (warning if not). Keys held in the OS keychain are only checked with `--check-connectivity`.
+5. `advanced` sections are consistent (e.g. `contextBudget.cutoverAt` needs `compaction`; `telemetry.otlpEndpoint` is a valid URI).
+6. MCP servers are complete for their transport, and `security.shellPolicy.AllowMode` is valid.
+7. With `--strict`: every tool group in an agent's `tools` is registered.
+8. For every `apiKeyEnvVar` referenced: the environment variable is set in this shell (warning if not). Keys held in the OS keychain are only checked with `--check-connectivity`.
 
 **Exit codes**
 
@@ -1290,7 +1289,7 @@ fuseraft validate <path> [options]
 
 **`--check-connectivity` / `-c`**
 
-After all static checks, makes a 1-token chat request to each unique provider endpoint. Providers are deduplicated by `(endpoint, modelId, apiKey)` so a config with five agents on the same Claude model only hits Anthropic once. Covers all model slots: agent models, LLM/Magentic selection models, and the compaction model.
+After all static checks, makes a 1-token chat request to each unique provider endpoint. Providers are deduplicated by `(endpoint, modelId, apiKey)` so a config with five agents on the same Claude model only hits Anthropic once. Covers every model slot: agent models and the compaction model.
 
 ```bash
 fuseraft validate .fuseraft/config/orchestration.yaml --check-connectivity
@@ -1338,29 +1337,6 @@ flowchart LR
 ```
 
 Paste the output into [mermaid.live](https://mermaid.live) to render it. The diagram is printed whether or not validation passed, so it helps debug a broken flow.
-
----
-
-## `fuseraft migrate`
-
-Convert a config in the old `Orchestration:` format into a team file, or a team file's `agentFile:` agents into [markdown agent files](configuration.md#agent-files).
-
-```
-fuseraft migrate <path> [--write]
-```
-
-| Argument / flag | Description |
-|-----------------|-------------|
-| `<path>` | The old config file, or a team file whose agents use `agentFile` (YAML or JSON). |
-| `-w`, `--write` | Overwrite the file in place and write any new agent files. Without it, the converted team file is printed to stdout and each agent file it would write is listed on stderr. |
-
-The converter maps routes and state machines to `flow.steps`, validators and contracts to `requires:` gates, the brief and test report paths to `artifacts`, and the optional sections to `advanced`. It rewrites quoted routing keywords in agent instructions to the new route names, and checks that the result loads before printing it.
-
-Anything it had to approximate is printed to stderr as a `note:`, for example a termination keyword that agents should now replace with a handoff to `end`. The leading comment block is kept; comments inside the file are not.
-
-`llm` selection and graph sub-graphs have no direct equivalent; the converter stops and says so, and those configs need converting by hand.
-
-For `agentFile:` agents, each referenced YAML file becomes a `.md` file beside it, with the inline fields merged in as they used to be (inline wins), the keys in camelCase, and the instructions as the body. The team file then names the `.md` file. Several agents sharing one file with different inline fields each get their own file (`reviewer-<agent>.md`). An existing `.md` with different content stops the conversion rather than being overwritten. The old YAML file is left in place, with a note that it's no longer read.
 
 ---
 
@@ -1440,7 +1416,6 @@ fuseraft init [output] [options]
 | `-e, --endpoint <url>` | `~/.fuseraft/config` | The `{{endpoint}}` variable: the provider URL. Defaults to the endpoint saved in `~/.fuseraft/config`. When it's empty, the template's `endpoint:` lines are left out. |
 | `--var <name=value>` | — | Set a template variable. Repeat for each one. The wizard asks for any you leave out; with `--no-interactive`, a required one you leave out is an error. |
 | `--no-interactive` | off | Skip all prompts and generate with the supplied options and defaults. |
-| `--no-boilerplate` | off | Skip `architecture.yaml` and `knowledge/lifecycle.yaml` — for small or single-purpose projects that won't use `fuseraft arch check` or `fuseraft knowledge gc`. |
 | `-f, --force` | off | Overwrite the team file and every file the template writes without prompting, even if they already exist. |
 | `--list-templates` | off | List the templates (built-in, yours and the project's) and exit. |
 | `--json` | off | Print one JSON object naming the files written, or the templates with `--list-templates` (see [Wire Protocol](protocol.md#resource-queries)). Implies `--no-interactive`. |
@@ -1458,9 +1433,9 @@ fuseraft init [output] [options]
 | `brownfield` | An Archaeologist maps an existing codebase and its conventions once, then Planner → Developer → Reviewer work inside them. |
 | `research` | Researcher gathers cited findings → Critic reviews them for gaps → Writer produces the final document. |
 | `debate` | Proposer argues a position → Challenger attacks it → Moderator writes the verdict. |
-| `magentic` | A manager model plans the work and coordinates five specialists dynamically; you approve the plan first. |
+| `manager` | A Manager plans the work, keeps a ledger and hands each step to one of five specialists, who report back. |
 
-Your own templates and the project's (`.fuseraft/templates/`) appear alongside these, and can replace one by using its name. See [Templates](templates.md) to write and share one, and [`fuseraft templates`](#fuseraft-templates) to manage them. `pipeline`, `greenfield`, `data`, `devops` and `audit` were retired; asking for one says what to use instead.
+Your own templates and the project's (`.fuseraft/templates/`) appear alongside these, and can replace one by using its name. See [Templates](templates.md) to write and share one, and [`fuseraft templates`](#fuseraft-templates) to manage them. `pipeline`, `greenfield`, `data`, `devops`, `audit` and `magentic` were retired; asking for one says what to use instead.
 
 **Model auto-detection**
 
@@ -1514,291 +1489,13 @@ Validate: fuseraft validate .fuseraft/config/orchestration.yaml
 Run:      fuseraft run --config .fuseraft/config/orchestration.yaml "Your task"
 ```
 
-`init` also scaffolds the knowledge directory tree and writes default config files the first time it is run in a directory:
-
-| File created | Purpose |
-|---|---|
-| `.fuseraft/architecture.yaml` | Architecture layer manifest for `fuseraft arch check` |
-| `.fuseraft/knowledge/lifecycle.yaml` | Retention policy for `fuseraft knowledge gc` |
-| `.fuseraft/knowledge/decisions/` | Architecture decision records (ADRs) |
-| `~/.fuseraft/knowledge/{project_slug}/repository/` | Cross-session repository memory patterns |
-| `.fuseraft/knowledge/objectives/` | Long-horizon objective tracking |
-
-These files are skipped if they already exist.
-
----
-
-## `fuseraft graph`
-
-Repository semantic graph — index and query symbols across the codebase.
-
-### `fuseraft graph build`
-
-Scan all `.cs`, `.go`, and `.py` source files under the project root and write (or overwrite) the repository semantic graph to `~/.fuseraft/state/{project_slug}/repository.graph`. The graph records every file, namespace/package, type, interface, method, property, field, and ADR as a node; edges express structural relationships (`defines`, `imports`, `inherits`, `implements`, `references`, `adr_governs`).
-
-Agents use the graph via the `graph_search`, `graph_refs`, and `graph_dependents` plugin tools. The graph is also updated incrementally by the harness whenever an agent writes a `.cs`, `.go`, or `.py` file.
-
-```
-fuseraft graph build [options]
-```
-
-**Options**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `-d, --dir <path>` | current directory | Root directory to scan. |
-| `-o, --output <path>` | `~/.fuseraft/state/{project_slug}/repository.graph` | Output path for the graph file. |
-
-**Examples**
-
-```bash
-# Build the graph for the current project
-fuseraft graph build
-
-# Scan only a subdirectory
-fuseraft graph build --dir src/
-
-# Write to a custom location
-fuseraft graph build --output /tmp/my-project.graph
-```
-
----
-
-## `fuseraft arch`
-
-Architecture drift detection — check that source files respect the layer boundaries defined in `.fuseraft/architecture.yaml`.
-
-### `fuseraft arch check`
-
-Scan import statements in all source files under the project root and compare them against the layer manifest. Exits `0` when no violations are found, `1` when at least one violation is detected.
-
-`fuseraft init` writes a default `.fuseraft/architecture.yaml` on first run. Edit its `Language`, `Layers`, and `MayDependOn` lists to match your project.
-
-```
-fuseraft arch check [options]
-```
-
-**Options**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `-m, --manifest <path>` | `.fuseraft/architecture.yaml` | Path to the architecture manifest. |
-| `-d, --dir <path>` | current directory | Root directory to scan. |
-
-**Examples**
-
-```bash
-# Check against the default manifest
-fuseraft arch check
-
-# Use a custom manifest
-fuseraft arch check --manifest config/arch.yaml
-
-# Scan only the src/ subtree
-fuseraft arch check --dir src/
-```
-
-**Output**
-
-When violations are found the command prints a table:
-
-```
-File                        Line  Source Layer    Target Layer  Namespace
-src/cli/commands/run.py       8   Cli             Core          myapp.infrastructure.db
-```
-
-Each row identifies the offending file, the line number of the illegal import, the layer that owns the source file, the layer that owns the imported namespace, and the namespace itself.
-
----
-
-### Manifest format
-
-The manifest is a YAML file with a top-level `Language` field and a `Layers` list.
-
-**`Language`** — selects the file glob and import-statement parser. Supported values:
-
-| Value | Files scanned | Import syntax detected |
-|-------|--------------|------------------------|
-| `csharp` (default) | `*.cs` | `using Foo.Bar;` |
-| `python` | `*.py` | `import foo.bar` · `from foo.bar import …` |
-| `java` | `*.java` | `import com.example.Foo;` · `import static …` |
-| `typescript` | `*.ts`, `*.tsx` | `import … from '…'` · `require('…')` |
-| `javascript` | `*.js`, `*.jsx` | `import … from '…'` · `require('…')` |
-| `go` | `*.go` | `import "pkg/path"` · import block lines |
-| `rust` | `*.rs` | `use foo::bar::Baz;` |
-| `ruby` | `*.rb` | `require 'foo/bar'` |
-
-Unknown values fall back to `csharp`. Relative imports (e.g. `./foo`, `../bar`) are automatically ignored for TypeScript, JavaScript, and Ruby.
-
-**`Layers`** — each entry has:
-
-| Field | Required | Description |
-|-------|----------|-------------|
-| `name` | yes | Display name used in violation reports. |
-| `Paths` | yes | Source path prefixes owned by this layer, relative to project root. |
-| `Namespaces` | no | Module/namespace prefixes owned by this layer. For `csharp`, defaults to `fuseraft.<Name>` when omitted. For all other languages, must be declared explicitly. |
-| `MayDependOn` | no | Names of other layers this layer may import from. Omit or leave empty to forbid all cross-layer imports. |
-
-**`Namespaces` format by language:**
-
-| Language | Example |
-|----------|---------|
-| `python` | `myapp.core` |
-| `java` | `com.example.core` |
-| `typescript` / `javascript` | `src/core` or `@myorg/core` |
-| `go` | `github.com/myorg/myrepo/core` |
-| `rust` | `myapp::core` |
-| `ruby` | `myapp/core` |
-
-**Example — Python project:**
-
-```yaml
-Language: python
-
-Layers:
-  - Name: Domain
-    Paths:
-      - myapp/domain/
-    Namespaces:
-      - myapp.domain
-    MayDependOn: []
-
-  - Name: Infrastructure
-    Paths:
-      - myapp/infra/
-    Namespaces:
-      - myapp.infra
-    MayDependOn:
-      - Domain
-
-  - Name: Api
-    Paths:
-      - myapp/api/
-    Namespaces:
-      - myapp.api
-    MayDependOn:
-      - Domain
-      - Infrastructure
-```
-
-**Example — Go project:**
-
-```yaml
-Language: go
-
-Layers:
-  - Name: Domain
-    Paths:
-      - internal/domain/
-    Namespaces:
-      - github.com/myorg/myrepo/internal/domain
-    MayDependOn: []
-
-  - Name: Repository
-    Paths:
-      - internal/repository/
-    Namespaces:
-      - github.com/myorg/myrepo/internal/repository
-    MayDependOn:
-      - Domain
-
-  - Name: Handler
-    Paths:
-      - internal/handler/
-    Namespaces:
-      - github.com/myorg/myrepo/internal/handler
-    MayDependOn:
-      - Domain
-      - Repository
-```
-
-**Quick start with the REPL:**
-
-```
-fuseraft repl
-```
-
-Then paste this prompt to auto-populate the manifest for your project:
-
-```
-Read the source tree and populate .fuseraft/architecture.yaml with the actual
-layers, source paths, namespace prefixes, and MayDependOn rules for this project.
-Set Language to the project's primary language. Use write_file to save the result.
-```
-
----
-
-## `fuseraft knowledge`
-
-Knowledge lifecycle management — archive superseded ADRs, demote stale repository memories, decay old provenance claims, prune orphaned graph nodes, and compact the provenance registry.
-
-### `fuseraft knowledge gc`
-
-Run all lifecycle policies configured in `.fuseraft/knowledge/lifecycle.yaml`. **Dry-run by default** — pass `--apply` to commit changes to disk.
-
-```
-fuseraft knowledge gc [options]
-```
-
-**Options**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--apply` | off | Commit lifecycle changes to disk. Without this flag the command reports what would change without touching any files. |
-| `-l, --lifecycle <path>` | `.fuseraft/knowledge/lifecycle.yaml` | Path to the lifecycle policy file. |
-| `--graph <path>` | `~/.fuseraft/state/{project_slug}/repository.graph` | Override the repository graph path. |
-| `--nuclear` | off | Extreme mode — also clears every reproducible global file (logs, memories, sessions, run state, crash dumps, scratchpad) for **every project**, not just this one. Requires `--apply`; always prompts for an extra confirmation unless `--yes` is also passed. |
-| `-y, --yes` | off | Skip the extra confirmation prompt required by `--nuclear`. |
-
-**`.fuseraftignore` integration**
-
-When `.fuseraft/.fuseraftignore` is present and `--apply` is set, `fuseraft knowledge gc` also deletes ephemeral state and log files listed in the ignore file (e.g. `knowledge_findings.json` under `~/.fuseraft/state/{project_slug}/`, and `app.log`/`repl_events/*.jsonl` under `~/.fuseraft/logs/{project_slug}/`, scanned recursively). Files produced by gc itself — such as `provenance.archive.json` — are never deleted.
-
-**Policy fields** (in `lifecycle.yaml`)
-
-| Field | Default | Effect |
-|-------|---------|--------|
-| `AdrRetentionDays` | `0` | Days after a decision reaches `Superseded` status before it is archived. `0` = archive immediately on the next gc run. |
-| `MemoryReinforceWindowDays` | `90` | Demote `Approved` repository memories to `Candidate` when they have not been reinforced for this many days. |
-| `ConfidenceDecayDays` | `30` | Downgrade `Verified` provenance claims to `Inferred` when their `VerifiedAt` is older than this many days and no `ExpiresAt` is set. `0` = disable decay. |
-| `OrphanedNodeGracePeriodDays` | `7` | Prune graph nodes with no edges and no recent file touch after this many days. `0` = disable. |
-| `MaxProvenanceAgeDays` | `0` | Archive provenance records past `ExpiresAt` after this many additional days. `0` = archive immediately. |
-
-**Examples**
-
-```bash
-# Preview what would be archived/demoted/decayed (dry-run)
-fuseraft knowledge gc
-
-# Apply all lifecycle policies
-fuseraft knowledge gc --apply
-
-# Use a custom lifecycle config
-fuseraft knowledge gc --apply --lifecycle custom/lifecycle.yaml
-
-# Preview the full global reset (every project's logs/memories/sessions/etc.)
-fuseraft knowledge gc --nuclear
-
-# Actually clear it, skipping the confirmation prompt
-fuseraft knowledge gc --nuclear --apply --yes
-```
-
-Archived ADRs are moved to `.fuseraft/knowledge/decisions/archive/` and remain queryable via `decision_search`. Archived provenance records are appended to `~/.fuseraft/state/{project_slug}/provenance.archive.json`.
-
-**`--nuclear`**: the big-red-button mode. In addition to the policies above, it wipes the global,
-machine-generated subtrees under `~/.fuseraft/` — `logs/`, `memory/`, `knowledge/` (repository memory
-graphs), `sessions/`, `repl-sessions/`, `snapshots/`, `state/`, `crashdump/`, `scratchpad/`, and
-`skill-curation.jsonl` — across **every project**, not just the one you're standing in. It never
-touches `config/`, `.key`, `schedule/`, or `skills/`, and never touches a project's own `.fuseraft/`
-directory. It always prints a per-category file-count/size report first; add `--apply` to actually
-delete, which then prompts for a second confirmation (bypass with `--yes`) since the blast radius spans
-every project on the machine.
+`init` also writes `.fuseraft/.fuseraftignore` the first time it runs in a directory, marking which session files `fuseraft sessions --cleanup` may prune. An existing one is left alone.
 
 ---
 
 ## `fuseraft memory`
 
-Persistent memory — REPL/agent facts (`list`, `delete`) stored in `~/.fuseraft/memory/`, and repository memory — cross-session patterns extracted from the evidence graph after each session closes (`review`). Repository memory candidates must be approved before they are injected into agent prompts.
+Persistent REPL/agent memories (`list`, `agents`, `delete`), stored in `~/.fuseraft/memory/`.
 
 ### `fuseraft memory list`
 
@@ -1837,7 +1534,7 @@ fuseraft memory agents [--json]
 
 ### `fuseraft memory delete`
 
-Delete a stored REPL or agent memory by name, or wipe the entire store.
+Delete a stored REPL or agent memory by name, wipe the entire store, or clear all generated history.
 
 ```
 fuseraft memory delete [name] [options]
@@ -1855,7 +1552,8 @@ fuseraft memory delete [name] [options]
 |------|---------|-------------|
 | `--all` | off | Delete every stored memory instead of a single named entry. |
 | `--agent <agent>` | — | Target the named agent's memory store (`~/.fuseraft/memory/agents/<agent>`) instead of the REPL memory store. |
-| `-y, --yes` | off | Skip the confirmation prompt when using `--all`. |
+| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories, session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
+| `-y, --yes` | off | Skip the confirmation prompt for `--all` or `--everything`. Without it, a non-interactive session is refused. |
 
 **Examples**
 
@@ -1868,36 +1566,10 @@ fuseraft memory delete --all
 
 # Wipe all memories for a specific agent, skipping confirmation
 fuseraft memory delete --all --agent reviewer --yes
+
+# Clear all generated history for every project (lists it, then asks)
+fuseraft memory delete --everything
 ```
-
-### `fuseraft memory review`
-
-Interactively review candidate repository memories and approve or reject them. Approved memories are injected into the system prompt of every subsequent agent session; rejected memories are suppressed.
-
-```
-fuseraft memory review [options]
-```
-
-**Options**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--dir <path>` | `~/.fuseraft/knowledge/{project_slug}/repository` | Repository memory directory. |
-| `--all` | off | Show all entries including `Approved` and `Rejected`, not just `Candidate` entries. |
-
-**Examples**
-
-```bash
-# Review pending candidates (interactive)
-fuseraft memory review
-
-# Browse all entries including already-decided ones
-fuseraft memory review --all
-```
-
-For each candidate you are prompted to **Approve**, **Reject**, or **Skip**. The decision is written to disk immediately; the command can be interrupted and re-run.
-
----
 
 ## `fuseraft objective`
 

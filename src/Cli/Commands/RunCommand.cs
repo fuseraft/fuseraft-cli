@@ -17,7 +17,6 @@ using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli.Commands;
 
@@ -258,7 +257,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             return 1;
         }
 
-        var (orchestrator, config, mcpManager, compactor, changeTracker, eventEmitter, governanceKernel, skillCurator, repoMemoryExtractor, chatClientFactory, sessionMetrics, adaptiveTrimTracker, _) = built;
+        var (orchestrator, config, mcpManager, compactor, changeTracker, eventEmitter, governanceKernel, skillCurator, chatClientFactory, sessionMetrics, adaptiveTrimTracker, _) = built;
 
         // The config can also request JSON mode (Output.Json: true) for orchestrations that are
         // always invoked by scripts. Apply the same stderr redirect if the CLI flag didn't
@@ -684,24 +683,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             }
         }
 
-        // Post-session repository memory extraction (best-effort — never fails the run).
-        if (repoMemoryExtractor is not null && result.Succeeded)
-        {
-            try
-            {
-                var candidates = await repoMemoryExtractor.ExtractAsync(
-                    sessionId: checkpoint.SessionId, CancellationToken.None);
-                if (candidates.Count > 0)
-                    AnsiConsole.MarkupLine(
-                        $"[dim]Repository memory: {candidates.Count} new candidate(s) extracted. " +
-                        $"Run [bold]fuseraft memory review[/] to approve.[/]");
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[dim yellow]Repository memory extraction failed:[/] {Markup.Escape(ex.Message)}");
-            }
-        }
-
         // Context window visualization — render after the run so all snapshot data is flushed.
         var ctxVizPath    = fuseraft.Core.FuseraftPaths.ExpandSessionId(fuseraft.Core.FuseraftPaths.LocalCtxViz, checkpoint.SessionId);
         var ctxEventsPath = Path.Combine(Path.GetDirectoryName(ctxSnapshotsPath)!, "events.jsonl");
@@ -985,7 +966,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         return globalStore;
     }
 
-    /// <summary>Points the orchestrator at where <paramref name="checkpoint"/> left off: its agent, workflow state and Magentic round.</summary>
+    /// <summary>Points the orchestrator at where <paramref name="checkpoint"/> left off: its agent and workflow state.</summary>
     internal static void ApplyResumeState(IOrchestrator orchestrator, SessionCheckpoint checkpoint)
     {
         // If the checkpoint carries an explicit resume executor hint (written before a prior
@@ -999,11 +980,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             orchestrator.SetResumeStateName(checkpoint.CurrentStateName);
         if (orchestrator is AgentOrchestrator agentOrch && checkpoint.StateMachineState is { } smState)
             agentOrch.SetResumeSnapshot(smState);
-
-        // Restore Magentic loop-counter state so the orchestrator resumes at the correct
-        // round without replaying the planning phase.
-        if (orchestrator is MagenticOrchestrator magentic && checkpoint.MagenticState is { } magState)
-            magentic.SetResumeState(magState);
     }
 
     private static async Task<SessionCheckpoint?> ResolveCheckpointAsync(

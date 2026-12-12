@@ -5,7 +5,7 @@ using fuseraft.Core.Models;
 using fuseraft.Core.Models.Config;
 using fuseraft.Core.Models.Context;
 using fuseraft.Orchestration.Context;
-using fuseraft.Orchestration.Knowledge;
+using fuseraft.Orchestration.Tracking;
 
 namespace FuseraftCli.Tests;
 

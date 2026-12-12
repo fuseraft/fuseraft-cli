@@ -4,7 +4,7 @@ using fuseraft.Cli.Commands.Repl;
 using fuseraft.Cli.Team;
 using fuseraft.Core.Models.Agents;
 using fuseraft.Core.Models.Config;
-using fuseraft.Core.Models.Knowledge;
+using fuseraft.Core.Models.Memory;
 using fuseraft.Core.Models.Orchestration;
 using fuseraft.Core.Models.Session;
 using fuseraft.Infrastructure.Context;

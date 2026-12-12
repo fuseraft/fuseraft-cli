@@ -180,6 +180,46 @@ public sealed class SessionRunnerTests : IDisposable
         finally { try { File.Delete(tmp); } catch { } }
     }
 
+    private static AgentMessage Turn(int index, int? fanOutItem = null) =>
+        new() { AgentName = "Agent", Content = "done", Role = "assistant", TurnIndex = index, FanOutItem = fanOutItem };
+
+    [Fact]
+    public async Task RunAsync_FlowEndsOnTheLastAllowedTurn_Succeeds()
+    {
+        var tmp = Path.GetTempFileName();
+        try
+        {
+            using var emitter = new EventEmitter(tmp);
+            var runner = MakeRunnerWithEmitter(new EmptyOrchestrator(reachedEnd: true), emitter, maxIterations: 1);
+            var checkpoint = MakeCheckpoint();
+            checkpoint.Messages.Add(Turn(0));
+
+            var result = await runner.RunAsync("task", checkpoint, hitlMode: false, showTools: false, CancellationToken.None);
+
+            Assert.True(result.Succeeded);
+            Assert.DoesNotContain(EventTypes.MaxTurnsExceeded, await ReadEventTypesAsync(tmp));
+        }
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+
+    [Fact]
+    public async Task RunAsync_FanOutItems_CountAsOneTurn()
+    {
+        var tmp = Path.GetTempFileName();
+        try
+        {
+            using var emitter = new EventEmitter(tmp);
+            var runner = MakeRunnerWithEmitter(new EmptyOrchestrator(), emitter, maxIterations: 2);
+            var checkpoint = MakeCheckpoint();
+            checkpoint.Messages.AddRange([Turn(0, 1), Turn(1, 2), Turn(2, 3)]);
+
+            await runner.RunAsync("task", checkpoint, hitlMode: false, showTools: false, CancellationToken.None);
+
+            Assert.DoesNotContain(EventTypes.MaxTurnsExceeded, await ReadEventTypesAsync(tmp));
+        }
+        finally { try { File.Delete(tmp); } catch { } }
+    }
+
     // A ContextExceeded-classified failure that recovers via compaction (HandleContextExceededAsync's
     // withCompactor:true branch) never calls RecordMessageAsync — no AgentMessage was produced —
     // so _totalAssistantTurnCount would never advance if this cycle didn't count toward
@@ -330,8 +370,10 @@ public sealed class SessionRunnerTests : IDisposable
     }
 
     // Orchestrator that completes immediately without yielding any messages.
-    private sealed class EmptyOrchestrator : IOrchestrator
+    private sealed class EmptyOrchestrator(bool reachedEnd = false) : IOrchestrator
     {
+        public bool ReachedEnd => reachedEnd;
+
         public event Action<string>?                  AgentStarting    { add { } remove { } }
         public event Action<string, string, string?>? ToolCalling      { add { } remove { } }
         public event Action<string, int, int>?        TokenBudgetWarning { add { } remove { } }

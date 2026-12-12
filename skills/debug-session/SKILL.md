@@ -44,7 +44,6 @@ Call `read_file` on `~/.fuseraft/sessions/<sessionId>.json`. The checkpoint cont
 | `IsComplete` | `false` means the session was interrupted or stuck |
 | `Messages` | The full turn history — read from the end backward |
 | `StructuredTask` | `Phase`, `ActiveTargets` — shows what the orchestrator believed was in progress |
-| `MagenticState` | Non-null for Magentic runs — check `StallCount` and `ResetCount` |
 | `StateHistory` | Non-null for Graph runs — shows which node was active at each turn |
 
 **Read the last 5–10 messages.** For each message look at:
@@ -56,7 +55,7 @@ Call `read_file` on `~/.fuseraft/sessions/<sessionId>.json`. The checkpoint cont
 ### Step 3: Read the Config
 
 Call `read_file` on the `ConfigPath` from the checkpoint. Note:
-- The flow: `steps` (and which gates are on which edges) or a `pattern`
+- The flow: its `steps` and which gates are on which edges
 - `limits.maxTurns` and how many turns the session ran
 - `limits.maxTokens` — compare against cumulative token counts in the messages
 - `advanced.failureHandling` presence (missing on a 3+ agent pipeline is a common cause of long reinstruct loops)
@@ -106,7 +105,6 @@ Match the evidence to a root cause using this table:
 | `circuit_breaker_open` event | Model API is returning 5+ consecutive errors | Check API key env var, provider endpoint, and model ID; look at `.fuseraft/logs/provider_errors.jsonl` |
 | Compaction fired and agent lost track of what was done | Compaction mode `llm` summarized away real progress | Switch `advanced.compaction.mode` to `lossless` (Steps flows) or `intent` |
 | Agent repeats same work after compaction (duplicate commits, re-running tests) | The summary gave no "don't redo ✓ work" anchor | Use `advanced.compaction.mode: lossless` or `intent`, which list completed operations from the change log |
-| `StallCount` or `ResetCount` high in `MagenticState` | Magentic orchestrator repeatedly re-planned without making progress | Lower the stall threshold or add more concrete subtask hints in the initial task string |
 | The same two agents hand work back and forth | A back-edge with no exit condition | Add `maxRevisits` to the back-edge, or `onStuck` on the forward edge |
 | `keyword_not_found` events repeat across multiple compaction cycles for the same agent | Agent completed work but never called `handoff()` — "silent stuck" case. Loop-warning counter resets on compaction so standard warnings do not accumulate | Add `failureHandling.maxConsecutiveTurnsWithoutSignal` (e.g. `8`) — this counter lives in strategy state and survives compaction; will escalate to HITL after N silent turns |
 | Repeated `compaction` events with no agent progress between them | Post-compaction budget thrashing: first turn after compaction exceeds `cutoverAt`, triggering another immediate compaction | Raise `cutoverAt`, lower the per-agent token usage (use `sees: handoff`, or `advanced.contextWindow.textOnly` + `maxTurnAge` on the expensive agent), or add `maxSingleTurnInputTokens` to catch single-turn explosions |

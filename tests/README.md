@@ -13,7 +13,6 @@ dotnet test tests/FuseraftCli.Tests
 | File | What it covers |
 |------|----------------|
 | `TeamCompilerTests.cs` | Team files load strictly (case-insensitive keys, no duplicates) and compile to the state machine, gates and prompts |
-| `LegacyConfigConverterTests.cs` | `fuseraft migrate` turns old `Orchestration:` files into camelCase team files that compile |
 | `BuiltinTemplatesTests.cs` | Every built-in template and `config/examples` file compiles, passes the template check and names only real routes |
 | `TemplateRendererTests.cs` | `{{variable}}` rendering: dropped lines, `\{{` escapes, unknown names |
 | `TemplateLoaderTests.cs` | Template folders, manifests and lone team files load strictly |
@@ -32,7 +31,6 @@ dotnet test tests/FuseraftCli.Tests
 | `AnyFileWrittenValidatorTests.cs` | The `anyFileWritten` gate: a file written this turn, or a matching shell command |
 | `HttpPluginTests.cs` | `HttpPlugin` GET/POST tools, error handling, and response mapping |
 | `JsonSessionStoreTests.cs` | `JsonSessionStore` persists and restores session state |
-| `MagenticOrchestratorTests.cs` | Magentic orchestrator turn loop and termination conditions |
 | `MemoryExtractorTests.cs` | Memory extractor parses facts from model responses |
 | `MemoryStoreTests.cs` | `MemoryStore` CRUD and scoped recall |
 | `ProcessHelperTests.cs` | `ProcessHelper` captures stdout/stderr and exit codes |
@@ -40,4 +38,3 @@ dotnet test tests/FuseraftCli.Tests
 | `ShellPluginTests.cs` | `ShellPlugin` executes commands and surfaces results |
 | `StrategyFactoryTests.cs` | `StrategyFactory` resolves the right selection strategy per config |
 | `ValidateConfigCommandTests.cs` | `validate-config` CLI command catches malformed configs |
-| `KnowledgeLayerRoundTripTests.cs` | Full knowledge layer round-trip: graph build → ADR creation → graph traversal → broker context assembly → provenance claim recording → lifecycle GC; also covers `ConfidenceComputer` tiers and GC dry-run correctness |

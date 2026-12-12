@@ -33,9 +33,6 @@ public sealed class InitSettings : CommandSettings
     [Description("Skip prompts and generate with the supplied options and defaults.")]
     public bool NoInteractive { get; set; }
 
-    [CommandOption("--no-boilerplate")]
-    [Description("Skip architecture.yaml and knowledge/lifecycle.yaml — for small or single-purpose projects that won't use `fuseraft arch check` or `fuseraft knowledge gc`.")]
-    public bool NoBoilerplate { get; set; }
 
     [CommandOption("-f|--force")]
     [Description("Overwrite the team file and every file the template writes without prompting, even if they already exist.")]
@@ -157,7 +154,7 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         }
 
         await EnsureGitignoreEntryAsync(cancellationToken);
-        var knowledgeScaffold = await ScaffoldKnowledgeAsync(settings.NoBoilerplate, cancellationToken);
+        var ignoreScaffold = await ScaffoldFuseraftIgnoreAsync(cancellationToken);
 
         var model    = scaffold.Values["model"] ?? string.Empty;
         var endpoint = scaffold.Values["endpoint"];
@@ -167,7 +164,7 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         AnsiConsole.MarkupLine($"[green]✓[/] Config written → [bold]{Markup.Escape(output)}[/]");
         foreach (var file in scaffold.OtherFiles)
             AnsiConsole.MarkupLine($"  [green]↳[/] {Markup.Escape(Path.GetRelativePath(Directory.GetCurrentDirectory(), file.Path))}");
-        foreach (var (path, created) in knowledgeScaffold)
+        foreach (var (path, created) in ignoreScaffold)
         {
             var icon  = created ? "[green]✓[/]" : "[dim]·[/]";
             var label = created ? string.Empty  : " [dim](already exists)[/]";
@@ -291,48 +288,11 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         return string.IsNullOrWhiteSpace(path) ? defaultPath : path;
     }
 
-    private static async Task<IReadOnlyList<(string Path, bool Created)>> ScaffoldKnowledgeAsync(
-        bool noBoilerplate, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<(string Path, bool Created)>> ScaffoldFuseraftIgnoreAsync(
+        CancellationToken cancellationToken)
     {
         var result = new List<(string, bool)>();
-
-        // Directories — always created (idempotent). Decision/Objective plugins
-        // write into these and don't create them on demand.
-        var dirs = new[]
-        {
-            ".fuseraft/knowledge/decisions/archive",
-            ".fuseraft/knowledge/repository",
-            ".fuseraft/knowledge/objectives",
-        };
-        foreach (var d in dirs)
-            Directory.CreateDirectory(d);
-
-        if (!noBoilerplate)
-        {
-            // architecture.yaml — only if absent.
-            const string archPath = ".fuseraft/architecture.yaml";
-            if (!File.Exists(archPath))
-            {
-                await File.WriteAllTextAsync(archPath, DefaultArchitectureYaml, cancellationToken);
-                result.Add((archPath, true));
-            }
-            else
-            {
-                result.Add((archPath, false));
-            }
-
-            // lifecycle.yaml — only if absent.
-            const string lcPath = ".fuseraft/knowledge/lifecycle.yaml";
-            if (!File.Exists(lcPath))
-            {
-                await File.WriteAllTextAsync(lcPath, DefaultLifecycleYaml, cancellationToken);
-                result.Add((lcPath, true));
-            }
-            else
-            {
-                result.Add((lcPath, false));
-            }
-        }
+        Directory.CreateDirectory(".fuseraft");
 
         // .fuseraftignore — only if absent.
         const string ignorePath = ".fuseraft/.fuseraftignore";
@@ -349,99 +309,11 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         return result;
     }
 
-    private const string DefaultArchitectureYaml = """
-        # Architecture layer manifest — fuseraft arch check reads this file.
-        #
-        # Language: which source files and import statements to scan.
-        # Supported values:
-        #   csharp (default)  python  java  typescript  javascript  go  rust  ruby
-        # Unknown values fall back to csharp.
-        #
-        Language: csharp
-
-        # Layers define named regions of your codebase and their allowed dependencies.
-        #
-        # Name        — display name used in violation reports.
-        # Paths       — source path prefixes that belong to this layer (relative to project root).
-        # Namespaces  — module/namespace prefixes owned by this layer.
-        #               csharp: inferred as "fuseraft.<Name>" when omitted.
-        #               All other languages: must be declared explicitly. Examples:
-        #                 python     — myapp.core
-        #                 java       — com.example.core
-        #                 typescript — src/core  (or @myorg/core for packages)
-        #                 go         — github.com/myorg/myrepo/core
-        #                 rust       — myapp::core
-        #                 ruby       — myapp/core
-        # MayDependOn — names of layers this layer is allowed to import from.
-        #               Omit or leave empty to forbid all cross-layer imports.
-        #
-        # Quick start — run `fuseraft repl` and paste this prompt to auto-populate:
-        #   "Read the source tree and populate .fuseraft/architecture.yaml with the
-        #    actual layers, source paths, namespace prefixes, and MayDependOn rules
-        #    for this project. Set Language to the project's primary language.
-        #    Use write_file to save the result."
-        #
-        Layers:
-          - Name: Core
-            Paths:
-              - src/Core/
-            MayDependOn: []
-
-          - Name: Infrastructure
-            Paths:
-              - src/Infrastructure/
-            MayDependOn:
-              - Core
-
-          - Name: Orchestration
-            Paths:
-              - src/Orchestration/
-            MayDependOn:
-              - Core
-              - Infrastructure
-
-          - Name: Cli
-            Paths:
-              - src/Cli/
-            MayDependOn:
-              - Core
-              - Infrastructure
-              - Orchestration
-        """;
-
-    private const string DefaultLifecycleYaml = """
-        # Knowledge lifecycle policy — fuseraft knowledge gc reads this file.
-        # All values are in days. Run: fuseraft knowledge gc
-        #
-        # AdrRetentionDays: days after Superseded status before archiving (0 = immediate).
-        AdrRetentionDays: 0
-        #
-        # MemoryReinforceWindowDays: Approved memories not reinforced within this window
-        #   are demoted back to Candidate for re-review.
-        MemoryReinforceWindowDays: 90
-        #
-        # ConfidenceDecayDays: Verified provenance claims older than this (with no ExpiresAt)
-        #   decay to Inferred. Set to 0 to disable decay.
-        ConfidenceDecayDays: 30
-        #
-        # OrphanedNodeGracePeriodDays: graph nodes with no edges and no recent file touch
-        #   are pruned after this many days. Set to 0 to disable.
-        OrphanedNodeGracePeriodDays: 7
-        #
-        # MaxProvenanceAgeDays: expired provenance records (past ExpiresAt) are archived
-        #   after this many additional days. 0 = archive immediately.
-        MaxProvenanceAgeDays: 0
-        #
-        # MemoryCandidatePruningDays: Candidate memories not reinforced within this window
-        #   are permanently deleted from knowledge/repository/. Set to 0 to disable.
-        MemoryCandidatePruningDays: 180
-        """;
-
     private const string DefaultFuseraftIgnore = """
         # .fuseraftignore — marks which .fuseraft/ files fuseraft tooling treats as ephemeral.
         # Paths are relative to .fuseraft/. Syntax is gitignore-style; prefix ! to un-ignore.
         #
-        # Respected by: fuseraft sessions --cleanup, fuseraft knowledge gc --apply
+        # Respected by: fuseraft sessions --cleanup
         # Does not affect .gitignore — git tracking is controlled by your project's .gitignore.
 
         # ── Ephemeral session data ──────────────────────────────────────────────────
@@ -452,15 +324,6 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         sessions/**/ctx_viz.html
         sessions/**/events.jsonl
         sessions/**/brief-review.json
-
-        # ── Logs ───────────────────────────────────────────────────────────────────
-        # Pruned by: fuseraft knowledge gc --apply
-        logs/**
-
-        # ── State ──────────────────────────────────────────────────────────────────
-        # Pruned by: fuseraft knowledge gc --apply
-        state/knowledge_findings.json
-        state/provenance.archive.json
 
         # ── Keep these ─────────────────────────────────────────────────────────────
         # Session artifacts worth retaining for inspection and handoff continuity.

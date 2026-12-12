@@ -16,8 +16,6 @@ Session start
 Each agent turn — ContextAssemblyPipeline (always on)
   └─ Intent analysis             → keywords, PascalCase symbols, failure patterns extracted from task
   └─ Memory block                → per-agent memories ranked by relevance (not alphabetical)
-  └─ Knowledge retrieval         → ADRs, graph nodes, repository memory, session findings (KnowledgeWeight)
-  └─ Graph expansion             → one-hop symbol neighbours for KnowledgeWeight.High agents
   └─ Context window filter       → per-agent history slice (ContextWindow config)
   └─ Session context injection   → session summary prepended (if present)
   └─ Artifact offloading         → tool results > 40k chars stored to disk; stub replaces inline (always on)
@@ -32,10 +30,9 @@ After each run
 ```
 
 The pipeline is the single entry point for every agent invocation across all orchestrator
-types — `AgentOrchestrator` (Steps flows: sequential, parallel, verifier) and the pattern
-orchestrators (magentic participants, map-reduce mappers, scatter-gather participants) all
-call `AssembleAsync` identically. Most layers are always-on; use `knowledgeWeight`
-on an agent's config to tune retrieval depth.
+types — every turn of `AgentOrchestrator` (sequential, parallel and fan-out branches, verifier)
+calls `AssembleAsync` identically. Nothing reaches an agent that the team file doesn't
+account for: its instructions, its memory, and the history its `sees:` setting gives it.
 
 ---
 
@@ -973,12 +970,7 @@ Here is the full sequence from session start through a long-running session:
 
 2. Each agent turn — ContextAssemblyPipeline
    ├─ Intent analysis    → keywords + PascalCase symbols + failure patterns from task
-   ├─ Memory block       → aggregated via MemoryManager (all providers + repository-approved entries)
-   ├─ Knowledge retrieval → ADR registry + graph nodes + repository memory + session findings
-   │     KnowledgeWeight.None    → skip retrieval entirely
-   │     KnowledgeWeight.Low     → Verified/Inferred items only
-   │     KnowledgeWeight.Default → all non-expired items (default)
-   │     KnowledgeWeight.High    → Default + one-hop graph expansion on seed symbols
+   ├─ Memory block       → aggregated via MemoryManager (all providers)
    ├─ System prompt      → instructions + memory block (unified)
    ├─ Sees: handoff → task or handoff directive + Reads artifacts + own turns + Advanced.Context sources
    ├─ Sees: conversation / fork → ContextWindow filter over the shared history
@@ -988,7 +980,6 @@ Here is the full sequence from session start through a long-running session:
    │  ├─ MaxToolResultChars — truncate large tool results in replayed history
    │  └─ SanitizeToolPairs — strip orphaned assistant tool-call frames (strict providers)
    ├─ Session context injection → context_summary.md prepended when present
-   ├─ Knowledge artifact appended as [Pipeline Knowledge] user message
    ├─ Task Reminder appended when context > 2 000 chars — primacy+recency sandwich reduces lost-in-the-middle drift
    └─ Assembled context → sent to LLM
       ├─ Session read cache — read_file returns hint instead of full content if file unchanged since last read/write this session
@@ -999,8 +990,7 @@ Here is the full sequence from session start through a long-running session:
       └─ On context/413 error → adaptive trim retry (up to 3 stages)
 
    Post-turn
-   ├─ Memory provider    → post-turn hooks (if Memory: is configured)
-   └─ Knowledge findings → entity-scoped observations persisted to knowledge_findings.json
+   └─ Memory provider    → post-turn hooks (if Memory: is configured)
 
 3. After each checkpoint save
    └─ Compaction check

@@ -146,7 +146,7 @@ Since only one task runs at a time, dispatching while another is in flight just 
 
 ## Objective-driven auto-dispatch
 
-Everything above is still reactive: the daemon only runs what it's told. `--auto-objective <id>` (repeatable) is the exception — when idle, the daemon checks the named [objective](knowledge.md#objective-tracking)'s remaining tasks and runs the next one itself, with nobody dispatching anything:
+Everything above is still reactive: the daemon only runs what it's told. `--auto-objective <id>` (repeatable) is the exception — when idle, the daemon checks the named [objective](cli-reference.md#fuseraft-objective)'s remaining tasks and runs the next one itself, with nobody dispatching anything:
 
 ```bash
 fuseraft objective create --title "Backlog" \
@@ -230,6 +230,6 @@ One daemon serves one working directory — there's no multi-tenant mode for sev
 - [Security — `fuseraft serve` trust model](security.md#fuseraft-serve-trust-model) — the unauthenticated MCP endpoint, the A2A token, unattended policy, approval routing
 - [Configuration — `remoteAgent`](configuration.md) — the caller's side of an A2A agent
 - [Scripting & Automation — dispatch into a resident daemon](scripting.md#or-dispatch-into-a-resident-fuseraft-serve-daemon) — using `serve` instead of shelling out to `fuseraft run` per event
-- [Knowledge Layer](knowledge.md) — objectives, ADRs, and the repository graph
+- [CLI Reference — `fuseraft objective`](cli-reference.md#fuseraft-objective) — creating and tracking the objectives `--auto-objective` runs
 - [MCP Integration](mcp.md) — connecting fuseraft *out* to other MCP servers (the other direction from this page)
 - [Design](design.md#18-the-fuseraft-serve-daemon) — architecture rationale: why the queue is serialized, why the socket path is hashed, why approval and broadcast are split

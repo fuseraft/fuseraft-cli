@@ -847,7 +847,7 @@ public sealed class ContractEngine
     // Detects double-serialized JSON — where an agent wrote a JSON object as a JSON string
     // (i.e., the file content is "\"{ ... }\"" instead of "{ ... }"). Unwraps the string
     // and returns the inner JSON so downstream parse code can work correctly.
-    private static string TryUnwrapDoubleSerializedJson(string raw)
+    internal static string TryUnwrapDoubleSerializedJson(string raw)
     {
         var trimmed = raw.AsSpan().Trim();
         if (trimmed.Length < 2 || trimmed[0] != '"') return raw;

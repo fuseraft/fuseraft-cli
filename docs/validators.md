@@ -175,14 +175,13 @@ The agent must write the block as text in the same reply as its handoff call. fu
 
 ---
 
-## `anyFileWritten`, `noRepeatedShellFailures`, `sessionContextWritten`, `architecture`
+## `anyFileWritten`, `noRepeatedShellFailures`, `sessionContextWritten`
 
 | Check | Passes when |
 |-------|-------------|
 | `anyFileWritten` | The agent wrote at least one file (`write_file`, `patch_file`, or a commit) this turn. With `fallback: "npm install\|go mod tidy"`, a successful matching shell command also counts, for fixes that are only a command. Code in a reply is not a file. |
 | `noRepeatedShellFailures: <pattern>` | Matching commands haven't failed several turns in a row. When they have, the agent is told to stop retrying and hand off for replanning. |
 | `sessionContextWritten` | The agent called `session_context_write` this turn, so the next agent can pick up from its summary. |
-| `architecture` | The changes respect the project's declared architecture rules. |
 
 ---
 

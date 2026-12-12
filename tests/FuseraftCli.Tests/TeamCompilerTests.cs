@@ -263,43 +263,80 @@ public class TeamCompilerTests : IDisposable
         Assert.Empty(cfg.Selection.StateMachine.States["A"].Transitions);
     }
 
-    [Fact]
-    public void Pattern_MapReduce_BindsFields()
-    {
-        var cfg = Compile("""
-            Team: M
-            Agents:
-              S: { Instructions: s }
-              M: { Instructions: m }
-              R: { Instructions: r }
-            Flow:
-              Pattern: mapreduce
-              Splitter: S
-              Mapper: M
-              Reducer: R
-              MaxConcurrency: 4
-            """);
+    private const string FanOut = """
+        Team: F
+        Artifacts:
+          plan: { Path: plan.json, Shape: { items: [string] } }
+        Agents:
+          Splitter: { Instructions: s, Writes: [plan] }
+          Mapper: { Instructions: m }
+          Reducer: { Instructions: r }
+        Flow:
+          Start: Splitter
+          Steps:
+            Splitter:
+              - To: Mapper
+                Each: plan.items
+                Join: Reducer
+            Reducer:
+              - To: end
+        """;
 
-        Assert.Equal("mapreduce", cfg.Selection.Type);
-        Assert.Equal(4, cfg.Selection.MapReduce!.MaxConcurrency);
+    [Fact]
+    public void EachEdge_CompilesToAFanOverTheList()
+    {
+        var cfg = Compile(FanOut);
+        var t = cfg.Selection.StateMachine!.States["Splitter"].Transitions.Single();
+
+        Assert.True(t.Parallel);
+        Assert.Equal(["Mapper"], t.Targets);
+        Assert.Equal("Reducer", t.To);
+        Assert.Equal(("plan.json", "items", "plan.items", 4), (t.Each!.Path, t.Each.Field, t.Each.Source, t.Each.MaxConcurrency));
+        Assert.Contains(ContractFor(cfg, "Splitter", 0).Requires, p => p.Type == "Shape" && p.Shape == """{"items":["any"]}""");
+        Assert.Contains(ContractFor(cfg, "Splitter", 0).Requires, p => p.Type == "Shape" && p.Shape!.Contains("string"));
     }
 
     [Fact]
-    public void Pattern_Magentic_DefaultsAgentsToConversation()
-    {
-        var cfg = Compile("""
-            Team: G
-            Models:
-              manager: { ModelId: gpt-5 }
-            Agents:
-              A: { Instructions: a }
-            Flow:
-              Pattern: magentic
-              Model: manager
-            """);
+    public void EachEdge_MaxConcurrency_IsKept() =>
+        Assert.Equal(0, Compile(FanOut.Replace("Join: Reducer", "Join: Reducer\n        MaxConcurrency: 0"))
+            .Selection.StateMachine!.States["Splitter"].Transitions.Single().Each!.MaxConcurrency);
 
-        Assert.Equal("manager", cfg.Selection.Magentic!.Model!.ModelId);
-        Assert.Equal(AgentIsolation.Shared, cfg.Agents.Single().Isolation);
+    [Theory]
+    [InlineData("Join: Reducer", "", "needs 'join:'")]
+    [InlineData("To: Mapper", "To: [Mapper, Reducer]", "runs one agent once per item")]
+    [InlineData("Each: plan.items", "Each: ghost.items", "'ghost' isn't declared under artifacts")]
+    [InlineData("Each: plan.items", "Each: plan..items", "isn't a list reference")]
+    [InlineData("Each: plan.items", "MaxConcurrency: 2", "maxConcurrency only applies")]
+    public void EachEdge_Mistakes_AreRejected(string from, string to, string error) =>
+        Assert.Contains(error, Fails(FanOut.Replace(from, to)).Message);
+
+    [Theory]
+    [InlineData("magentic", "#a-manager-and-workers")]
+    [InlineData("adversarial", "#generate-and-critique")]
+    [InlineData("scattergather", "#parallel-experts")]
+    [InlineData("mapreduce", "#map-reduce")]
+    public void RemovedPattern_PointsToItsStepsRecipe(string pattern, string anchor)
+    {
+        var message = Fails($"Team: G\nAgents:\n  A: {{ Instructions: a }}\nFlow:\n  Pattern: {pattern}\n").Message;
+        Assert.Contains("no longer a pattern", message);
+        Assert.Contains(anchor, message);
+    }
+
+    [Fact]
+    public void KnowledgeWeight_IsRemoved()
+    {
+        var message = Fails(Minimal.Replace("Instructions: Write it.", "Instructions: Write it.\n    Advanced:\n      KnowledgeWeight: High")).Message;
+        Assert.Contains("advanced.knowledgeWeight: the knowledge layer was removed", message);
+    }
+
+    [Theory]
+    [InlineData("Decision", "reads:")]
+    [InlineData("Graph", "search_symbol")]
+    public void RemovedKnowledgeTool_SaysWhatToUseInstead(string tool, string instead)
+    {
+        var message = Fails(Minimal.Replace("Instructions: Write it.", $"Instructions: Write it.\n    Tools: [FileSystem, {tool}]")).Message;
+        Assert.Contains($"'{tool}' was removed with the knowledge layer", message);
+        Assert.Contains(instead, message);
     }
 
     [Fact]
@@ -323,7 +360,7 @@ public class TeamCompilerTests : IDisposable
 
     [Fact]
     public void OldFormat_IsRejectedWithMigrateHint() =>
-        Assert.Contains("fuseraft migrate", Fails("Orchestration:\n  Name: x\n").Message);
+        Assert.Contains("no longer supported", Fails("Orchestration:\n  Name: x\n").Message);
 
     [Fact]
     public void MissingTeamKey_IsRejected() =>
@@ -491,7 +528,7 @@ public class TeamCompilerTests : IDisposable
 
     [Fact]
     public void AgentFile_PointsToMigrate() =>
-        Assert.Contains("fuseraft migrate", Fails(Minimal.Replace("    Instructions: Write it.", "    agentFile: agents/w.yaml\n    Instructions: Write it.")).Message);
+        Assert.Contains("agent files are now markdown", Fails(Minimal.Replace("    Instructions: Write it.", "    agentFile: agents/w.yaml\n    Instructions: Write it.")).Message);
 
     [Fact]
     public void RemoteAgent_IsToldToWriteTheRouteName()
@@ -515,17 +552,6 @@ public class TeamCompilerTests : IDisposable
         var cfg = Compile(Minimal + "\nAdvanced:\n  Compaction:\n    Model: fast\n");
         Assert.Equal("fast", cfg.Compaction!.Model!.ModelId);
     }
-
-    [Fact]
-    public void Pattern_Magentic_RejectsHandoffAgents() =>
-        Assert.Contains("needs every agent to see the conversation", Fails("""
-            Team: G
-            Agents:
-              A: { Instructions: a, Sees: handoff }
-            Flow:
-              Pattern: magentic
-              Model: gpt-5
-            """).Message);
 
     [Fact]
     public void ParallelMerge_RankedWithoutAgent_IsRejected() =>
