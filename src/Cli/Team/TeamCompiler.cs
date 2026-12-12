@@ -57,10 +57,9 @@ public static class TeamCompiler
             CheckHeaders(model.FalloverModels![i], $"{at}.falloverModels[{i}]");
     }
 
-    private static readonly string[] Patterns = ["mapreduce"];
-
     private static readonly Dictionary<string, (string Shape, string Anchor)> RemovedPatterns = new(StringComparer.OrdinalIgnoreCase)
     {
+        ["mapreduce"]     = ("an edge with each (to: Mapper, each: plan.items, join: Reducer)", "map-reduce"),
         ["magentic"]      = ("a manager agent with a route to each worker and each worker's route back", "a-manager-and-workers"),
         ["adversarial"]   = ("a generator and a critic that routes back with maxRevisits", "generate-and-critique"),
         ["scattergather"] = ("a parallel edge (to: [A, B, C]) with a join agent", "parallel-experts"),
@@ -150,60 +149,27 @@ public static class TeamCompiler
     private static CompiledFlow CompileFlow(TeamConfig team, TeamCompileState state)
     {
         if (team.Flow.ValueKind != JsonValueKind.Object)
-            throw new TeamConfigException("flow: required. Use 'start' + 'steps', or a 'pattern'.");
+            throw new TeamConfigException("flow: required. Use 'start' + 'steps'.");
 
         var props = team.Flow.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.OrdinalIgnoreCase);
-        return props.ContainsKey("Pattern") ? CompilePattern(team, props) : CompileSteps(team, props, state);
+        return props.TryGetValue("Pattern", out var pattern) ? RemovedPattern(pattern) : CompileSteps(team, props, state);
     }
 
-    private static CompiledFlow CompilePattern(TeamConfig team, Dictionary<string, JsonElement> props)
+    private static CompiledFlow RemovedPattern(JsonElement value)
     {
-        var pattern = props["Pattern"].GetString()?.ToLowerInvariant() ?? "";
+        var pattern = value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
         if (RemovedPatterns.TryGetValue(pattern, out var removed))
             throw new TeamConfigException(
                 $"flow.pattern: '{pattern}' is no longer a pattern. Write it as steps: {removed.Shape}. " +
                 $"See https://fuseraft.ai/fuseraft-cli/strategies/#{removed.Anchor}");
-        if (!Patterns.Contains(pattern))
-            throw new TeamConfigException($"flow.pattern: '{pattern}' isn't a pattern. Use {string.Join(", ", Patterns)}, or write steps.");
-
-        var rest = new Dictionary<string, JsonElement>(props, StringComparer.OrdinalIgnoreCase);
-        rest.Remove("Pattern");
-        var body = JsonSerializer.SerializeToElement(rest);
-        var at = $"flow ({pattern})";
-
-        void RequireAgent(string? name, string field)
-        {
-            if (string.IsNullOrEmpty(name))
-                throw new TeamConfigException($"{at}: {field} is required.");
-            if (!team.Agents.ContainsKey(name))
-                throw new TeamConfigException($"{at}: {field} '{name}' isn't declared under agents.");
-        }
-
-        var selection = new SelectionStrategyConfig { Type = pattern };
-        switch (pattern)
-        {
-            case "mapreduce":
-            {
-                var cfg = TeamConfigLoader.Deserialize<MapReduceConfig>(body, at);
-                RequireAgent(cfg.Splitter, "splitter");
-                RequireAgent(cfg.Mapper, "mapper");
-                RequireAgent(cfg.Reducer, "reducer");
-                if (cfg.MaxConcurrency < 0) throw new TeamConfigException($"{at}: maxConcurrency must be >= 0 (got {cfg.MaxConcurrency}); use 0 for unlimited.");
-                if (cfg.MaxSplitterRetries < 1) throw new TeamConfigException($"{at}: maxSplitterRetries must be at least 1 (got {cfg.MaxSplitterRetries}).");
-                if (string.IsNullOrWhiteSpace(cfg.ItemsJsonPath)) throw new TeamConfigException($"{at}: itemsJsonPath can't be empty.");
-                selection = selection with { MapReduce = cfg };
-                break;
-            }
-        }
-
-        return new(selection, [], [], []);
+        throw new TeamConfigException("flow.pattern: flows are written as start + steps; there are no patterns.");
     }
 
     private static CompiledFlow CompileSteps(TeamConfig team, Dictionary<string, JsonElement> props, TeamCompileState state)
     {
         foreach (var key in props.Keys)
             if (!key.Equals("Start", StringComparison.OrdinalIgnoreCase) && !key.Equals("Steps", StringComparison.OrdinalIgnoreCase))
-                throw new TeamConfigException($"flow: unknown field '{key}'. A steps flow takes start and steps; a pattern flow starts with pattern.");
+                throw new TeamConfigException($"flow: unknown field '{key}'. A flow takes start and steps.");
 
         var start = props.TryGetValue("Start", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString()! : null;
         if (start is null) throw new TeamConfigException("flow.start: name the agent that runs first.");
@@ -237,13 +203,24 @@ public static class TeamCompiler
                 var at = $"{stepAt}[{i++}]";
                 var edge = ReadEdge(edgeEl, at);
 
-                var parallel = edge.To.Count > 1;
+                var fanOut = edge.Each is not null;
+                if (fanOut && (edge.To.Count != 1 || edge.To[0].Equals(EndState, StringComparison.OrdinalIgnoreCase)))
+                    throw new TeamConfigException($"{at}: an edge with each runs one agent once per item; to names that agent, e.g. 'to: Mapper'.");
+                if (fanOut && edge.Join is null)
+                    throw new TeamConfigException($"{at}: an edge with each runs {edge.To[0]} once per item in parallel and needs 'join:' naming the agent that runs after them.");
+                if (!fanOut && edge.MaxConcurrency is not null)
+                    throw new TeamConfigException($"{at}: maxConcurrency only applies to an edge with each.");
+                if (edge.MaxConcurrency is < 0)
+                    throw new TeamConfigException($"{at}.maxConcurrency: must be 0 (unlimited) or more.");
+
+                var parallel = edge.To.Count > 1 || fanOut;
                 if (parallel && edge.Join is null)
                     throw new TeamConfigException($"{at}: an edge to several agents runs them in parallel and needs 'join:' naming the agent that runs after them.");
                 if (!parallel && edge.Join is not null)
-                    throw new TeamConfigException($"{at}: join only applies when to lists several agents.");
+                    throw new TeamConfigException($"{at}: join only applies when to lists several agents or the edge has each.");
                 if (!parallel && edge.Merge is not null)
-                    throw new TeamConfigException($"{at}: merge only applies when to lists several agents.");
+                    throw new TeamConfigException($"{at}: merge only applies when to lists several agents or the edge has each.");
+                var each = fanOut ? CompileEach(edge.Each!, edge.MaxConcurrency ?? DefaultFanOutConcurrency, team, $"{at}.each") : null;
                 if (edge.Merge is { Strategy: MergeStrategy.Ranked or MergeStrategy.SemanticDiff } m
                     && (m.Agent is null || !team.Agents.ContainsKey(m.Agent)))
                     throw new TeamConfigException($"{at}.merge: strategy {m.Strategy} needs agent, naming a declared agent that ranks or reconciles the branches.");
@@ -277,7 +254,7 @@ public static class TeamCompiler
 
                 string? contractName = null;
                 var gateText = new List<CompiledCheck>();
-                if (edge.Requires.Count > 0)
+                if (edge.Requires.Count > 0 || each is not null)
                 {
                     var predicates = new List<ContractPredicate>();
                     var j = 0;
@@ -287,8 +264,17 @@ public static class TeamCompiler
                         predicates.AddRange(compiled.Predicates);
                         gateText.Add(compiled);
                     }
+                    if (each is not null)
+                    {
+                        var artifact = JsonSerializer.SerializeToElement(edge.Each!.Split('.')[0]);
+                        var compiled = TeamChecks.Compile(artifact, team, $"{at}.each", state);
+                        predicates.AddRange(compiled.Predicates);
+                        predicates.Add(new() { Type = "Shape", Path = each.Path, Shape = ListShape(each.Field) });
+                        gateText.Add(compiled);
+                        gateText.Add(new CompiledCheck([], $"`{edge.Each}` is a list (one {edge.To[0]} runs per item)"));
+                    }
                     // Named after its gates, so diagrams and failure messages say what is checked.
-                    contractName = string.Join(" + ", edge.Requires.Select(GateLabel));
+                    contractName = string.Join(" + ", edge.Requires.Select(GateLabel).Append(each is null ? null : $"each {edge.Each}").OfType<string>());
                     if (contracts.Any(c => c.Name == contractName))
                         contractName += $" ({step.Name} → {signal})";
                     contracts.Add(new ContractConfig { Name = contractName, Requires = predicates });
@@ -299,6 +285,7 @@ public static class TeamCompiler
                     To            = parallel ? edge.Join! : isEnd ? EndState : edge.To[0],
                     Targets       = parallel ? edge.To : null,
                     Parallel      = parallel,
+                    Each          = each,
                     Merge         = edge.Merge,
                     Signal        = signal,
                     Contract      = contractName,
@@ -311,7 +298,10 @@ public static class TeamCompiler
                         : null,
                 });
 
-                var verb = isEnd ? "finish the run" : parallel ? $"run {string.Join(" and ", edge.To)} in parallel, then {edge.Join}" : $"hand off to {edge.To[0]}";
+                var verb = isEnd ? "finish the run"
+                    : fanOut ? $"run {edge.To[0]} once for each item of {edge.Each}, in parallel, then {edge.Join}"
+                    : parallel ? $"run {string.Join(" and ", edge.To)} in parallel, then {edge.Join}"
+                    : $"hand off to {edge.To[0]}";
                 var description = edge.When is { } w ? $"{verb} when {w}." : $"{verb}.";
                 if (edge.Approve) description += " A person approves this handoff after the checks pass.";
                 stepRoutes.Add((new HandoffRoute(signal, description), gateText));
@@ -355,12 +345,41 @@ public static class TeamCompiler
         _ => item.GetRawText(),
     };
 
+    private const int DefaultFanOutConcurrency = 4;
+
+    private static FanOutConfig CompileEach(string each, int maxConcurrency, TeamConfig team, string at)
+    {
+        var parts = each.Split('.');
+        if (parts.Any(string.IsNullOrWhiteSpace))
+            throw new TeamConfigException($"{at}: '{each}' isn't a list reference; write an artifact, or artifact.field for a list inside it, e.g. 'plan.items'.");
+        if (!team.Artifacts.TryGetValue(parts[0], out var artifact))
+            throw new TeamConfigException($"{at}: '{parts[0]}' isn't declared under artifacts. each names the artifact holding the list, e.g. 'plan.items'.");
+        return new FanOutConfig
+        {
+            Path           = artifact.Path,
+            Field          = parts.Length > 1 ? string.Join('.', parts[1..]) : null,
+            Source         = each,
+            MaxConcurrency = maxConcurrency,
+        };
+    }
+
+    // The shape a fan-out list must have: a list at the field path, e.g. {"a":{"b":["any"]}} for "a.b".
+    private static string ListShape(string? field)
+    {
+        var shape = "[\"any\"]";
+        if (field is not null)
+            foreach (var part in field.Split('.').Reverse())
+                shape = $"{{{JsonSerializer.Serialize(part)}:{shape}}}";
+        return shape;
+    }
+
     private sealed record Edge(
         List<string> To, string? Name, string? When, List<JsonElement> Requires,
-        string? OnStuck, string? Join, MergeConfig? Merge, int MaxRevisits, bool Approve);
+        string? OnStuck, string? Join, MergeConfig? Merge, int MaxRevisits, bool Approve,
+        string? Each, int? MaxConcurrency);
 
     internal static readonly HashSet<string> EdgeFields = new(StringComparer.OrdinalIgnoreCase)
-        { "to", "name", "when", "requires", "onStuck", "join", "merge", "maxRevisits", "approve" };
+        { "to", "name", "when", "requires", "onStuck", "join", "merge", "maxRevisits", "approve", "each", "maxConcurrency" };
 
     private static Edge ReadEdge(JsonElement el, string at)
     {
@@ -405,7 +424,12 @@ public static class TeamCompiler
             _ => throw new TeamConfigException($"{at}.approve: expected true or false."),
         };
 
-        return new(to, Str("Name"), Str("When"), requires, Str("OnStuck"), Str("Join"), merge, maxRevisits, approve);
+        int? maxConcurrency = p.TryGetValue("MaxConcurrency", out var mc)
+            ? mc.ValueKind == JsonValueKind.Number && mc.TryGetInt32(out var n) ? n : throw new TeamConfigException($"{at}.maxConcurrency: expected a whole number.")
+            : null;
+
+        return new(to, Str("Name"), Str("When"), requires, Str("OnStuck"), Str("Join"), merge, maxRevisits, approve,
+            Str("Each"), maxConcurrency);
     }
 
     private static AgentConfig CompileAgent(string name, TeamAgentConfig agent, TeamConfig team, CompiledFlow flow)

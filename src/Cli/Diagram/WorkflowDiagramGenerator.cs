@@ -70,8 +70,20 @@ public static class WorkflowDiagramGenerator
                 parts.AddRange(contracts.Select(c => Esc(c)));
                 if (t.RequireHumanApproval) parts.Add("⚑ approval");
 
+                if (t.Each is not null) parts.Insert(0, Esc($"each {t.Each.Source}"));
+
                 var label = parts.Count > 0 ? string.Join("<br/>", parts) : string.Empty;
                 var arrow = label.Length > 0 ? $"-->|\"{label}\"| " : "--> ";
+                if (t.Parallel && t.Targets is { Count: > 0 } branches)
+                {
+                    // Branches run, then the join: draw both legs.
+                    foreach (var branch in branches)
+                    {
+                        sb.AppendLine($"  {from} {arrow}{NodeId(branch)}");
+                        sb.AppendLine($"  {NodeId(branch)} -.-> {to}");
+                    }
+                    continue;
+                }
                 sb.AppendLine($"  {from} {arrow}{to}");
             }
         }

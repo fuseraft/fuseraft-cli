@@ -129,6 +129,9 @@ public sealed class AgentOrchestrator(
     // double-registration when two concurrent StreamAsync calls race to register.
     private int _hookRegistered;
 
+    /// <inheritdoc/>
+    public bool ReachedEnd { get; private set; }
+
     /// <summary>
     /// Stamps the session ID onto routing/termination strategies so governance audit events
     /// carry a correlation ID. Called from the CLI after the checkpoint session ID is known.
@@ -328,33 +331,49 @@ public sealed class AgentOrchestrator(
             : 0;
         int cumulativeTokens = priorHistory?
             .Sum(m => m.Usage?.TotalTokens ?? 0) ?? 0;
+        // A fan-out counts as one turn toward MaxTurns however many items it ran.
+        int fanOutExtraTurns = priorHistory?.Count(m => m.Role == MessageRole.Assistant && !m.CountsAsTurn) ?? 0;
+        ReachedEnd = false;
+
+        // The turn cap runs after selection, so a handoff to end on the last allowed turn still finishes the run.
+        bool TurnCapReached()
+        {
+            if (config.MaxTurns is not (> 0 and var maxIter) || turn - fanOutExtraTurns < maxIter) return false;
+            if (eventEmitter is not null)
+            {
+                _ = eventEmitter.EmitAsync(EventTypes.MaxTurnsExceeded,
+                    payload: new { turn, max = maxIter });
+                _ = eventEmitter.EmitAsync(EventTypes.TerminationForced,
+                    payload: new { reason = "max_turns_exceeded", turn, max = maxIter });
+            }
+            return true;
+        }
 
         while (true)
         {
-            // Hard turn cap.
-            if (config.MaxTurns is > 0 and var maxIter && turn >= maxIter)
-            {
-                if (eventEmitter is not null)
-                {
-                    _ = eventEmitter.EmitAsync(EventTypes.MaxTurnsExceeded,
-                        payload: new { turn, max = maxIter });
-                    _ = eventEmitter.EmitAsync(EventTypes.TerminationForced,
-                        payload: new { reason = "max_turns_exceeded", turn, max = maxIter });
-                }
-                break;
-            }
-
             // Parallel fan-out: check before the normal sequential SelectAsync path.
             if (selection is IParallelAgentSelector psel)
             {
                 var batch = await psel.TrySelectParallelAsync(agents, history, cancellationToken);
+                if (batch is not null && TurnCapReached()) break;
                 if (batch is not null)
                 {
                     // Build one run-task per branch, each with an isolated history snapshot.
-                    var branchTasks = batch.Branches.Select(async branch =>
+                    using var gate = batch.MaxConcurrency > 0 ? new SemaphoreSlim(batch.MaxConcurrency) : null;
+                    var sourceDirective = OrchestratorHelpers.FindLastDirective((IReadOnlyList<ChatMessage>)history);
+                    var branchTasks = batch.Branches.Select(async (branch, index) =>
                     {
-                        var (branchAgent, _) = branch;
+                        if (gate is not null) await gate.WaitAsync(cancellationToken);
+                        try
+                        {
+                        var branchAgent = branch.Agent;
                         var snapshot = new List<ChatMessage>(history);
+                        var itemDirective = branch.Item is null ? null
+                            : FanOutDirective(branch.Item, index, batch.Branches.Count, batch.Each, sourceDirective, task);
+                        // handoff and fork agents get the item as their directive; conversation agents read it in the history.
+                        if (itemDirective is not null
+                            && agentConfigs.GetValueOrDefault(branchAgent.Name ?? "")?.Isolation == AgentIsolation.Shared)
+                            snapshot.Add(new ChatMessage(ChatRole.User, itemDirective.Format()));
 
                         AgentStarting?.Invoke(branchAgent.Name ?? "Unknown");
                         agentFactory.OnAgentTurnStarting();
@@ -371,6 +390,7 @@ public sealed class AgentOrchestrator(
                                     SharedHistory = snapshot,
                                     AgentConfig   = agentConfigs.GetValueOrDefault(branchAgent.Name ?? ""),
                                     SessionId     = _sessionId,
+                                    Directive     = itemDirective,
                                 },
                                 cancellationToken);
                             context = bAssembled.Messages;
@@ -419,13 +439,19 @@ public sealed class AgentOrchestrator(
                                 payload: new { turn });
 
                         return (branchAgent, response);
+                        }
+                        finally { gate?.Release(); }
                     }).ToList();
 
                     var branchResults = await Task.WhenAll(branchTasks);
+                    if (batch.Each is not null)
+                        fanOutExtraTurns += Math.Max(0, branchResults.Length - 1);
 
-                    // Merge branch outputs into the shared history.
+                    // Merge branch outputs into the shared history; fan-out branches are labelled by item.
                     var mergeInputs = branchResults
-                        .Select(r => (r.branchAgent.Name ?? "Unknown", r.response.Text ?? string.Empty))
+                        .Select((r, i) => (
+                            batch.Each is null ? r.branchAgent.Name ?? "Unknown" : $"{r.branchAgent.Name} (item {i + 1} of {branchResults.Length})",
+                            r.response.Text ?? string.Empty))
                         .ToList();
 
                     // Build an agent-runner delegate for Ranked / SemanticDiff strategies.
@@ -467,10 +493,12 @@ public sealed class AgentOrchestrator(
                         history.Add(m);
 
                     // Yield an AgentMessage per branch and accumulate token usage.
+                    var branchIndex = 0;
                     foreach (var (branchAgent, branchResponse) in branchResults)
                     {
                         var branchMsg = new AgentMessage
                         {
+                            FanOutItem = batch.Each is null ? null : ++branchIndex,
                             AgentName = branchAgent.Name ?? AgentNames.Unknown,
                             Content   = branchResponse.Text ?? string.Empty,
                             Role      = "assistant",
@@ -526,8 +554,10 @@ public sealed class AgentOrchestrator(
                 if (eventEmitter is not null)
                     _ = eventEmitter.EmitAsync(EventTypes.TerminationSatisfied,
                         payload: new { turn, reason = "flow_complete" });
+                ReachedEnd = true;
                 break;
             }
+            if (TurnCapReached()) break;
 
             if (eventEmitter is not null)
                 _ = eventEmitter.EmitAsync(EventTypes.SelectionEvaluated,
@@ -690,6 +720,14 @@ public sealed class AgentOrchestrator(
     // have detailed descriptions and multi-parameter schemas; 450 tokens/tool is a conservative
     // mid-point calibrated against observed grok/claude session data.
     private const int AvgToolSchemaTokens = 450;
+
+    private static AgentDirective FanOutDirective(
+        string item, int index, int count, string? each, AgentDirective? source, string task) => new()
+    {
+        Goal        = $"Work on item {index + 1} of {count} from {each}:\n{item}",
+        Background  = source?.Format() ?? task,
+        Constraints = ["Handle only this item. The other items are handled separately, and every result goes to the next agent."],
+    };
 
     private static Task EmitContextAssemblyAsync(
         EventEmitter emitter,

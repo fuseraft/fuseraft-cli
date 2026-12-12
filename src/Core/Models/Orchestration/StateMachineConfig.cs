@@ -249,6 +249,25 @@ public record TransitionConfig
     /// <summary>When true, a person approves this transition after its contract passes; a refusal sends the work back.</summary>
     public bool RequireHumanApproval { get; init; }
 
+    /// <summary>When set, the single target in <see cref="Targets"/> runs once per item of this list, in parallel.</summary>
+    public FanOutConfig? Each { get; init; }
+
     /// <summary>The contract names on this transition: none, or the edge's one compiled contract.</summary>
     internal IReadOnlyList<string> AllContracts => Contract is null ? [] : [Contract];
+}
+
+/// <summary>The list a fan-out edge runs its agent over: a JSON array in an artifact.</summary>
+public sealed record FanOutConfig
+{
+    /// <summary>The artifact's file path; <c>{session_id}</c> is expanded at run time.</summary>
+    public required string Path { get; init; }
+
+    /// <summary>Dot path to the array inside the file; null when the file itself is the array.</summary>
+    public string? Field { get; init; }
+
+    /// <summary>The edge's <c>each:</c> value as written, used in messages.</summary>
+    public required string Source { get; init; }
+
+    /// <summary>Most branches running at once; 0 is unlimited.</summary>
+    public int MaxConcurrency { get; init; }
 }

@@ -315,12 +315,12 @@ public class ValidateConfigCommandTests : IDisposable
         else Assert.DoesNotContain(issues, i => i.Message.Contains("NotARealPlugin"));
     }
 
-    // ── Patterns ───────────────────────────────────────────────────────────
+    // ── Patterns (removed) and fan-out ─────────────────────────────────────
 
-    private static string Pattern(string flow, string agents = "S, M, R") => $$"""
+    private static string Flow(string flow, string agents = "S, M, R") => $$"""
         Team: P
-        Models:
-          manager: { ModelId: gpt-4o }
+        Artifacts:
+          plan: { Path: plan.json }
         Agents:
         {{string.Join("\n", agents.Split(", ").Select(a => $"  {a}: {{ Instructions: ok, Model: {{ ModelId: gpt-4o }} }}"))}}
         Flow:
@@ -328,39 +328,30 @@ public class ValidateConfigCommandTests : IDisposable
         """;
 
     [Fact]
-    public async Task MapReduce_Valid_Returns0()
+    public async Task EachEdge_Valid_Returns0()
     {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R")));
+        var (exit, issues, _) = await Validate(Yaml(Flow("Start: S\nSteps:\n  S: [{ To: M, Each: plan.items, Join: R }]\n  R: [{ To: end }]")));
 
         Assert.Equal(0, exit);
         NoErrors(issues);
     }
 
     [Fact]
-    public async Task MapReduce_UnknownAgent_Errors()
+    public async Task MapReducePattern_PointsToEach()
     {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: Ghost\nMapper: M\nReducer: R")));
+        var (exit, issues, _) = await Validate(Yaml(Flow("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R")));
 
         Assert.Equal(1, exit);
-        HasError(issues, "splitter 'Ghost' isn't declared");
-    }
-
-    [Fact]
-    public async Task MapReduce_MaxSplitterRetriesZero_Errors()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R\nMaxSplitterRetries: 0")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "maxSplitterRetries must be at least 1");
+        HasError(issues, "an edge with each");
     }
 
     [Fact]
     public async Task UnknownPattern_Errors()
     {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: keyword")));
+        var (exit, issues, _) = await Validate(Yaml(Flow("Pattern: keyword")));
 
         Assert.Equal(1, exit);
-        HasError(issues, "'keyword' isn't a pattern");
+        HasError(issues, "there are no patterns");
     }
 
     // ── Advanced layers ────────────────────────────────────────────────────

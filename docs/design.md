@@ -14,7 +14,7 @@ This document describes the architecture and design decisions behind fuseraft-cl
 3. [Directory Layout](#3-directory-layout)
 4. [Configuration](#4-configuration)
 5. [Agent Construction](#5-agent-construction)
-6. [Orchestrators](#6-orchestrators) (AgentOrchestrator, MapReduceOrchestrator)
+6. [Orchestrators](#6-orchestrators) (AgentOrchestrator)
 7. [Selection](#7-selection)
 8. [Ending a run](#8-ending-a-run)
 9. [Routing Validators](#9-routing-validators)
@@ -199,14 +199,11 @@ The compiler is where the format's "say each fact once" rule pays off:
 
 ## 6. Orchestrators
 
-`OrchestratorBuilder` picks the orchestrator from the compiled config's `Selection.Type`:
+Every team runs on **`AgentOrchestrator`**, the loop for a steps flow, driven by the state machine selector.
 
-1. **`MapReduceOrchestrator`** — `mapreduce` pattern
-2. **`AgentOrchestrator`** — every `Steps` flow (`statemachine`)
+A manager that picks who works next, a generate-and-critique loop, a panel of parallel experts and map-reduce were once patterns with orchestrators of their own (`magentic`, `adversarial`, `scattergather`, `mapreduce`). Each is a steps flow now: a manager agent with `sees: handoff` sees only its workers' handoffs, which is the isolation the Magentic manager was built around; a critic with `sees: handoff` that `reads` the artifact is the adversarial context firewall; a parallel edge with a `join` is scatter-gather; an edge with `each` is map-reduce. Building them from the same edges means every one of them gets gates, checkpoints, compaction and the turn cap the same way. See [Flows → Common shapes](strategies.md#common-shapes).
 
-A manager that picks who works next, a generate-and-critique loop and a panel of parallel experts were once patterns of their own (`magentic`, `adversarial`, `scattergather`). Each is a steps flow now: a manager agent with `sees: handoff` sees only its workers' handoffs, which is the isolation the Magentic manager was built around; a critic with `sees: handoff` that `reads` the artifact is the adversarial context firewall; a parallel edge with a `join` is scatter-gather. See [Flows → Common shapes](strategies.md#common-shapes).
-
-Both implement `IOrchestrator`:
+It implements `IOrchestrator`:
 
 ```csharp
 Task<OrchestrationResult> RunAsync(string task, IReadOnlyList<AgentMessage>? priorHistory, CancellationToken ct)
@@ -254,33 +251,19 @@ START
 
 **Shared history:** All agents read from and write to the same `List<ChatMessage>`. This is intentional — the state machine reads `AuthorName` from the most recent assistant message to determine who just spoke and where they want to route. `AssembledContext.Messages` is what the *model* sees; the full shared history is what routing sees.
 
-### 6.2 MapReduceOrchestrator
+### 6.2 Parallel branches and fan-out
 
-A three-phase data-parallel orchestrator for `Selection.Type: mapreduce`. No MAF DAG is involved — phases are driven directly.
+A parallel edge (`to: [A, B]`) or a fan-out edge (`each: plan.items`) compiles to a transition with `Parallel = true`, its branch targets and a join state. `StateMachineSelectionStrategy.TrySelectParallelAsync` runs the edge's gates, then returns a `ParallelAgentBatch`: one `ParallelBranch` per target, or for a fan-out one per item of the list, read from the artifact after the gates confirmed it is a list. A fan-out's gates are the artifact's own plus a `Shape` predicate requiring a list at the field path, so a bad list gets the ordinary correction path.
 
-**Phase 1 — Split:** The `Splitter` agent is invoked with the task. Its response must contain a JSON object with a string array at `ItemsJsonPath` (dot-notation). If the JSON is absent or the path resolves to a non-array, the splitter is retried up to `MaxSplitterRetries` times with a correction message. After exhausting retries a hard exception is thrown.
+`AgentOrchestrator` runs the branches with `Task.WhenAll` (bounded by a `SemaphoreSlim` when the edge sets `maxConcurrency`), each on its own snapshot of the history. A fan-out branch gets an `AgentDirective` naming its item, with the handoff that started the fan-out as background. `MergeEngine` folds the outputs into one user message in shared history, after a `[fuseraft: A → parallel(...) → J]` marker.
 
-**Phase 2 — Map:** The `Mapper` agent is invoked once per item using `Task.WhenAll`. Each mapper call receives an isolated snapshot of the base history (task + splitter output) plus a user message identifying its specific item. A `SemaphoreSlim` bounds parallelism when `MaxConcurrency > 0`. Results are collected in item-index order before being yielded or merged.
+The join agent reads that merge through `ContextAssembler`: `OrchestratorHelpers.PendingBranchResults` finds the last parallel marker naming the agent and returns the merge, until another agent works. A join on `sees: handoff` gets the run's task in place of the last handoff, which was addressed to the branches. Because it reads history, it survives a resume.
 
-**Phase 3 — Reduce:** The `Reducer` agent receives the full shared history (task + splitter output + all labeled mapper outputs) plus a synthesise prompt, then produces the terminal message.
-
-Each of the three phases assembles its agent's context via `IContextAssemblyPipeline.AssembleAsync` (memory augmentation, ADR/knowledge retrieval, per-agent `advanced.context` spec) when a pipeline is wired, falling back to raw instructions+history otherwise via `FanOutHelpers.AssembleContextAsync`. Per-turn observations are also persisted to `RepositoryKnowledgeStore` when configured, matching `AgentOrchestrator`/`MagenticOrchestrator`.
-
-**Execution model:**
-
-```
-START
-  → InvokeSplitter (retry on no JSON array at ItemsJsonPath)
-  → (items.Count == 0 ? skip map, prompt reducer directly)
-  → Task.WhenAll (mapper × items, bounded by MaxConcurrency)
-  → Yield mapper outputs in index order → merge into shared history
-  → InvokeReducer → yield terminal message
-  → END
-```
+Each fan-out reply carries `AgentMessage.FanOutItem`; only item 1 counts toward `limits.maxTurns`, in both `AgentOrchestrator` and `SessionRunner`.
 
 ## 7. Selection
 
-A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSelection` builds a `StateMachineSelectionStrategy` (the only `IAgentSelector`) with a `ContractEngine` for its gates. Patterns have their own orchestrators and no selector.
+A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSelection` builds a `StateMachineSelectionStrategy` (the only `IAgentSelector`) with a `ContractEngine` for its gates.
 
 **`StateMachineSelectionStrategy`** tracks the current step and evaluates its outgoing transitions after each agent turn:
 - The route is read from the agent's `handoff` call (`route_keyword` is an enum of the step's edges) or, for a remote agent, from a route name alone on a line.
@@ -288,7 +271,7 @@ A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSe
 - A transition fires when its route is present AND its one compiled contract passes. A failure is classified by `FailureClassifier`/`FailureHandlingConfig` and injects a typed correction (or calls the `OnStuck` agent after two failures, or escalates).
 - A transition to the agentless terminal state `end` makes `SelectAsync` return `null`, which ends the run.
 - A verifier agent can be scheduled for the next turn on `ConflictingEvidence` or `NoProgress` failures when `VerifierConfig` is configured.
-- Parallel transitions (`To: [A, B]` with `Join`) are exposed through `IParallelAgentSelector`; branches run with isolated history snapshots and are combined by `MergeEngine`.
+- Parallel and fan-out transitions are exposed through `IParallelAgentSelector`; see §6.2.
 
 ---
 
@@ -297,8 +280,7 @@ A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSe
 There are no termination strategies. A run ends when:
 
 - a `Steps` flow takes an edge to `end` whose gates passed (`SelectAsync` returns `null`; `termination_satisfied` is emitted with `reason: "flow_complete"`);
-- a pattern orchestrator finishes its own loop;
-- `OrchestrationConfig.MaxTurns` (from `Limits.MaxTurns`) is reached; or
+- `OrchestrationConfig.MaxTurns` (from `Limits.MaxTurns`) is reached. The cap is checked after selection, when another agent is about to run, so a handoff to `end` on the last allowed turn still finishes the run; or
 - `MaxTotalTokens` (from `Limits.MaxTokens`) is exceeded, which throws `BudgetExceededException` and saves the session.
 
 ---
@@ -383,7 +365,7 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 
 **Change log grounding:** When `ChangeTracking` or `Validation.ChangeLogPath` is configured, the compactor reads the change log at compaction time and includes it in the summary prompt as authoritative ground truth. The prompt instructs the LLM to trust the change log over agent self-reports — if an agent claimed success but the change log records a non-zero exit code or no file write, the summary reflects reality. Sessions without a change log use a standard prompt that summarizes conversation claims only.
 
-**Resume note:** For steps sessions, a standard `WorkflowResumptionNote` is appended to the summary prompt instructing agents to re-read the brief and change log (not available from memory alone after compaction). This note is suppressed for map-reduce sessions, which have no brief or change log.
+**Resume note:** A standard `WorkflowResumptionNote` is appended to the summary prompt instructing agents to re-read the brief and change log (not available from memory alone after compaction).
 
 **After compaction:** `CompactionCoordinator` records the state machine's current step in `CurrentStateName`, updates the checkpoint, and saves before continuing.
 
@@ -491,7 +473,7 @@ Example — a Reviewer that inspects files and git history but cannot write, del
 
 **Intent log** (`~/.fuseraft/sessions/{project_slug}/{session_id}/intents.json`): Alongside the change log, `CapturingMiddleware` also writes to an `IntentLog` — one entry per tracked tool call, written *before* the call executes with `Status: Pending`, then updated to `Applied` or `Failed` once the call returns.
 
-- `BeginTurn(agentName, turnIndex)` must be called before each `agent.RunAsync` so middleware has the correct turn index. All orchestrators (`AgentOrchestrator` and `MapReduceOrchestrator`) call this immediately after `OnAgentTurnStarting()`.
+- `BeginTurn(agentName, turnIndex)` must be called before each `agent.RunAsync` so middleware has the correct turn index. `AgentOrchestrator` calls this immediately after `OnAgentTurnStarting()`.
 - On session resume, any `Pending` entries indicate operations that were in-flight at interruption time.
 - The `"intent"` compaction mode reads from this log to produce a deterministic `✓`/`✗` summary — no LLM call required.
 - If the intent log file is corrupt or unreadable on load, the failure is emitted via `ILogger<IntentLog>` at Warning level and the store resets to empty for the session.
@@ -527,8 +509,6 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 | `session_start` | `ReplCommand` | `task` (raw task string), `start_node`, `resume` |
 | `session_end` | `ReplCommand` | Turn count, succeeded |
 | `session_summary` | `SessionMetrics` | `total_turns`, `total_input_tokens`, `total_output_tokens`, `max_turn_input_tokens`, `total_tool_calls`, `total_patch_failures`, `total_duplicate_reads`, `total_compactions` |
-| `phase_start` | `MapReduceOrchestrator` | Phase number, agent |
-| `phase_end` | `MapReduceOrchestrator` | Phase number, item count |
 | `compaction` | `SessionRunner` | Turn count before/after, `reason` |
 | `compaction_resume_candidate` | `SessionRunner` | `last_assistant_agent`, `current_state_name`, `reason`, `total_messages` — emitted at compaction time to diagnose handoff-then-compaction resume divergence |
 | `session_error` | `SessionRunner` | Exception message |
@@ -730,7 +710,7 @@ Every other entry point in this document — `run`, `repl`, `schedule run` — b
 - **MCP over streamable HTTP** (`ServeMcpTools`, hosted via `ModelContextProtocol.AspNetCore`'s `WithHttpTransport()`/`MapMcp()` inside a Kestrel `WebApplication`, the same in-process hosting shape `DevUIServer` already uses) — `dispatch_task`/`get_status`/`get_result`, for other agents. HTTP rather than stdio deliberately: an MCP stdio server is spawned per-caller as a child process and dies with that caller's connection, which is the opposite of "stays resident between callers." The port defaults to `FuseraftPaths.DefaultDaemonHttpPort` — deterministically derived from the project slug the same way `DaemonSocketPath` is — rather than one hardcoded number for every project, so two daemons for two different projects started with no flags don't fail with an address-in-use error against each other; `--http-port` still pins a specific one.
 - **A Unix domain socket** (`ServeSocketListener`) for `fuseraft attach` — a human front door reusing the REPL's VS Code JSON-bridge protocol (`ReplStdinPump` verbatim; a per-connection sibling of `ReplJsonBridge`, since that class's output writer is a process-wide static). Any number of clients may attach concurrently. The socket lives at `FuseraftPaths.DaemonSocketPath` — a short hash of the project slug in a flat `~/.fuseraft/run/` directory, deliberately *not* the `{project_slug}`-templated path every other per-project artifact uses, because AF_UNIX paths are capped at 108 bytes on Linux and a full absolute-path-derived slug can easily exceed that for a nested project directory.
 
-**Approval routing — broadcast vs. origin-targeted, attended vs. unattended.** `ServeHumanApprovalService` is constructed before `BuildAsync` (it's one of that call's own parameters — see §5) and passed with `hitlMode: true` unconditionally, which is what wires the mutating-action approval closures into the sandboxed plugins at all (`OrchestratorBuilder.ResolveSecurityConfig` only wires `shellApprover`/`toolActionApprover`/`fileWriteApprover` when `hitlMode && humanApprovalService is not null`). `SessionRunner.RunAsync`'s own per-call `hitlMode` — the "pause after every turn" loop — is deliberately always `false` for dispatched tasks; a daemon task runs straight through rather than stopping after every message for a prompt nobody may be present to answer. The service holds two independent things: a broadcast list of every attached connection, and a single "current task origin" pointer set by `ServeHost.ProcessTaskAsync` right before (and cleared right after) invoking the orchestrator for one task, mirroring the existing per-task `SetSessionId` re-stamping. Live progress (`AgentStarting`/`ToolCalling`/`TokenBudgetWarning` — the same events `DevUIServer` consumes) is forwarded to *every* attached connection via `BroadcastEvent`, subscribed and unsubscribed per task in `ServeHost` (not once at startup — the same orchestrator instance is reused across every task for the daemon's lifetime, so a startup-only subscription would multiply on every dispatch). The three mutating-action gates, plus `PromptRouteApprovalAsync` (gating `RequireHumanApproval` route/edge decisions the same way, rather than always auto-approving), go only to the *current task's origin* — a bystander connection that's merely attached is never asked to approve a task it didn't dispatch. Each gate's emit-then-read round-trip against a sink is serialized behind a semaphore in `ServeHumanApprovalService`: `IServeAttachSink`'s wire protocol has no per-request correlation ID, which only stayed safe once orchestrators that can run agent branches concurrently within one task (`MapReduceOrchestrator` via `Task.WhenAll`, and a steps flow's parallel branches) started calling these gates from more than one branch at a time — without the lock, two concurrent round-trips could deliver one branch's answer to a different branch's pending action. A task with no origin (dispatched over MCP, or whose dispatching connection has since disconnected) falls through to the unattended policy: **deny by default** rather than auto-approving like `NonInteractiveHumanApprovalService`'s CI-oriented default, matching the project's existing default-deny precedents (`.env` denied by default, `--yolo` required to open the sandbox) rather than the "an operator launched this and chose not to babysit it" CI case. `--unattended-policy allow` opts back into auto-approve. Critically, this unattended fallback still applies even when other connections are attached and idle — attaching does not retroactively make a bystander an approver for work they didn't ask for (live-verified: an MCP-dispatched shell command was denied with two humans attached and watching, neither of whom saw an approval prompt for it).
+**Approval routing — broadcast vs. origin-targeted, attended vs. unattended.** `ServeHumanApprovalService` is constructed before `BuildAsync` (it's one of that call's own parameters — see §5) and passed with `hitlMode: true` unconditionally, which is what wires the mutating-action approval closures into the sandboxed plugins at all (`OrchestratorBuilder.ResolveSecurityConfig` only wires `shellApprover`/`toolActionApprover`/`fileWriteApprover` when `hitlMode && humanApprovalService is not null`). `SessionRunner.RunAsync`'s own per-call `hitlMode` — the "pause after every turn" loop — is deliberately always `false` for dispatched tasks; a daemon task runs straight through rather than stopping after every message for a prompt nobody may be present to answer. The service holds two independent things: a broadcast list of every attached connection, and a single "current task origin" pointer set by `ServeHost.ProcessTaskAsync` right before (and cleared right after) invoking the orchestrator for one task, mirroring the existing per-task `SetSessionId` re-stamping. Live progress (`AgentStarting`/`ToolCalling`/`TokenBudgetWarning` — the same events `DevUIServer` consumes) is forwarded to *every* attached connection via `BroadcastEvent`, subscribed and unsubscribed per task in `ServeHost` (not once at startup — the same orchestrator instance is reused across every task for the daemon's lifetime, so a startup-only subscription would multiply on every dispatch). The three mutating-action gates, plus `PromptRouteApprovalAsync` (gating `RequireHumanApproval` route/edge decisions the same way, rather than always auto-approving), go only to the *current task's origin* — a bystander connection that's merely attached is never asked to approve a task it didn't dispatch. Each gate's emit-then-read round-trip against a sink is serialized behind a semaphore in `ServeHumanApprovalService`: `IServeAttachSink`'s wire protocol has no per-request correlation ID, which only stayed safe once orchestrators that can run agent branches concurrently within one task (a steps flow's parallel and fan-out branches, via `Task.WhenAll`) started calling these gates from more than one branch at a time — without the lock, two concurrent round-trips could deliver one branch's answer to a different branch's pending action. A task with no origin (dispatched over MCP, or whose dispatching connection has since disconnected) falls through to the unattended policy: **deny by default** rather than auto-approving like `NonInteractiveHumanApprovalService`'s CI-oriented default, matching the project's existing default-deny precedents (`.env` denied by default, `--yolo` required to open the sandbox) rather than the "an operator launched this and chose not to babysit it" CI case. `--unattended-policy allow` opts back into auto-approve. Critically, this unattended fallback still applies even when other connections are attached and idle — attaching does not retroactively make a bystander an approver for work they didn't ask for (live-verified: an MCP-dispatched shell command was denied with two humans attached and watching, neither of whom saw an approval prompt for it).
 
 **Queue position.** `ServeTaskQueue.GetQueuePosition` counts tasks ahead of a given one (running, plus earlier-queued still-`Queued` records by `CreatedAt`), returning `null` once it's no longer queued. Surfaced in `dispatch_task`/`get_status` (`ServeMcpTools`) and the attach socket's `queued` acknowledgement.
 

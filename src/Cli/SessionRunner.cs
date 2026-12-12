@@ -105,7 +105,7 @@ public sealed class SessionRunner(
         var turnClock    = Stopwatch.StartNew();
         var succeeded    = true;
         string? errorMessage = null;
-        _totalAssistantTurnCount = messages.Count(m => m.Role == MessageRole.Assistant);
+        _totalAssistantTurnCount = messages.Count(m => m.CountsAsTurn);
 
         if (messages.Count > 0 && eventEmitter is not null)
         {
@@ -264,7 +264,7 @@ public sealed class SessionRunner(
 
             // Session-level hard cap. Count only agent (assistant) turns across all StreamAsync
             // invocations. This fires even when compaction resets the internal phase counter.
-            if (maxIterations > 0 && _totalAssistantTurnCount >= maxIterations)
+            if (maxIterations > 0 && _totalAssistantTurnCount >= maxIterations && !orchestrator.ReachedEnd)
             {
                 if (eventEmitter is not null)
                     await eventEmitter.EmitAsync(EventTypes.MaxTurnsExceeded,
@@ -867,7 +867,7 @@ public sealed class SessionRunner(
         checkpoint.Messages.Add(msg);
         if (msg.Role == MessageRole.Assistant)
         {
-            _totalAssistantTurnCount++;
+            if (msg.CountsAsTurn) _totalAssistantTurnCount++;
             sessionMetrics?.RecordTurn(msg);
             if (adaptiveTrimTracker is not null)
                 await ContextTurnEnd.RecordAsync(adaptiveTrimTracker, eventEmitter, agent: msg.AgentName, turn: null);

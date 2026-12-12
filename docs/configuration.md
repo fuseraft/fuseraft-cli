@@ -301,7 +301,7 @@ Filters apply in order: `textOnly`/`excludeAgents`, then `maxTurnAge`, then `max
 
 ## `flow`
 
-`flow` takes one of two forms: **Steps**, where you draw the flow and gate each handoff, or a **Pattern** with built-in control logic.
+`flow` is a set of **steps**: you draw the flow and gate each handoff.
 
 ### Steps
 
@@ -342,14 +342,16 @@ flow:
 | `requires` | Gates that must pass before the handoff goes through. See [Gates](#gates). |
 | `onStuck` | An agent to call in after the gates on this edge fail twice in a row, e.g. a Developer to fix what a Tester can't. |
 | `name` | The route name the agent hands off with. Defaults to the target agent (or `end`); only needed when one step has two edges to the same agent. |
-| `join` | For a parallel `to`, the agent that runs after every branch finishes. Required with a list. |
-| `merge` | For a parallel `to`, how branch outputs are combined before `join`. |
+| `join` | For a parallel `to` or an `each` edge, the agent that runs after every branch finishes. Required with either. |
+| `merge` | For a parallel `to` or an `each` edge, how branch outputs are combined before `join`. |
+| `each` | Run the `to` agent once per item of a JSON list in an artifact, in parallel: `plan.items` (a field) or `plan` (the file is the list). Needs `join`. See [Fan-out](#fan-out). |
+| `maxConcurrency` | With `each`, the most items running at once. Default `4`; `0` is unlimited. |
 | `maxRevisits` | On a loop back to an earlier step, escalate after this many repeats. The escalation quotes the first artifact this step's agent `writes` (e.g. a review), so the earlier agent sees the outstanding objections. |
 | `approve` | `true` to have a person approve the handoff after its gates pass. A refusal sends the work back to the agent. Asked in the terminal, over `run --bridge`, or by `serve`; with no one to ask (piped stdin), the handoff goes through. |
 
 **How handoffs work.** Every agent in a `steps` flow gets the `handoff` tool. Its `route_keyword` argument only accepts the routes of the agent's current step, so a model can't name a route that doesn't exist. Before the handoff goes through, fuseraft runs the edge's gates; if one fails, the agent gets a message naming what's missing and runs again.
 
-**Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel branches.
+**Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel and fan-out branches.
 
 **Parallel branches**
 
@@ -360,15 +362,23 @@ Lead:
     merge: { strategy: union }
 ```
 
-`Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs.
+`Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs with their merged results.
 
-### Patterns
+**Fan-out**
 
-| Pattern | Fields | Behaviour |
-|---------|--------|-----------|
-| `mapreduce` | `splitter`, `mapper`, `reducer`, `itemsJsonPath`, `maxConcurrency`, `maxSplitterRetries` | A splitter produces a JSON list of work items, a mapper runs on each in parallel, a reducer combines the results. |
+```yaml
+artifacts:
+  plan: { path: .fuseraft/artifacts/plan.json, shape: { items: [string] } }
+# ...
+Splitter:
+  - to: Mapper
+    each: plan.items
+    join: Reducer
+```
 
-Patterns end on their own; `limits` still applies. See [Flows](strategies.md#mapreduce) for details. The `magentic`, `adversarial` and `scattergather` patterns were removed: each is now a steps flow, described in [Flows → Common shapes](strategies.md#common-shapes).
+`Mapper` runs once per item of the list in `plan.items`, up to `maxConcurrency` at a time, and then `Reducer` runs with every result. The edge checks that the artifact exists, matches its shape and holds a list at `plan.items` before anything runs. A fan-out counts as one turn toward `limits.maxTurns`. See [Flows → Fan-out over a list](strategies.md#fan-out-over-a-list).
+
+There are no flow patterns. `magentic`, `adversarial`, `scattergather` and `mapreduce` were removed: each is a steps flow now, described in [Flows → Common shapes](strategies.md#common-shapes), and a team file that names one is rejected with a pointer to its recipe.
 
 ---
 
@@ -527,7 +537,7 @@ advanced:
 | Mode | Behaviour |
 |------|-----------|
 | `llm` | An LLM call summarizes the compacted turns. |
-| `lossless` | Rebuilds context from the evidence graph, gate results and the current step; no LLM call. Falls back to `llm` for pattern flows. |
+| `lossless` | Rebuilds context from the evidence graph, gate results and the current step; no LLM call. |
 | `hybrid` | `lossless` reconstruction followed by an LLM summary. |
 | `window` | Drops the oldest message pairs until the estimate fits `tokenBudget`; no summary. |
 | `intent` | Rebuilds a deterministic per-operation log from the intent log; no LLM call. |

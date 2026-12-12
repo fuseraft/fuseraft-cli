@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentGovernance;
 using AgentGovernance.Audit;
 using Microsoft.Agents.AI;
@@ -345,7 +346,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                             _currentState, targetState, newVisits, transition.MaxRevisits, escalationAttempt, transition.MaxEscalations);
 
                         string objections = string.Empty;
-                        if (transition.ReviewArtifactPath is { Length: > 0 } artifactPath
+                        if (transition.ReviewArtifactPath is { Length: > 0 } reviewPath
+                            && FuseraftPaths.ExpandSessionId(reviewPath, _sessionId) is var artifactPath
                             && File.Exists(artifactPath))
                         {
                             try { objections = await File.ReadAllTextAsync(artifactPath, cancellationToken); }
@@ -547,8 +549,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     return null;
                 }
 
-                // Resolve branch agents.
-                var branches = new List<(AIAgent Agent, string StateName)>();
+                // Resolve branch agents; a fan-out edge runs its one target once per list item.
+                var items = transition.Each is { } each ? await ReadFanOutItemsAsync(each, cancellationToken) : null;
+                var branches = new List<ParallelBranch>();
                 foreach (var targetName in transition.Targets)
                 {
                     if (!_machine.States.TryGetValue(targetName, out var targetState))
@@ -559,7 +562,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                         ?? throw new InvalidOperationException(
                             $"[StateMachine] Agent '{targetState.Agent}' not found for parallel state '{targetName}'.");
 
-                    branches.Add((branchAgent, targetName));
+                    if (items is null) branches.Add(new(branchAgent, targetName));
+                    else branches.AddRange(items.Select(item => new ParallelBranch(branchAgent, targetName, item)));
                 }
 
                 var joinState = transition.To;
@@ -570,7 +574,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 // Inject boundary marker and advance state before returning the batch.
                 if (_history is not null)
                 {
-                    var branchList = string.Join(", ", transition.Targets);
+                    var branchList = items is null
+                        ? string.Join(", ", transition.Targets)
+                        : $"{transition.Targets[0]} × {items.Count}";
                     _history.Add(new ChatMessage(ChatRole.User,
                         $"[fuseraft: {state.Agent} → parallel({branchList}) → {joinState}]"));
                 }
@@ -586,11 +592,28 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 if (toolSignal is not null)
                     _lastConsumedHandoffOrdinal = CountHandoffOrdinal(history, i);
 
-                return new ParallelAgentBatch(branches, transition.Merge ?? new MergeConfig(), joinState);
+                return new ParallelAgentBatch(branches, transition.Merge ?? new MergeConfig(), joinState,
+                    transition.Each?.MaxConcurrency ?? 0, transition.Each?.Source);
             }
         }
 
         return null;
+    }
+
+    // The edge's gates already checked the list exists, so a failure here is a race with the file changing.
+    private async Task<List<string>> ReadFanOutItemsAsync(FanOutConfig each, CancellationToken ct)
+    {
+        var path = FuseraftPaths.ExpandSessionId(each.Path, _sessionId);
+        using var doc = JsonDocument.Parse(ContractEngine.TryUnwrapDoubleSerializedJson(await File.ReadAllTextAsync(path, ct)));
+        var list = doc.RootElement;
+        foreach (var part in each.Field?.Split('.') ?? [])
+            if (list.ValueKind != JsonValueKind.Object || !list.TryGetProperty(part, out list))
+                throw new InvalidOperationException($"[StateMachine] '{each.Source}' has no list at '{part}' in {path}.");
+        if (list.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException($"[StateMachine] '{each.Source}' in {path} is not a list.");
+        return list.EnumerateArray()
+            .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText())
+            .ToList();
     }
 
     // Handles a transition contract failure: classifies it, emits events, injects

@@ -7,5 +7,4 @@ namespace fuseraft.Orchestration;
 public static class OrchestratorTypes
 {
     public const string StateMachine   = "statemachine";
-    public const string MapReduce      = "mapreduce";
 }

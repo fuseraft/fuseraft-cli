@@ -7,6 +7,11 @@ namespace fuseraft.Core.Models.Orchestration;
 /// their outputs, and the join state to enter after the merge completes.
 /// </summary>
 public sealed record ParallelAgentBatch(
-    IReadOnlyList<(AIAgent Agent, string StateName)> Branches,
+    IReadOnlyList<ParallelBranch> Branches,
     MergeConfig Merge,
-    string JoinState);
+    string JoinState,
+    int MaxConcurrency = 0,
+    string? Each = null);
+
+/// <summary>One branch of a <see cref="ParallelAgentBatch"/>; <see cref="Item"/> is set when the edge fans out over a list.</summary>
+public sealed record ParallelBranch(AIAgent Agent, string StateName, string? Item = null);

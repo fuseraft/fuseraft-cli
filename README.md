@@ -86,7 +86,7 @@ flowchart LR
     Reviewer -->|"approved"| Done(["✓ Done"])
 ```
 
-Teams run as a flow of gated steps: in sequence, with loops and parallel branches, under a manager agent that hands out the work, or as generator-and-critic pairs. Work over a list of items fans out with map-reduce. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points: `solo`, `brownfield`, `research`, `debate` and `manager`.
+Teams run as a flow of gated steps: in sequence, with loops and parallel branches, under a manager agent that hands out the work, or as generator-and-critic pairs. Work over a list of items fans out, one agent per item, and joins. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points: `solo`, `brownfield`, `research`, `debate` and `manager`.
 
 ### Build and share your own templates
 

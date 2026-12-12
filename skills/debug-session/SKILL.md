@@ -55,7 +55,7 @@ Call `read_file` on `~/.fuseraft/sessions/<sessionId>.json`. The checkpoint cont
 ### Step 3: Read the Config
 
 Call `read_file` on the `ConfigPath` from the checkpoint. Note:
-- The flow: `steps` (and which gates are on which edges) or a `pattern`
+- The flow: its `steps` and which gates are on which edges
 - `limits.maxTurns` and how many turns the session ran
 - `limits.maxTokens` — compare against cumulative token counts in the messages
 - `advanced.failureHandling` presence (missing on a 3+ agent pipeline is a common cause of long reinstruct loops)

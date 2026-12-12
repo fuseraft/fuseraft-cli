@@ -158,7 +158,9 @@ public sealed class ContextAssembler
         // synthesized directive is available (handoff() goal/background/constraints), it
         // replaces the raw task string — this is what makes Fresh isolation self-contained
         // rather than just "an empty Context: block with no explanation of what to do".
-        result.Add(new ChatMessage(ChatRole.User, directive?.Format() ?? task));
+        // A join agent's last handoff was addressed to the branches, not to it: it works from the task and their results.
+        var branchResults = OrchestratorHelpers.PendingBranchResults(agentName, sharedHistory);
+        result.Add(new ChatMessage(ChatRole.User, branchResults.Count > 0 ? task : directive?.Format() ?? task));
 
         // Separate own_history sources from artifact sources.
         ContextSource? ownHistorySrc = null;
@@ -184,7 +186,17 @@ public sealed class ContextAssembler
         if (await BuildArtifactBlockAsync(artifactSources, emptySources, ct) is { } block)
             result.Add(block);
 
-        // 4. Pending corrections — user correction messages injected into shared history after
+        // 4. Branch results — a join agent after a parallel edge works from what its branches returned,
+        // which lands in shared history this agent otherwise never reads.
+        if (branchResults.Count > 0)
+        {
+            result.Add(new ChatMessage(ChatRole.User,
+                "[Branch results] The parallel step before you has finished. Each result below comes from one branch; " +
+                "combine them as your instructions say."));
+            result.AddRange(branchResults);
+        }
+
+        // 5. Pending corrections — user correction messages injected into shared history after
         // this agent's last turn. Context-spec agents replace shared-history replay entirely,
         // so corrections written to shared history (by CorrectionEngine, routing strategies,
         // or the verifier hook) would otherwise be invisible on the next invocation. Re-inject
@@ -192,7 +204,7 @@ public sealed class ContextAssembler
         var pendingCorrections = ExtractPendingCorrections(agentName, sharedHistory);
         result.AddRange(pendingCorrections);
 
-        // 5. Repeat task at recency end — exploits primacy+recency sandwich for long contexts.
+        // 6. Repeat task at recency end — exploits primacy+recency sandwich for long contexts.
         int charsAfterTask = result.Skip(1).Sum(m => m.Text?.Length ?? 0);
         if (task.Length > TaskReminderMinTaskLength && charsAfterTask > TaskReminderMinContextChars)
         {
