@@ -21,7 +21,7 @@ public sealed class ExplorerToolSetsTests
     [Fact]
     public void FileSystemRead_ContainsOnlyReadOnlyOperations() =>
         AssertSetEquals(
-            ["read_file", "list_files", "grep_file", "get_file_summary", "get_file_info"],
+            ["read_file", "list_files", "grep_file", "get_file_summary", "get_file_info", "inspect_file"],
             ExplorerToolSets.FileSystemRead);
 
     [Fact]

@@ -350,7 +350,7 @@ internal static class AgentContextCompactionFilters
     private static readonly HashSet<string> ObservationalTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "read_file", "grep_file", "list_files", "list_directory",
-        "get_file_summary", "get_file_info", "session_context_read",
+        "get_file_summary", "get_file_info", "inspect_file", "session_context_read",
         "changes_read_latest", "git_status", "git_diff",
     };
 

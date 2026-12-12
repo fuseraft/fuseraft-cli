@@ -198,7 +198,7 @@ public sealed class FileSystemPlugin : ITurnResettable
         // Reject binary files early by sniffing the first few KB for null bytes.
         if (BinaryFileSniffer.LooksBinary(resolved))
             return PluginResult.Error(
-                $"'{resolved}' appears binary — cannot read as text. Use shell_run with 'file', 'strings', or 'xxd'.");
+                $"'{resolved}' appears binary — cannot read as text. Use inspect_file to look at it (images, documents, archives).");
 
         var effectiveStart = Math.Max(1, startLine);
 

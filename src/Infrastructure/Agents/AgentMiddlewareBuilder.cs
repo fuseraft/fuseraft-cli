@@ -6,6 +6,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using fuseraft.Core;
+using fuseraft.Core.Images;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Chat;
 using fuseraft.Infrastructure.Plugins;
@@ -57,6 +58,10 @@ internal sealed class AgentMiddlewareBuilder(
         // so no later request fails the same way or switches tool_choice, which also costs the provider's message cache.
         var forcedToolChoiceRejected = false;
 
+        // A model that takes no images refuses every request with one in it, and an image inspect_file opened stays in the
+        // history; after the first refusal this agent sends a note in its place from then on.
+        var imagesRejected = false;
+
         // Reference budget for AgentContextCompactionFilters.CompactionTriggerRatio — gates
         // the sliding tool-pair window so it only engages once a turn is actually
         // approaching its budget, keeping the request prefix (and a provider's prompt cache)
@@ -101,6 +106,7 @@ internal sealed class AgentMiddlewareBuilder(
                     var run = SubagentPlugin.CurrentRunId;
                     messages = await FilterAsync(messages, run, ct);
                     messages = WithPlainTextToolResults(messages);
+                    messages = ToolImages.WithToolImages(messages, imagesAllowed: !imagesRejected);
 
                     // Stop the FunctionInvokingChatClient loop immediately after handoff —
                     // no follow-up LLM call is made, so the agent cannot call more tools.
@@ -176,6 +182,12 @@ internal sealed class AgentMiddlewareBuilder(
                             merged = Unforced(merged);
                             attempt--;
                         }
+                        catch (Exception ex) when (!imagesRejected && ToolImages.AnySent(baseMsg) && IsImageRejection(ex))
+                        {
+                            RecordImagesRejected(ex);
+                            baseMsg = ToolImages.Unsent(baseMsg);
+                            attempt--;
+                        }
                         catch (Exception ex) when (attempt < AdaptiveContextTrimMaxRetries
                                                    && IsContextLimitException(ex))
                         {
@@ -245,6 +257,13 @@ internal sealed class AgentMiddlewareBuilder(
             return now.Dropped > 0 ? WithoutDropped(rendered, pins) : rendered;
         }
 
+        void RecordImagesRejected(Exception ex)
+        {
+            imagesRejected = true;
+            logger.LogInformation("{Agent}: {Model} refused an image ({Error}); sending a note in place of images from now on",
+                config.Name, config.Model.ModelId, ex.Message[..Math.Min(ex.Message.Length, 120)].Replace('\n', ' '));
+        }
+
         void RecordForcedToolChoiceRejected(Exception ex)
         {
             if (forcedToolChoiceRejected) return;
@@ -262,6 +281,7 @@ internal sealed class AgentMiddlewareBuilder(
             var run = SubagentPlugin.CurrentRunId;
             messages = await FilterAsync(messages, run, ct);
             messages = WithPlainTextToolResults(messages);
+            messages = ToolImages.WithToolImages(messages, imagesAllowed: !imagesRejected);
             if (hasHandoff && HandoffWasInvoked(messages))
                 yield break;
 
@@ -324,6 +344,13 @@ internal sealed class AgentMiddlewareBuilder(
                     {
                         RecordForcedToolChoiceRejected(ex);
                         merged = Unforced(merged);
+                        attempt--;
+                        continue;
+                    }
+                    catch (Exception ex) when (!imagesRejected && ToolImages.AnySent(baseMsg) && IsImageRejection(ex))
+                    {
+                        RecordImagesRejected(ex);
+                        baseMsg = ToolImages.Unsent(baseMsg);
                         attempt--;
                         continue;
                     }
@@ -629,6 +656,21 @@ internal sealed class AgentMiddlewareBuilder(
 
     // Returns true when the exception should trigger an adaptive-trim retry.
     // Covers both our own pre-flight throws and provider-level ContextExceeded signals.
+    /// <summary>A request refused because of an image in it: a client error whose message names images.</summary>
+    internal static bool IsImageRejection(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var status = ProviderErrorClassifier.TryGetStatus(e);
+            var namesImages = e.Message.Contains("image", StringComparison.OrdinalIgnoreCase)
+                           || e.Message.Contains("vision", StringComparison.OrdinalIgnoreCase)
+                           || e.Message.Contains("multimodal", StringComparison.OrdinalIgnoreCase);
+            if (namesImages && status is null or (>= 400 and < 500 and not 401 and not 403 and not 408 and not 429))
+                return true;
+        }
+        return false;
+    }
+
     private static bool IsContextLimitException(Exception ex) =>
         ProviderErrorClassifier.Classify(ex) == FailoverReason.ContextExceeded ||
         (ex is InvalidOperationException &&

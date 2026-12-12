@@ -141,7 +141,7 @@ public sealed class SandboxEnforcementFilter
     // Functions whose path content is protected by Read globs (actual file content is returned).
     private static readonly HashSet<string> ContentReadFsFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "read_file", "grep_file", "get_file_summary",
+        "read_file", "grep_file", "get_file_summary", "inspect_file",
     };
 
     // Functions that access only metadata (names, sizes, timestamps) — exempt from Read globs

@@ -49,6 +49,7 @@ internal static class PluginCapabilityMap
         ["grep_file"]                      = ("FileSystem", "read"),
         ["get_file_summary"]               = ("FileSystem", "read"),
         ["get_file_info"]                  = ("FileSystem", "read"),
+        ["inspect_file"]                   = ("FileSystem", "read"),
         ["list_files"]                     = ("FileSystem", "read"),
         ["set_permissions"]                = ("FileSystem", "write"),
         ["write_file"]                     = ("FileSystem", "write"),
