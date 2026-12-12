@@ -263,31 +263,58 @@ public class TeamCompilerTests : IDisposable
         Assert.Empty(cfg.Selection.StateMachine.States["A"].Transitions);
     }
 
-    [Fact]
-    public void Pattern_MapReduce_BindsFields()
-    {
-        var cfg = Compile("""
-            Team: M
-            Agents:
-              S: { Instructions: s }
-              M: { Instructions: m }
-              R: { Instructions: r }
-            Flow:
-              Pattern: mapreduce
-              Splitter: S
-              Mapper: M
-              Reducer: R
-              MaxConcurrency: 4
-            """);
+    private const string FanOut = """
+        Team: F
+        Artifacts:
+          plan: { Path: plan.json, Shape: { items: [string] } }
+        Agents:
+          Splitter: { Instructions: s, Writes: [plan] }
+          Mapper: { Instructions: m }
+          Reducer: { Instructions: r }
+        Flow:
+          Start: Splitter
+          Steps:
+            Splitter:
+              - To: Mapper
+                Each: plan.items
+                Join: Reducer
+            Reducer:
+              - To: end
+        """;
 
-        Assert.Equal("mapreduce", cfg.Selection.Type);
-        Assert.Equal(4, cfg.Selection.MapReduce!.MaxConcurrency);
+    [Fact]
+    public void EachEdge_CompilesToAFanOverTheList()
+    {
+        var cfg = Compile(FanOut);
+        var t = cfg.Selection.StateMachine!.States["Splitter"].Transitions.Single();
+
+        Assert.True(t.Parallel);
+        Assert.Equal(["Mapper"], t.Targets);
+        Assert.Equal("Reducer", t.To);
+        Assert.Equal(("plan.json", "items", "plan.items", 4), (t.Each!.Path, t.Each.Field, t.Each.Source, t.Each.MaxConcurrency));
+        Assert.Contains(ContractFor(cfg, "Splitter", 0).Requires, p => p.Type == "Shape" && p.Shape == """{"items":["any"]}""");
+        Assert.Contains(ContractFor(cfg, "Splitter", 0).Requires, p => p.Type == "Shape" && p.Shape!.Contains("string"));
     }
+
+    [Fact]
+    public void EachEdge_MaxConcurrency_IsKept() =>
+        Assert.Equal(0, Compile(FanOut.Replace("Join: Reducer", "Join: Reducer\n        MaxConcurrency: 0"))
+            .Selection.StateMachine!.States["Splitter"].Transitions.Single().Each!.MaxConcurrency);
+
+    [Theory]
+    [InlineData("Join: Reducer", "", "needs 'join:'")]
+    [InlineData("To: Mapper", "To: [Mapper, Reducer]", "runs one agent once per item")]
+    [InlineData("Each: plan.items", "Each: ghost.items", "'ghost' isn't declared under artifacts")]
+    [InlineData("Each: plan.items", "Each: plan..items", "isn't a list reference")]
+    [InlineData("Each: plan.items", "MaxConcurrency: 2", "maxConcurrency only applies")]
+    public void EachEdge_Mistakes_AreRejected(string from, string to, string error) =>
+        Assert.Contains(error, Fails(FanOut.Replace(from, to)).Message);
 
     [Theory]
     [InlineData("magentic", "#a-manager-and-workers")]
     [InlineData("adversarial", "#generate-and-critique")]
     [InlineData("scattergather", "#parallel-experts")]
+    [InlineData("mapreduce", "#map-reduce")]
     public void RemovedPattern_PointsToItsStepsRecipe(string pattern, string anchor)
     {
         var message = Fails($"Team: G\nAgents:\n  A: {{ Instructions: a }}\nFlow:\n  Pattern: {pattern}\n").Message;

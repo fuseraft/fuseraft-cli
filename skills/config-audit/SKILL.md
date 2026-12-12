@@ -92,7 +92,7 @@ An agent that writes an artifact needs `FileSystem`. Agents never need `Handoff`
 #### F. Limits, compaction and budget
 
 1. `limits.maxTurns` should fit the work: 40 suits a dev pipeline; raise it only for long research or generation.
-2. With `advanced.compaction`, `triggerTurnCount` must exceed `keepRecentTurns`. For `steps` flows prefer `mode: lossless` or `hybrid`; for patterns, `intent` or `llm`.
+2. With `advanced.compaction`, `triggerTurnCount` must exceed `keepRecentTurns`. Prefer `mode: lossless` or `hybrid`.
 3. With `advanced.contextBudget`: `cutoverAt` needs `compaction`; `warnAt < cutoverAt`; `warnTurnTokens < cutoverAt`; `maxSingleTurnInputTokens` around 1.5–2× `cutoverAt`.
 
 #### G. Models and remote agents

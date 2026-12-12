@@ -1310,14 +1310,13 @@ fuseraft validate <path> [options]
 **Checks performed**
 
 1. The file exists and is valid YAML or JSON.
-2. It loads as a team file: every field is known, every agent, artifact and step a flow names is declared, every gate is a real check with valid options, artifact shapes are well formed, and the flow can reach `end`. A file in the old `Orchestration:` format is reported as no longer supported.
+2. It loads as a team file: every field is known, every agent, artifact and step a flow names is declared, every gate is a real check with valid options, artifact shapes are well formed, and the flow can reach `end`. A file in the old `Orchestration:` format, or one naming a removed `flow.pattern`, is reported as no longer supported.
 3. Every agent has a model, or a default model is set in `~/.fuseraft/config`; a model ID with no known provider prefix has an `endpoint`.
 4. `functionChoice`, `trustScore` and `contextWindow` values are in range.
-5. A `mapreduce` flow has sensible limits (e.g. `maxSplitterRetries` ≥ 1).
-6. `advanced` sections are consistent (e.g. `contextBudget.cutoverAt` needs `compaction`; `telemetry.otlpEndpoint` is a valid URI).
-7. MCP servers are complete for their transport, and `security.shellPolicy.AllowMode` is valid.
-8. With `--strict`: every tool group in an agent's `tools` is registered.
-9. For every `apiKeyEnvVar` referenced: the environment variable is set in this shell (warning if not). Keys held in the OS keychain are only checked with `--check-connectivity`.
+5. `advanced` sections are consistent (e.g. `contextBudget.cutoverAt` needs `compaction`; `telemetry.otlpEndpoint` is a valid URI).
+6. MCP servers are complete for their transport, and `security.shellPolicy.AllowMode` is valid.
+7. With `--strict`: every tool group in an agent's `tools` is registered.
+8. For every `apiKeyEnvVar` referenced: the environment variable is set in this shell (warning if not). Keys held in the OS keychain are only checked with `--check-connectivity`.
 
 **Exit codes**
 

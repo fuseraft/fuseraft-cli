@@ -50,6 +50,9 @@ public interface IOrchestrator
     /// </summary>
     void SetStructuredTask(TaskModel? model) { }
 
+    /// <summary>True once the last <see cref="StreamAsync"/> ended because the flow reached <c>end</c>.</summary>
+    bool ReachedEnd => false;
+
     /// <summary>
     /// Fires synchronously when an agent is selected but before its turn begins.
     /// Used to update UI status spinners before a potentially long-running LLM call.

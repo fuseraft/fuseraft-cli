@@ -1,16 +1,13 @@
 ---
 title: "Flows"
-description: "A team's Flow decides who works next. Steps draw the flow yourself, with gated handoffs; the mapreduce pattern fans work out over a list of items."
+description: "A team's Flow decides who works next: you draw it as steps, each agent's edges gated on evidence, with loops, parallel branches and fan-out over a list."
 ---
 
-A team's `flow` decides who works next. It takes one of two forms:
+A team's `flow` decides who works next. You draw it as **steps**: each agent lists the edges it may take, and gates on each edge block a handoff until the evidence exists. Edges can loop back, run several agents in parallel, or run one agent once per item of a list the run produces.
 
-- **Steps**: you draw the flow. Each agent lists the edges it may take, and gates on each edge block a handoff until the evidence exists. Use this for any pipeline you can sketch on a whiteboard.
-- **Patterns**: built-in control logic for a shape a fixed diagram can't express: fan-out over a list of items the run produces (`mapreduce`).
+A manager that picks who works next, a generate-and-critique loop, a panel of parallel experts and map-reduce over a list are all steps flows; see [Common shapes](#common-shapes).
 
-A manager that picks who works next, a generate-and-critique loop and a panel of parallel experts are all steps flows; see [Common shapes](#common-shapes).
-
-Field references for both are in [Configuration → Flow](configuration.md#flow).
+The field reference is in [Configuration → Flow](configuration.md#flow).
 
 ---
 
@@ -104,7 +101,24 @@ Architect:
     merge: { strategy: union }
 ```
 
-Each branch agent runs one turn at the same time, with its own snapshot of the history. Their outputs are merged, then the `join` agent runs. Branch agents don't need their own `steps` entry.
+Each branch agent runs one turn at the same time, with its own snapshot of the history. Their outputs are merged, then the `join` agent runs with the merged results and the run's task; the handoff that started the branches was addressed to them, so the join doesn't see it. Branch agents don't need their own `steps` entry.
+
+### Fan-out over a list
+
+```yaml
+Splitter:
+  - to: Mapper
+    each: plan.items
+    join: Reducer
+    maxConcurrency: 4
+```
+
+`each` names a JSON list in an artifact: `plan.items` is the `items` field of the `plan` artifact, and `plan` alone means the file itself is the list. The edge runs `Mapper` once per item, at most `maxConcurrency` at a time (default 4; `0` is unlimited), then the `join` agent runs with every result, each labelled with its item.
+
+- The edge's gates include the artifact's own (it exists and matches its `shape`) and a check that `each` points at a list, so a missing or malformed list sends the work back with a correction before anything runs.
+- Each branch is told its item (`Work on item 2 of 5 from plan.items: ...`), with the handoff that started the fan-out as background. A string item is passed as is; any other item as JSON.
+- An empty list runs no branches; the `join` agent still runs.
+- However many items it runs, a fan-out counts as one turn toward `limits.maxTurns`.
 
 ### When an agent gets stuck
 
@@ -121,7 +135,7 @@ Gate failures are classified and escalate per kind (missing evidence, conflictin
 
 ## Common shapes
 
-Three shapes come up often enough to have a name. Each is an ordinary steps flow.
+Four shapes come up often enough to have a name. Each is an ordinary steps flow.
 
 ### A manager and workers
 
@@ -191,37 +205,27 @@ flow:
       - to: end
 ```
 
----
+### Map-reduce
 
-## Patterns
-
-Patterns end on their own. `limits` still applies.
-
-### mapreduce
-
-A splitter breaks the input into items, a mapper processes each item in parallel, and a reducer combines the results.
+One agent splits the work into a list, another handles each item in parallel, and a third combines the results. The Splitter writes the list to an artifact; an edge with `each` runs the Mapper once per item. See [Fan-out over a list](#fan-out-over-a-list) for how it behaves.
 
 ```yaml
+artifacts:
+  plan: { path: .fuseraft/artifacts/plan.json, shape: { items: [string] } }
+
+agents:
+  Splitter: { writes: [plan], instructions: List the documents to analyse, one path per item. }
+  Mapper:   { tools: [FileSystem], instructions: Analyse the one document you are given and report its key findings. }
+  Reducer:  { instructions: Combine the findings into one summary. }
+
 flow:
-  pattern: mapreduce
-  splitter: Splitter
-  mapper: Mapper
-  reducer: Reducer
-  itemsJsonPath: items
-  maxConcurrency: 4
-  maxSplitterRetries: 3
+  start: Splitter
+  steps:
+    Splitter:
+      - { to: Mapper, each: plan.items, join: Reducer, maxConcurrency: 4 }
+    Reducer:
+      - to: end
 ```
-
-1. **Split:** the splitter's reply must contain a JSON object with an array at `itemsJsonPath` (dot paths allowed), e.g. `{"items": ["a", "b"]}`. It is retried up to `maxSplitterRetries` times.
-2. **Map:** the mapper runs once per item, with the item as its task and no history shared between items. `maxConcurrency` caps parallel runs; `0` means unlimited.
-3. **Reduce:** the reducer gets every mapper output and writes the final answer.
-
-| Field | Default | Description |
-|-------|---------|-------------|
-| `splitter`, `mapper`, `reducer` | — | Required agent names. |
-| `itemsJsonPath` | `items` | Path to the array in the splitter's JSON. |
-| `maxConcurrency` | `0` | Parallel mapper cap; `0` is unlimited. |
-| `maxSplitterRetries` | `3` | Split attempts before the run fails. |
 
 ---
 
@@ -232,6 +236,6 @@ flow:
 | A pipeline you can draw, with evidence at each handoff | Steps |
 | One agent doing a task | Steps with a single `- to: end` |
 | An agent to decide who works next, round by round | Steps: [a manager and workers](#a-manager-and-workers) |
-| The same work done over many items | `mapreduce` |
+| The same work done over many items | Steps: [map-reduce](#map-reduce) |
 | Several independent opinions on one question | Steps: [parallel experts](#parallel-experts) |
 | Drafts that must survive an independent critic | Steps: [generate and critique](#generate-and-critique) |

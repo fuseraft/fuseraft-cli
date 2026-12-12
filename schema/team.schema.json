@@ -51,63 +51,28 @@
       }
     },
     "flow": {
-      "description": "Either start \u002B steps, or a pattern with its fields.",
-      "anyOf": [
-        {
-          "type": "object",
-          "description": "A state machine: each step is named after its agent and lists that agent\u0027s outgoing edges.",
-          "properties": {
-            "start": {
-              "type": "string",
-              "description": "The agent that runs first."
-            },
-            "steps": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/edge"
-                }
-              }
-            }
-          },
-          "required": [
-            "start",
-            "steps"
-          ],
-          "additionalProperties": false
+      "type": "object",
+      "description": "A state machine: each step is named after its agent and lists that agent\u0027s outgoing edges.",
+      "properties": {
+        "start": {
+          "type": "string",
+          "description": "The agent that runs first."
         },
-        {
+        "steps": {
           "type": "object",
-          "properties": {
-            "splitter": {
-              "type": "string"
-            },
-            "mapper": {
-              "type": "string"
-            },
-            "reducer": {
-              "type": "string"
-            },
-            "itemsJsonPath": {
-              "type": "string"
-            },
-            "maxConcurrency": {
-              "type": "integer"
-            },
-            "maxSplitterRetries": {
-              "type": "integer"
-            },
-            "pattern": {
-              "const": "mapreduce"
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/edge"
             }
-          },
-          "additionalProperties": false,
-          "required": [
-            "pattern"
-          ]
+          }
         }
-      ]
+      },
+      "required": [
+        "start",
+        "steps"
+      ],
+      "additionalProperties": false
     },
     "limits": {
       "type": [
@@ -1156,6 +1121,15 @@
         "approve": {
           "type": "boolean",
           "description": "Ask a person before the handoff takes effect."
+        },
+        "each": {
+          "type": "string",
+          "description": "Run the to agent once per item of this list, in parallel: an artifact, or artifact.field."
+        },
+        "maxConcurrency": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "With each: most items running at once (default 4; 0 is unlimited)."
         }
       },
       "required": [

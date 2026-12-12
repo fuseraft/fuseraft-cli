@@ -28,10 +28,6 @@ public static class EventTypes
     public const string BackEdgeEscalation   = "back_edge_escalation";
     public const string ReplanBlocked        = "replan_blocked";
 
-    // ── Pattern phases (map-reduce) ───────────────────────────────────────
-    public const string PhaseStart           = "phase_start";
-    public const string PhaseEnd             = "phase_end";
-
     // ── Parallel execution ───────────────────────────────────────────────────
     public const string ParallelStart        = "parallel_start";
     public const string ParallelMerge        = "parallel_merge";

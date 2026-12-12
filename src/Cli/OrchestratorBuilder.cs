@@ -48,14 +48,8 @@ public sealed record OrchestratorBuildResult(
     public AgentFactory? AgentFactory { get; init; }
 }
 
-/// <summary>
-/// Which orchestrator kind <c>Selection.Type</c> resolved to, bundled so
-/// <c>ValidateAndSelectStrategy</c> and <c>CreateOrchestrator</c> share one instance instead
-/// of each taking the same 6-7 bools as separate positional parameters.
-/// </summary>
-internal sealed record OrchestratorKindFlags(
-    bool HitlMode,
-    bool UseMapReduce);
+/// <summary>Run-wide switches shared by <c>ValidateAndSelectStrategy</c> and <c>CreateOrchestrator</c>.</summary>
+internal sealed record OrchestratorKindFlags(bool HitlMode);
 
 /// <summary>
 /// Shared infrastructure collaborators <c>CreateOrchestrator</c> threads into
@@ -166,8 +160,7 @@ public static class OrchestratorBuilder
                 config, loggerFactory, configPath, projectSlug,
                 pluginRegistry, infra.EventEmitter);
 
-        bool useMapReduce = config.Selection.Type.Equals(OrchestratorTypes.MapReduce, StringComparison.OrdinalIgnoreCase);
-        var kindFlags = new OrchestratorKindFlags(hitlMode, useMapReduce);
+        var kindFlags = new OrchestratorKindFlags(hitlMode);
 
         var (configAfterStrategy, compactor, skillCurator) = await ValidateAndSelectStrategy(
             config, loggerFactory, chatClientFactory, kindFlags,
@@ -842,12 +835,8 @@ public static class OrchestratorBuilder
                     $"less than advanced.compaction.triggerTurnCount ({compactionConfig.TriggerTurnCount}).");
 
             var summaryModel = compactionConfig.Model ?? config.Agents[0].Model;
-            // Map-reduce sessions have no brief.json or change log, so the workflow-specific
-            // resumption note is suppressed to avoid wasting tokens.
-            bool suppressResumptionNote = flags.UseMapReduce;
-            var resumptionNote = suppressResumptionNote ? null : ConversationCompactor.WorkflowResumptionNote;
-            var changeLogPath  = suppressResumptionNote ? null
-                : (config.Validation?.ChangeLogPath ?? config.ChangeTracking?.Path);
+            var resumptionNote = ConversationCompactor.WorkflowResumptionNote;
+            var changeLogPath  = config.Validation?.ChangeLogPath ?? config.ChangeTracking?.Path;
 
             // Knowledge snapshot enricher: augments lossless/hybrid snapshots with ADR,
             // objective, memory, and provenance-expiry state.
@@ -1020,27 +1009,11 @@ public static class OrchestratorBuilder
         if (!string.IsNullOrEmpty(sessionId))
             contextPipeline.SetSessionId(sessionId);
 
-        // Each pattern has its own orchestrator; a Steps flow runs on AgentOrchestrator with
-        // the state machine selector.
-        IOrchestrator orchestrator;
-
-        if (flags.UseMapReduce)
+        IOrchestrator orchestrator = new AgentOrchestrator(config, agentFactory, strategyFactory, aoLogger, changeTracker, eventEmitter, governanceKernel, memoryManager, contextAssembler, contextPipeline, knowledgeStore)
         {
-            var mrLogger = loggerFactory.CreateLogger<MapReduceOrchestrator>();
-            orchestrator  = new MapReduceOrchestrator(
-                config, agentFactory, mrLogger,
-                changeTracker, eventEmitter, governanceKernel,
-                flags.HitlMode ? humanApprovalService : null,
-                contextPipeline, knowledgeStore);
-        }
-        else
-        {
-            orchestrator = new AgentOrchestrator(config, agentFactory, strategyFactory, aoLogger, changeTracker, eventEmitter, governanceKernel, memoryManager, contextAssembler, contextPipeline, knowledgeStore)
-            {
-                ContextPolicy = infra.AdaptiveTrimTracker?.Policy,
-                ContextPins   = infra.AdaptiveTrimTracker?.Pins,
-            };
-        }
+            ContextPolicy = infra.AdaptiveTrimTracker?.Policy,
+            ContextPins   = infra.AdaptiveTrimTracker?.Pins,
+        };
 
         // Repository memory extractor — runs after the session to generate candidates.
         // Requires an evidence store to query; skipped when evidence tracking is disabled.

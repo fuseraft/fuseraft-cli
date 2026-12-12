@@ -33,7 +33,7 @@ Ask these questions. If the user already described the workflow, extract the ans
 - Where can the work loop back? (Tester → Developer when a test fails, Reviewer → Planner when the plan is wrong.)
 - Where does the run finish? Every flow needs an edge to `end`.
 - Can any step fan out to agents that work in parallel and are then joined?
-- Is this really a fixed flow? If an agent should decide who works each round, use a manager with an edge to each worker and each worker's edge back; for several independent opinions, a parallel edge with a `join`; for drafts that must survive a critic, a critic that routes back with `maxRevisits`. Only the same work over many items needs a pattern: `mapreduce`.
+- Is this really a fixed flow? If an agent should decide who works each round, use a manager with an edge to each worker and each worker's edge back; for several independent opinions, a parallel edge with a `join`; for drafts that must survive a critic, a critic that routes back with `maxRevisits`. For the same work over many items, an edge with `each` over a list artifact and a `join`.
 
 **Model**
 - Which provider and model? One model for all agents, or different ones per agent (a fast model for cheap steps, a reasoning model for review)?
@@ -89,5 +89,5 @@ Fix every error before finishing. Errors name the exact field: an unknown field,
 
 ## References
 
-- `references/schema-cheatsheet.md` — every field, the gate checks, patterns, tools and provider settings
+- `references/schema-cheatsheet.md` — every field, the gate checks, common shapes, tools and provider settings
 - `config/examples/` in the fuseraft-cli repo — complete, tested team files

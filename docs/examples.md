@@ -349,22 +349,28 @@ A splitter lists the documents, a mapper analyses each in parallel, a reducer wr
 
 ```yaml
 team: DocAnalysis
+artifacts:
+  documents: { path: .fuseraft/artifacts/documents.json, shape: { items: [string] } }
 agents:
   Splitter:
     tools: [FileSystem]
-    instructions: 'List the documents to analyse. Reply with only {"items": ["path1", "path2"]}.'
+    writes: [documents]
+    instructions: List the documents to analyse, one path per item.
   Mapper:
     tools: [FileSystem, Document]
-    instructions: Analyse the one document named in your task and report its key findings.
+    instructions: Analyse the one document you are given and report its key findings.
   Reducer:
     instructions: Combine the findings into one summary with the most important points first.
 flow:
-  pattern: mapreduce
-  splitter: Splitter
-  mapper: Mapper
-  reducer: Reducer
-  maxConcurrency: 4
+  start: Splitter
+  steps:
+    Splitter:
+      - { to: Mapper, each: documents.items, join: Reducer, maxConcurrency: 4 }
+    Reducer:
+      - to: end
 ```
+
+See [Flows → Map-reduce](strategies.md#map-reduce).
 
 ---
 

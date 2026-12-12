@@ -131,20 +131,27 @@ flow:
 | `requires` | Gates; all must pass. |
 | `onStuck` | Agent called in after two consecutive gate failures on this edge, or `abort`. |
 | `name` | Route name; defaults to the target. Needed only for two edges to the same target. |
-| `join` | Required with a parallel `to`: the agent that runs after the branches. |
-| `merge` | Parallel only: `{ strategy: union }` (default), `ranked` or `semantic_diff` (both need `agent`). |
+| `join` | Required with a parallel `to` or `each`: the agent that runs after the branches, with their merged results. |
+| `each` | `artifact.field` (or `artifact`): run the single `to` agent once per item of that JSON list, in parallel. Gated on the list existing. |
+| `maxConcurrency` | With `each`: items at once, default 4, `0` unlimited. |
+| `merge` | Parallel or `each` only: `{ strategy: union }` (default), `ranked` or `semantic_diff` (both need `agent`). |
 | `maxRevisits` | On a loop, escalate after N repeats, quoting the step agent's first `writes` artifact. |
 | `approve` | `true`: a person approves the handoff after its gates pass; a refusal sends the work back. |
 
-Rules: every agent an edge targets needs its own `steps` entry (except parallel branches); at least one edge must go to `end`; an agent can only hand off on its own step's routes.
+Rules: every agent an edge targets needs its own `steps` entry (except parallel and fan-out branches); at least one edge must go to `end`; an agent can only hand off on its own step's routes.
 
-## Flow: Patterns
+## Common shapes
+
+There are no flow patterns; these are steps flows.
 
 ```yaml
-flow: { pattern: mapreduce, splitter: S, mapper: M, reducer: R, itemsJsonPath: items, maxConcurrency: 4 }
+# map-reduce: Splitter writes plan ({ items: [string] }), Mapper runs per item, Reducer joins
+Splitter: [{ to: Mapper, each: plan.items, join: Reducer, maxConcurrency: 4 }]
+# parallel experts
+Lead: [{ to: [A, B, C], join: Synthesizer }]
+# manager: Manager has an edge to each worker; each worker's only edge is back to Manager
+# critic loop: Critic -> Generator with maxRevisits, or forward
 ```
-
-Pattern agents never call `handoff`; patterns end on their own. A manager, a critic loop and a panel of parallel experts are steps flows, not patterns.
 
 ## Gates (`requires`)
 
