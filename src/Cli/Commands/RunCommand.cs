@@ -8,7 +8,6 @@ using Microsoft.Extensions.Logging;
 using Spectre.Console;
 using Spectre.Console.Cli;
 using fuseraft.Cli.Commands.Repl;
-using fuseraft.Cli.DevUI;
 using fuseraft.Cli.Display;
 using fuseraft.Cli.Protocol;
 using fuseraft.Cli.Telemetry;
@@ -63,10 +62,6 @@ public sealed class RunSettings : CommandSettings
     [CommandOption("--ci")]
     [Description("CI mode: exit 2 if any acceptance criterion in test-report.json is FAIL after the session completes.")]
     public bool Ci { get; set; }
-
-    [CommandOption("--devui")]
-    [Description("Start a local web server for real-time session visualization (prints URL on startup).")]
-    public bool DevUI { get; set; }
 
     [CommandOption("--work-dir")]
     [Description("Set the working directory for this session. Falls back to the sandbox path in the config, or the current directory if neither is set.")]
@@ -615,22 +610,10 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
                 ReplJsonBridge.Emit(new { type = "token_budget_warning", agent, inputTokens, warnThreshold });
         }
 
-        // DevUI — start before the main loop so the browser can connect early.
-        DevUIServer? devUI = null;
-        if (settings.DevUI)
-        {
-            devUI = new DevUIServer();
-            await devUI.StartAsync();
-            AnsiConsole.MarkupLine($"[dim]DevUI → [link]http://localhost:{devUI.Port}[/][/]");
-        }
-        await using var _devUI = devUI;
-
-        devUI?.BroadcastSessionStart(checkpoint.SessionId, task, config.Name);
-
         // Run the session
         var runner = new SessionRunner(
             orchestrator, compactor, activeStore, approvalService,
-            eventEmitter, telemetry, modelIdByAgent, devUI, configPath,
+            eventEmitter, telemetry, modelIdByAgent, configPath,
             maxIterations: config.MaxTurns,
             contextBudget: config.ContextBudget,
             contextWindowRecorder: ctxRecorder,
@@ -656,7 +639,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         if (!isNewSession && result.Succeeded && eventEmitter is not null)
             _ = eventEmitter.EmitAsync(EventTypes.ResumeCompleted,
                 payload: new { session = checkpoint.SessionId });
-        devUI?.BroadcastSessionEnd(result.Succeeded, result.ErrorMessage);
 
         // Mark complete on success (distinct from per-turn saves above).
         if (result.Succeeded)

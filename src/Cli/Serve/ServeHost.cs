@@ -496,7 +496,7 @@ public sealed class ServeHost(
         var runner = new SessionRunner(
             built.Orchestrator, built.Compactor, sessionStore, approvalService,
             built.EventEmitter, telemetry, modelIdByAgent,
-            devUI: null, configPath: configPath,
+            configPath: configPath,
             maxIterations: built.Config.MaxTurns,
             contextBudget: built.Config.ContextBudget,
             quiet: true);

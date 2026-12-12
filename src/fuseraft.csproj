@@ -85,7 +85,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- ASP.NET Core framework reference — needed for DevUIServer (WebApplication / SSE) -->
+    <!-- ASP.NET Core framework reference — needed for fuseraft serve and bot serve (Kestrel hosting) -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 

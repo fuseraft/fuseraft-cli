@@ -232,4 +232,4 @@ One daemon serves one working directory — there's no multi-tenant mode for sev
 - [Scripting & Automation — dispatch into a resident daemon](scripting.md#or-dispatch-into-a-resident-fuseraft-serve-daemon) — using `serve` instead of shelling out to `fuseraft run` per event
 - [Knowledge Layer](knowledge.md) — objectives, ADRs, and the repository graph
 - [MCP Integration](mcp.md) — connecting fuseraft *out* to other MCP servers (the other direction from this page)
-- [Design](design.md#19-the-fuseraft-serve-daemon) — architecture rationale: why the queue is serialized, why the socket path is hashed, why approval and broadcast are split
+- [Design](design.md#18-the-fuseraft-serve-daemon) — architecture rationale: why the queue is serialized, why the socket path is hashed, why approval and broadcast are split

@@ -24,10 +24,9 @@ This document describes the architecture and design decisions behind fuseraft-cl
 13. [Governance](#13-governance)
 14. [Change Tracking](#14-change-tracking)
 15. [Event Emission](#15-event-emission)
-16. [DevUI](#16-devui)
-17. [Microsoft Agent Framework Usage](#17-microsoft-agent-framework-usage)
-18. [Decisions Against Framework Features](#18-decisions-against-framework-features)
-19. [The `fuseraft serve` Daemon](#19-the-fuseraft-serve-daemon)
+16. [Microsoft Agent Framework Usage](#16-microsoft-agent-framework-usage)
+17. [Decisions Against Framework Features](#17-decisions-against-framework-features)
+18. [The `fuseraft serve` Daemon](#18-the-fuseraft-serve-daemon)
 
 ---
 
@@ -35,7 +34,7 @@ This document describes the architecture and design decisions behind fuseraft-cl
 
 fuseraft-cli is a multi-agent coordination CLI built on the Microsoft Agent Framework (MAF). It drives teams of AI agents, whether backed by frontier LLMs or local SLMs, through configurable workflows — software development pipelines, research tasks, general automation — with runtime verification of agent contracts, built-in governance, budget control, session persistence, and human-in-the-loop support.
 
-A session is started with a natural-language task. The CLI selects which agents speak, validates routing decisions against deterministic rules, persists the conversation to disk after every turn, and streams output to the terminal and an optional browser-based DevUI.
+A session is started with a natural-language task. The CLI selects which agents speak, validates routing decisions against deterministic rules, persists the conversation to disk after every turn, and streams output to the terminal.
 
 ---
 
@@ -44,7 +43,6 @@ A session is started with a natural-language task. The CLI selects which agents 
 ```
 Cli/
   Commands/         — Spectre.Console CLI entry points (run, sessions, init, ...)
-  DevUI/            — Lightweight SSE server for browser-based session visualization
   OrchestratorBuilder.cs  — Wires up the full object graph from a config file (no DI host)
   SessionRunner.cs  — Drives the streaming loop; handles HITL, compaction, checkpointing
 
@@ -728,25 +726,7 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 
 ---
 
-## 16. DevUI
-
-`DevUIServer` is a lightweight ASP.NET Core server (started inline via `WebApplication.CreateSlimBuilder`) that provides real-time session visualization in a browser.
-
-**Endpoints:**
-- `GET /` — self-contained HTML page (inline in `DevUIHtml.cs`)
-- `GET /api/stream` — Server-Sent Events stream of session events
-
-**Event types:** `session_start`, `agent_starting`, `message` (with agent name, content, token usage, elapsed ms — no cost/pricing, which isn't tracked anywhere in this layer), `session_end`.
-
-**Full-history replay:** New SSE clients receive the complete event history on connect so page refresh always shows the entire session from the beginning.
-
-**Port:** dynamically assigned via Kestrel's `UseUrls("http://localhost:0")` at startup (not `TcpListener`), read back from `_app.Urls.First()`, and printed to the terminal.
-
-**Why we did not use the framework's `Microsoft.Agents.AI.DevUI`:** The framework's DevUI is an API playground for hosted agent services — it requires `AddOpenAIResponses()`, `AddOpenAIConversations()`, and ASP.NET Core hosting, and presents a chat interface over those HTTP endpoints. Fuseraft-cli is a console executable with no hosted agent API. Our DevUI visualizes the streaming event flow of a running orchestration session (agent turns, token usage, phase transitions) — a fundamentally different use case that the framework's DevUI does not address.
-
----
-
-## 17. Microsoft Agent Framework Usage
+## 16. Microsoft Agent Framework Usage
 
 Fuseraft-cli is built on MAF (`Microsoft.Agents.AI`) with optional A2A federation: the client via `Microsoft.Agents.AI.A2A`, and hosting (`fuseraft serve --a2a`) via `Microsoft.Agents.AI.Hosting.A2A.AspNetCore`.
 
@@ -758,7 +738,7 @@ Fuseraft-cli is built on MAF (`Microsoft.Agents.AI`) with optional A2A federatio
 | `OllamaSharp` | `5.4.25` | Replaces the deprecated `Microsoft.Extensions.AI.Ollama` package (frozen at `9.7.0-preview.1`, no GA planned). `OllamaApiClient` implements `IChatClient` directly — no `.AsIChatClient()` adapter required. |
 | `A2A` | `1.0.0-preview2` | Google's open A2A protocol client library. Used by `AgentFactory` for remote agent card discovery. |
 | `Microsoft.Agents.AI.A2A` | `1.22.0-preview.260918.1` | MAF bridge that wraps an A2A `AgentCard` as an `AIAgent`. Provides `A2ACardResolver.GetAIAgentAsync()` used in the remote agent short-circuit path. |
-| `Microsoft.Agents.AI.Hosting.A2A.AspNetCore` | `1.22.0-preview.260918.1` | The server side: `AddA2AServer`/`MapA2AJsonRpc` expose an `AIAgent` as an A2A JSON-RPC endpoint. Used by `ServeA2AHost` (§19). |
+| `Microsoft.Agents.AI.Hosting.A2A.AspNetCore` | `1.22.0-preview.260918.1` | The server side: `AddA2AServer`/`MapA2AJsonRpc` expose an `AIAgent` as an A2A JSON-RPC endpoint. Used by `ServeA2AHost` (§18). |
 | `Anthropic.SDK` | `5.10.0` | Native Claude Messages API client (not a MAF/`Microsoft.Extensions.AI` package). Claude models (`claude-*` model ID prefix, `provider: anthropic`) are routed through this instead of the generic OpenAI-compatible client path — talking to `https://api.anthropic.com` directly is what makes prompt caching available (see `AnthropicPromptCachingChatClient`); Anthropic's own OpenAI-compatible endpoint does not support it. |
 
 **What we use:**
@@ -777,23 +757,22 @@ The `Microsoft.Agents.AI.Workflows` package was dropped with the team-file forma
 
 | MAF Feature | Reason |
 |---|---|
-| `AgentWorkflowBuilder.BuildConcurrent` (Concurrent orchestration) | Fan-out/fan-in via MAF; no per-branch retry loop (the actual incompatibility — see §18); implemented instead at fuseraft level |
+| `AgentWorkflowBuilder.BuildConcurrent` (Concurrent orchestration) | Fan-out/fan-in via MAF; no per-branch retry loop (the actual incompatibility — see §17); implemented instead at fuseraft level |
 | Conditional edge predicates / `SwitchBuilder` | Routing logic lives inside executors (requires retry loop that graph edges cannot provide) |
 | `StatefulExecutor` | `AgentContext` (a fuseraft type, not a MAF one) as a shared context object serves the same purpose without scoped state isolation |
 | `AggregatingExecutor` | No incremental aggregation pattern in any current orchestrator |
 | `RequestPort` (external request handling) | Currently unused; a natural fit for Magentic's HITL plan review loop (see below) |
 | `CheckpointManager` / `FileSystemJsonCheckpointStore` | Framework layer captures workflow execution state; our layer captures conversation semantics — different problems |
-| `Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` (session-level compaction) | Operate on `ChatMessage`/`CompactionMessageGroup`, not `AgentMessage`/`AgentContext.History` (a different, fuseraft-owned model carrying `TurnIndex`, `Usage`, `IsCompactionSummary`, checkpoint state); neither strategy knows about `HandoffPlugin` routing signals, so `TryPinLastRoutingSignal` (§11) would still need reimplementing on top — see §18 |
-| `GroupChatWorkflowBuilder` | The manager can hold private state via a `GroupChatManager` subclass (the framework's own checkpoint hooks are documented for exactly this — see §18), but `GroupChatHost.TakeTurnAsync` always passes the full canonical history into `SelectNextAgentAsync`/`ShouldTerminateAsync`; it cannot be made to see only a summary. Magentic's two-history model requires exactly that — see §6.2 |
-| `MagenticWorkflowBuilder` | Present in the pinned MAF version (1.16.0) as a purpose-built Magentic-One builder, but its internal `MagenticOrchestrator`/`MagenticManager` feed every manager reasoning call from the same shared `taskContext.ChatHistory` participants see, with no private-context/summarization layer — same defect as `GroupChatWorkflowBuilder`, just Magentic-specific — see §18 |
-| `AgentWorkflowBuilder.CreateHandoffBuilderWith()` (Handoff orchestration) | Mesh routing via auto-injected handoff tool calls; shared history across all participants is incompatible with per-agent `ContextWindow` filtering; autonomous mode (graduated out of experimental as of a version already an ancestor of what we pin) does inject a continuation message and re-invoke the agent when the handoff tool isn't called — see §18 for what that changes and doesn't |
-| `Microsoft.Agents.AI.DevUI` | For hosted agent services with OpenAI-compatible API endpoints; our DevUI serves a different purpose |
+| `Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` (session-level compaction) | Operate on `ChatMessage`/`CompactionMessageGroup`, not `AgentMessage`/`AgentContext.History` (a different, fuseraft-owned model carrying `TurnIndex`, `Usage`, `IsCompactionSummary`, checkpoint state); neither strategy knows about `HandoffPlugin` routing signals, so `TryPinLastRoutingSignal` (§11) would still need reimplementing on top — see §17 |
+| `GroupChatWorkflowBuilder` | The manager can hold private state via a `GroupChatManager` subclass (the framework's own checkpoint hooks are documented for exactly this — see §17), but `GroupChatHost.TakeTurnAsync` always passes the full canonical history into `SelectNextAgentAsync`/`ShouldTerminateAsync`; it cannot be made to see only a summary. Magentic's two-history model requires exactly that — see §6.2 |
+| `MagenticWorkflowBuilder` | Present in the pinned MAF version (1.16.0) as a purpose-built Magentic-One builder, but its internal `MagenticOrchestrator`/`MagenticManager` feed every manager reasoning call from the same shared `taskContext.ChatHistory` participants see, with no private-context/summarization layer — same defect as `GroupChatWorkflowBuilder`, just Magentic-specific — see §17 |
+| `AgentWorkflowBuilder.CreateHandoffBuilderWith()` (Handoff orchestration) | Mesh routing via auto-injected handoff tool calls; shared history across all participants is incompatible with per-agent `ContextWindow` filtering; autonomous mode (graduated out of experimental as of a version already an ancestor of what we pin) does inject a continuation message and re-invoke the agent when the handoff tool isn't called — see §17 for what that changes and doesn't |
 
 **Future opportunity — `RequestPort` for Magentic HITL:** The framework's `RequestPort` is a pause-and-wait-for-external-input primitive: the workflow halts at a `RequestHaltEvent`, the caller calls `SendResponseAsync(response)` to resume. This maps cleanly onto Magentic's plan review loop (currently a polling `IHumanApprovalService` call). Migrating the plan review to `RequestPort` would require `MagenticOrchestrator` to be backed by a MAF workflow rather than a manual loop, which is a non-trivial refactor but architecturally sound.
 
 ---
 
-## 18. Decisions Against Framework Features
+## 17. Decisions Against Framework Features
 
 > Several entries below discuss `GraphOrchestrator`, which ran on `Microsoft.Agents.AI.Workflows` until the team-file format replaced it with the state machine. They are kept as the record of why the framework's orchestration builders didn't fit.
 
@@ -809,9 +788,6 @@ Rejected. This is available in the pinned MAF version — `Microsoft.Agents.AI.W
 
 **MAF framework checkpointing (`CheckpointManager`, `FileSystemJsonCheckpointStore`)**
 Rejected as a replacement for `ISessionStore`. The framework's `Checkpoint` type captures MAF runtime execution state (executor queues, edge state, workflow topology). Our `SessionCheckpoint` captures conversation semantics (agent messages, token usage, cost, Magentic loop state). They operate at different layers of abstraction and solve different problems. Framework checkpointing applies only to `GraphOrchestrator` and would not help `AgentOrchestrator` or `MagenticOrchestrator` at all. Sub-turn recovery (the only benefit the framework layer would add to `GraphOrchestrator`) is not a practical concern given our turns are already fine-grained checkpointed at the conversation level.
-
-**`Microsoft.Agents.AI.DevUI`**
-Rejected as a replacement for our `DevUIServer`. The framework's DevUI is designed for hosted ASP.NET Core services exposing OpenAI-compatible Responses and Conversations API endpoints. It presents a chat interface over those endpoints. Fuseraft-cli is a console executable — it has no hosted agent API to point the DevUI at. Our `DevUIServer` visualizes the real-time streaming event flow of a running orchestration session, which is a different problem the framework's DevUI does not address.
 
 **`Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` for session-level compaction**
 Not adopted for `ConversationCompactor` (§11). Both strategies operate on `Microsoft.Extensions.AI.ChatMessage`, indexed into atomic `CompactionMessageGroup`s via `CompactionMessageIndex` — the raw per-call chat-client message list. That's the layer `ToolResultCompactionStrategy` already lives at (`AgentContextCompactionFilters.KeepLastToolPairs`), which is why that strategy was adopted and these were not. `ConversationCompactor` operates one layer up, on fuseraft's own `AgentMessage`/`AgentContext.History` — a persisted, cross-turn model carrying `TurnIndex`, `AgentName`, `Usage`, `ToolCalls`, `IsCompactionSummary`, and checkpoint state with no equivalent in MAF's `ChatMessage`/`CompactionMessageGroup` world. Adopting either strategy here would require converting `AgentMessage` to `ChatMessage` and back, reattaching all of that metadata.
@@ -855,7 +831,7 @@ This preserves the full correction-loop guarantee for each parallel branch while
 
 ---
 
-## 19. The `fuseraft serve` Daemon
+## 18. The `fuseraft serve` Daemon
 
 Every other entry point in this document — `run`, `repl`, `schedule run` — builds an orchestrator, drives it to completion (or one interactive session), and exits. `serve` (`src/Cli/Serve/ServeHost.cs`) is the one long-lived process: it builds the orchestrator once and stays resident, waiting for a human or another agent to dispatch work into it, going idle again between tasks.
 
@@ -864,10 +840,10 @@ Every other entry point in this document — `run`, `repl`, `schedule run` — b
 **Serialized task queue is the idle mode.** `ServeTaskQueue` wraps a `Channel<ServeTaskRequest>`; `dispatch_task` enqueues and returns immediately with a session ID, and a single worker loop (`ServeHost.WorkerLoopAsync`) drains it one task at a time. This isn't a throughput choice — every orchestrator in this codebase assumes one shared, mutable `List<ChatMessage>` history (§6.1); running two tasks concurrently against the same orchestrator instance would violate that invariant. Blocking on an empty channel *is* the idle state. Each dequeued task gets a fresh `SessionCheckpoint` and a new `SessionRunner` (cheap — matches how `RunCommand` already treats `SessionRunner` as per-invocation), with the shared orchestrator/compactor re-stamped via `SetSessionId`/`SetStructuredTask` exactly as `RunCommand` does for a fresh session. The session-*scoped* collaborators built once inside `BuildAsync` (`SessionReadCache`, `ToolResultArtifactStore`, `SessionContextPlugin`) aren't rebuilt per task — that would mean rebuilding the whole orchestrator — but `OrchestratorBuilder` hands back a `RebindSessionScopedState` closure over their shared instances that `ProcessTaskAsync` calls with the new session ID before every task, so each one still ends up scoped to the task actually running instead of staying permanently bound to whatever session ID (or none) was current at daemon startup.
 
 **Two front doors, one queue.** Both funnel into the same `ServeTaskQueue`:
-- **MCP over streamable HTTP** (`ServeMcpTools`, hosted via `ModelContextProtocol.AspNetCore`'s `WithHttpTransport()`/`MapMcp()` inside a Kestrel `WebApplication`, the same in-process hosting shape `DevUIServer` already uses) — `dispatch_task`/`get_status`/`get_result`, for other agents. HTTP rather than stdio deliberately: an MCP stdio server is spawned per-caller as a child process and dies with that caller's connection, which is the opposite of "stays resident between callers." The port defaults to `FuseraftPaths.DefaultDaemonHttpPort` — deterministically derived from the project slug the same way `DaemonSocketPath` is — rather than one hardcoded number for every project, so two daemons for two different projects started with no flags don't fail with an address-in-use error against each other; `--http-port` still pins a specific one.
+- **MCP over streamable HTTP** (`ServeMcpTools`, hosted via `ModelContextProtocol.AspNetCore`'s `WithHttpTransport()`/`MapMcp()` inside a Kestrel `WebApplication`) — `dispatch_task`/`get_status`/`get_result`, for other agents. HTTP rather than stdio deliberately: an MCP stdio server is spawned per-caller as a child process and dies with that caller's connection, which is the opposite of "stays resident between callers." The port defaults to `FuseraftPaths.DefaultDaemonHttpPort` — deterministically derived from the project slug the same way `DaemonSocketPath` is — rather than one hardcoded number for every project, so two daemons for two different projects started with no flags don't fail with an address-in-use error against each other; `--http-port` still pins a specific one.
 - **A Unix domain socket** (`ServeSocketListener`) for `fuseraft attach` — a human front door reusing the REPL's VS Code JSON-bridge protocol (`ReplStdinPump` verbatim; a per-connection sibling of `ReplJsonBridge`, since that class's output writer is a process-wide static). Any number of clients may attach concurrently. The socket lives at `FuseraftPaths.DaemonSocketPath` — a short hash of the project slug in a flat `~/.fuseraft/run/` directory, deliberately *not* the `{project_slug}`-templated path every other per-project artifact uses, because AF_UNIX paths are capped at 108 bytes on Linux and a full absolute-path-derived slug can easily exceed that for a nested project directory.
 
-**Approval routing — broadcast vs. origin-targeted, attended vs. unattended.** `ServeHumanApprovalService` is constructed before `BuildAsync` (it's one of that call's own parameters — see §5) and passed with `hitlMode: true` unconditionally, which is what wires the mutating-action approval closures into the sandboxed plugins at all (`OrchestratorBuilder.ResolveSecurityConfig` only wires `shellApprover`/`toolActionApprover`/`fileWriteApprover` when `hitlMode && humanApprovalService is not null`). `SessionRunner.RunAsync`'s own per-call `hitlMode` — the "pause after every turn" loop — is deliberately always `false` for dispatched tasks; a daemon task runs straight through rather than stopping after every message for a prompt nobody may be present to answer. The service holds two independent things: a broadcast list of every attached connection, and a single "current task origin" pointer set by `ServeHost.ProcessTaskAsync` right before (and cleared right after) invoking the orchestrator for one task, mirroring the existing per-task `SetSessionId` re-stamping. Live progress (`AgentStarting`/`ToolCalling`/`TokenBudgetWarning` — the same events `DevUIServer` consumes) is forwarded to *every* attached connection via `BroadcastEvent`, subscribed and unsubscribed per task in `ServeHost` (not once at startup — the same orchestrator instance is reused across every task for the daemon's lifetime, so a startup-only subscription would multiply on every dispatch). The three mutating-action gates, plus `PromptRouteApprovalAsync` (gating `RequireHumanApproval` route/edge decisions the same way, rather than always auto-approving), go only to the *current task's origin* — a bystander connection that's merely attached is never asked to approve a task it didn't dispatch. Each gate's emit-then-read round-trip against a sink is serialized behind a semaphore in `ServeHumanApprovalService`: `IServeAttachSink`'s wire protocol has no per-request correlation ID, which only stayed safe once orchestrators that can run agent branches concurrently within one task (`ScatterGatherOrchestrator`, `MapReduceOrchestrator`, both via `Task.WhenAll`) started calling these gates from more than one branch at a time — without the lock, two concurrent round-trips could deliver one branch's answer to a different branch's pending action. A task with no origin (dispatched over MCP, or whose dispatching connection has since disconnected) falls through to the unattended policy: **deny by default** rather than auto-approving like `NonInteractiveHumanApprovalService`'s CI-oriented default, matching the project's existing default-deny precedents (`.env` denied by default, `--yolo` required to open the sandbox) rather than the "an operator launched this and chose not to babysit it" CI case. `--unattended-policy allow` opts back into auto-approve. Critically, this unattended fallback still applies even when other connections are attached and idle — attaching does not retroactively make a bystander an approver for work they didn't ask for (live-verified: an MCP-dispatched shell command was denied with two humans attached and watching, neither of whom saw an approval prompt for it).
+**Approval routing — broadcast vs. origin-targeted, attended vs. unattended.** `ServeHumanApprovalService` is constructed before `BuildAsync` (it's one of that call's own parameters — see §5) and passed with `hitlMode: true` unconditionally, which is what wires the mutating-action approval closures into the sandboxed plugins at all (`OrchestratorBuilder.ResolveSecurityConfig` only wires `shellApprover`/`toolActionApprover`/`fileWriteApprover` when `hitlMode && humanApprovalService is not null`). `SessionRunner.RunAsync`'s own per-call `hitlMode` — the "pause after every turn" loop — is deliberately always `false` for dispatched tasks; a daemon task runs straight through rather than stopping after every message for a prompt nobody may be present to answer. The service holds two independent things: a broadcast list of every attached connection, and a single "current task origin" pointer set by `ServeHost.ProcessTaskAsync` right before (and cleared right after) invoking the orchestrator for one task, mirroring the existing per-task `SetSessionId` re-stamping. Live progress (`AgentStarting`/`ToolCalling`/`TokenBudgetWarning`) is forwarded to *every* attached connection via `BroadcastEvent`, subscribed and unsubscribed per task in `ServeHost` (not once at startup — the same orchestrator instance is reused across every task for the daemon's lifetime, so a startup-only subscription would multiply on every dispatch). The three mutating-action gates, plus `PromptRouteApprovalAsync` (gating `RequireHumanApproval` route/edge decisions the same way, rather than always auto-approving), go only to the *current task's origin* — a bystander connection that's merely attached is never asked to approve a task it didn't dispatch. Each gate's emit-then-read round-trip against a sink is serialized behind a semaphore in `ServeHumanApprovalService`: `IServeAttachSink`'s wire protocol has no per-request correlation ID, which only stayed safe once orchestrators that can run agent branches concurrently within one task (`ScatterGatherOrchestrator`, `MapReduceOrchestrator`, both via `Task.WhenAll`) started calling these gates from more than one branch at a time — without the lock, two concurrent round-trips could deliver one branch's answer to a different branch's pending action. A task with no origin (dispatched over MCP, or whose dispatching connection has since disconnected) falls through to the unattended policy: **deny by default** rather than auto-approving like `NonInteractiveHumanApprovalService`'s CI-oriented default, matching the project's existing default-deny precedents (`.env` denied by default, `--yolo` required to open the sandbox) rather than the "an operator launched this and chose not to babysit it" CI case. `--unattended-policy allow` opts back into auto-approve. Critically, this unattended fallback still applies even when other connections are attached and idle — attaching does not retroactively make a bystander an approver for work they didn't ask for (live-verified: an MCP-dispatched shell command was denied with two humans attached and watching, neither of whom saw an approval prompt for it).
 
 **Queue position.** `ServeTaskQueue.GetQueuePosition` counts tasks ahead of a given one (running, plus earlier-queued still-`Queued` records by `CreatedAt`), returning `null` once it's no longer queued. Surfaced in `dispatch_task`/`get_status` (`ServeMcpTools`) and the attach socket's `queued` acknowledgement.
 
