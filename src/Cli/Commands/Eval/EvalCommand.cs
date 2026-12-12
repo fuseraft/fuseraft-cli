@@ -271,7 +271,6 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
                         a => a.Name,
                         a => string.IsNullOrWhiteSpace(a.Model.ModelId) ? "unknown" : a.Model.ModelId,
                         StringComparer.OrdinalIgnoreCase),
-                    devUI:          null,
                     configPath:     configPath,
                     maxIterations:  config.MaxTurns,
                     contextBudget:  config.ContextBudget,
