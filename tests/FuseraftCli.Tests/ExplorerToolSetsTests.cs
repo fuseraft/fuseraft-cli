@@ -33,7 +33,7 @@ public sealed class ExplorerToolSetsTests
     [Fact]
     public void GitRead_ContainsOnlyReadOnlyOperations() =>
         AssertSetEquals(
-            ["git_status", "git_diff", "git_log", "git_show", "git_branch_list", "git_stash_list"],
+            ["git_status", "git_diff", "git_log", "git_show", "git_blame", "git_branch_list", "git_stash_list"],
             ExplorerToolSets.GitRead);
 
     [Theory]

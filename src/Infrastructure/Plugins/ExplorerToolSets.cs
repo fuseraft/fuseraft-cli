@@ -31,5 +31,5 @@ internal static class ExplorerToolSets
         { "shell_run" };
 
     public static readonly IReadOnlySet<string> GitRead = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "git_status", "git_diff", "git_log", "git_show", "git_branch_list", "git_stash_list" };
+        { "git_status", "git_diff", "git_log", "git_show", "git_blame", "git_branch_list", "git_stash_list" };
 }

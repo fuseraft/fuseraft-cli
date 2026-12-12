@@ -72,7 +72,7 @@ Unless `--no-tools` is passed, the model gets a curated core toolset by default:
 | Session | Context-budget self-management (`compact_context`, `get_context_status`) |
 | Skills | `load_skill` / `run_skill_script`, when [skills](#skills) are installed |
 
-Rarer or destructive operations (`delete_file`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.
+Rarer or destructive operations (`delete_directory`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.
 
 Run `/tools` at any time to see what's active right now.
 

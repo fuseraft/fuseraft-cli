@@ -167,12 +167,13 @@ public sealed class HttpPlugin : IDisposable
     // below: HITL approval is for actions with side effects, and read-only requests are never
     // gated — see docs/repl.md's "Read-only tools ... are never gated" and cli-reference.md's
     // matching HITL policy. Not an oversight; keep this asymmetry.
-    [Description("HTTP GET request.")]
+    [Description("HTTP GET request. An HTML page comes back as its readable text, with its final URL and title.")]
     public async Task<string> GetAsync(
         [Description("URL or profile-relative path.")] string url,
         [Description("Extra headers as JSON object.")] string? headers = null,
         [Description("Named API profile.")] string? profile = null,
-        [Description("Timeout in seconds.")] int timeoutSeconds = 0)
+        [Description("Timeout in seconds.")] int timeoutSeconds = 0,
+        [Description("Return an HTML page's markup as-is instead of its text.")] bool raw = false)
     {
         var (resolvedUrl, mergedHeaders, effectiveTimeout, profileError) = ResolveProfile(url, headers, profile, timeoutSeconds);
         if (profileError is not null) return profileError;
@@ -181,7 +182,7 @@ public sealed class HttpPlugin : IDisposable
 
         using var request = BuildRequest(HttpMethod.Get, resolvedUrl, mergedHeaders, out var headerError);
         if (headerError is not null) return PluginResult.Error(headerError);
-        return await SendAsync(request, effectiveTimeout);
+        return await SendAsync(request, effectiveTimeout, readable: !raw);
     }
 
     [Description("HTTP POST request.")]
@@ -542,7 +543,10 @@ public sealed class HttpPlugin : IDisposable
         }
     }
 
-    private async Task<string> SendAsync(HttpRequestMessage request, int timeoutSeconds)
+    /// <summary>The most text an HTML page is turned into; the rest is cut, with a note saying how much.</summary>
+    internal const int MaxPageChars = 20_000;
+
+    private async Task<string> SendAsync(HttpRequestMessage request, int timeoutSeconds, bool readable = false)
     {
         _logger?.LogDebug("HTTP {Method} {Url}", request.Method, request.RequestUri);
 
@@ -561,6 +565,9 @@ public sealed class HttpPlugin : IDisposable
             _logger?.LogDebug("{StatusLine} {Url} ({ContentType})",
                 statusLine, request.RequestUri, response.Content.Headers.ContentType);
 
+            if (readable && HtmlText.IsHtml(response.Content.Headers.ContentType?.MediaType))
+                return ReadablePage(statusLine, response.RequestMessage?.RequestUri ?? request.RequestUri, body);
+
             return response.IsSuccessStatusCode
                 ? (string.IsNullOrWhiteSpace(body) ? statusLine : body)
                 : $"{statusLine}\n{body}";
@@ -575,6 +582,19 @@ public sealed class HttpPlugin : IDisposable
             _logger?.LogDebug("HTTP request timed out: {Url}", request.RequestUri);
             return PluginResult.Timeout($"HTTP request exceeded the {timeoutSeconds}s timeout.");
         }
+    }
+
+    private static string ReadablePage(string statusLine, Uri? finalUrl, string html)
+    {
+        var (title, text) = HtmlText.Convert(html);
+        var sb = new StringBuilder().Append(statusLine).Append(' ').Append(finalUrl).AppendLine(" (HTML page, shown as text; raw: true for the markup)");
+        if (title.Length > 0) sb.Append("Title: ").AppendLine(title);
+        sb.AppendLine();
+        if (text.Length > MaxPageChars)
+            sb.Append(text, 0, MaxPageChars).Append($"\n\n[page cut at {MaxPageChars:N0} of {text.Length:N0} characters]");
+        else
+            sb.Append(text.Length > 0 ? text : "(no readable text: the page may be built by JavaScript)");
+        return sb.ToString();
     }
 
     private static string FormatHeaders(HttpResponseMessage response)

@@ -195,7 +195,9 @@ diff --git a/backend/.env b/backend/.env
 
 The header stays, so the agent can see that the file changed, and every other file in the same diff is shown as usual. In `git log -p` output the next commit's header is never swallowed with the file above it. `git_show <ref>:<path>` of a protected path is denied outright, and so is `git_show` of a bare blob hash, since a hash carries no path to check — `git show HEAD:<path>` is the supported way to show a file. Paths are resolved against the repository top-level (`HEAD:./x` against the working directory), quoted non-ASCII paths and paths with spaces are handled, and an ambiguous header is read every plausible way, so the failure mode is hiding an ordinary file, never showing a protected one. `git_status` lists protected files by *name*, which is not content, and is unchanged.
 
-The ref arguments of `git_show` and `git_log` accept display options from an allowlist only. Without that, `git_show` with `HEAD --output=leak.txt` made git write the *unfiltered* patch to a file — deny-ruled files included, at any path the agent named — which `read_file` could then open. Such an option is refused with `[DENIED] git option '--output=…' is not accepted here`.
+`git_blame` prints a file's lines, so it gets `read_file`'s checks before git runs: a path outside the sandbox or matching a deny rule is refused.
+
+The ref arguments of `git_show` and `git_log` accept display options from an allowlist only. `git_diff`'s `range` and `git_blame`'s `ref` accept no options at all, and `paths` always reach git after `--`. Without that, `git_show` with `HEAD --output=leak.txt` made git write the *unfiltered* patch to a file — deny-ruled files included, at any path the agent named — which `read_file` could then open. Such an option is refused with `[DENIED] git option '--output=…' is not accepted here`.
 
 ### Shell, Probe, and every other tool
 

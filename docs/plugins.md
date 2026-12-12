@@ -89,15 +89,16 @@ Read and write a Git repository.
 | Function | Parameters | Description |
 |----------|-----------|-------------|
 | `git_status` | `repoPath` (default `"."`) | Show working-tree status: staged, unstaged, and untracked files. |
-| `git_diff` | `repoPath`, `staged` (default false), `maxLines` (default 200) | Show a unified diff. Pass `staged: true` for the index diff. |
-| `git_log` | `repoPath`, `count` (default 10), `ref` (optional) | Show recent commit history with hashes, authors, and messages. |
+| `git_diff` | `repoPath`, `staged` (default false), `maxLines` (default 200), `paths`, `range` | Show a unified diff. Pass `staged: true` for the index diff, `paths` (space-separated) to limit it to some files or directories, and `range` to compare commits (`main..HEAD`, `HEAD~3`, `abc123 def456`). |
+| `git_log` | `repoPath`, `count` (default 10), `ref` (optional), `paths` | Show recent commit history with hashes, authors, and messages. `paths` keeps only the commits that touched those files or directories. |
 | `git_show` | `commitRef`, `repoPath`, `maxLines` (default 300) | Show the content and diff of a specific commit. `<ref>:<path>` shows one file's contents at that ref. |
+| `git_blame` | `path`, `startLine`, `endLine`, `ref`, `repoPath`, `maxLines` (default 300) | Show the commit, author and date that last changed each line, for the whole file or a line range, as of the working tree or `ref`. The path gets `read_file`'s checks: a file outside the sandbox or matching a deny rule is refused. |
+| `git_branch_list` | `repoPath`, `includeRemotes` (default false) | List branches. |
+| `git_stash_list` | `repoPath` | List all stashed changesets. |
 
 **Protected files.** A diff is file content, so the Git read tools honour the same [FileSystem deny rules](security.md#a-deny-rule-is-never-a-prompt) as `read_file`: in `git_diff`, `git_show`, and any patch `git_log` is asked to print, the body of a protected file's section (a tracked `.env`, an SSH key, a [credentials file](security.md#credential-files), a configured `deny` glob) is replaced by `[content hidden: '<path>' matches a FileSystem deny rule]` — the `diff --git` header stays, so the agent still sees *that* it changed. `git_show <ref>:<path>` of a protected path is denied, and so is `git_show` of a bare blob hash, which has no path to check (use `<ref>:<path>` instead). See [Security — Git output](security.md#git-output).
 
-**Options in `commitRef` / `ref`.** `git_show`'s `commitRef` and `git_log`'s `ref` take a commit, ref, or path plus display options — `--stat`, `-p`, `--name-only`, `--oneline`, `-U<n>`, `--pretty=…`, `--author=…`, `--since=…`, and similar. Any other option is refused with `[DENIED] git option '…' is not accepted here`: `--output=<file>` would otherwise make git write the unfiltered patch to a file of the agent's choosing, outside the sandbox if it liked, and `--ext-diff` runs a program. Each word reaches git as its own argument, and words after `--` are always pathspecs.
-| `git_branch_list` | `repoPath`, `includeRemotes` (default false) | List branches. |
-| `git_stash_list` | `repoPath` | List all stashed changesets. |
+**Options in `commitRef` / `ref`.** `git_show`'s `commitRef` and `git_log`'s `ref` take a commit, ref, or path plus display options — `--stat`, `-p`, `--name-only`, `--oneline`, `-U<n>`, `--pretty=…`, `--author=…`, `--since=…`, and similar. Any other option is refused with `[DENIED] git option '…' is not accepted here`: `--output=<file>` would otherwise make git write the unfiltered patch to a file of the agent's choosing, outside the sandbox if it liked, and `--ext-diff` runs a program. Each word reaches git as its own argument, and words after `--` are always pathspecs. `git_diff`'s `range` and `git_blame`'s `ref` take commits only, no options, and `paths` always reach git after `--`.
 | `git_is_inside_work_tree` | `repoPath` (optional) | Returns `"true"` if the path is inside a git working tree, `"false"` otherwise (exit codes 128 or 129 map to `"false"`). Use this to guard git operations when the sandbox may not be a git repository. |
 
 **Write operations**
@@ -128,7 +129,7 @@ Make HTTP requests to external APIs.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `http_get` | `url`, `headers` (JSON, optional), `timeoutSeconds` (default 30), `profile` (optional) | GET request. Returns response body as text. |
+| `http_get` | `url`, `headers` (JSON, optional), `timeoutSeconds` (default 30), `profile` (optional), `raw` (default false) | GET request. Returns the response body as text. An HTML page comes back as its readable text instead of its markup: a first line with the status and the final URL after redirects, the page's title, then its headings, paragraphs, lists and code (from `<main>` or `<article>` when the page has one, without scripts, styles, menus or footers), cut at 20,000 characters. Pass `raw: true` for the markup. |
 | `http_post` | `url`, `body`, `contentType` (default `"application/json"`), `headers`, `timeoutSeconds`, `profile` | POST request with body. |
 | `http_put` | `url`, `body`, `contentType` (default `"application/json"`), `headers`, `timeoutSeconds`, `profile` | PUT request. |
 | `http_patch` | `url`, `body`, `contentType` (default `"application/json"`), `headers`, `timeoutSeconds`, `profile` | PATCH request. Useful for partial updates (e.g. closing a ticket). |
