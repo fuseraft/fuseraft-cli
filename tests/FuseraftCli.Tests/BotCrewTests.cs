@@ -139,8 +139,80 @@ public sealed class BotCrewTests : IDisposable
         var claims = await Task.WhenAll(Enumerable.Range(0, 4).Select(i =>
             Crew(i % 2 == 0 ? _laptop : _desktop, $"m{i}").ClaimAsync([id], CancellationToken.None)));
 
+        Assert.Empty(claims.SelectMany(c => c.Problems));
         Assert.Equal(1, claims.Count(c => c.Won.Contains(id)));
         Assert.Equal(3, claims.Count(c => c.Taken.Contains(id)));
+    }
+
+    // How git on Windows can word a push that lost the race for the ref's lock: no "already exists", no "[rejected]".
+    private const string LockLoss = " ! [remote rejected] 0123abc -> refs/fuseraft/claims/x (failed to lock)\nerror: failed to push some refs";
+
+    private static bool IsPush(IReadOnlyList<string> args) => args.Count > 0 && args[0] == "push";
+
+    [Fact]
+    public async Task A_claim_that_lost_a_lock_race_is_taken_when_another_machine_holds_the_ref()
+    {
+        var id = BotCrew.ClaimId("medic", "cron:0 9 * * *", "202612070900");
+        Assert.Contains(id, (await Crew(_laptop, "first").ClaimAsync([id], CancellationToken.None)).Won);
+        BotCommandRunner lockWorded = async (p, a, c, ct) =>
+        {
+            var r = await BotCrew.Git(p, a, c, ct);
+            return IsPush(a) && r.ExitCode != 0 ? (r.ExitCode, LockLoss) : r;
+        };
+
+        var claims = await Crew(_desktop, "second", lockWorded).ClaimAsync([id], CancellationToken.None);
+
+        Assert.Contains(id, claims.Taken);
+        Assert.Empty(claims.Problems);
+    }
+
+    [Fact]
+    public async Task A_claim_whose_push_hit_a_lock_still_in_use_is_tried_again_and_wins()
+    {
+        var id = BotCrew.ClaimId("medic", "cron:0 9 * * *", "202612070900");
+        var pushes = 0;
+        BotCommandRunner lockedOnce = (p, a, c, ct) =>
+            IsPush(a) && Interlocked.Increment(ref pushes) == 1 ? Task.FromResult((1, LockLoss)) : BotCrew.Git(p, a, c, ct);
+
+        var claims = await Crew(_laptop, "only", lockedOnce).ClaimAsync([id], CancellationToken.None);
+
+        Assert.Contains(id, claims.Won);
+        Assert.Equal(2, pushes);
+    }
+
+    [Fact]
+    public async Task A_claim_that_landed_but_reported_a_failure_is_won()
+    {
+        var id = BotCrew.ClaimId("medic", "cron:0 9 * * *", "202612070900");
+        BotCommandRunner landedThenFailed = async (p, a, c, ct) =>
+        {
+            var r = await BotCrew.Git(p, a, c, ct);
+            return IsPush(a) ? (1, LockLoss) : r;
+        };
+
+        var claims = await Crew(_laptop, "only", landedThenFailed).ClaimAsync([id], CancellationToken.None);
+
+        Assert.Contains(id, claims.Won);
+    }
+
+    [Fact]
+    public async Task A_push_that_keeps_failing_without_the_ref_moving_is_a_problem_after_a_few_tries()
+    {
+        var id = BotCrew.ClaimId("medic", "cron:0 9 * * *", "202612070900");
+        var pushes = 0;
+        BotCommandRunner refused = (p, a, c, ct) =>
+        {
+            if (!IsPush(a)) return BotCrew.Git(p, a, c, ct);
+            Interlocked.Increment(ref pushes);
+            return Task.FromResult((1, "remote: permission denied"));
+        };
+
+        var claims = await Crew(_laptop, "only", refused).ClaimAsync([id], CancellationToken.None);
+
+        Assert.Empty(claims.Won);
+        Assert.Empty(claims.Taken);
+        Assert.Contains("permission denied", Assert.Single(claims.Problems));
+        Assert.Equal(BotCrew.PushAttempts, pushes);
     }
 
     [Fact]

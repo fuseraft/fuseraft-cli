@@ -411,16 +411,37 @@ internal sealed class BotCrew
         return (ok, conflict, problem, commit.Sha);
     }
 
+    /// <summary>How many times a push that lost a race for the ref's lock is tried again before it counts as a problem.</summary>
+    internal const int PushAttempts = 4;
+
     // The ref is updated only if it's still what was read ("" for: doesn't exist), which the remote checks atomically.
+    // Git words a lost race differently by version and platform: a push that collided with another machine's lock
+    // (Windows holds them longer) can fail without saying "already exists". So a failure that doesn't read as a
+    // conflict is settled by the remote itself: the ref moved, so another machine got there first; it holds this
+    // push, so this one landed; it's unchanged, so the other write was still in flight, and the push is tried again.
     private async Task<(bool Ok, bool Conflict, string? Problem)> PushAsync(string sha, string refName, string expected, CancellationToken ct)
     {
-        var (code, output) = await _git("git",
-            ["push", "--quiet", "--no-verify", Remote, $"{sha}:{refName}", $"--force-with-lease={refName}:{expected}"], _root, ct);
-        if (code == 0) return (true, false, null);
-        var conflict = output.Contains("stale info", StringComparison.OrdinalIgnoreCase)
-                    || output.Contains("[rejected]", StringComparison.OrdinalIgnoreCase)
-                    || output.Contains("already exists", StringComparison.OrdinalIgnoreCase);
-        return (false, conflict, conflict ? null : $"couldn't write to {Remote}: {FirstLine(output)}");
+        for (var attempt = 1; ; attempt++)
+        {
+            var (code, output) = await _git("git",
+                ["push", "--quiet", "--no-verify", Remote, $"{sha}:{refName}", $"--force-with-lease={refName}:{expected}"], _root, ct);
+            if (code == 0) return (true, false, null);
+            if (output.Contains("stale info", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("[rejected]", StringComparison.OrdinalIgnoreCase)
+                || output.Contains("already exists", StringComparison.OrdinalIgnoreCase))
+                return (false, true, null);
+
+            var problem = $"couldn't write to {Remote}: {FirstLine(output)}";
+            var (lsCode, lsOutput) = await _git("git", ["ls-remote", Remote, refName], _root, ct);
+            if (lsCode != 0) return (false, false, problem);
+            var now = lsOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Split('\t'))
+                .FirstOrDefault(f => f.Length == 2 && f[1].Trim() == refName)?[0].Trim() ?? "";
+            if (now == sha) return (true, false, null);
+            if (now != expected) return (false, true, null);
+            if (attempt >= PushAttempts) return (false, false, problem);
+            await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), ct);
+        }
     }
 
     private string? _emptyTree;
