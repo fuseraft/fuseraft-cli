@@ -55,6 +55,53 @@ public sealed class SecretToolKeyStoreTests
         finally { dir.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task Store_passes_the_key_on_stdin_not_the_command_line()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("fuseraft-secret-tool-");
+        try
+        {
+            var script = FakeSecretTool(dir, $"cat > '{dir.FullName}/stdin'\necho \"$@\" > '{dir.FullName}/args'\n");
+            var store  = new SecretToolKeyStore(program: script);
+
+            await store.StoreAsync("sk-fake-test-key", "provider:https://example.test:443");
+
+            Assert.Equal("sk-fake-test-key", File.ReadAllText(Path.Combine(dir.FullName, "stdin")));
+            var args = File.ReadAllText(Path.Combine(dir.FullName, "args"));
+            Assert.Contains("account provider:https://example.test:443", args);
+            Assert.DoesNotContain("sk-fake", args);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task A_store_the_keyring_refuses_is_reported_as_unavailable_with_its_reason()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("fuseraft-secret-tool-");
+        try
+        {
+            // No default keyring yet: secret-tool exits without reading the key.
+            var script = FakeSecretTool(dir, "echo 'secret-tool: Object does not exist at path /org/freedesktop/secrets/collection/login' >&2\nexit 1\n");
+            var store  = new SecretToolKeyStore(program: script);
+
+            var ex = await Assert.ThrowsAsync<KeyStoreUnavailableException>(() => store.StoreAsync("sk-fake-test-key"));
+
+            Assert.Contains("collection/login", ex.Message);
+            Assert.Contains("default collection", ex.Message);
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
+    private static string FakeSecretTool(DirectoryInfo dir, string body)
+    {
+        var script = Path.Combine(dir.FullName, "secret-tool");
+        File.WriteAllText(script, "#!/bin/sh\n" + body);
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        return script;
+    }
+
     private static bool Running(string script) =>
         Directory.EnumerateDirectories("/proc").Any(d =>
         {

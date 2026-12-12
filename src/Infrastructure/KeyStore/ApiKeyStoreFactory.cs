@@ -14,6 +14,9 @@ public static class ApiKeyStoreFactory
         {
             var store = new SecretToolKeyStore();
             if (store.IsAvailable) return store;
+            return new UnavailableKeyStore(
+                "fuseraft reaches your keyring through secret-tool, which isn't installed. Install it (it comes with libsecret; " +
+                "the package is libsecret-tools on Debian and Ubuntu) and try again.");
         }
 
         return new UnavailableKeyStore();
