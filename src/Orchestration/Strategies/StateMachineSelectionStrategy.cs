@@ -375,6 +375,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 }
 
                 // Clear failure trackers on successful transition.
+                var resolvedFailure = _transitionFailure is { } tf && tf.Key == $"{_currentState}::{transition.To}" ? tf : (ValueTuple<string, int, string>?)null;
                 _transitionFailure = null;
                 _noSignalFailure   = null;
 
@@ -395,6 +396,13 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 {
                     _history.Add(new ChatMessage(ChatRole.User,
                         $"[fuseraft: {state.Agent} → {nextState.Agent}]"));
+
+                    // An agent that sees the conversation read the earlier gate failure as its own job: one
+                    // run's Developer tried to write the Planner's missing brief, after the Planner had.
+                    if (resolvedFailure is not null)
+                        _history.Add(new ChatMessage(ChatRole.User,
+                            $"[fuseraft: resolved] The gate failure on {state.Agent}'s handoff above is fixed: " +
+                            $"its checks now pass. {nextState.Agent}, it is not yours to act on."));
                 }
 
                 _logger.LogDebug(
