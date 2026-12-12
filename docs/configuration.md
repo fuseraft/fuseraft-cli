@@ -178,7 +178,6 @@ Don't repeat any of that in `instructions`. Write about the work itself.
 | `subagentPlugins` | read-only set | Plugins the subagent may use. |
 | `subagentMaxToolCalls` | `20` | Round cap for `subagent_explore`. |
 | `skipExecutionState` | `false` | Don't prepend the build/test execution state to this agent's context. |
-| `knowledgeWeight` | — | Weighting for knowledge-layer retrieval. |
 
 ### Capabilities
 
@@ -207,8 +206,6 @@ Reviewer:
 | `Chatroom` | `read` · `write` |
 | `Probe` | `run` |
 | `CodeExecution` | `read` (code_execution_check_docker) · `execute` (sandbox_run, repl_*) |
-| `Decision` | `read` (decision_search, decision_read) · `write` (decision_create, decision_supersede) |
-| `Graph` | `read` (graph_search, graph_refs, graph_dependents) |
 
 Tools not in this map, such as MCP tools, always pass through.
 

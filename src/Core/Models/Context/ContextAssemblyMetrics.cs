@@ -12,20 +12,11 @@ public sealed record ContextAssemblyMetrics
 {
     public string AgentName { get; init; } = string.Empty;
 
-    /// <summary>Knowledge items returned by the retriever before budget trimming.</summary>
-    public int KnowledgeItemsRetrieved { get; init; }
-
-    /// <summary>Knowledge items that survived budget trimming and were injected into context.</summary>
-    public int KnowledgeItemsIncluded { get; init; }
-
     /// <summary>Memory entries loaded from the agent's store before ranking.</summary>
     public int MemoryEntriesLoaded { get; init; }
 
     /// <summary>Memory entries that fit within the memory block budget and were injected.</summary>
     public int MemoryEntriesIncluded { get; init; }
-
-    /// <summary>Total artifacts assembled (knowledge + session_context).</summary>
-    public int ArtifactsAssembled { get; init; }
 
     /// <summary>Sum of characters across all messages in the final context.</summary>
     public int TotalContextChars { get; init; }
@@ -41,9 +32,6 @@ public sealed record ContextAssemblyMetrics
     /// 0 when the file does not exist or the agent uses an explicit Context: spec.
     /// </summary>
     public int SessionContextChars { get; init; }
-
-    /// <summary>Character length of the knowledge artifact block injected into context.</summary>
-    public int KnowledgeChars { get; init; }
 
     /// <summary>Sum of characters across filtered shared-history messages included in context.</summary>
     public int HistoryChars { get; init; }

@@ -984,14 +984,6 @@
                 "null"
               ]
             },
-            "knowledgeWeight": {
-              "enum": [
-                "None",
-                "Low",
-                "Default",
-                "High"
-              ]
-            },
             "subagentModel": {
               "type": [
                 "string",

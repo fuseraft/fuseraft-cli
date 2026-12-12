@@ -18,7 +18,6 @@ using fuseraft.Cli.Commands.Log;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Cli.Commands.Schedule;
 using fuseraft.Cli.Commands.Objective;
-using fuseraft.Cli.Commands.Graph;
 using fuseraft.Cli.Commands.Memory;
 using fuseraft.Cli.Commands.Eval;
 using fuseraft.Cli.Commands.Skills;
@@ -158,8 +157,6 @@ services.AddTransient<LogReplCommand>();
 services.AddTransient<LogAppCommand>();
 services.AddTransient<LogAuditCommand>();
 services.AddTransient<UpdateCommand>();
-services.AddTransient<GraphBuildCommand>();
-services.AddTransient<MemoryReviewCommand>();
 services.AddTransient<MemoryDeleteCommand>();
 services.AddTransient<MemoryListCommand>();
 services.AddTransient<ObjectiveCreateCommand>();
@@ -504,25 +501,9 @@ app.Configure(cfg =>
             .WithExample(["settings", "trust", "--revoke"]);
     });
 
-    cfg.AddBranch("graph", branch =>
-    {
-        branch.SetDescription("Repository semantic graph — index and query symbols across the codebase.");
-
-        branch.AddCommand<GraphBuildCommand>("build")
-            .WithDescription("Scan the project and build (or rebuild) the repository semantic graph.")
-            .WithExample(["graph", "build"])
-            .WithExample(["graph", "build", "--dir", "src/"])
-            .WithExample(["graph", "build", "--output", ".fuseraft/state/repository.graph"]);
-    });
-
     cfg.AddBranch("memory", branch =>
     {
-        branch.SetDescription("Persistent memory — REPL/agent facts (list/delete) and repository patterns extracted from evidence (review).");
-
-        branch.AddCommand<MemoryReviewCommand>("review")
-            .WithDescription("Review candidate repository memories and approve or reject them.")
-            .WithExample(["memory", "review"])
-            .WithExample(["memory", "review", "--all"]);
+        branch.SetDescription("Persistent REPL/agent memories: list and delete them.");
 
         branch.AddCommand<MemoryListCommand>("list")
             .WithDescription("List stored REPL/agent memories.")
@@ -652,7 +633,7 @@ app.Configure(cfg =>
 
         branch.AddCommand<ObjectiveCreateCommand>("create")
             .WithDescription("Create a new long-horizon objective.")
-            .WithExample(["objective", "create", "--title", "Ship knowledge layer", "--description", "Implement all gaps"])
+            .WithExample(["objective", "create", "--title", "Ship the v2 API", "--description", "Every endpoint migrated and documented"])
             .WithExample(["objective", "create", "--title", "Refactor auth", "--tasks", "Design,Implement,Test"]);
 
         branch.AddCommand<ObjectiveListCommand>("list")

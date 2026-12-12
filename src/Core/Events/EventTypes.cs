@@ -108,11 +108,6 @@ public static class EventTypes
     public const string SelectionEvaluated = "selection_evaluated";
     public const string SelectionFallback  = "selection_fallback";
 
-    // ── Knowledge retrieval ──────────────────────────────────────────────────
-    public const string KnowledgeLookup = "knowledge_lookup";
-    public const string KnowledgeHit    = "knowledge_hit";
-    public const string KnowledgeMiss   = "knowledge_miss";
-
     // ── Artifact lifecycle ───────────────────────────────────────────────────
     public const string ArtifactCreated = "artifact_created";
     public const string ArtifactUpdated = "artifact_updated";

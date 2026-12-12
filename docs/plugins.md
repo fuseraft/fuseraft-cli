@@ -572,31 +572,6 @@ Read rich document formats as plain text. All operations are read-only. Sandbox 
 
 ---
 
-## Decision
-
-Architecture Decision Registry (ADR) — record, search, and supersede architecture decisions across sessions. Each decision gets a stable ID (`ADR-NNNN`) and tracks title, context, rationale, alternatives, consequences, and tags.
-
-| Function | Parameters | Description |
-|----------|-----------|-------------|
-| `decision_search` | `query` (default `""`), `status` (optional), `tag` (optional) | Search ADRs by keyword across title, context, decision text, and tags. Filter by status (`Proposed`, `Accepted`, `Deprecated`, `Superseded`) or tag. Leave `query` empty to list all. |
-| `decision_read` | `id` | Fetch a single ADR by ID (e.g. `ADR-0042`). Returns full detail including alternatives, consequences, and governed files. |
-| `decision_create` | `title`, `context`, `decision`, `alternatives` (optional), `consequences` (optional), `tags` (optional), `supersedes` (optional), `governs` (optional) | Record a new architecture decision. `alternatives` and `consequences` are comma-separated lists. `supersedes` is a comma-separated list of ADR IDs; those records are automatically marked Superseded. `governs` is a comma-separated list of file paths or symbol IDs the decision applies to. |
-| `decision_supersede` | `id`, `newId` | Mark an existing ADR as Superseded. `newId` is the replacement ADR (recorded for traceability). |
-
----
-
-## Graph
-
-Read the repository semantic graph — nodes (files, packages/namespaces, types, methods, interfaces, ADRs) and edges (references, inheritance, implementation, dependencies), covering C#, Go, and Python source. The graph is populated automatically by the `search_symbol` and `search_callers` tools and by `decision_create`.
-
-| Function | Parameters | Description |
-|----------|-----------|-------------|
-| `graph_search` | `query` (default `""`), `kind` (optional), `file` (optional) | Find graph nodes by name, kind, or file path. `kind` accepts `File`, `Namespace`, `Package`, `Type`, `Interface`, `Method`, `Property`, `Field`, or `Adr`. Returns up to 50 results. |
-| `graph_refs` | `symbolId` | Find all nodes that reference, implement, or inherit from the given symbol ID (e.g. `type:fuseraft.Core.Models.AdrEntry`). Returns inbound `references`, `implements`, and `inherits` edges. |
-| `graph_dependents` | `symbolId`, `depth` (default 3) | Transitively walk inbound `depends_on`, `references`, `implements`, and `inherits` edges up to `depth` hops (max 10). Shows every node that directly or indirectly depends on the target. |
-
----
-
 ## Objective
 
 Long-horizon objective tracking — record multi-session goals, attach tasks, and track progress across orchestration runs.

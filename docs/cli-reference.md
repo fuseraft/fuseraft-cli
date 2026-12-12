@@ -714,7 +714,7 @@ Restriction on Git removed.
 - `/tools restrict <plugin> <tag> [tag2 …]` — e.g. `/tools restrict Git read` leaves `git_status`/`git_diff`/`git_log`/… available but removes `git_commit`/`git_push`/`git_reset`/… from the model's tool schema entirely (not a runtime approval prompt — the tool is simply absent)
 - `/tools restrict` with no arguments shows active restrictions
 - `/tools unrestrict <plugin>` removes a plugin's restriction
-- Run `/tools restrict` with no arguments to see which plugin names have capability tags at all (`FileSystem`, `Shell`, `Git`, `Http`, `Json`, `Document`, `Search`, `Changes`, `Scratchpad`, `Chatroom`, `Probe`, `CodeExecution`, `Decision`, `Graph`) — plugins without fine-grained tags (`Todo`, `Subagent`, MCP servers, …) can only be turned on or off via `/tools disable`/`/tools enable`, not restricted by tag
+- Run `/tools restrict` with no arguments to see which plugin names have capability tags at all (`FileSystem`, `Shell`, `Git`, `Http`, `Json`, `Document`, `Search`, `Changes`, `Scratchpad`, `Chatroom`, `Probe`, `CodeExecution`) — plugins without fine-grained tags (`Todo`, `Subagent`, MCP servers, …) can only be turned on or off via `/tools disable`/`/tools enable`, not restricted by tag
 
 **Owning-plugin filtering reaches across category buckets.** Both `/tools restrict` and `/safe-mode` filter per-tool by which plugin actually owns the tool (`PluginCapabilityMap.GetPlugin`), not only by which REPL tool-category dictionary key currently holds it. That distinction matters once `--plugins Extended` is enabled: `git_push` and `shell_run_background` live in the `Extended` category, not `Git`/`Shell`, but both commands still block them. `/safe-mode` leaves FileSystem-owned Extended tools (e.g. `delete_file`) alone; use `/tools restrict FileSystem …` when you need that lock too.
 
@@ -1525,57 +1525,13 @@ Validate: fuseraft validate .fuseraft/config/orchestration.yaml
 Run:      fuseraft run --config .fuseraft/config/orchestration.yaml "Your task"
 ```
 
-`init` also scaffolds the knowledge directory tree and writes default config files the first time it is run in a directory:
-
-| File created | Purpose |
-|---|---|
-| `.fuseraft/knowledge/decisions/` | Architecture decision records (ADRs) |
-| `~/.fuseraft/knowledge/{project_slug}/repository/` | Cross-session repository memory patterns |
-| `.fuseraft/knowledge/objectives/` | Long-horizon objective tracking |
-
-These files are skipped if they already exist.
-
----
-
-## `fuseraft graph`
-
-Repository semantic graph — index and query symbols across the codebase.
-
-### `fuseraft graph build`
-
-Scan all `.cs`, `.go`, and `.py` source files under the project root and write (or overwrite) the repository semantic graph to `~/.fuseraft/state/{project_slug}/repository.graph`. The graph records every file, namespace/package, type, interface, method, property, field, and ADR as a node; edges express structural relationships (`defines`, `imports`, `inherits`, `implements`, `references`, `adr_governs`).
-
-Agents use the graph via the `graph_search`, `graph_refs`, and `graph_dependents` plugin tools. The graph is also updated incrementally by the harness whenever an agent writes a `.cs`, `.go`, or `.py` file.
-
-```
-fuseraft graph build [options]
-```
-
-**Options**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `-d, --dir <path>` | current directory | Root directory to scan. |
-| `-o, --output <path>` | `~/.fuseraft/state/{project_slug}/repository.graph` | Output path for the graph file. |
-
-**Examples**
-
-```bash
-# Build the graph for the current project
-fuseraft graph build
-
-# Scan only a subdirectory
-fuseraft graph build --dir src/
-
-# Write to a custom location
-fuseraft graph build --output /tmp/my-project.graph
-```
+`init` also writes `.fuseraft/.fuseraftignore` the first time it runs in a directory, marking which session files `fuseraft sessions --cleanup` may prune. An existing one is left alone.
 
 ---
 
 ## `fuseraft memory`
 
-Persistent memory — REPL/agent facts (`list`, `delete`) stored in `~/.fuseraft/memory/`, and repository memory — cross-session patterns extracted from the evidence graph after each session closes (`review`). Repository memory candidates must be approved before they are injected into agent prompts.
+Persistent REPL/agent memories (`list`, `agents`, `delete`), stored in `~/.fuseraft/memory/`.
 
 ### `fuseraft memory list`
 
@@ -1632,7 +1588,7 @@ fuseraft memory delete [name] [options]
 |------|---------|-------------|
 | `--all` | off | Delete every stored memory instead of a single named entry. |
 | `--agent <agent>` | — | Target the named agent's memory store (`~/.fuseraft/memory/agents/<agent>`) instead of the REPL memory store. |
-| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories (including repository memory), session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
+| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories, session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
 | `-y, --yes` | off | Skip the confirmation prompt for `--all` or `--everything`. Without it, a non-interactive session is refused. |
 
 **Examples**
@@ -1650,35 +1606,6 @@ fuseraft memory delete --all --agent reviewer --yes
 # Clear all generated history for every project (lists it, then asks)
 fuseraft memory delete --everything
 ```
-
-### `fuseraft memory review`
-
-Interactively review candidate repository memories and approve or reject them. Approved memories are injected into the system prompt of every subsequent agent session; rejected memories are suppressed.
-
-```
-fuseraft memory review [options]
-```
-
-**Options**
-
-| Flag | Default | Description |
-|------|---------|-------------|
-| `--dir <path>` | `~/.fuseraft/knowledge/{project_slug}/repository` | Repository memory directory. |
-| `--all` | off | Show all entries including `Approved` and `Rejected`, not just `Candidate` entries. |
-
-**Examples**
-
-```bash
-# Review pending candidates (interactive)
-fuseraft memory review
-
-# Browse all entries including already-decided ones
-fuseraft memory review --all
-```
-
-For each candidate you are prompted to **Approve**, **Reject**, or **Skip**. The decision is written to disk immediately; the command can be interrupted and re-run.
-
----
 
 ## `fuseraft objective`
 

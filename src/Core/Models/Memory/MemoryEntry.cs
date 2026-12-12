@@ -1,4 +1,4 @@
-namespace fuseraft.Core.Models.Knowledge;
+namespace fuseraft.Core.Models.Memory;
 
 public sealed record MemoryEntry
 {

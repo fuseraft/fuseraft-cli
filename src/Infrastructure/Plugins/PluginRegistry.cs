@@ -31,9 +31,7 @@ namespace fuseraft.Infrastructure.Plugins;
 ///   <item><term>Changes</term><description>Read-only view of the session change log. Registered here with a stub; the real instance is registered by OrchestratorBuilder when ChangeTracking is configured.</description></item>
 ///   <item><term>Investigation</term><description>Durable hypothesis/root-cause log. Only registered by OrchestratorBuilder when ChangeTracking is configured — no stub here, so it is absent from <c>fuseraft plugins</c> until a session with ChangeTracking creates it.</description></item>
 ///   <item><term>Compaction</term><description>On-demand history compaction via <c>compact_conversation</c>; a no-op unless the orchestration config also sets <c>Compaction</c>.</description></item>
-///   <item><term>Decision</term><description>Architecture Decision Registry (ADR) search/read/create/supersede. Registered here with a stub; <see cref="ConfigureKnowledge"/> replaces it with an instance sharing the session's <see cref="IKnowledgeLayer"/>.</description></item>
-///   <item><term>Graph</term><description>Read-only queries over the repository semantic graph. Registered here with a stub; <see cref="ConfigureKnowledge"/> replaces it with the session's shared graph store.</description></item>
-///   <item><term>Objective</term><description>Long-horizon objective tracking across orchestration runs. Registered here with a stub; <see cref="ConfigureKnowledge"/> replaces it with the session's shared objective store.</description></item>
+///   <item><term>Objective</term><description>Long-horizon objective tracking across orchestration runs.</description></item>
 ///   <item><term>SessionContext</term><description>Shared handoff-note summary for the current orchestration session. Registered here with a stub; OrchestratorBuilder replaces it with a session-scoped instance.</description></item>
 ///   <item><term>Conventions, DiscoveryBrief, Preflight, Brief, BriefReview, AuditFindings, RemediationPlan, OpsPlan, ResearchFindings, ResearchReview</term><description>Fixed-target-path <see cref="ArtifactPlugin"/> writers for recon/planning-style agents — one class registered many times under different names/paths/tool identities. See <see cref="ArtifactPlugin"/>'s doc comment.</description></item>
 ///   <item><term>Session</term><description>REPL session metadata, saved-session list, and log file access. Registered here with a stub; ReplCommand replaces it with a real instance bound to the live session.</description></item>
@@ -121,15 +119,6 @@ public sealed class PluginRegistry : IDisposable
 
         Register("Compaction", () => new CompactionPlugin());
 
-        // Stub registrations for introspection (fuseraft plugins). OrchestratorBuilder
-        // calls ConfigureKnowledge() to replace these with a shared-instance version.
-        var graphStoreForDecision = new RepositoryGraphStore(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalRepositoryGraph, slug));
-        Register("Decision", () => new DecisionPlugin(
-            new AdrRegistry(new AdrStore(FuseraftPaths.LocalDecisions)),
-            knowledgeLayer: null));
-
-        Register("Graph", () => new GraphPlugin(graphStoreForDecision));
-
         Register("Objective", () => new ObjectivePlugin(
             new ObjectiveManager(new ObjectiveStore(FuseraftPaths.LocalObjectives))));
 
@@ -163,21 +152,6 @@ public sealed class PluginRegistry : IDisposable
 
         // Stub — ReplCommand replaces this with a real instance bound to the live session.
         Register("Session", () => new ReplSessionPlugin("stub", DateTime.UtcNow, "unknown", Directory.GetCurrentDirectory()));
-        return this;
-    }
-
-    /// <summary>
-    /// Re-registers the knowledge plugins (Decision, Graph) using the shared
-    /// <see cref="IKnowledgeLayer"/> instance created by <c>OrchestratorBuilder</c>.
-    /// Call this after the knowledge layer is created so all agents in the session share
-    /// the same underlying stores rather than the stub instances from <see cref="RegisterDefaults"/>.
-    /// </summary>
-    public PluginRegistry ConfigureKnowledge(IKnowledgeLayer knowledgeLayer)
-    {
-        var layer = (KnowledgeLayer)knowledgeLayer;
-        Register("Decision",  () => new DecisionPlugin(layer.AdrRegistry, knowledgeLayer));
-        Register("Graph",     () => new GraphPlugin(layer.GraphStore));
-        Register("Objective", () => new ObjectivePlugin(new ObjectiveManager(layer.ObjectiveStore)));
         return this;
     }
 

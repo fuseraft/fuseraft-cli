@@ -141,10 +141,7 @@ public static class FuseraftPaths
     public const string LocalState                = "~/.fuseraft/state/{project_slug}";
     public const string LocalChanges              = "~/.fuseraft/state/{project_slug}/changes.json";
     public const string LocalEvidence             = "~/.fuseraft/state/{project_slug}/evidence.json";
-    public const string LocalProvenance           = "~/.fuseraft/state/{project_slug}/provenance.json";
     public const string LocalFileVersions         = "~/.fuseraft/state/{project_slug}/file_versions.json";
-    public const string LocalKnowledgeFindings    = "~/.fuseraft/state/{project_slug}/knowledge_findings.json";
-    public const string LocalRepositoryGraph      = "~/.fuseraft/state/{project_slug}/repository.graph";
     public const string LocalExecutionState       = "~/.fuseraft/state/{project_slug}/execution-state.json";
     public const string LocalInvestigationLog     = "~/.fuseraft/state/{project_slug}/investigation-log.json";
 
@@ -324,11 +321,7 @@ public static class FuseraftPaths
     // templates/ — project `fuseraft init` templates, shared with the repo; they shadow user and built-in ones.
     public const string LocalTemplates = ".fuseraft/templates";
 
-    // knowledge/ — durable cross-session knowledge (ADRs, repository memory, objectives)
-    // knowledge/repository/ (agent-managed hashes) is global; the rest are user-authored and local.
-    public const string LocalKnowledge          = ".fuseraft/knowledge";
-    public const string LocalDecisions          = ".fuseraft/knowledge/decisions";
-    public const string LocalRepositoryMemory   = "~/.fuseraft/knowledge/{project_slug}/repository";
+    // knowledge/objectives/ — long-horizon objectives, user-authored and local.
     public const string LocalObjectives         = ".fuseraft/knowledge/objectives";
 
     // checkpoints/ — session checkpoint files written when Checkpoint.Mode is set
@@ -484,20 +477,15 @@ public static class FuseraftPaths
             (".fuseraft/tests/fixtures",      "  .fuseraft/tests/fixtures/       — seed data, stubs, and fixture files"),
             (".fuseraft/context",             "  .fuseraft/context/              — injected reference documents (see .fuseraft/context/index.json)"),
             (".fuseraft/summaries",           "  .fuseraft/summaries/            — compaction summaries"),
-            (".fuseraft/knowledge/decisions", "  .fuseraft/knowledge/decisions/  — architecture decision records (use decision_search / decision_read)"),
         ];
         var shown = onlyExistingProjectFiles
             ? projectFiles.Where(f => Directory.Exists(Path.Combine(Directory.GetCurrentDirectory(), f.Path))).ToArray()
             : projectFiles;
-        var graph     = ExpandP(LocalRepositoryGraph);
-        var showGraph = !onlyExistingProjectFiles || File.Exists(ExpandPath(graph));
-        if (shown.Length > 0 || showGraph)
+        if (shown.Length > 0)
         {
             sb.AppendLine("## User-authored project files — tracked by git (in .fuseraft/)");
             foreach (var (_, line) in shown)
                 sb.AppendLine(line);
-            if (showGraph)
-                sb.AppendLine($"  {graph,-70} — repository semantic graph (use graph_search / graph_refs / graph_dependents)");
         }
         return sb.ToString().TrimEnd();
     }

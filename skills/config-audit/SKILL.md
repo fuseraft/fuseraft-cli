@@ -66,8 +66,6 @@ For each agent, check its `tools` cover what its instructions ask for:
 | `changes_read`, `changes_read_latest` | `Changes` |
 | `subagent_explore`, `subagent_locate` | `Subagent` |
 | `scratchpad_*` | `Scratchpad` |
-| `decision_*` | `Decision` (`decision_create`/`decision_supersede` need the `write` capability if `capabilities` restricts it) |
-| `graph_*` | `Graph` (needs `fuseraft graph build`) |
 | `objective_*` | `Objective` |
 | a skill, e.g. `load_skill("git-commit")` | the skill installed (see `fuseraft skills list`) |
 
