@@ -24,7 +24,8 @@ public sealed class ReplToolCatalogTests
 
         Assert.Equal(ReplToolCatalog.CoreGitTools.Order(), git.Order());
         Assert.Contains("git_push", extended);
-        Assert.Contains("delete_file", extended);
+        Assert.Contains("delete_directory", extended);
+        Assert.Contains("delete_file", ReplToolCatalog.StaticTools("FileSystem")!.Select(t => t.Name));
         Assert.Empty(git.Intersect(extended));
     }
 

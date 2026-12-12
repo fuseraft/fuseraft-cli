@@ -79,6 +79,7 @@ internal static class PluginCapabilityMap
         ["git_diff"]                       = ("Git", "read"),
         ["git_log"]                        = ("Git", "read"),
         ["git_show"]                       = ("Git", "read"),
+        ["git_blame"]                      = ("Git", "read"),
         ["git_branch_list"]                = ("Git", "read"),
         ["git_stash_list"]                 = ("Git", "read"),
         ["git_is_inside_work_tree"]        = ("Git", "read"),

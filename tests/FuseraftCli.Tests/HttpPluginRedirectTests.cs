@@ -49,6 +49,23 @@ public sealed class HttpPluginRedirectTests
     private static LoopbackHttpServer RedirectingTo(string location, int status = 302) =>
         new((_, res) => LoopbackHttpServer.RedirectTo(res, location, status));
 
+    [Fact]
+    public async Task AnHtmlPage_ShowsTheUrlItWasRedirectedTo()
+    {
+        await using var other = new LoopbackHttpServer((_, res) =>
+        {
+            res.ContentType = "text/html; charset=utf-8";
+            return LoopbackHttpServer.Respond(res, 200, "<html><body><p>moved here</p></body></html>");
+        }, host: "127.0.0.2");
+        await using var origin = RedirectingTo(other.BaseUrl + "/new");
+        var http = Http(origin, allowedHosts: null);
+
+        var result = await http.GetAsync(origin.BaseUrl + "/old");
+
+        Assert.StartsWith($"[HTTP 200 OK] {other.BaseUrl}/new ", result);
+        Assert.Contains("moved here", result);
+    }
+
     // -- the allowlist applies to every hop --------------------------------------------------------
 
     [Fact]

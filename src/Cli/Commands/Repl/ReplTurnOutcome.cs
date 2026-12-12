@@ -240,7 +240,7 @@ internal static class ReplTurnOutcome
         // Search
         "search_content", "search_symbol", "search_callers",
         // Git
-        "git_status", "git_log", "git_diff", "git_show", "git_branch_list", "git_stash_list",
+        "git_status", "git_log", "git_diff", "git_show", "git_blame", "git_branch_list", "git_stash_list",
         // Shell (shell_ prefix — get_env and which were stale names)
         "shell_get_env", "shell_which",
     };

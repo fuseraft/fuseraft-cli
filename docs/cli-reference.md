@@ -350,10 +350,10 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 
 | Plugin | Tools |
 |--------|-------|
-| FileSystem | `read_file`, `write_file`, `patch_file`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `create_directory` |
+| FileSystem | `read_file`, `write_file`, `patch_file`, `get_file_summary`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `create_directory`, `delete_file`, `move_file` |
 | Shell | `shell_run`, `shell_run_script`, `shell_get_env`, `shell_set_env`, `shell_which`, `shell_get_working_directory` |
 | Search | `search_content`, `search_symbol`, `search_callers` |
-| Git | `git_status`, `git_diff`, `git_log`, `git_show`, `git_branch_list`, `git_add`, `git_commit`, `git_stash_list` |
+| Git | `git_status`, `git_diff`, `git_log`, `git_show`, `git_blame`, `git_branch_list`, `git_add`, `git_commit`, `git_stash_list` |
 | Todo | `todo_write`, `todo_read` — self-directed checklist the model uses to plan and track multi-step work within the session (in-memory only, not persisted). |
 | Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make (see [Ask](plugins.md#ask)). Offered in an interactive terminal and in the VS Code panel; not offered with piped stdin or to subagents. |
 | Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time; `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
@@ -366,7 +366,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 
 | Plugin | Tools |
 |--------|-------|
-| `Extended` | The rarer/destructive half of FileSystem, Shell, and Git: `delete_file`, `delete_directory`, `copy_file`, `move_file`, `set_permissions`, `get_file_summary`, `save_file_summary`, `list_directory`; `shell_get_session_temp_dir`, `shell_run_background`, `shell_get_job_status`, `shell_get_job_output`, `shell_kill_job`; `git_checkout`, `git_create_branch`, `git_init`, `git_is_inside_work_tree`, `git_is_repo_root`, `git_push`, `git_pull`, `git_stash`, `git_stash_pop`, `git_reset`, `git_rebase`. |
+| `Extended` | The rarer/destructive half of FileSystem, Shell, and Git: `delete_directory`, `copy_file`, `set_permissions`, `save_file_summary`, `list_directory`; `shell_get_session_temp_dir`, `shell_run_background`, `shell_get_job_status`, `shell_get_job_output`, `shell_kill_job`; `git_checkout`, `git_create_branch`, `git_init`, `git_is_inside_work_tree`, `git_is_repo_root`, `git_push`, `git_pull`, `git_stash`, `git_stash_pop`, `git_reset`, `git_rebase`. |
 | `Http` | `http_get`, `http_post`, ... |
 | `Changes` | `changes_read`, `changes_read_latest` |
 | `Chatroom` | `chatroom_send`, `chatroom_read` |
