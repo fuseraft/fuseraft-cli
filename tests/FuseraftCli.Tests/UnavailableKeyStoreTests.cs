@@ -30,6 +30,14 @@ public sealed class UnavailableKeyStoreTests
     }
 
     [Fact]
+    public async Task StoreAsync_LeadsWithTheReason_WhenOneIsGiven()
+    {
+        var store = new UnavailableKeyStore("secret-tool isn't installed.");
+        var ex = await Assert.ThrowsAsync<KeyStoreUnavailableException>(() => store.StoreAsync("sk-fake"));
+        Assert.StartsWith("secret-tool isn't installed.", ex.Message);
+    }
+
+    [Fact]
     public async Task DeleteAsync_IsNoOp()
     {
         await new UnavailableKeyStore().DeleteAsync(); // must not throw

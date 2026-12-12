@@ -15,40 +15,33 @@ internal sealed class SecretToolKeyStore(string service = "fuseraft-cli", string
 
     public async Task<string?> RetrieveAsync(string account = "default")
     {
-        var (exit, stdout, _) = await RunAsync("lookup", "service", _service, "account", account);
+        var (exit, stdout, _) = await RunAsync(null, "lookup", "service", _service, "account", account);
         return exit == 0 && !string.IsNullOrEmpty(stdout) ? stdout.Trim() : null;
     }
 
     public async Task StoreAsync(string apiKey, string account = "default")
     {
-        var psi = new ProcessStartInfo("secret-tool", $"store --label \"fuseraft API key\" service {_service} account {account}")
+        int exit; string stderr;
+        try
         {
-            RedirectStandardInput  = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError  = true,
-            UseShellExecute        = false,
-        };
-        using var p   = Process.Start(psi)
-            ?? throw new InvalidOperationException("Failed to start secret-tool.");
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await p.StandardInput.WriteAsync(apiKey);
-        p.StandardInput.Close();
-        // Read stderr concurrently so the pipe buffer never fills while we wait for exit.
-        var stderrTask = p.StandardError.ReadToEndAsync(cts.Token);
-        await p.WaitForExitAsync(cts.Token);
-        if (p.ExitCode != 0)
-            throw new InvalidOperationException($"secret-tool store failed: {(await stderrTask).Trim()}");
+            (exit, _, stderr) = await RunAsync(apiKey, "store", "--label", "\"fuseraft API key\"", "service", _service, "account", account);
+        }
+        catch (TimeoutException ex) { throw new KeyStoreUnavailableException(ex.Message); }
+        if (exit != 0)
+            throw new KeyStoreUnavailableException(
+                $"Your keyring refused the key ({stderr.Trim()}). Check that a Secret Service keyring (GNOME Keyring or KWallet) " +
+                "is running and has a default collection, unlock it, and try again.");
     }
 
     public async Task DeleteAsync(string account = "default")
     {
-        await RunAsync("clear", "service", _service, "account", account);
+        await RunAsync(null, "clear", "service", _service, "account", account);
     }
 
     public async Task<IReadOnlyList<string>> ListAccountsAsync()
     {
         // --unlock so entries in a locked keyring are listed too, not silently missed.
-        var (exit, stdout, stderr) = await RunAsync("search", "--all", "--unlock", "service", _service);
+        var (exit, stdout, stderr) = await RunAsync(null, "search", "--all", "--unlock", "service", _service);
         if (exit != 0) throw new InvalidOperationException($"secret-tool search failed: {stderr.Trim()}");
         return ParseSearchAccounts(stdout + "\n" + stderr);
     }
@@ -84,10 +77,11 @@ internal sealed class SecretToolKeyStore(string service = "fuseraft-cli", string
         catch { return false; }
     }
 
-    private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(params string[] args)
+    private async Task<(int Exit, string Stdout, string Stderr)> RunAsync(string? stdin, params string[] args)
     {
         var psi = new ProcessStartInfo(program, string.Join(' ', args))
         {
+            RedirectStandardInput  = stdin is not null,
             RedirectStandardOutput = true,
             RedirectStandardError  = true,
             UseShellExecute        = false,
@@ -96,6 +90,11 @@ internal sealed class SecretToolKeyStore(string service = "fuseraft-cli", string
         using var cts = new CancellationTokenSource(_timeout);
         try
         {
+            if (stdin is not null)
+            {
+                await p.StandardInput.WriteAsync(stdin.AsMemory(), cts.Token);
+                p.StandardInput.Close();
+            }
             // Read stdout and stderr concurrently to prevent pipe-buffer deadlocks.
             var stdoutTask = p.StandardOutput.ReadToEndAsync(cts.Token);
             var stderrTask = p.StandardError.ReadToEndAsync(cts.Token);
@@ -109,6 +108,12 @@ internal sealed class SecretToolKeyStore(string service = "fuseraft-cli", string
             try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
             throw new TimeoutException(
                 $"The keychain didn't answer within {_timeout.TotalSeconds:0} seconds. If your login keyring is locked, unlock it and try again.");
+        }
+        catch (IOException) when (p.HasExited)
+        {
+            // It exited before reading its input; the exit code and stderr say why.
+            await p.WaitForExitAsync(CancellationToken.None);
+            return (p.ExitCode, await p.StandardOutput.ReadToEndAsync(), await p.StandardError.ReadToEndAsync());
         }
     }
 }
