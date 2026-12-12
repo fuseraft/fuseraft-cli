@@ -19,7 +19,7 @@ Use this skill when the user asks to:
 - Design a new agent workflow for a project
 - Convert a described workflow into a runnable config
 
-Do **not** use this skill to modify an existing team file; edit it directly. If the user has a file starting with `Orchestration:`, that's the old format: run `fuseraft migrate <file>` first.
+Do **not** use this skill to modify an existing team file; edit it directly. If the user has a file starting with `Orchestration:`, that's an old format that no longer loads: use it only as a description of the team to rebuild.
 
 ## Workflow
 

@@ -34,7 +34,7 @@ on an agent config to control retrieval depth:
 | `Default` | All non-expired items (default for all agents) |
 | `High` | Default + one-hop graph expansion on seed symbols |
 
-Agents interact with the knowledge layer through plugin tools (`decision_*`, `graph_*`, `objective_*`). Validators write provenance claims after successful checks. The lifecycle manager (`fuseraft knowledge gc`) periodically archives stale artifacts.
+Agents interact with the knowledge layer through plugin tools (`decision_*`, `graph_*`, `objective_*`). Validators write provenance claims after successful checks.
 
 ---
 
@@ -46,7 +46,7 @@ Stores and indexes architecture decision records (ADRs) as JSON files under `.fu
 
 Agents use the `decision_search`, `decision_read`, `decision_create`, and `decision_supersede` plugin tools to interact with ADRs. ADRs are automatically linked into the repository semantic graph via `adr_governs` edges when their `Governs` list is populated.
 
-**Lifecycle:** Superseded ADRs are archived to `.fuseraft/knowledge/decisions/archive/` by `fuseraft knowledge gc`. They remain queryable via `decision_search` but are excluded from default injection.
+Superseded ADRs remain queryable via `decision_search` but are excluded from default injection.
 
 ---
 
@@ -94,7 +94,7 @@ Every verifiable claim made during a session can be recorded with supporting evi
 | `Assumed` | `AgentAssertion` only, no corroborating hard evidence |
 | `Guessed` | No support at all |
 
-Claims carry an optional `ExpiresAt` timestamp set by the caller based on the volatility of the claim. Claims past their `ExpiresAt` are excluded from broker output and archived by `fuseraft knowledge gc`.
+Claims carry an optional `ExpiresAt` timestamp set by the caller based on the volatility of the claim. Claims past their `ExpiresAt` are excluded from broker output.
 
 ---
 
@@ -124,42 +124,6 @@ fuseraft memory review
 # Browse all entries
 fuseraft memory review --all
 ```
-
-**Lifecycle:** Approved memories not reinforced within the `MemoryReinforceWindowDays` window (default 90 days) are demoted back to `Candidate` by `fuseraft knowledge gc`.
-
----
-
-### Architecture Drift Detection
-
-Compares `using` directives in every `.cs` source file against the layer manifest in `.fuseraft/architecture.yaml` and reports violations. A violation is a source file in one layer importing a namespace owned by a layer it is not permitted to depend on.
-
-`fuseraft init` writes a default `architecture.yaml` on first run. Edit its `Layers` and `MayDependOn` lists to match your project structure.
-
-```yaml
-# .fuseraft/architecture.yaml
-Layers:
-  - Name: Core
-    Paths: [src/Core/]
-    MayDependOn: []
-
-  - Name: Infrastructure
-    Paths: [src/Infrastructure/]
-    MayDependOn: [Core]
-
-  - Name: Orchestration
-    Paths: [src/Orchestration/]
-    MayDependOn: [Core, Infrastructure]
-
-  - Name: Cli
-    Paths: [src/Cli/]
-    MayDependOn: [Core, Infrastructure, Orchestration]
-```
-
-```bash
-fuseraft arch check          # exits 0 if clean, 1 if violations found
-```
-
-Violations are also emitted as `Violation` nodes in the evidence graph so they carry provenance and are queryable.
 
 ---
 
@@ -238,43 +202,9 @@ When retrieval produces no results the pipeline proceeds without a knowledge blo
 
 ---
 
-### Knowledge Lifecycle Management
+### Clearing history
 
-Without periodic maintenance, every knowledge subsystem accumulates stale data. The lifecycle manager runs all retention policies in one command:
-
-```bash
-fuseraft knowledge gc          # dry-run: shows what would change
-fuseraft knowledge gc --apply  # applies all policies
-```
-
-| Policy | What it does |
-|--------|-------------|
-| Archive superseded ADRs | Moves `Superseded` ADRs to `.fuseraft/knowledge/decisions/archive/` |
-| Demote aged memories | Demotes `Approved` memories not reinforced within the window back to `Candidate` (does not affect `Candidate` entries — their counts accumulate indefinitely until reviewed) |
-| Decay provenance confidence | Downgrades `Verified` claims older than `ConfidenceDecayDays` to `Inferred` |
-| Prune orphaned graph nodes | Removes nodes with no edges and no recent file touch |
-| Compact provenance registry | Archives expired `ClaimRecord` entries to `~/.fuseraft/state/{project_slug}/provenance.archive.json` |
-| Delete ephemeral state files | When `.fuseraft/.fuseraftignore` is present, deletes state files marked ephemeral (e.g. `knowledge_findings.json`). `provenance.archive.json` is never deleted — gc writes to it. |
-| Delete ephemeral log files | When `.fuseraft/.fuseraftignore` is present, deletes files under `~/.fuseraft/logs/{project_slug}/` (recursively) marked ephemeral (e.g. `app.log`, `repl_events/*.jsonl`). |
-
-Configure retention windows in `.fuseraft/knowledge/lifecycle.yaml` (created by `fuseraft init`).
-
-**`--nuclear`** is the extreme end of `gc`: on top of the policies above, it clears every reproducible,
-machine-generated file under the global `~/.fuseraft/` home — logs, memories (REPL/agent memory and the
-repository memory graph), session checkpoints/snapshots, orchestration run state, crash dumps, and
-scratchpad — for **every project**, not just the current one. Provider config, API keys, schedule
-definitions, and installed skills are never touched, and a project's own `.fuseraft/` directory (the
-one you're standing in) is untouched too.
-
-```bash
-fuseraft knowledge gc --nuclear                # dry-run: reports what would be cleared, globally
-fuseraft knowledge gc --nuclear --apply        # prompts for an extra confirmation, then clears it
-fuseraft knowledge gc --nuclear --apply --yes  # skips the confirmation (for scripts)
-```
-
-`--nuclear` requires `--apply` to actually delete anything, and — unlike the rest of `gc` — always
-asks for an extra interactive confirmation first (since it isn't scoped to one project), unless `--yes`
-is also passed. In a non-interactive session without `--yes` it refuses and exits non-zero.
+`fuseraft memory delete --everything` clears every machine-generated file under the global `~/.fuseraft/` home: logs, memories (REPL/agent memory and the repository memory graph), session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad, for **every project**. Provider config, API keys, schedule definitions and installed skills are never touched, and neither is a project's own `.fuseraft/` directory. It lists what it will delete and asks first; `--yes` skips the question, and without `--yes` a non-interactive session is refused.
 
 ---
 
@@ -284,12 +214,9 @@ Most knowledge artifacts are project-local (`.fuseraft/`), but a few — reposit
 
 ```
 .fuseraft/                                (project-local)
-├── architecture.yaml                   ← layer manifest (user-authored)
 └── knowledge/
-    ├── lifecycle.yaml                  ← lifecycle policy
     ├── decisions/
-    │   ├── ADR-0001.json               ← architecture decision records
-    │   └── archive/                    ← superseded ADRs (still queryable)
+    │   └── ADR-0001.json               ← architecture decision records
     └── objectives/
         └── OBJ-0001.yaml               ← long-horizon objectives
 
@@ -300,8 +227,7 @@ Most knowledge artifacts are project-local (`.fuseraft/`), but a few — reposit
 └── state/{project_slug}/
     ├── repository.graph                ← repository semantic graph
     ├── knowledge_findings.json         ← entity-scoped findings from all sessions
-    ├── provenance.json                 ← active claim records
-    └── provenance.archive.json         ← archived (expired) claim records
+    └── provenance.json                 ← active claim records
 ```
 
 ## Agent Plugin Tools

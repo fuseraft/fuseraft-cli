@@ -4,13 +4,13 @@ namespace fuseraft.Infrastructure.Knowledge;
 
 /// <summary>
 /// Enriches a <see cref="ContextSnapshot"/> with knowledge-layer state derived from
-/// the ADR registry, objective manager, architecture scanner, repository memory store,
+/// the ADR registry, objective manager, repository memory store,
 /// and provenance registry.
 ///
 /// <para>
 /// Called by <see cref="fuseraft.Orchestration.ConversationCompactor"/> after
 /// <c>IContextSnapshotter.SnapshotAsync</c> so that compaction summaries include
-/// active ADRs, objective progress, architecture violations, approved repository
+/// active ADRs, objective progress, approved repository
 /// memories, and expired provenance warnings — all without modifying the
 /// selection-strategy snapshot path.
 /// </para>
@@ -23,32 +23,25 @@ public sealed class KnowledgeSnapshotEnricher
     private readonly ObjectiveManager?         _objectiveManager;
     private readonly RepositoryMemoryStore?    _memoryStore;
     private readonly ProvenanceRegistry?       _provenance;
-    private readonly string?                   _manifestPath;
-    private readonly string?                   _projectRoot;
 
     private const int MaxActiveAdrs       = 10;
     private const int MaxTopMemories      = 5;
     private const int MaxExpiredWarnings  = 10;
-    private const int MaxViolations       = 10;
 
     public KnowledgeSnapshotEnricher(
         AdrRegistry?           adrRegistry       = null,
         ObjectiveManager?      objectiveManager  = null,
         RepositoryMemoryStore? memoryStore       = null,
-        ProvenanceRegistry?    provenance        = null,
-        string?                manifestPath      = null,
-        string?                projectRoot       = null)
+        ProvenanceRegistry?    provenance        = null)
     {
         _adrRegistry      = adrRegistry;
         _objectiveManager = objectiveManager;
         _memoryStore      = memoryStore;
         _provenance       = provenance;
-        _manifestPath     = manifestPath;
-        _projectRoot      = projectRoot;
     }
 
     /// <summary>
-    /// Returns a copy of <paramref name="snapshot"/> with the five knowledge-layer fields
+    /// Returns a copy of <paramref name="snapshot"/> with the knowledge-layer fields
     /// populated from the configured subsystems. All enrichment is best-effort:
     /// individual failures leave the corresponding field empty rather than throwing.
     /// </summary>
@@ -58,7 +51,6 @@ public sealed class KnowledgeSnapshotEnricher
     {
         var activeAdrs      = await LoadActiveAdrsAsync(ct);
         var objectiveState  = await LoadObjectiveStateAsync(ct);
-        var archViolations  = await LoadArchViolationsAsync(ct);
         var topMemories     = await LoadTopMemoriesAsync(ct);
         var expiredWarnings = await LoadExpiredWarningsAsync(ct);
 
@@ -66,7 +58,6 @@ public sealed class KnowledgeSnapshotEnricher
         {
             ActiveAdrs                = activeAdrs,
             ObjectiveState            = objectiveState,
-            ArchitectureViolations    = archViolations,
             TopRepositoryMemories     = topMemories,
             ExpiredProvenanceWarnings = expiredWarnings,
         };
@@ -95,25 +86,6 @@ public sealed class KnowledgeSnapshotEnricher
         if (_objectiveManager is null) return null;
         try { return await _objectiveManager.BuildActiveSummaryAsync(ct); }
         catch { return null; }
-    }
-
-    // ── Architecture violations ───────────────────────────────────────────────
-
-    private async Task<IReadOnlyList<string>> LoadArchViolationsAsync(CancellationToken ct)
-    {
-        if (_manifestPath is null || _projectRoot is null) return [];
-        try
-        {
-            var manifest = ArchitectureScanner.TryLoadManifest(_manifestPath);
-            if (manifest is null) return [];
-
-            var violations = await ArchitectureScanner.ScanAsync(manifest, _projectRoot, ct);
-            return violations
-                .Take(MaxViolations)
-                .Select(v => $"{v.SourceLayer} → {v.TargetLayer}: {v.File} line {v.Line}")
-                .ToList();
-        }
-        catch { return []; }
     }
 
     // ── Top approved repository memories ─────────────────────────────────────

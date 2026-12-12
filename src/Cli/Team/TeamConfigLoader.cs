@@ -69,7 +69,7 @@ public static class TeamConfigLoader
         if (Find(root, "Orchestration") is not null)
             throw new TeamConfigException(
                 $"'{path}' uses the old 'Orchestration:' format, which is no longer supported.\n" +
-                $"Convert it with: fuseraft migrate {path}");
+                "Rewrite it as a team file: see https://fuseraft.ai/fuseraft-cli/configuration/");
 
         if (Find(root, "Team") is null)
             throw new TeamConfigException(
@@ -80,8 +80,7 @@ public static class TeamConfigLoader
             {
                 if (node is JsonObject agent && Find(agent, "AgentFile") is not null)
                     throw new TeamConfigException(
-                        $"agents.{name}.agentFile: agent files are now markdown, referenced as '{name}: agents/{name.ToLowerInvariant()}.md'.\n" +
-                        $"Convert this team with: fuseraft migrate {path}");
+                        $"agents.{name}.agentFile: agent files are now markdown, referenced as '{name}: agents/{name.ToLowerInvariant()}.md'.");
                 if (node is JsonValue value && value.TryGetValue<string>(out var file))
                     agents[name] = ReadAgentMarkdown(Path.GetFullPath(Path.IsPathRooted(file) ? file : Path.Combine(dir, file)), name, pending);
             }

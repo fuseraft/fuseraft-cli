@@ -87,7 +87,7 @@ public sealed class StrategyFactory(EventEmitter? eventEmitter = null, ILoggerFa
 
         ContractEngine? contractEngine = contracts is { Count: > 0 }
             ? new ContractEngine(contracts, validationConfig, _evidenceStore, _testSelector, _sandboxRoot, _sessionId,
-                validatorFactory: p => ValidatorRegistry.Build(p.Validator ?? string.Empty, validationConfig, _sandboxRoot, p.Pattern, p.Pattern))
+                validatorFactory: p => ValidatorRegistry.Build(p.Validator ?? string.Empty, validationConfig, p.Pattern, p.Pattern))
             : null;
 
         var strategyLogger = loggerFactory?.CreateLogger<StateMachineSelectionStrategy>();

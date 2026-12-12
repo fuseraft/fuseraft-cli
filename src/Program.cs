@@ -17,8 +17,6 @@ using ContextReplayCommand = fuseraft.Cli.Commands.Context.ContextReplayCommand;
 using fuseraft.Cli.Commands.Log;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Cli.Commands.Schedule;
-using fuseraft.Cli.Commands.Arch;
-using fuseraft.Cli.Commands.Knowledge;
 using fuseraft.Cli.Commands.Objective;
 using fuseraft.Cli.Commands.Graph;
 using fuseraft.Cli.Commands.Memory;
@@ -164,8 +162,6 @@ services.AddTransient<GraphBuildCommand>();
 services.AddTransient<MemoryReviewCommand>();
 services.AddTransient<MemoryDeleteCommand>();
 services.AddTransient<MemoryListCommand>();
-services.AddTransient<ArchCheckCommand>();
-services.AddTransient<KnowledgeGcCommand>();
 services.AddTransient<ObjectiveCreateCommand>();
 services.AddTransient<ObjectiveListCommand>();
 services.AddTransient<ObjectiveStatusCommand>();
@@ -280,11 +276,6 @@ app.Configure(cfg =>
         .WithDescription("Validate a team file and report all issues.")
         .WithExample(["validate", ".fuseraft/config/orchestration.yaml"])
         .WithExample(["validate", ".fuseraft/config/my-team.yaml", "--strict"]);
-
-    cfg.AddCommand<MigrateCommand>("migrate")
-        .WithDescription("Convert an old 'Orchestration:' config, or a team's agentFile agents, to the current team format.")
-        .WithExample(["migrate", ".fuseraft/config/orchestration.yaml"])
-        .WithExample(["migrate", ".fuseraft/config/orchestration.yaml", "--write"]);
 
     cfg.AddCommand<SchemaCommand>("schema")
         .WithDescription("Print the JSON Schema for team files, for editors and for scripts that generate them.")
@@ -543,10 +534,11 @@ app.Configure(cfg =>
             .WithExample(["memory", "agents"]);
 
         branch.AddCommand<MemoryDeleteCommand>("delete")
-            .WithDescription("Delete a stored REPL/agent memory by name, or wipe the store with --all.")
+            .WithDescription("Delete a stored REPL/agent memory by name, wipe the store with --all, or clear all generated history with --everything.")
             .WithExample(["memory", "delete", "build-command"])
             .WithExample(["memory", "delete", "--all"])
-            .WithExample(["memory", "delete", "--all", "--agent", "reviewer"]);
+            .WithExample(["memory", "delete", "--all", "--agent", "reviewer"])
+            .WithExample(["memory", "delete", "--everything"]);
     });
 
     cfg.AddBranch("crew", branch =>
@@ -671,30 +663,6 @@ app.Configure(cfg =>
         branch.AddCommand<ObjectiveStatusCommand>("status")
             .WithDescription("Show detailed status and progress for a specific objective.")
             .WithExample(["objective", "status", "OBJ-0001"]);
-    });
-
-    cfg.AddBranch("arch", branch =>
-    {
-        branch.SetDescription("Architecture drift detection — check layer boundary compliance.");
-
-        branch.AddCommand<ArchCheckCommand>("check")
-            .WithDescription("Scan source files for architecture layer violations.")
-            .WithExample(["arch", "check"])
-            .WithExample(["arch", "check", "--manifest", ".fuseraft/architecture.yaml"])
-            .WithExample(["arch", "check", "--dir", "src/"]);
-    });
-
-    cfg.AddBranch("knowledge", branch =>
-    {
-        branch.SetDescription("Knowledge lifecycle management — archive, decay, and prune stale artifacts.");
-
-        branch.AddCommand<KnowledgeGcCommand>("gc")
-            .WithDescription("Run knowledge lifecycle policies (dry-run by default; --apply to commit changes).")
-            .WithExample(["knowledge", "gc"])
-            .WithExample(["knowledge", "gc", "--apply"])
-            .WithExample(["knowledge", "gc", "--apply", "--lifecycle", ".fuseraft/knowledge/lifecycle.yaml"])
-            .WithExample(["knowledge", "gc", "--nuclear"])
-            .WithExample(["knowledge", "gc", "--nuclear", "--apply", "--yes"]);
     });
 
     cfg.AddBranch("eval", branch =>

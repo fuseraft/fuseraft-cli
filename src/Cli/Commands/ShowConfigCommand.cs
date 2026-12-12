@@ -59,7 +59,7 @@ public sealed class ShowConfigCommand : Command<ShowConfigSettings>
         if (!Directory.Exists(configDir))
             return WireProtocol.WriteError($"Directory not found: {configDir}");
 
-        // AgentFile targets live under agents/ and aren't runnable configs on their own.
+        // Markdown agent files live under agents/ and aren't runnable configs on their own.
         return WireProtocol.WriteList(FindConfigFiles(configDir)
             .Where(f => !string.Equals(Path.GetFileName(Path.GetDirectoryName(f)), "agents", StringComparison.OrdinalIgnoreCase))
             .Select(f =>

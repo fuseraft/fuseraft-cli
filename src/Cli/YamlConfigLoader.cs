@@ -1,14 +1,9 @@
-using System.Text;
-using Microsoft.Extensions.Configuration;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
 namespace fuseraft.Cli;
 
-/// <summary>
-/// Converts YAML orchestration configs into an <see cref="IConfiguration"/> so that
-/// <see cref="OrchestratorBuilder"/> can bind them with the same code path used for JSON.
-/// </summary>
+/// <summary>Checks and converts YAML team files to JSON for the team loader.</summary>
 internal static class YamlConfigLoader
 {
     /// <summary>
@@ -17,21 +12,6 @@ internal static class YamlConfigLoader
     internal static bool IsYamlPath(string path) =>
         path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".yml",  StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// Loads a YAML config file and returns an <see cref="IConfiguration"/> backed by
-    /// its content. The YAML must have a top-level <c>Orchestration:</c> key that
-    /// mirrors the JSON schema expected by <c>BindConfig</c>.
-    /// </summary>
-    internal static IConfiguration LoadAsConfiguration(string yamlPath)
-    {
-        var yaml = File.ReadAllText(yamlPath);
-        var json = ConvertYamlToJson(yaml);
-
-        return new ConfigurationBuilder()
-            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes(json)))
-            .Build();
-    }
 
     /// <summary>
     /// Parses <paramref name="yamlContent"/> and throws

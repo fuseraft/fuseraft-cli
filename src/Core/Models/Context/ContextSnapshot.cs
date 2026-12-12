@@ -57,12 +57,6 @@ public sealed record ContextSnapshot
     public string? ObjectiveState { get; init; }
 
     /// <summary>
-    /// Architecture layer violations found at snapshot time. Each entry is a short
-    /// human-readable description. Empty when no manifest is configured or no violations exist.
-    /// </summary>
-    public IReadOnlyList<string> ArchitectureViolations { get; init; } = [];
-
-    /// <summary>
     /// Patterns from the top approved repository memories (by reinforcement count).
     /// Injected at snapshot time so agents resuming after compaction see stable cross-session
     /// knowledge without relying on the pre-turn memory injection path.
