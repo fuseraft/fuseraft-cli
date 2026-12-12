@@ -523,6 +523,38 @@ Detection is automatic — no configuration required.
 
 When you configure the REPL via the first-run wizard or `/provider setup`, the API key is stored in the OS-native credential store — never in `~/.fuseraft/config` on disk.
 
+| Platform | Store | Mechanism |
+|----------|-------|-----------|
+| Linux | Secret Service (GNOME Keyring, KWallet) | `secret-tool` CLI (libsecret), which must be installed; service=`fuseraft-cli`, account=`provider:<origin>` |
+| macOS | Keychain | `security` CLI; service=`fuseraft-cli`, account=`provider:<origin>` |
+| Windows | Credential Manager | Win32 `CredRead`/`CredWrite` via P/Invoke; target=`fuseraft-cli/provider:<origin>`. Works in Git Bash and any other shell. |
+
+`<origin>` is the server's `scheme://host:port`: a key for xAI is saved as `provider:https://api.x.ai:443`. OAuth tokens for MCP servers are kept in the same store, under `mcp-oauth-…` accounts.
+
+**No plaintext fallback.** fuseraft never writes API keys to disk in plaintext, on any platform, under any circumstances. If no OS keychain is reachable (e.g. Linux without `secret-tool` installed or without a running keyring), key storage fails with a message saying why and the key is kept in memory for the current process only — you'll need to re-enter it next session, or set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) so you don't have to. On startup, fuseraft also deletes (and, where possible, migrates into the keychain) any leftover `~/.fuseraft/.key` file written by fuseraft versions older than this policy.
+
+`~/.fuseraft/config`'s `provider` section stores only the model ID, provider URL, and provider type — no secrets. Its other sections (sampling, REPL, and telemetry defaults; MCP server connection details; skill-curation settings) are likewise plain, non-secret settings. If you open the file you will see:
+
+```json
+{
+  "provider": {
+    "modelId": "claude-sonnet-4-6",
+    "endpoint": "https://api.anthropic.com",
+    "type": "anthropic"
+  }
+}
+```
+
+(Other sections are omitted here for brevity — see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings) for the full shape, or run `fuseraft settings show`.)
+
+**Migration from older configs.** Configs written before keychain support was added may contain a plain-text `apiKey` field, and versions predating the no-plaintext policy may have left a `~/.fuseraft/.key` file on disk. On the first run after upgrading, fuseraft detects both, attempts to move the value into the OS keychain, and removes the plaintext copies either way — even if no keychain is available to migrate into. No manual action is needed. Separately, a config written before this file was sectioned (a flat object, without the `provider`/`sampling`/etc. structure above) is rewritten into the new shape the same way, on the same first run — see [`fuseraft settings` — Migrating from the old flat config](cli-reference.md#migrating-from-the-old-flat-config).
+
+**Using an environment variable instead.** Setting a provider env var (e.g. `ANTHROPIC_API_KEY`) always works as a fallback. The env var is used when no `~/.fuseraft/config` exists or when the keychain has no entry for `fuseraft-cli`.
+
+**VS Code extension.** The extension keeps no copy of the key. Its setup wizard saves the key with `fuseraft keychain --set`, into the same OS keychain entry for that server that the CLI uses, so the extension and your terminal share one key. The chat panel runs the CLI with `--vscode`, which reads the key from the keychain like any other run. If `FUSERAFT_API_KEY` is set in the environment VS Code was started from, `--vscode` uses that instead, for whichever server the run talks to. If the keychain can't be reached (on Linux, usually because `secret-tool` isn't installed or no keyring is running), the wizard says it couldn't save and nothing is written to disk.
+
+**Relocating `~/.fuseraft` (`FUSERAFT_HOME`).** Setting `FUSERAFT_HOME` moves the entire global root — config, sessions, logs, scratchpad, skills, memory — to the given directory (see [Getting Started — Relocating `~/.fuseraft`](getting-started.md#relocating-fuseraft)). This never includes the API key: OS keychains are local to the machine they run on and do not follow a redirected `FUSERAFT_HOME` to a network share, and fuseraft will not write the key to the share as a plaintext file instead (see "No plaintext fallback" above). On a machine with no reachable keychain, set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) rather than relying on persisted key storage.
+
 **Each key belongs to one server.** The key is saved under the origin (`scheme://host:port`) of the endpoint it was entered for, and fuseraft only sends it there. Pointing the config, `--endpoint`, or `/model` at another server doesn't take the key along: that server gets the key saved for it, or none. A key saved by an older fuseraft, before keys were scoped, is moved on first use to the endpoint configured at that moment, which is where it was already being sent. The exceptions are a key a host injects for one run (`FUSERAFT_API_KEY` with `--vscode`) and `memory.endpoint` / `subagent.endpoint`, which reuse the main key by design (see [Configuration](configuration.md)). An injected key stays on the host's server: `/model` keeps that connection rather than moving to another provider.
 
 The same goes for provider key variables. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and the rest are only sent to their provider's own endpoint (see [Models](models.md#auto-detection-table)), never to a gateway or local server that serves a model with that provider's name.
@@ -563,36 +595,6 @@ The scan skips dependency directories (`node_modules`, `bin`, `obj`, `.git`, `ve
 :::note[Limitations]
 This is exact-value masking. It stops accidental exposure, not a model that deliberately re-encodes a secret (`echo $KEY | base64`). It only knows about variables in the process environment and the files above, and it applies to tool output — not to the `!<command>` REPL escape, which is yours, not the agent's. For the adversarial case use the filesystem sandbox and HITL approval.
 :::
-
-| Platform | Store | Mechanism |
-|----------|-------|-----------|
-| Linux | GNOME Keyring | `secret-tool` CLI (libsecret); service=`fuseraft-cli`, account=`default` |
-| macOS | Keychain | `security` CLI; service=`fuseraft-cli`, account=`default` |
-| Windows | Credential Manager | Win32 `CredRead`/`CredWrite` via P/Invoke; target=`fuseraft-cli/default`. Works in Git Bash and any other shell. |
-
-**No plaintext fallback.** fuseraft never writes API keys to disk in plaintext, on any platform, under any circumstances. If no OS keychain is reachable (e.g. Linux without a running secret service), key storage fails with a clear message and the key is kept in memory for the current process only — you'll need to re-enter it next session, or set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) so you don't have to. On startup, fuseraft also deletes (and, where possible, migrates into the keychain) any leftover `~/.fuseraft/.key` file written by fuseraft versions older than this policy.
-
-`~/.fuseraft/config`'s `provider` section stores only the model ID, provider URL, and provider type — no secrets. Its other sections (sampling, REPL, and telemetry defaults; MCP server connection details; skill-curation settings) are likewise plain, non-secret settings. If you open the file you will see:
-
-```json
-{
-  "provider": {
-    "modelId": "claude-sonnet-4-6",
-    "endpoint": "https://api.anthropic.com",
-    "type": "anthropic"
-  }
-}
-```
-
-(Other sections are omitted here for brevity — see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings) for the full shape, or run `fuseraft settings show`.)
-
-**Migration from older configs.** Configs written before keychain support was added may contain a plain-text `apiKey` field, and versions predating the no-plaintext policy may have left a `~/.fuseraft/.key` file on disk. On the first run after upgrading, fuseraft detects both, attempts to move the value into the OS keychain, and removes the plaintext copies either way — even if no keychain is available to migrate into. No manual action is needed. Separately, a config written before this file was sectioned (a flat object, without the `provider`/`sampling`/etc. structure above) is rewritten into the new shape the same way, on the same first run — see [`fuseraft settings` — Migrating from the old flat config](cli-reference.md#migrating-from-the-old-flat-config).
-
-**Using an environment variable instead.** Setting a provider env var (e.g. `ANTHROPIC_API_KEY`) always works as a fallback. The env var is used when no `~/.fuseraft/config` exists or when the keychain has no entry for `fuseraft-cli`.
-
-**VS Code extension.** When the fuseraft VS Code extension invokes the CLI it always passes `--vscode`. In this mode the CLI reads the API key from the `FUSERAFT_API_KEY` environment variable rather than the OS keychain. The extension stores the key in VS Code's built-in `SecretStorage` (backed by the OS credential store) and injects it into every terminal it opens. No manual configuration is needed — set your key once via **fuseraft: Configure fuseraft** and it is available to all commands run through the extension.
-
-**Relocating `~/.fuseraft` (`FUSERAFT_HOME`).** Setting `FUSERAFT_HOME` moves the entire global root — config, sessions, logs, scratchpad, skills, memory — to the given directory (see [Getting Started — Relocating `~/.fuseraft`](getting-started.md#relocating-fuseraft)). This never includes the API key: OS keychains are local to the machine they run on and do not follow a redirected `FUSERAFT_HOME` to a network share, and fuseraft will not write the key to the share as a plaintext file instead (see "No plaintext fallback" above). On a machine with no reachable keychain, set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) rather than relying on persisted key storage.
 
 ---
 
