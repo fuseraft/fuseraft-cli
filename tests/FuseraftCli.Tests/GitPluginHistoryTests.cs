@@ -130,7 +130,8 @@ public sealed class GitPluginHistoryTests : IDisposable
         Assert.Contains("a2-second", blame);
         Assert.Contains("a3", blame);
         Assert.Contains("Tess", blame);
-        Assert.DoesNotContain("a1", blame);
+        // Match line content, not the whole line: a commit hash can contain "a1".
+        Assert.DoesNotMatch(@"(?m)\) a1$", blame);
     }
 
     [Fact]
