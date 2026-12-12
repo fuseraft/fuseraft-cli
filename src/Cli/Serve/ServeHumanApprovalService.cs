@@ -62,7 +62,7 @@ public sealed class ServeHumanApprovalService(bool allowWhenUnattended) : IHuman
     // per-request correlation ID — a response is just "the next line on the channel" — which was
     // fine when only one mutating-action gate could ever be awaiting a response at a time. That
     // stopped being true once orchestrators that run agent branches concurrently within a single
-    // task (ScatterGatherOrchestrator, MapReduceOrchestrator — both via Task.WhenAll) started
+    // task (MapReduceOrchestrator via Task.WhenAll, and parallel steps branches) started
     // calling GateAsync from more than one branch at once: two concurrent emit+read pairs racing
     // on the same channel could deliver one branch's answer to a different branch's pending
     // action. Holding this for the whole round-trip guarantees at most one request is ever
@@ -199,5 +199,4 @@ public sealed class ServeHumanApprovalService(bool allowWhenUnattended) : IHuman
 
     public Task<string?> PromptPostSessionAsync() => Task.FromResult<string?>(null);
 
-    public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
 }

@@ -17,8 +17,6 @@ namespace fuseraft.Core.Models.Orchestration;
 ///   <item><term><c>hitl_escalation</c></term><description>Stuck validator forced human-in-the-loop. Payload: <c>{ reason }</c></description></item>
 ///   <item><term><c>tool_blocked</c></term><description>Sandbox or governance kernel denied a tool call. Payload: <c>{ policy, data }</c></description></item>
 ///   <item><term><c>keyword_not_found</c></term><description>No route keyword matched after scanning the lookback window.</description></item>
-///   <item><term><c>magentic_plan</c></term><description>Magentic manager produced an initial plan. Payload: <c>{ plan }</c></description></item>
-///   <item><term><c>magentic_complete</c></term><description>Magentic inner loop completed. Payload: <c>{ rounds }</c></description></item>
 /// </list>
 /// </para>
 /// </summary>

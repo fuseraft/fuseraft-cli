@@ -10,12 +10,12 @@ namespace fuseraft.Cli.Templates;
 public sealed class TemplateCatalog
 {
     /// <summary>The built-ins in the order the picker shows them: the simplest first.</summary>
-    public static readonly IReadOnlyList<string> BuiltinOrder = ["solo", "swe", "brownfield", "research", "debate", "magentic"];
+    public static readonly IReadOnlyList<string> BuiltinOrder = ["solo", "swe", "brownfield", "research", "debate", "manager"];
 
     /// <summary>The template used when none is named and nobody is asked.</summary>
     public const string DefaultTemplate = "swe";
 
-    // Built-ins retired when templates moved out of the binary's code; asking for one says where to go instead.
+    // Retired built-ins; asking for one says where to go instead.
     private static readonly Dictionary<string, string> Removed = new(StringComparer.OrdinalIgnoreCase)
     {
         ["pipeline"]   = "use 'swe', the same team with evidence gates",
@@ -23,6 +23,7 @@ public sealed class TemplateCatalog
         ["data"]       = "start from config/examples/etl-pipeline.yaml with --template <path>",
         ["devops"]     = "start from config/examples/devops-team.yaml with --template <path>",
         ["audit"]      = "use 'swe' with an audit task, or write your own template (see docs/templates.md)",
+        ["magentic"]   = "use 'manager', the same team as a steps flow",
     };
 
     private readonly Dictionary<string, TeamTemplate> _byName = new(StringComparer.OrdinalIgnoreCase);

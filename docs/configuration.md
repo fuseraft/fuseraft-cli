@@ -144,7 +144,7 @@ agents:
 | `sees` | Context each turn |
 |--------|-------------------|
 | `handoff` (default) | The task, or the `goal`/`background`/`constraints` the previous agent passed to `handoff`; the agent's `reads` artifacts; its own last few turns; and any correction addressed to it. It never sees other agents' transcripts. |
-| `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion, and for every agent in the `magentic` pattern (the default there). |
+| `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion. |
 | `fork` | The shared conversation, plus the handoff directive on top. |
 
 `handoff` keeps contexts small and stops agents copying each other's mistakes. It works because artifacts carry the durable facts and `handoff` carries the instructions.
@@ -366,19 +366,9 @@ Lead:
 
 | Pattern | Fields | Behaviour |
 |---------|--------|-----------|
-| `magentic` | `model`, `instructions`, `maxRoundCount` (20), `maxStallCount` (3), `maxResetCount` (2), `enablePlanReview` | A manager model plans, picks who works each round, and replans when progress stalls. |
 | `mapreduce` | `splitter`, `mapper`, `reducer`, `itemsJsonPath`, `maxConcurrency`, `maxSplitterRetries` | A splitter produces a JSON list of work items, a mapper runs on each in parallel, a reducer combines the results. |
-| `scattergather` | `participants`, `synthesizer`, `maxConcurrency` | Every participant gets the same task in parallel; a synthesizer combines their answers. |
-| `adversarial` | `stages` (`generator`, `critic`, `label`), `rounds` (3), `passKeyword` | Each stage pairs a generator with a critic that sees only the artifact under review. |
 
-```yaml
-flow:
-  pattern: magentic
-  model: reasoning
-  maxRoundCount: 20
-```
-
-Patterns end on their own; `limits` still applies. In `magentic`, every agent sees the conversation, because the manager's loop depends on it. See [Strategies](strategies.md) for each pattern in depth.
+Patterns end on their own; `limits` still applies. See [Flows](strategies.md#mapreduce) for details. The `magentic`, `adversarial` and `scattergather` patterns were removed: each is now a steps flow, described in [Flows → Common shapes](strategies.md#common-shapes).
 
 ---
 
@@ -818,6 +808,6 @@ Each event line looks like:
 { "ts": "2026-10-01T12:00:00Z", "session": "a3f92c1d", "agent": "Tester", "turn": 5, "event_type": "turn_end", "payload": { "input_tokens": 1200, "output_tokens": 340 } }
 ```
 
-Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `magentic_plan`, `magentic_replan`, `magentic_complete`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
+Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
 
 `context_assembly` reports how each agent's context was built: `context_strategy` is `artifact_spec` for `handoff` agents and `shared_history_fallback` for agents that see the conversation, and `empty_sources` lists declared sources that resolved to nothing, such as an artifact nobody wrote.

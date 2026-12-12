@@ -18,7 +18,6 @@ using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli.Commands;
 
@@ -1003,7 +1002,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         return globalStore;
     }
 
-    /// <summary>Points the orchestrator at where <paramref name="checkpoint"/> left off: its agent, workflow state and Magentic round.</summary>
+    /// <summary>Points the orchestrator at where <paramref name="checkpoint"/> left off: its agent and workflow state.</summary>
     internal static void ApplyResumeState(IOrchestrator orchestrator, SessionCheckpoint checkpoint)
     {
         // If the checkpoint carries an explicit resume executor hint (written before a prior
@@ -1017,11 +1016,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             orchestrator.SetResumeStateName(checkpoint.CurrentStateName);
         if (orchestrator is AgentOrchestrator agentOrch && checkpoint.StateMachineState is { } smState)
             agentOrch.SetResumeSnapshot(smState);
-
-        // Restore Magentic loop-counter state so the orchestrator resumes at the correct
-        // round without replaying the planning phase.
-        if (orchestrator is MagenticOrchestrator magentic && checkpoint.MagenticState is { } magState)
-            magentic.SetResumeState(magState);
     }
 
     private static async Task<SessionCheckpoint?> ResolveCheckpointAsync(

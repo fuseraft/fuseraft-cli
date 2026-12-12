@@ -64,7 +64,7 @@ advanced: {}
 | `model` | Alias, model ID, or map (`{ modelId: fast, maxTokens: 8192 }`). Omit to use the user's default model. |
 | `tools` | Plugin names or MCP server names. `Handoff` is added automatically for flow agents. |
 | `reads` / `writes` | Artifact names. Reads are included in context; writes get their path and shape in the prompt. |
-| `sees` | `handoff` (default), `conversation`, `fork`. Magentic agents default to `conversation`. |
+| `sees` | `handoff` (default), `conversation`, `fork`. |
 | `instructions` | Required. Describe the work, not the routing. |
 | `agentFile` | Load fields from another YAML file; inline fields win. |
 | `remoteAgent` | `{ url, timeoutSeconds, headers }`. Can't be combined with `model`, `tools`, `sees`, `advanced`. |
@@ -141,13 +141,10 @@ Rules: every agent an edge targets needs its own `steps` entry (except parallel 
 ## Flow: Patterns
 
 ```yaml
-flow: { pattern: magentic, model: reasoning, maxRoundCount: 20, maxStallCount: 3, maxResetCount: 2 }
 flow: { pattern: mapreduce, splitter: S, mapper: M, reducer: R, itemsJsonPath: items, maxConcurrency: 4 }
-flow: { pattern: scattergather, participants: [A, B, C], synthesizer: Lead }
-flow: { pattern: adversarial, rounds: 3, passKeyword: APPROVED, stages: [{ generator: Dev, critic: Reviewer }] }
 ```
 
-Pattern agents never call `handoff`; patterns end on their own.
+Pattern agents never call `handoff`; patterns end on their own. A manager, a critic loop and a panel of parallel experts are steps flows, not patterns.
 
 ## Gates (`requires`)
 

@@ -412,8 +412,6 @@ public sealed class MapReduceOrchestrator(
     // Helpers
     // -------------------------------------------------------------------------
 
-    // Shared with ScatterGatherOrchestrator (and, except context assembly, AdversarialOrchestrator)
-    // via FanOutHelpers — see that class's doc comment for what's shared and why.
     private Task<IEnumerable<ChatMessage>> AssembleContextAsync(
         string agentName, string? instructions, IReadOnlyList<ChatMessage> history,
         AgentConfig? agentCfg, int turn, CancellationToken ct) =>

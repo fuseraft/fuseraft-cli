@@ -731,7 +731,7 @@ public sealed class ConversationCompactor(
     /// <summary>
     /// Resumption note appended to compaction summaries in workflow/agent sessions.
     /// Instructs agents to re-orient from brief.json and the change log before acting.
-    /// Not appropriate for Magentic sessions, which have no brief.json; pass
+    /// Not appropriate for map-reduce sessions, which have no brief.json; pass
     /// <c>resumptionNote: null</c> to the constructor to omit the footer entirely.
     /// </summary>
     public const string WorkflowResumptionNote =

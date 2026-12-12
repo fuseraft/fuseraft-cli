@@ -107,5 +107,4 @@ public sealed class JsonBridgeHumanApprovalService(ReplStdinPump stdinPump, bool
 
     public Task<string?> PromptPostSessionAsync() => Task.FromResult<string?>(null);
 
-    public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
 }

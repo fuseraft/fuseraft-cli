@@ -7,26 +7,7 @@ using fuseraft.Core.Models;
 
 namespace fuseraft.Orchestration.Parallel;
 
-/// <summary>
-/// Shared per-branch invocation helpers for the fan-out orchestrators — <c>MapReduceOrchestrator</c>,
-/// <c>ScatterGatherOrchestrator</c>, and <c>AdversarialOrchestrator</c> each independently hand-wrote
-/// the same "invoke one agent, wrap the response as an AgentMessage, fire the token-budget warning,
-/// flush the change tracker" sequence (confirmed byte-identical between MapReduce and ScatterGather).
-///
-/// <para>
-/// <c>AgentOrchestrator</c>'s parallel fan-out is deliberately <b>not</b> migrated onto these
-/// helpers — it was flagged as "a fourth, differently-shaped way" of doing the same concept, and
-/// forcing it onto this shape would either not fit or require compromising the helpers for the
-/// other three.
-/// </para>
-///
-/// <para>
-/// <c>BuildContext</c> is shared only between <c>MapReduceOrchestrator</c> and
-/// <c>ScatterGatherOrchestrator</c> — <c>AdversarialOrchestrator</c> has its own, intentionally
-/// different context-assembly (the generator/critic context-firewall invariant), so it is not
-/// included here.
-/// </para>
-/// </summary>
+/// <summary>Per-branch invocation helpers for <c>MapReduceOrchestrator</c>: invoke one agent, wrap the reply, warn on token budget, flush the change tracker.</summary>
 internal static class FanOutHelpers
 {
     public static IEnumerable<ChatMessage> BuildContext(string? instructions, IList<ChatMessage> history) =>
@@ -37,8 +18,7 @@ internal static class FanOutHelpers
     /// <summary>
     /// Assembles per-agent context through the unified <see cref="IContextAssemblyPipeline"/> when
     /// one is configured (memory augmentation, ADR/knowledge retrieval, per-agent <c>Context:</c>
-    /// spec — the same treatment <c>MagenticOrchestrator</c> and <c>AgentOrchestrator</c>
-    /// give their agents), falling back to the legacy raw
+    /// spec — the same treatment <c>AgentOrchestrator</c> gives its agents), falling back to the legacy raw
     /// instructions+history via <see cref="BuildContext"/> when the pipeline is absent.
     /// </summary>
     public static async Task<IEnumerable<ChatMessage>> AssembleContextAsync(
@@ -94,7 +74,7 @@ internal static class FanOutHelpers
     /// <summary>
     /// Extracts entity-scoped findings from a turn's tool calls and persists them to
     /// <paramref name="repositoryKnowledgeStore"/> for future session retrieval — the same
-    /// post-turn observation capture <c>AgentOrchestrator</c>/<c>MagenticOrchestrator</c> perform.
+    /// post-turn observation capture <c>AgentOrchestrator</c> performs.
     /// Best-effort: extraction/persistence failures are swallowed so they never fail the turn.
     /// </summary>
     public static async Task PersistObservationsAsync(

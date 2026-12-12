@@ -324,7 +324,6 @@ Sessions are stored at `~/.fuseraft/sessions/<sessionId>.json` with owner-only r
 | `StartedAt` | UTC timestamp when session was first created |
 | `LastUpdatedAt` | UTC timestamp of the most recent update |
 | `IsComplete` | `true` once the session has run to completion |
-| `MagenticState` | `MagenticCheckpointState` snapshot (`CurrentPlan`, `RoundIndex`, `StallCount`, `ResetCount`, `AwaitingPlanReview`) used to resume the Magentic inner loop; `null` for non-Magentic sessions |
 | `StructuredTask` | `TaskModel` snapshot (`Goal`, `Constraints`, `ActiveTargets`, `Phase`) injected into agent context at session start. Populated automatically from the task string; can be enriched by the orchestrator as agents write files. |
 
 **Message fields:**

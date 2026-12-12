@@ -95,8 +95,7 @@ public record AgentConfig
     /// <see cref="AgentIsolation.Fresh"/>: the agent never reads <c>SharedHistory</c> — its
     /// context is built from the synthesized handoff <see cref="AgentDirective"/> plus whatever
     /// <see cref="Context"/> sources it declares. Set <see cref="AgentIsolation.Shared"/> for
-    /// orchestration styles that need shared visibility to coordinate (e.g. Magentic's
-    /// manager/ledger loop), or <see cref="AgentIsolation.Fork"/> for meta-agents (Verifier,
+    /// agents that need the whole discussion, or <see cref="AgentIsolation.Fork"/> for meta-agents (Verifier,
     /// RecoveryAgent) that need the full transcript plus an explicit directive.
     /// </summary>
     public AgentIsolation Isolation { get; init; } = AgentIsolation.Fresh;

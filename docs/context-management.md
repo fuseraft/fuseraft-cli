@@ -32,9 +32,8 @@ After each run
 ```
 
 The pipeline is the single entry point for every agent invocation across all orchestrator
-types — `AgentOrchestrator` (Steps flows: sequential, parallel, verifier) and the pattern
-orchestrators (magentic participants, map-reduce mappers, scatter-gather participants) all
-call `AssembleAsync` identically. Most layers are always-on; use `knowledgeWeight`
+types — `AgentOrchestrator` (Steps flows: sequential, parallel, verifier) and the map-reduce
+orchestrator (splitter, mappers, reducer) all call `AssembleAsync` identically. Most layers are always-on; use `knowledgeWeight`
 on an agent's config to tune retrieval depth.
 
 ---

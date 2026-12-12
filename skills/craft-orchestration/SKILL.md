@@ -33,7 +33,7 @@ Ask these questions. If the user already described the workflow, extract the ans
 - Where can the work loop back? (Tester → Developer when a test fails, Reviewer → Planner when the plan is wrong.)
 - Where does the run finish? Every flow needs an edge to `end`.
 - Can any step fan out to agents that work in parallel and are then joined?
-- Is this really a fixed flow? If a manager model should decide who works each round, use `pattern: magentic`; for the same work over many items, `mapreduce`; for several independent opinions, `scattergather`.
+- Is this really a fixed flow? If an agent should decide who works each round, use a manager with an edge to each worker and each worker's edge back; for several independent opinions, a parallel edge with a `join`; for drafts that must survive a critic, a critic that routes back with `maxRevisits`. Only the same work over many items needs a pattern: `mapreduce`.
 
 **Model**
 - Which provider and model? One model for all agents, or different ones per agent (a fast model for cheap steps, a reasoning model for review)?

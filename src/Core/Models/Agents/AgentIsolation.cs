@@ -18,9 +18,8 @@ public enum AgentIsolation
 
     /// <summary>
     /// Legacy/pre-overhaul behavior: <see cref="AgentConfig.Context"/> if declared, otherwise
-    /// the windowed shared transcript (<c>SharedHistoryFallback</c>). Required for orchestration
-    /// styles that depend on shared visibility to coordinate — e.g. <c>MagenticOrchestrator</c>'s
-    /// manager/ledger loop, or simple conversational round-robin/keyword group chats.
+    /// the windowed shared transcript (<c>SharedHistoryFallback</c>), for agents that genuinely need
+    /// the discussion (<c>sees: conversation</c>).
     /// </summary>
     Shared = 1,
 

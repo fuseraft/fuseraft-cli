@@ -55,7 +55,7 @@ A turn ends only after the agent produces a final text response. This definition
 |-----------|-------------|-----------------|
 | `IAgentSelector` | Picks the next agent each turn of a Steps flow, and ends the run at `end` | `StateMachineSelectionStrategy` |
 | `IRoutingValidator` | History-based gate checks, run through `ContractEngine` as `Validator` predicates | `AnyFileWrittenValidator`, `RequireReviewJudgementValidator`, `RequireAcceptanceCriteriaPassedValidator`, `ConsecutiveShellFailValidator`, `RequireSessionContextWriteValidator` |
-| `IOrchestrator` | Drives the agent loop | `AgentOrchestrator` (Steps flows), `MagenticOrchestrator`, `AdversarialOrchestrator`, `MapReduceOrchestrator`, `ScatterGatherOrchestrator` (patterns) |
+| `IOrchestrator` | Drives the agent loop | `AgentOrchestrator` (Steps flows), `MapReduceOrchestrator` (the `mapreduce` pattern) |
 | `ISessionStore` | Saves/loads checkpoints | `JsonSessionStore`, `InMemorySessionStore` |
 
 ---
@@ -207,8 +207,6 @@ When adding a new `FailureAction` or `FailureType` value, update:
 | How is a team file loaded and compiled? | `src/Cli/Team/` (`TeamConfigLoader`, `TeamCompiler`, `TeamChecks`, `TeamPrompt`) |
 | How do `fuseraft init` templates work? | `templates/` (built-ins), `src/Cli/Templates/`, `docs/templates.md`, `docs/variables.md` |
 | How does map-reduce work? | `src/Orchestration/MapReduceOrchestrator.cs`, `src/Core/Models/Orchestration/MapReduceConfig.cs` |
-| How does scatter-gather work? | `src/Orchestration/ScatterGatherOrchestrator.cs`, `src/Core/Models/Orchestration/ScatterGatherConfig.cs` |
-| How does adversarial orchestration work? | `src/Orchestration/AdversarialOrchestrator.cs` |
 | Which flow to use, and how each one behaves in depth | `docs/strategies.md` |
 | How do validators work? | `src/Orchestration/Validation/`, full list and config keys in `docs/validators.md` |
 | How are contracts evaluated? | `src/Orchestration/Contracts/ContractEngine.cs` |
