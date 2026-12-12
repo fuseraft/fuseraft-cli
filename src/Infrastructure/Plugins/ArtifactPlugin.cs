@@ -41,6 +41,9 @@ public enum ArtifactFormat
 /// for artifacts with no typed consumer (e.g. <c>preflight.json</c>).
 /// </para>
 /// </summary>
+/// <summary>An <see cref="ArtifactPlugin"/> registration: the plugin name agents list, its one tool, and the full path it writes.</summary>
+public sealed record ArtifactWriterInfo(string Plugin, string ToolName, string Path);
+
 public sealed class ArtifactPlugin
 {
     private readonly string _path;

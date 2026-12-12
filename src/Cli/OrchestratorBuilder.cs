@@ -468,26 +468,26 @@ public static class OrchestratorBuilder
         // — see ArtifactPlugin's doc comment for why each registration still gives its agent
         // exactly one, uniquely-named write function.
         var reconSessionId = sessionId is { Length: > 0 } ? sessionId : "default";
-        pluginRegistry.Register("Conventions", () => new fuseraft.Infrastructure.Plugins.ArtifactPlugin(
+        pluginRegistry.RegisterArtifact("Conventions",
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalConventions, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
-            "write_file_conventions", fuseraft.Infrastructure.Plugins.ReconDescriptions.Conventions));
-        pluginRegistry.Register("DiscoveryBrief", () => new fuseraft.Infrastructure.Plugins.ArtifactPlugin(
+            "write_file_conventions", fuseraft.Infrastructure.Plugins.ReconDescriptions.Conventions);
+        pluginRegistry.RegisterArtifact("DiscoveryBrief",
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalBrownfieldBrief, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
-            "write_file_discovery_brief", fuseraft.Infrastructure.Plugins.ReconDescriptions.DiscoveryBrief));
-        pluginRegistry.Register("Preflight", () => new fuseraft.Infrastructure.Plugins.ArtifactPlugin(
+            "write_file_discovery_brief", fuseraft.Infrastructure.Plugins.ReconDescriptions.DiscoveryBrief);
+        pluginRegistry.RegisterArtifact("Preflight",
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalPreflight, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
-            "write_file_preflight", fuseraft.Infrastructure.Plugins.ReconDescriptions.Preflight));
-        pluginRegistry.Register("Brief", () => new fuseraft.Infrastructure.Plugins.ArtifactPlugin(
+            "write_file_preflight", fuseraft.Infrastructure.Plugins.ReconDescriptions.Preflight);
+        pluginRegistry.RegisterArtifact("Brief",
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalBrief, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
-            "write_file_brief", fuseraft.Infrastructure.Plugins.ReconDescriptions.Brief));
-        pluginRegistry.Register("BriefReview", () => new fuseraft.Infrastructure.Plugins.ArtifactPlugin(
+            "write_file_brief", fuseraft.Infrastructure.Plugins.ReconDescriptions.Brief);
+        pluginRegistry.RegisterArtifact("BriefReview",
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalBriefReview, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
-            "write_file_brief_review", fuseraft.Infrastructure.Plugins.ReconDescriptions.BriefReview));
+            "write_file_brief_review", fuseraft.Infrastructure.Plugins.ReconDescriptions.BriefReview);
 
         // Brownfield: seed the change envelope from the Archaeologist's discovery brief
         // when the brief already exists on disk (written by a prior recon pass).

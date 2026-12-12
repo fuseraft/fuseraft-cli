@@ -64,6 +64,8 @@ public sealed class PluginRegistry : IDisposable
     // Each plugin name maps to a list of factories — almost always one, except "FileSystem",
     // which registers a second object (FileSystemManagementOps) sharing its per-turn state.
     // See RegisterAdditional/TryGetAll.
+    private readonly Dictionary<string, ArtifactWriterInfo> _artifactWriters = new(StringComparer.OrdinalIgnoreCase);
+
     private readonly Dictionary<string, List<Func<object>>> _factories =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -131,21 +133,21 @@ public sealed class PluginRegistry : IDisposable
         // see ArtifactPlugin's doc comment for why one class can serve every recon/planning-style
         // agent without any of them seeing a write function meant for a different agent.
         var defaultArtifactBase = Path.Combine(Directory.GetCurrentDirectory(), ".fuseraft", "state", "sessions", "default");
-        Register("Conventions", () => new ArtifactPlugin(
+        RegisterArtifact("Conventions",
             Path.Combine(defaultArtifactBase, "conventions.json"), ArtifactFormat.Json,
-            "write_file_conventions", ReconDescriptions.Conventions));
-        Register("DiscoveryBrief", () => new ArtifactPlugin(
+            "write_file_conventions", ReconDescriptions.Conventions);
+        RegisterArtifact("DiscoveryBrief",
             Path.Combine(defaultArtifactBase, "brief.brownfield.json"), ArtifactFormat.Json,
-            "write_file_discovery_brief", ReconDescriptions.DiscoveryBrief));
-        Register("Preflight", () => new ArtifactPlugin(
+            "write_file_discovery_brief", ReconDescriptions.DiscoveryBrief);
+        RegisterArtifact("Preflight",
             Path.Combine(defaultArtifactBase, "preflight.json"), ArtifactFormat.Json,
-            "write_file_preflight", ReconDescriptions.Preflight));
-        Register("Brief", () => new ArtifactPlugin(
+            "write_file_preflight", ReconDescriptions.Preflight);
+        RegisterArtifact("Brief",
             Path.Combine(defaultArtifactBase, "brief.json"), ArtifactFormat.Json,
-            "write_file_brief", ReconDescriptions.Brief));
-        Register("BriefReview", () => new ArtifactPlugin(
+            "write_file_brief", ReconDescriptions.Brief);
+        RegisterArtifact("BriefReview",
             Path.Combine(defaultArtifactBase, "brief-review.json"), ArtifactFormat.Json,
-            "write_file_brief_review", ReconDescriptions.BriefReview));
+            "write_file_brief_review", ReconDescriptions.BriefReview);
 
         // Stubs — Configure() replaces these with sandbox-rooted instances.
         RegisterSandboxScopedArtifactPlugins(Directory.GetCurrentDirectory());
@@ -231,21 +233,21 @@ public sealed class PluginRegistry : IDisposable
     /// </summary>
     private void RegisterSandboxScopedArtifactPlugins(string basePath)
     {
-        Register("AuditFindings", () => new ArtifactPlugin(
+        RegisterArtifact("AuditFindings",
             Path.Combine(basePath, FuseraftPaths.LocalAuditFindings), ArtifactFormat.Json,
-            "write_file_audit_findings", ReconDescriptions.AuditFindings));
-        Register("RemediationPlan", () => new ArtifactPlugin(
+            "write_file_audit_findings", ReconDescriptions.AuditFindings);
+        RegisterArtifact("RemediationPlan",
             Path.Combine(basePath, FuseraftPaths.LocalRemediationPlan), ArtifactFormat.Json,
-            "write_file_remediation_plan", ReconDescriptions.RemediationPlan));
-        Register("OpsPlan", () => new ArtifactPlugin(
+            "write_file_remediation_plan", ReconDescriptions.RemediationPlan);
+        RegisterArtifact("OpsPlan",
             Path.Combine(basePath, FuseraftPaths.LocalOpsPlan), ArtifactFormat.Yaml,
-            "write_file_ops_plan", ReconDescriptions.OpsPlan));
-        Register("ResearchFindings", () => new ArtifactPlugin(
+            "write_file_ops_plan", ReconDescriptions.OpsPlan);
+        RegisterArtifact("ResearchFindings",
             Path.Combine(basePath, FuseraftPaths.LocalResearchFindings), ArtifactFormat.Md,
-            "write_file_research_findings", ReconDescriptions.ResearchFindings));
-        Register("ResearchReview", () => new ArtifactPlugin(
+            "write_file_research_findings", ReconDescriptions.ResearchFindings);
+        RegisterArtifact("ResearchReview",
             Path.Combine(basePath, FuseraftPaths.LocalResearchReview), ArtifactFormat.Json,
-            "write_file_research_review", ReconDescriptions.ResearchReview));
+            "write_file_research_review", ReconDescriptions.ResearchReview);
     }
 
     /// <summary>
@@ -260,8 +262,20 @@ public sealed class PluginRegistry : IDisposable
         ArgumentNullException.ThrowIfNull(factory);
         _factories[name] = [factory];
         DisposeCached(name);
+        _artifactWriters.Remove(name);
         return this;
     }
+
+    /// <summary>Registers an <see cref="ArtifactPlugin"/> under <paramref name="name"/> and records where it writes.</summary>
+    public PluginRegistry RegisterArtifact(string name, string path, ArtifactFormat format, string toolName, string description)
+    {
+        Register(name, () => new ArtifactPlugin(path, format, toolName, description));
+        _artifactWriters[name] = new ArtifactWriterInfo(name, toolName, Path.GetFullPath(path));
+        return this;
+    }
+
+    /// <summary>Every registered artifact writer, so a refused write_file to one of their paths can name the right tool.</summary>
+    public IReadOnlyCollection<ArtifactWriterInfo> ArtifactWriters => _artifactWriters.Values;
 
     /// <summary>
     /// Registers an additional plugin factory under an existing name, without replacing what's

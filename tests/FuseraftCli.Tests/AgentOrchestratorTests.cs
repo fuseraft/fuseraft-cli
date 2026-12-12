@@ -189,12 +189,54 @@ public sealed class AgentOrchestratorTests : IDisposable
         Assert.Contains("previous version is kept", refusal);
     }
 
+    // In evals, a Developer that got "outside the configured FileSystem write permissions" for the Planner's
+    // brief took it as the sandbox blocking the task and bounced the run until the Planner declared a blocker.
+    [Fact]
+    public async Task StreamAsync_WritingAnotherAgentsArtifact_IsToldWhoseItIsAndThatItExists()
+    {
+        var brief = Path.Combine(_dir, "state", "brief.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(brief)!);
+        File.WriteAllText(brief, """{"files_to_change":[]}""");
+        var registry = new PluginRegistry(NullLoggerFactory.Instance).RegisterDefaults();
+        registry.RegisterArtifact("Brief", brief, ArtifactFormat.Json, "write_file_brief", "Write the brief.");
+        string? result = null;
+        await using var llm = new ScriptedLlmServer(req =>
+        {
+            if (req.ToolResults == 0) return ScriptedLlmServer.Turn.Call("write_file", new { path = brief, content = "{}" });
+            result ??= req.Messages.Last()!.ToJsonString();
+            return ScriptedLlmServer.Turn.Call("handoff", new { route_keyword = "end" });
+        });
+
+        var orchestrator = Build(llm, $"""
+            team: Built
+            agents:
+              Developer:
+                tools: [FileSystem]
+                instructions: You build.
+            flow:
+              start: Developer
+              steps:
+                Developer:
+                  - to: end
+            security:
+              fileSystemSandboxPath: {_dir}
+              fileSystemPermissions:
+                write: [workspace/**]
+            """, registry);
+
+        await foreach (var _ in orchestrator.StreamAsync("Build it.")) { }
+
+        Assert.Contains("written by another agent with write_file_brief", result);
+        Assert.Contains("read it with read_file", result);
+        Assert.Equal("""{"files_to_change":[]}""", File.ReadAllText(brief));
+    }
+
     private string LogPath => Path.Combine(_dir, "changes.json");
 
     private ChangeLog ReadLog() => JsonSerializer.Deserialize<ChangeLog>(File.ReadAllText(LogPath),
         new JsonSerializerOptions { PropertyNameCaseInsensitive = true })!;
 
-    private AgentOrchestrator Build(ScriptedLlmServer llm, string teamYaml)
+    private AgentOrchestrator Build(ScriptedLlmServer llm, string teamYaml, PluginRegistry? registry = null)
     {
         var teamPath = Path.Combine(_dir, "team.yaml");
         File.WriteAllText(teamPath, teamYaml);
@@ -210,7 +252,7 @@ public sealed class AgentOrchestratorTests : IDisposable
         _disposables.Add(chat);
         return new AgentOrchestrator(
             config,
-            new AgentFactory(chat, new PluginRegistry(NullLoggerFactory.Instance).RegisterDefaults(), changeTracker: tracker,
+            new AgentFactory(chat, registry ?? new PluginRegistry(NullLoggerFactory.Instance).RegisterDefaults(), config.Security, changeTracker: tracker,
                 artifactGuard: ArtifactWriteGuard.For(config.Contracts, config.Validation?.BriefPath)),
             new StrategyFactory(),
             NullLogger<AgentOrchestrator>.Instance,

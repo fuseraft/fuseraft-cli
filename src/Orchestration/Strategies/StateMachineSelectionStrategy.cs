@@ -53,6 +53,10 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
     // Tracks consecutive transition failures keyed by "{state}::{transitionTo}".
     private (string Key, int Count, string LastError)? _transitionFailure;
 
+    // The back-edges already refused once for the current failure. Asking again takes it: a Reviewer whose
+    // approval failed a gate and who judged the work not ready was otherwise held until maxTurns.
+    private readonly HashSet<string> _replanRefused = new(StringComparer.OrdinalIgnoreCase);
+
     // Tracks consecutive turns in the current state without any matching signal.
     // Stored in strategy state (not history) so it survives compaction cycles.
     // Resets on successful transition or when the agent emits any valid signal.
@@ -235,7 +239,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 if (transition.AllContracts.Count == 0
                     && _visitedStates.Contains(transition.To)
                     && _transitionFailure is { } blockedFailure
-                    && blockedFailure.Key.StartsWith(_currentState + "::", StringComparison.OrdinalIgnoreCase))
+                    && blockedFailure.Key.StartsWith(_currentState + "::", StringComparison.OrdinalIgnoreCase)
+                    && _replanRefused.Add($"{blockedFailure.Key}→{transition.To}"))
                 {
                     var blockedTo = blockedFailure.Key[(_currentState.Length + 2)..];
 
@@ -244,7 +249,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                             $"REPLAN BLOCKED — '{_currentState}' → '{blockedTo}' has {blockedFailure.Count} consecutive " +
                             $"contract failure(s). Fix the contract first; routing back to '{transition.To}' is not allowed " +
                             $"until the forward path is clear.\n\n" +
-                            blockedFailure.LastError));
+                            blockedFailure.LastError +
+                            $"\n\nIf the work itself must change before '{blockedTo}' can pass, route to '{transition.To}' again and it will be taken."));
 
                     if (_eventEmitter is not null)
                         _ = _eventEmitter.EmitAsync(EventTypes.ReplanBlocked,
@@ -375,6 +381,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 }
 
                 // Clear failure trackers on successful transition.
+                _replanRefused.Clear();
                 var resolvedFailure = _transitionFailure is { } tf && tf.Key == $"{_currentState}::{transition.To}" ? tf : (ValueTuple<string, int, string>?)null;
                 _transitionFailure = null;
                 _noSignalFailure   = null;

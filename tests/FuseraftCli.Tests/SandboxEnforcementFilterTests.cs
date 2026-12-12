@@ -36,6 +36,71 @@ public sealed class SandboxEnforcementFilterTests : IDisposable
             Write = ["workspace/**", ".fuseraft/tests/**", ".fuseraft/artifacts/**"],
         });
 
+    // ── Artifact paths ─────────────────────────────────────────────────────
+
+    private string BriefPath => Path.Combine(_sandboxRoot, ".fuseraft", "state", "brief.json");
+
+    private SandboxEnforcementFilter MakeArtifactFilter(params string[] agentPlugins) => new(
+        sandboxRoot: _sandboxRoot,
+        fsPermissions: new FileSystemPermissions { Write = ["workspace/**"] },
+        artifactWriters: [new ArtifactWriterInfo("Brief", "write_file_brief", BriefPath)],
+        agentPlugins: agentPlugins);
+
+    [Fact]
+    public void WriteFile_ToAnArtifactThisAgentWrites_NamesItsTool()
+    {
+        var result = MakeArtifactFilter("FileSystem", "Brief").Inspect("write_file",
+            new Dictionary<string, object?> { ["path"] = ".fuseraft/state/brief.json" });
+
+        Assert.Contains("Write it with write_file_brief", result);
+        Assert.Equal(1, result!.Split("[DENIED]").Length - 1);
+        Assert.Contains("not a sandbox problem", result);
+    }
+
+    [Fact]
+    public void WriteFile_ToAnotherAgentsArtifactThatExists_SaysToReadIt()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(BriefPath)!);
+        File.WriteAllText(BriefPath, "{}");
+
+        var result = MakeArtifactFilter("FileSystem").Inspect("patch_file",
+            new Dictionary<string, object?> { ["path"] = BriefPath });
+
+        Assert.Contains("It is not yours to write", result);
+        Assert.Contains("It exists (2 bytes", result);
+        Assert.Contains("read it with read_file", result);
+    }
+
+    [Fact]
+    public void WriteFile_ToAnotherAgentsArtifactThatIsMissing_SaysToAskItsWriter()
+    {
+        var result = MakeArtifactFilter("FileSystem").Inspect("write_file",
+            new Dictionary<string, object?> { ["path"] = BriefPath });
+
+        Assert.Contains("doesn't exist yet", result);
+        Assert.DoesNotContain("read it with read_file", result);
+    }
+
+    [Fact]
+    public void WriteFile_OutsideTheWriteScopeButNotAnArtifact_KeepsTheUsualDenial()
+    {
+        var result = MakeArtifactFilter("FileSystem", "Brief").Inspect("write_file",
+            new Dictionary<string, object?> { ["path"] = "README.md" });
+
+        Assert.Contains("outside the configured FileSystem write permissions", result);
+        Assert.StartsWith("[DENIED] 'README.md'", result);
+    }
+
+    [Fact]
+    public void CopyFile_FromAnArtifact_IsNotAnArtifactWrite()
+    {
+        var result = MakeArtifactFilter("FileSystem").Inspect("copy_file",
+            new Dictionary<string, object?> { ["source"] = BriefPath, ["destination"] = "notes/brief.json" });
+
+        Assert.Contains("outside the configured FileSystem write permissions", result);
+        Assert.DoesNotContain("artifact", result);
+    }
+
     // ── JsonElement argument coercion ──────────────────────────────────────
 
     [Fact]

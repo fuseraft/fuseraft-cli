@@ -83,7 +83,7 @@ public sealed class AgentFactory(
     // after construction completes, so it's unrestricted.
     private AgentMiddlewareBuilder? _middlewareBuilderLazy;
     private AgentMiddlewareBuilder _middlewareBuilder =>
-        _middlewareBuilderLazy ??= new(_logger, changeTracker, securityConfig, governanceKernel, adaptiveTrimTracker, artifactGuard);
+        _middlewareBuilderLazy ??= new(_logger, changeTracker, securityConfig, governanceKernel, adaptiveTrimTracker, artifactGuard, pluginRegistry.ArtifactWriters);
 
     /// <summary>
     /// Returns the number of tool functions registered for the named agent, or 0 if the

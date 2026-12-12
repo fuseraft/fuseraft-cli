@@ -27,7 +27,8 @@ internal sealed class AgentMiddlewareBuilder(
     SecurityConfig? securityConfig,
     GovernanceKernel? governanceKernel,
     AdaptiveTrimTracker? adaptiveTrimTracker = null,
-    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null)
+    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null,
+    IReadOnlyCollection<ArtifactWriterInfo>? artifactWriters = null)
 {
     /// <summary>
     /// Composes the context-trim and adaptive-retry middleware layer around
@@ -528,7 +529,9 @@ internal sealed class AgentMiddlewareBuilder(
                     governanceKernel?.InjectionDetector,
                     ring,
                     securityConfig.ChangeEnvelope,
-                    securityConfig.FileSystemPermissions)
+                    securityConfig.FileSystemPermissions,
+                    artifactWriters,
+                    config.Plugins)
                 .WrapAgent(agent);
         }
 
