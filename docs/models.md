@@ -66,7 +66,7 @@ Any field left empty falls back to auto-detection.
 | `apiKey` | string | — | Literal API key. Takes precedence over `apiKeyEnvVar`. Used by the REPL wizard; not recommended in YAML configs. |
 | `apiKeys` | array | — | Additional literal API keys for pool rotation. See [Credential pool rotation](#credential-pool-rotation). |
 | `apiKeyEnvVars` | array | — | Additional environment variable names each holding an API key, for pool rotation. See [Credential pool rotation](#credential-pool-rotation). |
-| `maxTokens` | int | `0` | Max tokens per response. `0` = use model default. |
+| `maxTokens` | int | `0` | Max tokens per response. `0` = a cap of 32,000, so a model stuck repeating itself can't spend its whole output limit (128K tokens for grok) on one reply. A model that refuses 32,000 as too large is asked again without a cap. |
 | `maxContextTokens` | int | `0` | Input context window limit (≈85% of the model's advertised maximum). Requests that would exceed this value are rejected before the API call — prevents expensive failures on models with hard limits. `0` disables the check. |
 | `maxPayloadBytes` | integer | `0` | Maximum serialized request body size in bytes. When set, the agent middleware estimates the outgoing JSON payload size (content × 1.2 + tool schemas × 1.1 + 2 KB envelope) before each API call and rejects it if it would exceed this limit — preventing HTTP 413 errors from upstream proxies (e.g. nginx). Set to your proxy's `client_max_body_size` minus ~10% headroom. `0` = no limit enforced. |
 | `temperature` | number | — | Sampling temperature (0.0–2.0). Omit for reasoning models that reject this parameter. |

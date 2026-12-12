@@ -116,6 +116,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
     /// <summary>Returns the name of the state the machine is currently in.</summary>
     public string CurrentState => _currentState;
 
+    /// <summary>The agent whose route to <c>end</c> finished the run; null until one does.</summary>
+    public string? FinishedBy { get; private set; }
+
     /// <summary>
     /// Overrides the current state. Used after compaction to restore the machine to the
     /// state it was in before the history was trimmed, preventing a spurious reset to the
@@ -372,6 +375,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 }
 
                 // Clear failure trackers on successful transition.
+                var resolvedFailure = _transitionFailure is { } tf && tf.Key == $"{_currentState}::{transition.To}" ? tf : (ValueTuple<string, int, string>?)null;
                 _transitionFailure = null;
                 _noSignalFailure   = null;
 
@@ -381,6 +385,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     _logger.LogDebug("[StateMachine] Transition '{From}' → '{To}' reached the end of the flow",
                         _currentState, targetState);
                     _visitedStates.Add(_currentState);
+                    FinishedBy    = state.Agent;
                     _currentState = targetState;
                     return null;
                 }
@@ -391,6 +396,13 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 {
                     _history.Add(new ChatMessage(ChatRole.User,
                         $"[fuseraft: {state.Agent} → {nextState.Agent}]"));
+
+                    // An agent that sees the conversation read the earlier gate failure as its own job: one
+                    // run's Developer tried to write the Planner's missing brief, after the Planner had.
+                    if (resolvedFailure is not null)
+                        _history.Add(new ChatMessage(ChatRole.User,
+                            $"[fuseraft: resolved] The gate failure on {state.Agent}'s handoff above is fixed: " +
+                            $"its checks now pass. {nextState.Agent}, it is not yours to act on."));
                 }
 
                 _logger.LogDebug(

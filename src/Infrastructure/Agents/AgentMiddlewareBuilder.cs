@@ -26,7 +26,8 @@ internal sealed class AgentMiddlewareBuilder(
     ChangeTracker? changeTracker,
     SecurityConfig? securityConfig,
     GovernanceKernel? governanceKernel,
-    AdaptiveTrimTracker? adaptiveTrimTracker = null)
+    AdaptiveTrimTracker? adaptiveTrimTracker = null,
+    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null)
 {
     /// <summary>
     /// Composes the context-trim and adaptive-retry middleware layer around
@@ -57,6 +58,10 @@ internal sealed class AgentMiddlewareBuilder(
         // \"any\" are not supported for this model"). After the first rejection this agent asks with auto from then on,
         // so no later request fails the same way or switches tool_choice, which also costs the provider's message cache.
         var forcedToolChoiceRejected = false;
+
+        // A model whose output limit is below DefaultMaxOutputTokens refuses the default cap; after the first refusal
+        // this agent asks without one, as it would have before the default existed.
+        var outputCapRejected = false;
 
         // A model that takes no images refuses every request with one in it, and an image inspect_file opened stays in the
         // history; after the first refusal this agent sends a note in its place from then on.
@@ -115,6 +120,7 @@ internal sealed class AgentMiddlewareBuilder(
 
                     var merged  = chatOptions is not null ? MergeOptions(messages, options, chatOptions) : options;
                     if (forcedToolChoiceRejected) merged = Unforced(merged);
+                    if (outputCapRejected) merged = Uncapped(merged);
                     var baseMsg = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
 
                     // Probe 3: emit a per-inner-call context snapshot after all trimming.
@@ -180,6 +186,12 @@ internal sealed class AgentMiddlewareBuilder(
                         {
                             RecordForcedToolChoiceRejected(ex);
                             merged = Unforced(merged);
+                            attempt--;
+                        }
+                        catch (Exception ex) when (IsDefaultOutputCapRejection(merged, ex))
+                        {
+                            RecordOutputCapRejected(ex);
+                            merged = Uncapped(merged);
                             attempt--;
                         }
                         catch (Exception ex) when (!imagesRejected && ToolImages.AnySent(baseMsg) && IsImageRejection(ex))
@@ -264,6 +276,13 @@ internal sealed class AgentMiddlewareBuilder(
                 config.Name, config.Model.ModelId, ex.Message[..Math.Min(ex.Message.Length, 120)].Replace('\n', ' '));
         }
 
+        void RecordOutputCapRejected(Exception ex)
+        {
+            outputCapRejected = true;
+            logger.LogInformation("{Agent}: {Model} refused the default output cap of {Cap:N0} tokens ({Error}); asking without one from now on",
+                config.Name, config.Model.ModelId, DefaultMaxOutputTokens, ex.Message[..Math.Min(ex.Message.Length, 120)].Replace('\n', ' '));
+        }
+
         void RecordForcedToolChoiceRejected(Exception ex)
         {
             if (forcedToolChoiceRejected) return;
@@ -287,6 +306,7 @@ internal sealed class AgentMiddlewareBuilder(
 
             var merged = chatOptions is not null ? MergeOptions(messages, options, chatOptions) : options;
             if (forcedToolChoiceRejected) merged = Unforced(merged);
+            if (outputCapRejected) merged = Uncapped(merged);
 
             // Pre-trim proactively when limits are known — cheap and always safe up front.
             if (maxContextChars > 0 || maxPayloadBytes > 0)
@@ -344,6 +364,13 @@ internal sealed class AgentMiddlewareBuilder(
                     {
                         RecordForcedToolChoiceRejected(ex);
                         merged = Unforced(merged);
+                        attempt--;
+                        continue;
+                    }
+                    catch (Exception ex) when (IsDefaultOutputCapRejection(merged, ex))
+                    {
+                        RecordOutputCapRejected(ex);
+                        merged = Uncapped(merged);
                         attempt--;
                         continue;
                     }
@@ -485,6 +512,10 @@ internal sealed class AgentMiddlewareBuilder(
         // Ordering: ChangeTracker wraps first so it always observes the final result —
         // including [DENIED] responses from the sandbox — making every tool attempt auditable.
         AIAgent agent = baseAgent;
+
+        // Inside ChangeTracker, so a write the guard refused is logged with the guard's error.
+        if (artifactGuard is not null)
+            agent = artifactGuard.WrapAgent(agent);
 
         if (changeTracker is not null)
             agent = changeTracker.WrapAgent(agent, config.Name);
@@ -952,6 +983,29 @@ internal sealed class AgentMiddlewareBuilder(
     private static bool IsForcedToolChoiceRejection(ChatOptions? options, Exception ex) =>
         options?.ToolMode is RequiredChatToolMode && IsToolChoiceRejection(ex);
 
+    /// <summary>Output cap an orchestration agent gets when its model sets no <c>maxTokens</c>.</summary>
+    // Without one a model can repeat itself to its full output limit: grok's is 128K tokens, about
+    // 20 minutes of a turn nobody can use. Normal replies, tool calls included, stay far below this.
+    public const int DefaultMaxOutputTokens = 32_000;
+
+    internal static bool IsDefaultOutputCapRejection(ChatOptions? options, Exception ex)
+    {
+        if (options?.MaxOutputTokens != DefaultMaxOutputTokens || ex is OperationCanceledException) return false;
+        var text = $"{ex.Message} {ex.InnerException?.Message}";
+        return text.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("max_output_tokens", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("maxOutputTokens", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ChatOptions? Uncapped(ChatOptions? options)
+    {
+        if (options?.MaxOutputTokens != DefaultMaxOutputTokens) return options;
+        var uncapped = options.Clone();
+        uncapped.MaxOutputTokens = null;
+        return uncapped;
+    }
+
     private static ChatOptions? Unforced(ChatOptions? options)
     {
         if (options?.ToolMode is not RequiredChatToolMode) return options;
@@ -1006,25 +1060,17 @@ internal sealed class AgentMiddlewareBuilder(
             _          => ChatToolMode.Auto,
         };
 
-        // Only create options when there is something non-default to configure.
         bool hasToolMode    = toolMode != ChatToolMode.Auto;
         bool hasTemperature = resolved.Temperature is not null;
-        bool hasMaxTokens   = resolved.MaxTokens > 0;
         bool hasTools       = tools.Count > 0;
 
-        if (!hasToolMode && !hasTemperature && !hasMaxTokens && !hasTools)
-            return null;
-
-        var options = new ChatOptions();
+        var options = new ChatOptions { MaxOutputTokens = resolved.MaxTokens > 0 ? resolved.MaxTokens : DefaultMaxOutputTokens };
 
         if (hasTools)
             options.Tools = tools.Cast<AITool>().ToList();
 
         if (hasTemperature)
             options.Temperature = (float)resolved.Temperature!.Value;
-
-        if (hasMaxTokens)
-            options.MaxOutputTokens = resolved.MaxTokens;
 
         if (hasToolMode)
             options.ToolMode = toolMode;

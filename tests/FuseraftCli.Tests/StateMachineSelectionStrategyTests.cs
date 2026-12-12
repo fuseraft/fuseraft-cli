@@ -187,6 +187,18 @@ public sealed class StateMachineSelectionStrategyTests
     }
 
     [Fact]
+    public async Task RouteToEnd_RecordsWhoFinishedTheRun()
+    {
+        var sm = Machine(new TransitionConfig { To = "end", Signal = "end" }, op: null);
+        var history = new List<ChatMessage> { Handoff("Lead", "end") };
+        sm.SetHistory(history);
+        Assert.Null(sm.FinishedBy);
+
+        Assert.Null(await sm.SelectAsync(Pool, history));
+        Assert.Equal("Lead", sm.FinishedBy);
+    }
+
+    [Fact]
     public async Task Approve_NotRequested_NeverAsks()
     {
         var op = new Operator(approve: false);
@@ -217,6 +229,42 @@ public sealed class StateMachineSelectionStrategyTests
         Assert.Null(await sm.TrySelectParallelAsync(Pool, history));
         Assert.Equal("Lead", (await sm.SelectAsync(Pool, history))!.Name);
         Assert.Contains(history, m => m.Text == "[fuseraft:blocked Lead→Join]");
+    }
+
+    [Fact]
+    public async Task GateFailureFixed_TellsTheNextAgentItIsResolved()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"brief-{Guid.NewGuid():N}.json");
+        try
+        {
+            var sm = Machine(new TransitionConfig { To = "A", Signal = "A", Contract = "ready" }, null, [FileContract(file)]);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+            Assert.Equal("Lead", (await sm.SelectAsync(Pool, history))!.Name);
+
+            await File.WriteAllTextAsync(file, "{}");
+            history.Add(Handoff("Lead", "A"));
+            Assert.Equal("A", (await sm.SelectAsync(Pool, history))!.Name);
+
+            Assert.Contains("not yours to act on", history[^1].Text);
+            Assert.Equal("[fuseraft: Lead → A]", history[^2].Text);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task GatePassesFirstTime_AddsNoResolvedNote()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var sm = Machine(new TransitionConfig { To = "A", Signal = "A", Contract = "ready" }, null, [FileContract(file)]);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+            Assert.Equal("A", (await sm.SelectAsync(Pool, history))!.Name);
+            Assert.DoesNotContain(history, m => m.Text?.Contains("[fuseraft: resolved]") == true);
+        }
+        finally { File.Delete(file); }
     }
 
     [Fact]

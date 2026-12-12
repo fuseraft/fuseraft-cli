@@ -26,6 +26,10 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
     /// about host allowlists and cross-host redirects.
     /// </param>
     public LoopbackHttpServer(Func<HttpListenerRequest, HttpListenerResponse, Task> handler, string host = "127.0.0.1")
+        : this((req, res, _) => handler(req, res), host) { }
+
+    /// <summary>A server whose handler also gets the request body it already read; safe with concurrent requests.</summary>
+    public LoopbackHttpServer(Func<HttpListenerRequest, HttpListenerResponse, string, Task> handler, string host = "127.0.0.1")
     {
         Host = host;
         // Picking a free port and then binding it is inherently racy: xUnit runs test classes in
@@ -72,7 +76,7 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
                 lock (Requests)
                     Requests.Add(new Recorded(ctx.Request.HttpMethod, ctx.Request.Url!.AbsolutePath, headers, body));
 
-                try { await handler(ctx.Request, ctx.Response); }
+                try { await handler(ctx.Request, ctx.Response, body); }
                 catch { /* connection torn down mid-response */ }
                 finally { try { ctx.Response.Close(); } catch { } }
             }

@@ -457,7 +457,7 @@ When `handoff` is called, fuseraft ends the agent's tool loop immediately, so th
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `handoff` | `route_keyword`, `goal`, `background`, `constraints` | Finish the turn on one of this step's routes. `goal`, `background` and `constraints` become the next agent's directive, which is all an agent with `sees: handoff` gets besides its artifacts. |
+| `handoff` | `route_keyword`, `goal`, `background`, `constraints`, `report` | Finish the turn on one of this step's routes. `goal`, `background` and `constraints` become the next agent's directive, which is all an agent with `sees: handoff` gets besides its artifacts. `report` carries a block a gate reads from the reply, such as the `reviewJudgement` JSON, for an agent that hands off without writing reply text. |
 
 ---
 

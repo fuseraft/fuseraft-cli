@@ -141,6 +141,17 @@ public sealed class EvidenceStore
         return nodes.Select(n => n.Command!).ToList();
     }
 
+    /// <summary>Commands run in the current session, whatever their exit code.</summary>
+    public async Task<IReadOnlyList<string>> GetRunCommandsAsync(CancellationToken ct = default)
+    {
+        var nodes = await QueryNodes(
+            n => string.Equals(n.NodeType, "CommandRun", StringComparison.OrdinalIgnoreCase)
+              && !string.IsNullOrWhiteSpace(n.Command),
+            ct);
+
+        return nodes.Select(n => n.Command!).ToList();
+    }
+
     /// <summary>
     /// Returns all TestResult nodes from the current session.
     /// </summary>

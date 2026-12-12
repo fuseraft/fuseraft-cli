@@ -40,7 +40,10 @@ public sealed class ContractEngineTestReportFabricationTests : IDisposable
         ]
     };
 
-    private async Task WriteChangesAsync(params string[] succeededCommands)
+    private Task WriteChangesAsync(params string[] succeededCommands) =>
+        WriteChangesAsync(succeededCommands.Select(c => (c, true)).ToArray());
+
+    private async Task WriteChangesAsync(params (string command, bool succeeded)[] commands)
     {
         var changes = new
         {
@@ -52,7 +55,7 @@ public sealed class ContractEngineTestReportFabricationTests : IDisposable
                     sessionId = (string?)null,
                     turnIndex = 0,
                     filesWritten = Array.Empty<string>(),
-                    commandsRun = succeededCommands.Select(c => new { command = c, succeeded = true }).ToArray(),
+                    commandsRun = commands.Select(c => new { command = c.command, succeeded = c.succeeded }).ToArray(),
                 }
             }
         };
@@ -123,6 +126,31 @@ public sealed class ContractEngineTestReportFabricationTests : IDisposable
 
         Assert.False(ok);
         Assert.Contains("fabrication", error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // A negative test ("an unknown city exits 1") runs a command that fails on purpose; it still ran.
+    [Fact]
+    public async Task Passes_When_CitedCommand_RanAndExitedNonZero()
+    {
+        await WriteChangesAsync(("python weather.py London", true), ("python weather.py Atlantis", false));
+        await WriteReportAsync(("known city", "python weather.py London"), ("unknown city exits 1", "python weather.py Atlantis"));
+
+        var (ok, error) = await NewEngine().EvaluateAsync("C");
+
+        Assert.True(ok, error);
+    }
+
+    // Agents paste a multi-line command into the report verbatim, raw newlines and all.
+    [Fact]
+    public async Task Passes_When_Report_HasARawNewlineInsideACitedCommand()
+    {
+        await WriteChangesAsync("python -c \"\nimport sys\nprint(1)\n\"");
+        await File.WriteAllTextAsync(_reportPath,
+            "{\"results\":[{\"criterion\":\"A\",\"status\":\"PASS\",\"command\":\"python -c \\\"\nimport sys\nprint(1)\n\\\"\"}]}");
+
+        var (ok, error) = await NewEngine().EvaluateAsync("C");
+
+        Assert.True(ok, error);
     }
 
     [Fact]

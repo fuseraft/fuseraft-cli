@@ -18,7 +18,7 @@ internal static class HistoryHelpers
         for (int i = fromIndex - 1; i >= 0; i--)
         {
             var msg = history[i];
-            if (msg.Role == ChatRole.User) break;
+            if (OrchestratorHelpers.IsTransitionMarker(msg)) break;
             if (msg.Role != ChatRole.Assistant) continue;
 
             foreach (var item in msg.Contents)
@@ -42,7 +42,7 @@ internal static class HistoryHelpers
         for (int i = fromIndex - 1; i >= 0; i--)
         {
             var msg = history[i];
-            if (msg.Role == ChatRole.User) break;
+            if (OrchestratorHelpers.IsTransitionMarker(msg)) break;
             if (msg.Role != ChatRole.Assistant) continue;
 
             foreach (var item in msg.Contents)
