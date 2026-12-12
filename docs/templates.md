@@ -21,13 +21,13 @@ fuseraft init --list-templates
 | `brownfield` | For a large existing codebase. An Archaeologist maps it and records its conventions once, then Planner → Developer → Reviewer work inside them. |
 | `research` | Researcher gathers cited findings → Critic reviews them for gaps → Writer turns them into the final document. |
 | `debate` | A Proposer argues a position, a Challenger attacks it for up to 3 rounds, and a Moderator writes the verdict. For decisions, not code. |
-| `magentic` | A manager model plans the work and picks which of 5 specialists acts each round. You approve the plan before it runs. |
+| `manager` | A Manager plans the work, keeps a ledger, and hands each step to one of 5 specialists, who report back. The Manager sees only their reports. |
 
 Their sources are in [`templates/`](https://github.com/fuseraft/fuseraft-cli/tree/main/templates), and they're the best examples of how to write one.
 
 Any team file works as a template too, including the [examples](examples.md): `fuseraft init --template config/examples/research-team.yaml`. The markdown agent files it names come with it.
 
-> **Retired templates.** `pipeline` and `greenfield` became `swe`. `data`, `devops` and `audit` are gone: start from `config/examples/etl-pipeline.yaml` or `devops-team.yaml`, or from your own template. Asking for one says where to go instead.
+> **Retired templates.** `pipeline` and `greenfield` became `swe`, and `magentic` became `manager`. `data`, `devops` and `audit` are gone: start from `config/examples/etl-pipeline.yaml` or `devops-team.yaml`, or from your own template. Asking for one says where to go instead.
 
 ---
 

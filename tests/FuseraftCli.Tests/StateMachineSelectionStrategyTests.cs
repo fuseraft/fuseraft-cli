@@ -133,7 +133,6 @@ public sealed class StateMachineSelectionStrategyTests
         public Task<bool> PromptShellCommandAsync(string command) => Task.FromResult(true);
         public Task<bool> PromptToolActionAsync(string plugin, string action, string detail) => Task.FromResult(true);
         public Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent) => Task.FromResult(true);
-        public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
     }
 
     private static AIAgent Agent(string name) => new ChatClientAgent(new NoopChatClient(), instructions: "x", name: name);

@@ -28,7 +28,7 @@ public static class EventTypes
     public const string BackEdgeEscalation   = "back_edge_escalation";
     public const string ReplanBlocked        = "replan_blocked";
 
-    // ── Pattern phases (map-reduce, scatter-gather) ───────────────────────
+    // ── Pattern phases (map-reduce) ───────────────────────────────────────
     public const string PhaseStart           = "phase_start";
     public const string PhaseEnd             = "phase_end";
 
@@ -97,17 +97,6 @@ public static class EventTypes
     public const string SubagentStart    = "subagent_start";
     public const string SubagentEnd      = "subagent_end";
     public const string SubagentToolCall = "subagent_tool_call";
-
-    // ── Magentic orchestrator ────────────────────────────────────────────────
-    public const string MagenticPlan     = "magentic_plan";
-    public const string MagenticComplete = "magentic_complete";
-    public const string MagenticReplan   = "magentic_replan";
-
-    // ── Adversarial orchestrator ─────────────────────────────────────────────
-    public const string AdversarialStageStart   = "adversarial_stage_start";
-    public const string AdversarialStagePass    = "adversarial_stage_pass";
-    public const string AdversarialStageTimeout = "adversarial_stage_timeout";
-    public const string AdversarialComplete     = "adversarial_complete";
 
     // ── Model invocation ─────────────────────────────────────────────────────
     public const string ModelCall     = "model_call";

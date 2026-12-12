@@ -91,14 +91,6 @@ public interface IHumanApprovalService
     async Task<ApprovalAnswer> PromptFileWriteAsync(string action, string path, string oldContent, string newContent, ApprovalOffer offer) =>
         await PromptFileWriteAsync(action, path, oldContent, newContent) ? ApprovalAnswer.Yes : ApprovalAnswer.No;
 
-    /// <summary>
-    /// Prompts the human operator to review a Magentic manager-generated plan.
-    /// Called when <c>Selection.Magentic.EnablePlanReview</c> is true.
-    /// Returns null to approve the plan as-is, or a non-empty string as revision feedback
-    /// which is fed back to the manager for replanning.
-    /// </summary>
-    Task<string?> PromptPlanReviewAsync(string planText);
-
     /// <summary>False where no one can answer a question (piped stdin, the webview, serve), so the ask_user tool isn't offered.</summary>
     bool CanAskQuestions => false;
 

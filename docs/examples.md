@@ -214,25 +214,6 @@ See [Models](models.md) for providers and endpoints.
 
 ---
 
-## Magentic team
-
-**File:** `config/examples/magentic-team.yaml`
-
-A manager model plans the work and picks who works each round, replanning when progress stalls. Agents just do the work; there are no routes to declare.
-
-```yaml
-flow:
-  pattern: magentic
-  model: manager
-  maxRoundCount: 20
-  maxStallCount: 3
-  maxResetCount: 2
-```
-
-See [Flows → magentic](strategies.md#magentic).
-
----
-
 ## With MCP tools
 
 An MCP server's tools, listed under `tools` by the server's name:
@@ -335,7 +316,7 @@ The remote side can be another fuseraft team served with `fuseraft serve --a2a`.
 
 ---
 
-## Scatter-gather: multi-expert review
+## Parallel experts: multi-expert review
 
 Three reviewers assess the same document independently and in parallel; a lead combines their findings.
 
@@ -345,12 +326,20 @@ agents:
   LegalReviewer:     { tools: [FileSystem], instructions: Review the document for legal risk. }
   TechnicalReviewer: { tools: [FileSystem], instructions: Review the document for technical accuracy. }
   BusinessReviewer:  { tools: [FileSystem], instructions: Review the document for business impact. }
+  Coordinator:       { instructions: "Name the document to review and hand it to the reviewers." }
   LeadReviewer:      { instructions: "Combine the three reviews into one verdict, noting disagreements." }
 flow:
-  pattern: scattergather
-  participants: [LegalReviewer, TechnicalReviewer, BusinessReviewer]
-  synthesizer: LeadReviewer
+  start: Coordinator
+  steps:
+    Coordinator:
+      - to: [LegalReviewer, TechnicalReviewer, BusinessReviewer]
+        join: LeadReviewer
+        merge: { strategy: union }
+    LeadReviewer:
+      - to: end
 ```
+
+The Coordinator only hands the document to the panel; see [Flows → Parallel experts](strategies.md#parallel-experts).
 
 ---
 

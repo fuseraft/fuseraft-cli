@@ -55,10 +55,7 @@ public sealed record OrchestratorBuildResult(
 /// </summary>
 internal sealed record OrchestratorKindFlags(
     bool HitlMode,
-    bool UseMagentic,
-    bool UseAdversarial,
-    bool UseMapReduce,
-    bool UseScatterGather);
+    bool UseMapReduce);
 
 /// <summary>
 /// Shared infrastructure collaborators <c>CreateOrchestrator</c> threads into
@@ -169,12 +166,8 @@ public static class OrchestratorBuilder
                 config, loggerFactory, configPath, projectSlug,
                 pluginRegistry, infra.EventEmitter);
 
-        bool useMagentic      = config.Selection.Type.Equals(OrchestratorTypes.Magentic,      StringComparison.OrdinalIgnoreCase);
-        bool useAdversarial   = config.Selection.Type.Equals(OrchestratorTypes.Adversarial,   StringComparison.OrdinalIgnoreCase);
-        bool useMapReduce     = config.Selection.Type.Equals(OrchestratorTypes.MapReduce,     StringComparison.OrdinalIgnoreCase);
-        bool useScatterGather = config.Selection.Type.Equals(OrchestratorTypes.ScatterGather, StringComparison.OrdinalIgnoreCase);
-        var kindFlags = new OrchestratorKindFlags(
-            hitlMode, useMagentic, useAdversarial, useMapReduce, useScatterGather);
+        bool useMapReduce = config.Selection.Type.Equals(OrchestratorTypes.MapReduce, StringComparison.OrdinalIgnoreCase);
+        var kindFlags = new OrchestratorKindFlags(hitlMode, useMapReduce);
 
         var (configAfterStrategy, compactor, skillCurator) = await ValidateAndSelectStrategy(
             config, loggerFactory, chatClientFactory, kindFlags,
@@ -782,17 +775,6 @@ public static class OrchestratorBuilder
         string? readCachePath,
         CancellationToken cancellationToken)
     {
-        // The team compiler has already validated the flow; only the manager model needs
-        // resolving here, since that needs the chat client factory.
-        if (config.Selection.Magentic?.Model is { } managerModel)
-        {
-            try { chatClientFactory.Resolve(managerModel); }
-            catch (InvalidOperationException ex)
-            {
-                throw new InvalidOperationException($"Magentic manager has an unresolvable model: {ex.Message}", ex);
-            }
-        }
-
         // For state-machine configs with an active StateProjector, prepend execution_state
         // and investigation_log as the first context sources for every agent that does not
         // already declare them. This ensures build failures, compiler errors, failed attempts,
@@ -860,9 +842,9 @@ public static class OrchestratorBuilder
                     $"less than advanced.compaction.triggerTurnCount ({compactionConfig.TriggerTurnCount}).");
 
             var summaryModel = compactionConfig.Model ?? config.Agents[0].Model;
-            // Magentic, adversarial, and map-reduce sessions have no brief.json or change log,
-            // so the workflow-specific resumption note is suppressed to avoid wasting tokens.
-            bool suppressResumptionNote = flags.UseMagentic || flags.UseAdversarial || flags.UseMapReduce || flags.UseScatterGather;
+            // Map-reduce sessions have no brief.json or change log, so the workflow-specific
+            // resumption note is suppressed to avoid wasting tokens.
+            bool suppressResumptionNote = flags.UseMapReduce;
             var resumptionNote = suppressResumptionNote ? null : ConversationCompactor.WorkflowResumptionNote;
             var changeLogPath  = suppressResumptionNote ? null
                 : (config.Validation?.ChangeLogPath ?? config.ChangeTracking?.Path);
@@ -1042,42 +1024,13 @@ public static class OrchestratorBuilder
         // the state machine selector.
         IOrchestrator orchestrator;
 
-        if (flags.UseAdversarial)
-        {
-            var advLogger = loggerFactory.CreateLogger<AdversarialOrchestrator>();
-            orchestrator  = new AdversarialOrchestrator(
-                config, agentFactory, advLogger,
-                changeTracker, eventEmitter, governanceKernel);
-        }
-        else if (flags.UseMapReduce)
+        if (flags.UseMapReduce)
         {
             var mrLogger = loggerFactory.CreateLogger<MapReduceOrchestrator>();
             orchestrator  = new MapReduceOrchestrator(
                 config, agentFactory, mrLogger,
                 changeTracker, eventEmitter, governanceKernel,
                 flags.HitlMode ? humanApprovalService : null,
-                contextPipeline, knowledgeStore);
-        }
-        else if (flags.UseScatterGather)
-        {
-            var sgLogger = loggerFactory.CreateLogger<ScatterGatherOrchestrator>();
-            orchestrator  = new ScatterGatherOrchestrator(
-                config, agentFactory, sgLogger,
-                changeTracker, eventEmitter, governanceKernel,
-                flags.HitlMode ? humanApprovalService : null,
-                contextPipeline, knowledgeStore);
-        }
-        else if (flags.UseMagentic)
-        {
-            var magCfg        = config.Selection.Magentic!;           // validated above
-            var managerModel  = chatClientFactory.Resolve(magCfg.Model!);
-            var managerClient = chatClientFactory.Create(managerModel);
-            var magLogger     = loggerFactory.CreateLogger<MagenticOrchestrator>();
-
-            orchestrator = new MagenticOrchestrator(
-                config, agentFactory, managerClient, magLogger,
-                flags.HitlMode ? humanApprovalService : null,
-                changeTracker, eventEmitter, governanceKernel,
                 contextPipeline, knowledgeStore);
         }
         else

@@ -125,10 +125,7 @@ public static class TeamSchema
         var flows = new JsonArray(steps);
         foreach (var (name, schema) in new (string, JsonObject)[]
         {
-            ("magentic",      Export<MagenticManagerConfig>()),
-            ("adversarial",   Export<AdversarialConfig>()),
             ("mapreduce",     Export<MapReduceConfig>()),
-            ("scattergather", Export<ScatterGatherConfig>()),
         })
         {
             ((JsonObject)schema["properties"]!)["pattern"] = new JsonObject { ["const"] = name };

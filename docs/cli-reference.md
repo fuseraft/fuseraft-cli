@@ -1313,7 +1313,7 @@ fuseraft validate <path> [options]
 2. It loads as a team file: every field is known, every agent, artifact and step a flow names is declared, every gate is a real check with valid options, artifact shapes are well formed, and the flow can reach `end`. A file in the old `Orchestration:` format is reported as no longer supported.
 3. Every agent has a model, or a default model is set in `~/.fuseraft/config`; a model ID with no known provider prefix has an `endpoint`.
 4. `functionChoice`, `trustScore` and `contextWindow` values are in range.
-5. Pattern flows have sensible limits (e.g. `magentic` `maxRoundCount` ≥ 1, `mapreduce` `maxSplitterRetries` ≥ 1).
+5. A `mapreduce` flow has sensible limits (e.g. `maxSplitterRetries` ≥ 1).
 6. `advanced` sections are consistent (e.g. `contextBudget.cutoverAt` needs `compaction`; `telemetry.otlpEndpoint` is a valid URI).
 7. MCP servers are complete for their transport, and `security.shellPolicy.AllowMode` is valid.
 8. With `--strict`: every tool group in an agent's `tools` is registered.
@@ -1326,7 +1326,7 @@ fuseraft validate <path> [options]
 
 **`--check-connectivity` / `-c`**
 
-After all static checks, makes a 1-token chat request to each unique provider endpoint. Providers are deduplicated by `(endpoint, modelId, apiKey)` so a config with five agents on the same Claude model only hits Anthropic once. Covers all model slots: agent models, LLM/Magentic selection models, and the compaction model.
+After all static checks, makes a 1-token chat request to each unique provider endpoint. Providers are deduplicated by `(endpoint, modelId, apiKey)` so a config with five agents on the same Claude model only hits Anthropic once. Covers every model slot: agent models and the compaction model.
 
 ```bash
 fuseraft validate .fuseraft/config/orchestration.yaml --check-connectivity
@@ -1470,9 +1470,9 @@ fuseraft init [output] [options]
 | `brownfield` | An Archaeologist maps an existing codebase and its conventions once, then Planner → Developer → Reviewer work inside them. |
 | `research` | Researcher gathers cited findings → Critic reviews them for gaps → Writer produces the final document. |
 | `debate` | Proposer argues a position → Challenger attacks it → Moderator writes the verdict. |
-| `magentic` | A manager model plans the work and coordinates five specialists dynamically; you approve the plan first. |
+| `manager` | A Manager plans the work, keeps a ledger and hands each step to one of five specialists, who report back. |
 
-Your own templates and the project's (`.fuseraft/templates/`) appear alongside these, and can replace one by using its name. See [Templates](templates.md) to write and share one, and [`fuseraft templates`](#fuseraft-templates) to manage them. `pipeline`, `greenfield`, `data`, `devops` and `audit` were retired; asking for one says what to use instead.
+Your own templates and the project's (`.fuseraft/templates/`) appear alongside these, and can replace one by using its name. See [Templates](templates.md) to write and share one, and [`fuseraft templates`](#fuseraft-templates) to manage them. `pipeline`, `greenfield`, `data`, `devops`, `audit` and `magentic` were retired; asking for one says what to use instead.
 
 **Model auto-detection**
 

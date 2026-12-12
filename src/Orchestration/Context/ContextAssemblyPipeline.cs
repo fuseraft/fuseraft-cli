@@ -210,7 +210,7 @@ public sealed class ContextAssemblyPipeline : IContextAssemblyPipeline
             // ContextRebuilder. The IsCompactionSummary flag lives only on AgentMessage and is
             // lost when replayed into the shared ChatMessage history — detect by a marker that
             // is actually present in every summary format (unlike "RESUMPTION NOTE:", which is
-            // an optional trailing footer, not a prefix, and never appears at all for Magentic
+            // an optional trailing footer, not a prefix, and never appears at all for map-reduce
             // sessions or "intent" mode — this check could never fire). The CONVERSATION SUMMARY
             // header can itself be preceded by a prefix block (reasoning/symbol/objective/brief/
             // exploration), so these are substring checks, not StartsWith.

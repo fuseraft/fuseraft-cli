@@ -57,7 +57,14 @@ public static class TeamCompiler
             CheckHeaders(model.FalloverModels![i], $"{at}.falloverModels[{i}]");
     }
 
-    private static readonly string[] Patterns = ["magentic", "adversarial", "mapreduce", "scattergather"];
+    private static readonly string[] Patterns = ["mapreduce"];
+
+    private static readonly Dictionary<string, (string Shape, string Anchor)> RemovedPatterns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["magentic"]      = ("a manager agent with a route to each worker and each worker's route back", "a-manager-and-workers"),
+        ["adversarial"]   = ("a generator and a critic that routes back with maxRevisits", "generate-and-critique"),
+        ["scattergather"] = ("a parallel edge (to: [A, B, C]) with a join agent", "parallel-experts"),
+    };
 
     internal static readonly HashSet<string> AdvancedTopLevel = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -152,6 +159,10 @@ public static class TeamCompiler
     private static CompiledFlow CompilePattern(TeamConfig team, Dictionary<string, JsonElement> props)
     {
         var pattern = props["Pattern"].GetString()?.ToLowerInvariant() ?? "";
+        if (RemovedPatterns.TryGetValue(pattern, out var removed))
+            throw new TeamConfigException(
+                $"flow.pattern: '{pattern}' is no longer a pattern. Write it as steps: {removed.Shape}. " +
+                $"See https://fuseraft.ai/fuseraft-cli/strategies/#{removed.Anchor}");
         if (!Patterns.Contains(pattern))
             throw new TeamConfigException($"flow.pattern: '{pattern}' isn't a pattern. Use {string.Join(", ", Patterns)}, or write steps.");
 
@@ -171,32 +182,6 @@ public static class TeamCompiler
         var selection = new SelectionStrategyConfig { Type = pattern };
         switch (pattern)
         {
-            case "magentic":
-            {
-                if (rest.TryGetValue("Model", out var model) && model.ValueKind == JsonValueKind.String)
-                    rest["Model"] = JsonSerializer.SerializeToElement(new { ModelId = model.GetString() });
-                var cfg = TeamConfigLoader.Deserialize<MagenticManagerConfig>(JsonSerializer.SerializeToElement(rest), at);
-                if (cfg.Model is null) throw new TeamConfigException($"{at}: model is required; the manager plans and picks who works next.");
-                if (cfg.MaxRoundCount < 1) throw new TeamConfigException($"{at}: maxRoundCount must be at least 1 (got {cfg.MaxRoundCount}).");
-                if (cfg.MaxStallCount < 1) throw new TeamConfigException($"{at}: maxStallCount must be at least 1 (got {cfg.MaxStallCount}).");
-                if (cfg.MaxResetCount < 0) throw new TeamConfigException($"{at}: maxResetCount must be >= 0 (got {cfg.MaxResetCount}).");
-                selection = selection with { Magentic = cfg };
-                break;
-            }
-            case "adversarial":
-            {
-                var cfg = TeamConfigLoader.Deserialize<AdversarialConfig>(body, at);
-                if (cfg.Stages.Count == 0) throw new TeamConfigException($"{at}: stages needs at least one generator/critic pair.");
-                if (cfg.Rounds < 1) throw new TeamConfigException($"{at}: rounds must be at least 1 (got {cfg.Rounds}).");
-                if (string.IsNullOrWhiteSpace(cfg.PassKeyword)) throw new TeamConfigException($"{at}: passKeyword can't be empty.");
-                foreach (var stage in cfg.Stages)
-                {
-                    RequireAgent(stage.Generator, "stages[].generator");
-                    RequireAgent(stage.Critic, "stages[].critic");
-                }
-                selection = selection with { Adversarial = cfg };
-                break;
-            }
             case "mapreduce":
             {
                 var cfg = TeamConfigLoader.Deserialize<MapReduceConfig>(body, at);
@@ -207,16 +192,6 @@ public static class TeamCompiler
                 if (cfg.MaxSplitterRetries < 1) throw new TeamConfigException($"{at}: maxSplitterRetries must be at least 1 (got {cfg.MaxSplitterRetries}).");
                 if (string.IsNullOrWhiteSpace(cfg.ItemsJsonPath)) throw new TeamConfigException($"{at}: itemsJsonPath can't be empty.");
                 selection = selection with { MapReduce = cfg };
-                break;
-            }
-            case "scattergather":
-            {
-                var cfg = TeamConfigLoader.Deserialize<ScatterGatherConfig>(body, at);
-                if (cfg.Participants.Count == 0) throw new TeamConfigException($"{at}: participants needs at least one agent.");
-                foreach (var p in cfg.Participants) RequireAgent(p, "participants[]");
-                RequireAgent(cfg.Synthesizer, "synthesizer");
-                if (cfg.MaxConcurrency < 0) throw new TeamConfigException($"{at}: maxConcurrency must be >= 0 (got {cfg.MaxConcurrency}); use 0 for unlimited.");
-                selection = selection with { ScatterGather = cfg };
                 break;
             }
         }
@@ -447,10 +422,7 @@ public static class TeamCompiler
         if (agent.RemoteAgent is null && string.IsNullOrWhiteSpace(agent.Instructions))
             throw new TeamConfigException($"{at}.instructions: required; say what this agent does and how.");
 
-        var magentic = flow.Selection.Type == "magentic";
-        if (magentic && agent.Sees?.Equals("handoff", StringComparison.OrdinalIgnoreCase) == true)
-            throw new TeamConfigException($"{at}.sees: the magentic pattern needs every agent to see the conversation; remove sees or use conversation.");
-        var isolation = (agent.Sees ?? (magentic ? "conversation" : "handoff")).ToLowerInvariant() switch
+        var isolation = (agent.Sees ?? "handoff").ToLowerInvariant() switch
         {
             "handoff"      => AgentIsolation.Fresh,
             "conversation" => AgentIsolation.Shared,

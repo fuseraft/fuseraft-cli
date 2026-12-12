@@ -328,46 +328,6 @@ public class ValidateConfigCommandTests : IDisposable
         """;
 
     [Fact]
-    public async Task Magentic_Valid_Returns0()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: magentic\nModel: manager", "A, B")));
-
-        Assert.Equal(0, exit);
-        NoErrors(issues);
-    }
-
-    [Theory]
-    [InlineData("MaxRoundCount: 0", "maxRoundCount must be at least 1")]
-    [InlineData("MaxStallCount: 0", "maxStallCount must be at least 1")]
-    [InlineData("MaxResetCount: -1", "maxResetCount must be >= 0")]
-    public async Task Magentic_BadLimits_Error(string field, string message)
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern($"Pattern: magentic\nModel: manager\n{field}", "A")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, message);
-    }
-
-    [Fact]
-    public async Task Magentic_WithoutModel_Errors()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: magentic", "A")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "magentic");
-    }
-
-    [Fact]
-    public async Task Magentic_HandoffSees_Errors()
-    {
-        var yaml = Pattern("Pattern: magentic\nModel: manager", "A").Replace("Instructions: ok,", "Instructions: ok, Sees: handoff,");
-        var (exit, issues, _) = await Validate(Yaml(yaml));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "needs every agent to see the conversation");
-    }
-
-    [Fact]
     public async Task MapReduce_Valid_Returns0()
     {
         var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R")));
@@ -392,24 +352,6 @@ public class ValidateConfigCommandTests : IDisposable
 
         Assert.Equal(1, exit);
         HasError(issues, "maxSplitterRetries must be at least 1");
-    }
-
-    [Fact]
-    public async Task ScatterGather_Valid_Returns0()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: scattergather\nParticipants: [S, M]\nSynthesizer: R")));
-
-        Assert.Equal(0, exit);
-        NoErrors(issues);
-    }
-
-    [Fact]
-    public async Task ScatterGather_NoParticipants_Errors()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: scattergather\nParticipants: []\nSynthesizer: R")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "participants needs at least one agent");
     }
 
     [Fact]

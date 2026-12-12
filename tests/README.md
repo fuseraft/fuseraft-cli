@@ -31,7 +31,6 @@ dotnet test tests/FuseraftCli.Tests
 | `AnyFileWrittenValidatorTests.cs` | The `anyFileWritten` gate: a file written this turn, or a matching shell command |
 | `HttpPluginTests.cs` | `HttpPlugin` GET/POST tools, error handling, and response mapping |
 | `JsonSessionStoreTests.cs` | `JsonSessionStore` persists and restores session state |
-| `MagenticOrchestratorTests.cs` | Magentic orchestrator turn loop and termination conditions |
 | `MemoryExtractorTests.cs` | Memory extractor parses facts from model responses |
 | `MemoryStoreTests.cs` | `MemoryStore` CRUD and scoped recall |
 | `ProcessHelperTests.cs` | `ProcessHelper` captures stdout/stderr and exit codes |

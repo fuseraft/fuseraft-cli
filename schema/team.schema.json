@@ -80,78 +80,6 @@
         {
           "type": "object",
           "properties": {
-            "model": {
-              "$ref": "#/$defs/model"
-            },
-            "instructions": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "maxRoundCount": {
-              "type": "integer"
-            },
-            "maxStallCount": {
-              "type": "integer"
-            },
-            "maxResetCount": {
-              "type": "integer"
-            },
-            "enablePlanReview": {
-              "type": "boolean"
-            },
-            "pattern": {
-              "const": "magentic"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "pattern"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "stages": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "generator": {
-                    "type": "string"
-                  },
-                  "critic": {
-                    "type": "string"
-                  },
-                  "label": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "additionalProperties": false
-              }
-            },
-            "rounds": {
-              "type": "integer"
-            },
-            "passKeyword": {
-              "type": "string"
-            },
-            "pattern": {
-              "const": "adversarial"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "pattern"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
             "splitter": {
               "type": "string"
             },
@@ -172,30 +100,6 @@
             },
             "pattern": {
               "const": "mapreduce"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "pattern"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "participants": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "synthesizer": {
-              "type": "string"
-            },
-            "maxConcurrency": {
-              "type": "integer"
-            },
-            "pattern": {
-              "const": "scattergather"
             }
           },
           "additionalProperties": false,

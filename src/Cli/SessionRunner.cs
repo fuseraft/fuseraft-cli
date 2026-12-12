@@ -12,7 +12,6 @@ using fuseraft.Infrastructure.Plugins;
 using fuseraft.Core.Models;
 using fuseraft.Orchestration;
 using fuseraft.Orchestration.Strategies;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli;
 
@@ -876,7 +875,6 @@ public sealed class SessionRunner(
         checkpoint.LastUpdatedAt = DateTime.UtcNow;
         if (postmortemWriter is not null)
             try { await postmortemWriter.RecordTurnAsync(msg); } catch { }
-        if (orchestrator is MagenticOrchestrator mo) checkpoint.MagenticState = mo.CurrentState;
         try
         {
             await sessionStore.SaveAsync(checkpoint, ct);

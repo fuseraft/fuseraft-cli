@@ -284,22 +284,15 @@ public class TeamCompilerTests : IDisposable
         Assert.Equal(4, cfg.Selection.MapReduce!.MaxConcurrency);
     }
 
-    [Fact]
-    public void Pattern_Magentic_DefaultsAgentsToConversation()
+    [Theory]
+    [InlineData("magentic", "#a-manager-and-workers")]
+    [InlineData("adversarial", "#generate-and-critique")]
+    [InlineData("scattergather", "#parallel-experts")]
+    public void RemovedPattern_PointsToItsStepsRecipe(string pattern, string anchor)
     {
-        var cfg = Compile("""
-            Team: G
-            Models:
-              manager: { ModelId: gpt-5 }
-            Agents:
-              A: { Instructions: a }
-            Flow:
-              Pattern: magentic
-              Model: manager
-            """);
-
-        Assert.Equal("manager", cfg.Selection.Magentic!.Model!.ModelId);
-        Assert.Equal(AgentIsolation.Shared, cfg.Agents.Single().Isolation);
+        var message = Fails($"Team: G\nAgents:\n  A: {{ Instructions: a }}\nFlow:\n  Pattern: {pattern}\n").Message;
+        Assert.Contains("no longer a pattern", message);
+        Assert.Contains(anchor, message);
     }
 
     [Fact]
@@ -515,17 +508,6 @@ public class TeamCompilerTests : IDisposable
         var cfg = Compile(Minimal + "\nAdvanced:\n  Compaction:\n    Model: fast\n");
         Assert.Equal("fast", cfg.Compaction!.Model!.ModelId);
     }
-
-    [Fact]
-    public void Pattern_Magentic_RejectsHandoffAgents() =>
-        Assert.Contains("needs every agent to see the conversation", Fails("""
-            Team: G
-            Agents:
-              A: { Instructions: a, Sees: handoff }
-            Flow:
-              Pattern: magentic
-              Model: gpt-5
-            """).Message);
 
     [Fact]
     public void ParallelMerge_RankedWithoutAgent_IsRejected() =>

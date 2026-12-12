@@ -152,14 +152,7 @@ public static class OrchestratorConfigLoader
 
         var models = config.Models.ToDictionary(kv => kv.Key, kv => Fill(kv.Value));
 
-        var sel = config.Selection with
-        {
-            Magentic = config.Selection.Magentic is not null
-                ? config.Selection.Magentic with { Model = config.Selection.Magentic.Model is not null ? Fill(config.Selection.Magentic.Model) : null }
-                : null,
-        };
-
-        return config with { Agents = agents, Models = models, Selection = sel, Telemetry = telemetry };
+        return config with { Agents = agents, Models = models, Telemetry = telemetry };
     }
 
     // Injects an OS keychain key as a literal ApiKey on every model config that has neither
@@ -174,7 +167,6 @@ public static class OrchestratorConfigLoader
 
         var all = config.Agents.Select(a => a.Model)
             .Concat(config.Models.Values)
-            .Append(config.Selection.Magentic?.Model)
             .OfType<ModelConfig>()
             .Where(NeedsKey)
             .ToList();
@@ -216,14 +208,7 @@ public static class OrchestratorConfigLoader
 
         var agents = config.Agents.Select(a => a with { Model = fill(a.Model) }).ToList();
         var models  = config.Models.ToDictionary(kv => kv.Key, kv => fill(kv.Value));
-        var sel     = config.Selection with
-        {
-            Magentic = config.Selection.Magentic is not null
-                ? config.Selection.Magentic with { Model = config.Selection.Magentic.Model is not null ? fill(config.Selection.Magentic.Model) : null }
-                : null,
-        };
-
-        return config with { Agents = agents, Models = models, Selection = sel };
+        return config with { Agents = agents, Models = models };
     }
 
     private static string OriginOf(ModelConfig m) =>

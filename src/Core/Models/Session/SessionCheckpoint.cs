@@ -57,12 +57,6 @@ public record SessionCheckpoint
     public string? CurrentStateName { get; set; }
 
     /// <summary>
-    /// Magentic orchestration loop state, persisted so a paused session can resume
-    /// mid-plan without re-running fact-gathering. Null for non-Magentic sessions.
-    /// </summary>
-    public MagenticCheckpointState? MagenticState { get; set; }
-
-    /// <summary>
     /// Structured goal, constraints, and active file targets for this session.
     /// Populated from the raw <see cref="Task"/> string at session start and updated
     /// incrementally as agents write files. Null for sessions started before this field
@@ -76,38 +70,6 @@ public record SessionCheckpoint
     /// or sessions where no compaction has occurred.
     /// </summary>
     public StateMachineCheckpointState? StateMachineState { get; set; }
-}
-
-/// <summary>
-/// Snapshot of the MagenticOrchestrator's loop counters taken before each checkpoint save.
-/// Allows the orchestrator to resume at the correct round without replaying the planning phase.
-/// </summary>
-public record MagenticCheckpointState
-{
-    /// <summary>The current plan text produced by the manager.</summary>
-    public string? CurrentPlan { get; init; }
-
-    /// <summary>
-    /// Structured step list parsed from <see cref="CurrentPlan"/>.
-    /// Null when the manager did not emit a JSON step block, or for sessions started
-    /// before this field was introduced (backward compatible).
-    /// </summary>
-    public PlanStep[]? CurrentPlanSteps { get; init; }
-
-    /// <summary>Inner-loop round index at checkpoint time.</summary>
-    public int RoundIndex { get; init; }
-
-    /// <summary>Consecutive stall count at checkpoint time.</summary>
-    public int StallCount { get; init; }
-
-    /// <summary>Replan cycle count at checkpoint time.</summary>
-    public int ResetCount { get; init; }
-
-    /// <summary>
-    /// True when the checkpoint was taken while waiting for HITL plan review.
-    /// The orchestrator re-emits the plan review prompt on resume.
-    /// </summary>
-    public bool AwaitingPlanReview { get; init; }
 }
 
 /// <summary>

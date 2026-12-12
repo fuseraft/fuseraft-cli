@@ -1,11 +1,11 @@
 ---
 title: "Models & Providers"
-description: "The Model field on any agent (or on a magentic Flow, Compaction or SkillCuration) accepts three forms:"
+description: "The Model field on any agent (or on Compaction or SkillCuration) accepts three forms:"
 ---
 
 ## Specifying a model
 
-The `model` field on any agent (or on a `magentic` flow, `advanced.compaction` or `advanced.skillCuration`) accepts three forms:
+The `model` field on any agent (or on `advanced.compaction` or `advanced.skillCuration`) accepts three forms:
 
 ### 1. Plain string — auto-detection
 
