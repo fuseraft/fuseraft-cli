@@ -64,6 +64,21 @@ public sealed class IncludedRootsStateTests
     }
 
     [Fact]
+    public void TryAdd_DropsATrailingSeparator_ButKeepsTheFilesystemRoot()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var state = new IncludedRootsState();
+
+        Assert.True(state.TryAdd("/w/fuseraft-vscode/"));
+        Assert.False(state.TryAdd("/w/fuseraft-vscode"));
+        Assert.Equal(["/w/fuseraft-vscode"], state.Snapshot());
+
+        var root = new IncludedRootsState();
+        Assert.True(root.TryAdd("/"));
+        Assert.Equal(["/"], root.Snapshot());
+    }
+
+    [Fact]
     public void RealInstance_TryAdd_DoesPersist()
     {
         var state = new IncludedRootsState();

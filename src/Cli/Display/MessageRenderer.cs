@@ -42,51 +42,7 @@ public static class MessageRenderer
         IReadOnlyList<string>? includedRoots = null,
         string? shell = null)
     {
-        var ver = typeof(MessageRenderer).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion ?? "1.0.0";
-        // Strip git hash suffix: "1.0.0+abc1234…" → "1.0.0"
-        var semver = ver.Contains('+') ? ver[..ver.IndexOf('+')] : ver;
-
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string ToDisplayPath(string p) =>
-            p.StartsWith(home, StringComparison.Ordinal) ? "~" + p[home.Length..] : p;
-        var displayPath = ToDisplayPath(cwd);
-
-        var pluginList = string.Join(", ", pluginNames);
-
-        // Labels are right-padded so values align at column 10.
-        var branchLine = branch is not null
-            ? $"[dim]Branch:[/]   {Markup.Escape(branch)}\n"
-            : string.Empty;
-        var includedLine = includedRoots is { Count: > 0 }
-            ? $"[dim]Included:[/] {Markup.Escape(string.Join(", ", includedRoots.Select(ToDisplayPath)))}\n"
-            : string.Empty;
-
-        var shellLine = shell is not null
-            ? $"[dim]Shell:[/]    {Markup.Escape(shell)}\n"
-            : string.Empty;
-
-        var content = new Markup(
-            $"[bold]fuseraft[/] [dim]- model-agnostic coding agent (v{Markup.Escape(semver)})[/]\n" +
-            $"\n" +
-            $"[dim]Model:[/]    {Markup.Escape(modelId)}\n" +
-            $"[dim]Path:[/]     {Markup.Escape(displayPath)}\n" +
-            $"{includedLine}" +
-            $"{branchLine}" +
-            $"{shellLine}" +
-            $"[dim]Plugins:[/]  {Markup.Escape(pluginList)}\n" +
-            $"[dim]Session:[/]  {Markup.Escape(sessionId)}\n" +
-            $"\n" +
-            $"[dim]Memories: {memoryCount}, Skills: {skillCount}[/]"
-        );
-
-        var panel = new Panel(content)
-        {
-            Border      = BoxBorder.Rounded,
-            BorderStyle = new Style(Color.Grey),
-            Padding     = new Padding(1, 0),
-        };
+        var panel = BuildReplHeader(modelId, cwd, pluginNames, sessionId, memoryCount, skillCount, branch, includedRoots, shell);
 
         AnsiConsole.WriteLine();
         AnsiConsole.Write(panel);
@@ -97,6 +53,59 @@ public static class MessageRenderer
 
         AnsiConsole.MarkupLine(" [dim]Tip: Use /help to see commands.[/]");
         AnsiConsole.WriteLine();
+    }
+
+    /// <summary>The start-up panel; each value wraps within its own column so long lines stay aligned.</summary>
+    internal static Panel BuildReplHeader(
+        string modelId,
+        string cwd,
+        IEnumerable<string> pluginNames,
+        string sessionId,
+        int memoryCount,
+        int skillCount,
+        string? branch = null,
+        IReadOnlyList<string>? includedRoots = null,
+        string? shell = null)
+    {
+        var ver = typeof(MessageRenderer).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion ?? "1.0.0";
+        // Strip git hash suffix: "1.0.0+abc1234…" → "1.0.0"
+        var semver = ver.Contains('+') ? ver[..ver.IndexOf('+')] : ver;
+
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        string ToDisplayPath(string p) =>
+            p.StartsWith(home, StringComparison.Ordinal) ? "~" + p[home.Length..] : p;
+
+        var grid = new Grid()
+            .AddColumn(new GridColumn().NoWrap().PadRight(1))
+            .AddColumn(new GridColumn());
+        void Row(string label, string value) =>
+            grid.AddRow(new Markup(label.Length > 0 ? $"[dim]{label}[/]" : ""), new Text(value));
+
+        Row("Model:", modelId);
+        Row("Path:", ToDisplayPath(cwd));
+        if (includedRoots is { Count: > 0 })
+            for (var i = 0; i < includedRoots.Count; i++)
+                Row(i == 0 ? "Included:" : "", ToDisplayPath(includedRoots[i]));
+        if (branch is not null) Row("Branch:", branch);
+        if (shell is not null) Row("Shell:", shell);
+        Row("Plugins:", string.Join(", ", pluginNames));
+        Row("Session:", sessionId);
+
+        var content = new Rows(
+            new Markup($"[bold]fuseraft[/] [dim]- model-agnostic coding agent (v{Markup.Escape(semver)})[/]"),
+            Text.Empty,
+            grid,
+            Text.Empty,
+            new Markup($"[dim]Memories: {memoryCount}, Skills: {skillCount}[/]"));
+
+        return new Panel(content)
+        {
+            Border      = BoxBorder.Rounded,
+            BorderStyle = new Style(Color.Grey),
+            Padding     = new Padding(1, 0),
+        };
     }
 
     // Config summary
