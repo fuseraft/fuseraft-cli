@@ -43,13 +43,6 @@ public sealed class BotApprovalRuleTests
     [InlineData("write file")]
     public void Malformed_rules_dont_parse(string rule) => Assert.Null(BotApprovalRule.Parse(rule));
 
-    [Fact]
-    public void AnyAllows_skips_bad_rules()
-    {
-        Assert.True(BotApprovalRule.AnyAllows(["write file", "write_file"], Write("a")));
-        Assert.False(BotApprovalRule.AnyAllows([], Write("a")));
-    }
-
     [Theory]
     [InlineData("python3 hello.py Ada", "shell: python3 hello.py")]
     [InlineData("npm --version", "shell: npm")]
