@@ -2,7 +2,6 @@ using System.Diagnostics;
 using AgentGovernance.Sre;
 using Spectre.Console;
 using fuseraft.Cli.Commands.Repl;
-using fuseraft.Cli.DevUI;
 using fuseraft.Cli.Display;
 using fuseraft.Cli.Telemetry;
 using fuseraft.Core.Exceptions;
@@ -38,7 +37,6 @@ public sealed class SessionRunner(
     EventEmitter? eventEmitter,
     FuseraftTelemetry? telemetry,
     IReadOnlyDictionary<string, string> modelIdByAgent,
-    DevUIServer? devUI = null,
     string? configPath = null,
     int maxIterations = 0,
     ContextBudgetConfig? contextBudget = null,
@@ -95,9 +93,6 @@ public sealed class SessionRunner(
         bool showTools,
         CancellationToken cancellationToken)
     {
-        if (devUI is not null)
-            orchestrator.AgentStarting += name => devUI.BroadcastAgentStarting(name);
-
         // One builder can serve many runs (fuseraft serve); each starts its own bookkeeping.
         adaptiveTrimTracker?.ResetContext();
         var messages     = new List<AgentMessage>(checkpoint.Messages);
@@ -668,7 +663,6 @@ public sealed class SessionRunner(
 
             MessageRenderer.RenderMessage(msg, elapsed, showTools);
             try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
-            try { devUI?.BroadcastMessage(msg, elapsed); } catch { }
             try { onMessage?.Invoke(msg, elapsed); } catch { }
             if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken))
             {
@@ -827,7 +821,6 @@ public sealed class SessionRunner(
                 }
 
                 try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
-                try { devUI?.BroadcastMessage(msg, elapsed); } catch { }
                 try { onMessage?.Invoke(msg, elapsed); } catch { }
                 if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken, statusActive: statusUpdate is not null))
                 {

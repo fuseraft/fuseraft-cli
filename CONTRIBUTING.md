@@ -47,7 +47,7 @@ The directory layout:
 
 ```
 src/
-  Cli/            Commands, DevUI, OrchestratorBuilder, SessionRunner
+  Cli/            Commands, OrchestratorBuilder, SessionRunner
   Core/           Interfaces, Models, Exceptions
   Infrastructure/ AgentFactory, ChatClientFactory, Plugins, MCP
   Orchestration/  Orchestrators, strategies, validators, contracts, compaction, Saga

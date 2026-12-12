@@ -30,7 +30,6 @@ fuseraft run [task] [options]
 | `--tools` | off | Show tool calls made by each agent inline in the turn panel. |
 | `--no-banner` | off | Skip the ASCII banner. Useful for CI or piped output. |
 | `--ci` | off | CI mode. After the session ends, reads `.fuseraft/artifacts/test-report.json` and exits with code `2` if any criterion has `status: FAIL`. Exits `0` if the report is absent or all criteria pass. |
-| `--devui` | off | Start a local web server and print a URL for real-time session visualization. See [DevUI](#devui) below. |
 | `--work-dir <path>` | — | Set the working directory for the session. Priority: flag > `security.fileSystemSandboxPath` in the config > current directory. |
 | `--context-file <path>` | — | Attach a file as context. Its content is appended to the task. PDF, DOCX, PPTX, and XLSX files are extracted to plain text automatically; other files are read as UTF-8. Repeatable — specify once per file. Ignored when resuming. |
 | `--spec <path>` | — | Path to a spec file (Markdown, plain text, or JSON) that anchors all agents to an agreed specification. The spec is injected into every agent's system prompt as the authoritative source of truth and appended to the task at turn 0. Ignored when resuming. See [Spec-Driven Development](spec-driven.md). |
@@ -66,10 +65,6 @@ fuseraft run --hitl "Refactor the payment module"
 # Show tool calls inline in the turn panel
 fuseraft run --tools "Refactor the auth module"
 fuseraft run --tools --hitl "Build a REST API in Go with JWT auth"
-
-# Open a real-time visualization in the browser while the session runs
-fuseraft run --devui "Build a REST API in Go with JWT auth"
-fuseraft run --devui -c my-team.yaml "Migrate the database schema"
 
 # Save a transcript
 fuseraft run -o transcript.md "Build a REST API"
@@ -219,37 +214,6 @@ $ fuseraft run -c pipeline.yaml -f task.md --json --ci --no-banner
 | `tokens.input` / `tokens.output` | int | Summed input/output tokens across all turns. |
 | `transcript_path` | string \| null | Set when `-o/--output` was also passed. |
 | `ci` | object \| null | Present only when `--ci` was passed and the session succeeded. `passed` (bool), `skipped` (bool, true if `test-report.json` was absent or unparseable), `failed_criteria` (array of criterion names with `status: FAIL`). |
-
-### DevUI
-
-`--devui` starts a lightweight ASP.NET Core server on a randomly assigned port and prints the URL before the session begins:
-
-```
-DevUI → http://localhost:54321
-```
-
-Open the URL in any browser. The page connects via Server-Sent Events and shows agent turns in real time as the session runs.
-
-**What the page shows**
-
-- Session ID and task in the header
-- A card per agent turn, with agent name (consistently colour-coded), turn number, elapsed time, and token usage (input / output)
-- Fenced code blocks (` ``` `) rendered as formatted `<pre>` elements
-- A spinning "thinking" indicator when an agent is selected but has not yet responded
-- Status chip in the header: **live** while running, **✓ complete** or **✗ failed** when the session ends
-
-**Replay on refresh**
-
-Refreshing the page replays the complete event history — all cards from the start of the session are reconstructed instantly. This means you can open the browser after the session has already started (or even after it finishes) and still see everything.
-
-**Combining with other flags**
-
-`--devui` is independent of `--hitl`, `--verbose`, and `--ci` and can be used alongside any of them:
-
-```bash
-fuseraft run --devui --hitl "Refactor the auth module"
-fuseraft run --devui --ci -c my-team.yaml "Add integration tests"
-```
 
 ---
 

@@ -36,7 +36,7 @@ These are the `fuseraft run` flags relevant to scripted invocations. Full flag r
 | `-o, --output <path>` | Save a Markdown transcript alongside the JSON summary, for audit trails. |
 | `-r, --resume <sessionId>` | Retry a session that was interrupted (e.g. the handler process was killed mid-run) instead of starting over. |
 
-**Avoid `--hitl`, `--devui`, and an omitted task in scripts.** Each either blocks on terminal input or opens a browser — none make sense in an unattended process. `--json` does not change this; it's your responsibility not to combine them.
+**Avoid `--hitl` and an omitted task in scripts.** Both block on terminal input, which makes no sense in an unattended process. `--json` does not change this; it's your responsibility not to combine them.
 
 ---
 

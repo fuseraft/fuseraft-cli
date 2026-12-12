@@ -21,7 +21,7 @@ All tests must pass before committing. There are no integration tests that requi
 
 ```
 src/
-  Cli/              Commands/, DevUI/, Tui/ (full-screen REPL), OrchestratorBuilder.cs, SessionRunner.cs
+  Cli/              Commands/, Tui/ (full-screen REPL), OrchestratorBuilder.cs, SessionRunner.cs
   Core/             Interfaces/, Models/, Exceptions/
   Infrastructure/   AgentFactory.cs, ChatClientFactory.cs, Plugins/, ...
   Orchestration/    Orchestrators, the state machine, validators, contracts, compaction
