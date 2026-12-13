@@ -35,7 +35,31 @@ public static class FuseraftPaths
         }
     }
 
-    public static string GlobalConfig     => Path.Combine(GlobalRoot, "config");
+    public static string GlobalConfig     => Path.Combine(GlobalRoot, "settings.json");
+    /// <summary>The global config's name before it became <c>settings.json</c>; <see cref="MigrateGlobalConfig"/> renames it.</summary>
+    public static string LegacyGlobalConfig => Path.Combine(GlobalRoot, "config");
+
+    /// <summary>
+    /// The global config to read: <see cref="GlobalConfig"/>, after renaming a leftover <see cref="LegacyGlobalConfig"/>
+    /// to it. When both exist, <c>settings.json</c> wins and <c>config</c> is left alone. If the rename fails (a read-only
+    /// home, say), the old file is read where it is.
+    /// </summary>
+    public static string MigrateGlobalConfig()
+    {
+        var current = GlobalConfig;
+        var legacy  = LegacyGlobalConfig;
+        if (File.Exists(current) || !File.Exists(legacy)) return current;
+        try
+        {
+            File.Move(legacy, current);
+            return current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Another process may have renamed it first.
+            return File.Exists(current) ? current : legacy;
+        }
+    }
     public static string GlobalKeyFile    => Path.Combine(GlobalRoot, ".key");
     public static string GlobalSessions     => Path.Combine(GlobalRoot, "sessions");
     public static string GlobalReplSessions => Path.Combine(GlobalRoot, "repl-sessions");

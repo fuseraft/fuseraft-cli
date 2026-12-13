@@ -17,7 +17,7 @@ fuseraft
 fuseraft repl
 ```
 
-If `~/.fuseraft/config` doesn't exist yet, a setup wizard asks for a provider URL and API key and lets you pick a model from the live results — see [Getting Started](getting-started.md#set-your-api-key). After that, every future launch starts chatting immediately.
+If `~/.fuseraft/settings.json` doesn't exist yet, a setup wizard asks for a provider URL and API key and lets you pick a model from the live results — see [Getting Started](getting-started.md#set-your-api-key). After that, every future launch starts chatting immediately.
 
 ```bash
 fuseraft --model claude-sonnet-4-6      # override the model for this session
@@ -111,7 +111,7 @@ None of this touches read-only tools (`read_file`, `git_status`, `http_get`, ...
 
 ## Project settings
 
-A project can carry settings for everyone who works on it, in `.fuseraft/settings.json` in the directory fuseraft runs in. It uses the same keys as `~/.fuseraft/config`, but takes only these:
+A project can carry settings for everyone who works on it, in `.fuseraft/settings.json` in the directory fuseraft runs in. It uses the same keys as `~/.fuseraft/settings.json`, but takes only these (in your home directory the two are the same file, so there it's read only as your global settings, and `settings set --project` refuses):
 
 | Key | What it does | Needs your approval |
 |-----|--------------|---------------------|

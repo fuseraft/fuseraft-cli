@@ -95,7 +95,7 @@ A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from
 
 | Path | Contents |
 |------|----------|
-| `~/.fuseraft/config` | Sectioned global config: provider (model ID, endpoint URL — no secrets), sampling defaults, REPL defaults, MCP servers, telemetry default, skill curation, memory/subagent model overrides. See [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings). |
+| `~/.fuseraft/settings.json` | Sectioned global config: provider (model ID, endpoint URL — no secrets), sampling defaults, REPL defaults, MCP servers, telemetry default, skill curation, memory/subagent model overrides. See [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings). |
 | `~/.fuseraft/.key` | Plain-text fallback API key (mode 0600; used only when no keychain) |
 | `~/.fuseraft/sessions/` | Session checkpoint files (`<sessionId>.json`, mode 0600) — flat, not nested by `{project_slug}` |
 | `~/.fuseraft/sessions/index.json` | Lightweight session index (no message history) for fast listing |
@@ -164,7 +164,7 @@ The compiler is where the format's "say each fact once" rule pays off:
 
 **Config formats:** Both JSON (`.json`) and YAML (`.yaml` / `.yml`) are supported. YAML is converted to JSON by `YamlConfigLoader.ConvertYamlToJson`, then bound with `System.Text.Json` using `JsonUnmappedMemberHandling.Disallow`. `TeamSchema` exports the same records as a JSON Schema (`fuseraft schema`, `schema/team.schema.json`); `TeamSchemaTests` keeps the checked-in file current and checks every example and `init` template against it.
 
-**Team files stay declarative.** A team file has no includes, overlays, inheritance, variables or expressions, and an agent file is a whole agent rather than a base that inline fields override. Each of those would add a rule a reader has to apply in their head (which value wins, where a field came from) and would move part of the flow outside what the compiler can see; the gates-before-handoff invariant holds because the whole flow is data the compiler checks before the first turn. Reuse has two forms only: an agent in its own markdown file, and global settings (default model, saved MCP servers) in `~/.fuseraft/config`. Anything that needs logic belongs in a script that generates a team file, the way CDK generates CloudFormation: code produces the file, and only the file runs.
+**Team files stay declarative.** A team file has no includes, overlays, inheritance, variables or expressions, and an agent file is a whole agent rather than a base that inline fields override. Each of those would add a rule a reader has to apply in their head (which value wins, where a field came from) and would move part of the flow outside what the compiler can see; the gates-before-handoff invariant holds because the whole flow is data the compiler checks before the first turn. Reuse has two forms only: an agent in its own markdown file, and global settings (default model, saved MCP servers) in `~/.fuseraft/settings.json`. Anything that needs logic belongs in a script that generates a team file, the way CDK generates CloudFormation: code produces the file, and only the file runs.
 
 ---
 

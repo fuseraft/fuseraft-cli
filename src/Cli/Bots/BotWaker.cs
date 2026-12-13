@@ -375,7 +375,8 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
             return true;
 
         // What decides what any session may do: the global config and the project settings you approved.
-        if (path.Equals(Norm(FuseraftPaths.GlobalConfig), cmp) || path.Equals(Norm(ProjectApprovals.FilePath), cmp))
+        if (path.Equals(Norm(FuseraftPaths.GlobalConfig), cmp) || path.Equals(Norm(FuseraftPaths.LegacyGlobalConfig), cmp)
+            || path.Equals(Norm(ProjectApprovals.FilePath), cmp))
             return true;
 
         // Bots' state in the fuseraft home: personal bot files, grants, inboxes, mail. Only a bot's worktree is work.

@@ -19,6 +19,16 @@ public sealed partial record ProjectSettings
     /// <summary>The project file, relative to the directory fuseraft runs in.</summary>
     public static readonly string FileName = Path.Combine(".fuseraft", "settings.json");
 
+    /// <summary>
+    /// True when <paramref name="projectDirectory"/>'s file is the global <c>settings.json</c>, as it is in the home
+    /// directory: that file is yours, so it is never read or written as a project's.
+    /// </summary>
+    public static bool IsGlobalFile(string projectDirectory)
+    {
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(Path.GetFullPath(Path.Combine(projectDirectory, FileName)), Path.GetFullPath(FuseraftPaths.GlobalConfig), cmp);
+    }
+
     public Dictionary<string, string> Headers { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     public string? ModelId { get; init; }
     public bool SafeMode { get; init; }
@@ -77,7 +87,7 @@ public sealed partial record ProjectSettings
     {
         var problems = new List<string>();
         var path     = Path.Combine(projectDirectory, FileName);
-        if (!File.Exists(path)) return (new(), problems);
+        if (!File.Exists(path) || IsGlobalFile(projectDirectory)) return (new(), problems);
 
         var headers  = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? model = null, sandbox = null, policy = null, subagentModel = null, memoryModel = null;
@@ -255,6 +265,8 @@ public sealed partial record ProjectSettings
     /// <summary>Writes these settings as <paramref name="projectDirectory"/>'s file, or deletes it when they're empty.</summary>
     public void Save(string projectDirectory)
     {
+        if (IsGlobalFile(projectDirectory))
+            throw new InvalidOperationException($"{FileName} here is the global settings file, not a project's.");
         var path = Path.Combine(projectDirectory, FileName);
         if (IsEmpty)
         {

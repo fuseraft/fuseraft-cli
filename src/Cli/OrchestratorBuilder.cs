@@ -304,7 +304,7 @@ public static class OrchestratorBuilder
         string? ReadCachePath,
         Action<string?> RebindSessionScopedState);
 
-    // A global MCP server (saved in ~/.fuseraft/config, or provided by the launcher) serves every run on the machine, so
+    // A global MCP server (saved in ~/.fuseraft/settings.json, or provided by the launcher) serves every run on the machine, so
     // it's connected only for a config whose agents name it in Plugins, and one that's down costs that agent its tools
     // rather than failing the run.
     internal static async Task ConnectManagedMcpServersAsync(OrchestrationConfig config, IReadOnlyList<McpServerConfig> managed,

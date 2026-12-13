@@ -66,7 +66,7 @@ A failure says why. For example: the provider's own error for a bad key, "Nothin
 
 ## Save
 
-**Save** writes the provider, endpoint, and model to `~/.fuseraft/config` (only that section, through `fuseraft settings set`), and stores the key in your OS keychain. It then offers **Start a Chat**.
+**Save** writes the provider, endpoint, and model to `~/.fuseraft/settings.json` (only that section, through `fuseraft settings set`), and stores the key in your OS keychain. It then offers **Start a Chat**.
 
 The settings are the CLI's, so `fuseraft repl` in a terminal uses the same provider and key. See [`fuseraft settings`](cli-reference.md#fuseraft-settings).
 
@@ -80,6 +80,6 @@ API keys go in the OS keychain, never in a file: Windows Credential Manager, mac
 
 With an older CLI there's one key for every provider, and it goes to whatever server is configured. The setup screen warns about this when you switch providers with the key field blank. Update the CLI from the first step to fix it.
 
-**A key from an older setup in plain text** in `~/.fuseraft/config` gets a warning. **Move it to the keychain** moves it and removes it from the file.
+**A key from an older setup in plain text** in `~/.fuseraft/settings.json` gets a warning. **Move it to the keychain** moves it and removes it from the file.
 
 To change or remove keys outside the setup screen, use [`fuseraft keychain`](cli-reference.md#fuseraft-keychain) (`--set`, `--delete`, `--endpoint <URL>`).

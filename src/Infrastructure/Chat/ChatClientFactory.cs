@@ -355,7 +355,7 @@ public sealed class ChatClientFactory(
                 if (string.IsNullOrEmpty(apiKey))
                     throw new InvalidOperationException(
                         $"No API key available for Azure deployment '{config.ModelId}' at '{config.Endpoint}'. " +
-                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
+                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/settings.json.");
                 var azureOptions = new AzureOpenAIClientOptions { Transport = transport, NetworkTimeout = _transport.RequestTimeout, RetryPolicy = NoSdkRetries };
                 return new CacheUsageBackfillChatClient(new AzureOpenAIClient(
                     new Uri(config.Endpoint),
@@ -371,7 +371,7 @@ public sealed class ChatClientFactory(
                 if (string.IsNullOrEmpty(apiKey))
                     throw new InvalidOperationException(
                         $"No API key available for model '{config.ModelId}' (provider 'anthropic'). " +
-                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
+                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/settings.json.");
                 var anthropicClient = new AnthropicClient(apiKey, client);
                 if (!string.IsNullOrEmpty(config.Endpoint) && config.Endpoint != AnthropicDefaultEndpoint)
                     anthropicClient.ApiUrlFormat = config.Endpoint.TrimEnd('/') + "/{0}/{1}";
@@ -390,7 +390,7 @@ public sealed class ChatClientFactory(
                 if (string.IsNullOrEmpty(apiKey))
                     throw new InvalidOperationException(
                         $"No API key available for model '{config.ModelId}' at '{config.Endpoint}'. " +
-                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
+                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/settings.json.");
                 var openAiOptions = new OpenAIClientOptions { Transport = transport, Endpoint = new Uri(config.Endpoint), NetworkTimeout = _transport.RequestTimeout, RetryPolicy = NoSdkRetries };
                 IChatClient openAiClient = new CacheUsageBackfillChatClient(new OpenAIClient(
                     new ApiKeyCredential(apiKey),

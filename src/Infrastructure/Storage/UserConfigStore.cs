@@ -10,7 +10,8 @@ public static class UserConfigStore
 {
     private static string ConfigDir => FuseraftPaths.GlobalRoot;
 
-    public static string ConfigPath => FuseraftPaths.GlobalConfig;
+    /// <summary>The global config file, <c>settings.json</c>; reading it renames a leftover <c>config</c> first.</summary>
+    public static string ConfigPath => FuseraftPaths.MigrateGlobalConfig();
 
     // Pre-fold-in location of MCP servers saved by the REPL's /mcp add wizard. Migrated into
     // the mcpServers section of ConfigPath the first time Load() runs after an upgrade — see

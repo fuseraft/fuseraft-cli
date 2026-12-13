@@ -77,7 +77,7 @@ public static class OrchestratorConfigLoader
             };
         }
 
-        // Fill in Endpoint and ApiKeyEnvVar from ~/.fuseraft/config for any agent
+        // Fill in Endpoint and ApiKeyEnvVar from ~/.fuseraft/settings.json for any agent
         // model that doesn't declare them explicitly.
         config = ApplyGlobalDefaults(config);
 
@@ -109,7 +109,7 @@ public static class OrchestratorConfigLoader
         return Team.TeamConfigLoader.LoadAndCompile(configPath);
     }
 
-    // Fills in ModelId, Endpoint, and ApiKeyEnvVar from ~/.fuseraft/config on any model
+    // Fills in ModelId, Endpoint, and ApiKeyEnvVar from ~/.fuseraft/settings.json on any model
     // config that doesn't set them explicitly. This lets the global config act as a
     // default provider so agent files work without repeating connection details.
     // Per-agent explicit values always win; only empty fields are filled.
@@ -173,7 +173,7 @@ public static class OrchestratorConfigLoader
         if (all.Count == 0) return config;
 
         // In VS Code mode prefer FUSERAFT_API_KEY (injected by the extension from
-        // ~/.fuseraft/config) but fall back to the OS keychain so that runs stay
+        // ~/.fuseraft/settings.json) but fall back to the OS keychain so that runs stay
         // functional after a legacy-key migration has removed the plaintext apiKey
         // field from the config (which causes the extension to stop injecting the
         // env var). The host chose where this run goes, so its key isn't scoped.

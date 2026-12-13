@@ -26,19 +26,19 @@ namespace fuseraft.Cli.Commands.Repl;
 public sealed class ReplSettings : CommandSettings
 {
     [CommandOption("-m|--model")]
-    [Description("Model ID to use (e.g. gpt-4o, claude-sonnet-4-6, grok-4). Overrides ~/.fuseraft/config if set.")]
+    [Description("Model ID to use (e.g. gpt-4o, claude-sonnet-4-6, grok-4). Overrides ~/.fuseraft/settings.json if set.")]
     public string? Model { get; set; }
 
     [CommandOption("--endpoint")]
-    [Description("Provider base URL for this session (e.g. https://api.x.ai/v1, http://localhost:11434). Overrides ~/.fuseraft/config without changing it.")]
+    [Description("Provider base URL for this session (e.g. https://api.x.ai/v1, http://localhost:11434). Overrides ~/.fuseraft/settings.json without changing it.")]
     public string? Endpoint { get; set; }
 
     [CommandOption("--provider")]
-    [Description("Provider type for this session: openai (any OpenAI-compatible API), anthropic, azure or ollama. Overrides ~/.fuseraft/config without changing it.")]
+    [Description("Provider type for this session: openai (any OpenAI-compatible API), anthropic, azure or ollama. Overrides ~/.fuseraft/settings.json without changing it.")]
     public string? Provider { get; set; }
 
     [CommandOption("--save")]
-    [Description("Persist --model as the new default in ~/.fuseraft/config.")]
+    [Description("Persist --model as the new default in ~/.fuseraft/settings.json.")]
     public bool Save { get; set; }
 
     [CommandOption("-s|--system")]

@@ -55,7 +55,7 @@ public record ModelConfig
 
     /// <summary>
     /// Literal API key value. When set, takes precedence over <see cref="ApiKeyEnvVar"/>.
-    /// Used by the REPL when the user has configured a key in ~/.fuseraft/config.
+    /// Used by the REPL when the user has configured a key in ~/.fuseraft/settings.json.
     /// </summary>
     public string ApiKey { get; init; } = string.Empty;
 

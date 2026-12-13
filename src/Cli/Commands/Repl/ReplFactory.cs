@@ -351,7 +351,7 @@ internal static class ReplFactory
         return (ApplyWizardResult(currentCfg, modelId, endpoint, provider), apiKey, selectedFromList);
     }
 
-    /// <summary>Applies the wizard's provider/model choice to the current config; the result is saved over <c>~/.fuseraft/config</c>, so every other section must survive.</summary>
+    /// <summary>Applies the wizard's provider/model choice to the current config; the result is saved over <c>~/.fuseraft/settings.json</c>, so every other section must survive.</summary>
     // The API-key env var is reset because it named the previous provider's key.
     internal static UserConfig ApplyWizardResult(UserConfig? current, string modelId, string endpoint, string provider)
     {

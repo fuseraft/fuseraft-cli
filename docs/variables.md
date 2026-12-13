@@ -25,8 +25,8 @@ Every template has these:
 
 | Variable | Value | Set with |
 |----------|-------|----------|
-| `{{model}}` | The model ID. Defaults to the model saved in `~/.fuseraft/config`, else a default for the first provider whose API key is in the environment. | `--model`, or the wizard |
-| `{{endpoint}}` | The provider URL. Defaults to the endpoint saved in `~/.fuseraft/config`, and is often empty. | `--endpoint`, or the wizard |
+| `{{model}}` | The model ID. Defaults to the model saved in `~/.fuseraft/settings.json`, else a default for the first provider whose API key is in the environment. | `--model`, or the wizard |
+| `{{endpoint}}` | The provider URL. Defaults to the endpoint saved in `~/.fuseraft/settings.json`, and is often empty. | `--endpoint`, or the wizard |
 | `{{project}}` | The name of the current directory. | `--var project=…` |
 
 ### Variables a template declares
@@ -96,7 +96,7 @@ They're expanded in:
 
 | Field | |
 |-------|---|
-| `mcpServers.*.url`, `headers`, `env`, `oAuth.clientSecret` | in team files and in `~/.fuseraft/config` |
+| `mcpServers.*.url`, `headers`, `env`, `oAuth.clientSecret` | in team files and in `~/.fuseraft/settings.json` |
 | `agents.*.remoteAgent.headers` | |
 | `security.httpAllowedHosts` | |
 | `advanced.apiProfiles.*.baseUrl`, `defaultHeaders` | |

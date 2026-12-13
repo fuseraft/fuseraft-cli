@@ -528,7 +528,7 @@ Detection is automatic — no configuration required.
 
 ## API key storage
 
-When you configure the REPL via the first-run wizard or `/provider setup`, the API key is stored in the OS-native credential store — never in `~/.fuseraft/config` on disk.
+When you configure the REPL via the first-run wizard or `/provider setup`, the API key is stored in the OS-native credential store — never in `~/.fuseraft/settings.json` on disk.
 
 | Platform | Store | Mechanism |
 |----------|-------|-----------|
@@ -540,7 +540,7 @@ When you configure the REPL via the first-run wizard or `/provider setup`, the A
 
 **No plaintext fallback.** fuseraft never writes API keys to disk in plaintext, on any platform, under any circumstances. If no OS keychain is reachable (e.g. Linux without `secret-tool` installed or without a running keyring), key storage fails with a message saying why and the key is kept in memory for the current process only — you'll need to re-enter it next session, or set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) so you don't have to. On startup, fuseraft also deletes (and, where possible, migrates into the keychain) any leftover `~/.fuseraft/.key` file written by fuseraft versions older than this policy.
 
-`~/.fuseraft/config`'s `provider` section stores only the model ID, provider URL, and provider type — no secrets. Its other sections (sampling, REPL, and telemetry defaults; MCP server connection details; skill-curation settings) are likewise plain, non-secret settings. If you open the file you will see:
+`~/.fuseraft/settings.json`'s `provider` section stores only the model ID, provider URL, and provider type — no secrets. Its other sections (sampling, REPL, and telemetry defaults; MCP server connection details; skill-curation settings) are likewise plain, non-secret settings. If you open the file you will see:
 
 ```json
 {
@@ -556,7 +556,7 @@ When you configure the REPL via the first-run wizard or `/provider setup`, the A
 
 **Migration from older configs.** Configs written before keychain support was added may contain a plain-text `apiKey` field, and versions predating the no-plaintext policy may have left a `~/.fuseraft/.key` file on disk. On the first run after upgrading, fuseraft detects both, attempts to move the value into the OS keychain, and removes the plaintext copies either way — even if no keychain is available to migrate into. No manual action is needed. Separately, a config written before this file was sectioned (a flat object, without the `provider`/`sampling`/etc. structure above) is rewritten into the new shape the same way, on the same first run — see [`fuseraft settings` — Migrating from the old flat config](cli-reference.md#migrating-from-the-old-flat-config).
 
-**Using an environment variable instead.** Setting a provider env var (e.g. `ANTHROPIC_API_KEY`) always works as a fallback. The env var is used when no `~/.fuseraft/config` exists or when the keychain has no entry for `fuseraft-cli`.
+**Using an environment variable instead.** Setting a provider env var (e.g. `ANTHROPIC_API_KEY`) always works as a fallback. The env var is used when no `~/.fuseraft/settings.json` exists or when the keychain has no entry for `fuseraft-cli`.
 
 **VS Code extension.** The extension keeps no copy of the key. Its setup wizard saves the key with `fuseraft keychain --set`, into the same OS keychain entry for that server that the CLI uses, so the extension and your terminal share one key. The chat panel runs the CLI with `--vscode`, which reads the key from the keychain like any other run. If `FUSERAFT_API_KEY` is set in the environment VS Code was started from, `--vscode` uses that instead, for whichever server the run talks to. If the keychain can't be reached (on Linux, usually because `secret-tool` isn't installed or no keyring is running), the wizard says it couldn't save and nothing is written to disk.
 

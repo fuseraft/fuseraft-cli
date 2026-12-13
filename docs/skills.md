@@ -206,7 +206,7 @@ fuseraft follows the [Agent Skills specification](https://agentskills.io/specifi
 
 If your instructions are long, move reference material into a `references/` subdirectory inside the skill folder. The agent loads those files on demand — with `read_skill_resource` — rather than all at once. `scripts/` and `assets/` are supported the same way.
 
-Resources and scripts may sit in nested subdirectories (`references/components/map_component.md` is read as `read_skill_resource("<slug>", "references/components/map_component.md")`), up to five levels below the skill root counting the root itself. A file deeper than that is not discovered, and `read_skill_resource` reports it as not found. Raise the limit (up to `10`) with `fuseraft settings set skills.searchDepth <n>`, or the `skills` section of `~/.fuseraft/config`:
+Resources and scripts may sit in nested subdirectories (`references/components/map_component.md` is read as `read_skill_resource("<slug>", "references/components/map_component.md")`), up to five levels below the skill root counting the root itself. A file deeper than that is not discovered, and `read_skill_resource` reports it as not found. Raise the limit (up to `10`) with `fuseraft settings set skills.searchDepth <n>`, or the `skills` section of `~/.fuseraft/settings.json`:
 
 ```json
 {
@@ -232,7 +232,7 @@ Trivial or highly project-specific sessions typically produce no output. If a sk
 
 ### Enabling curation for REPL sessions
 
-Quickest way: `fuseraft settings set skillCuration.enabled true` (see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings)). Or add a `skillCuration` block to `~/.fuseraft/config` directly:
+Quickest way: `fuseraft settings set skillCuration.enabled true` (see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings)). Or add a `skillCuration` block to `~/.fuseraft/settings.json` directly:
 
 ```json
 {

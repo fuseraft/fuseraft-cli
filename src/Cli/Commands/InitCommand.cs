@@ -22,7 +22,7 @@ public sealed class InitSettings : CommandSettings
     public string? Model { get; set; }
 
     [CommandOption("-e|--endpoint")]
-    [Description("Provider API endpoint URL for the {{endpoint}} variable (auto-detected from ~/.fuseraft/config when omitted).")]
+    [Description("Provider API endpoint URL for the {{endpoint}} variable (auto-detected from ~/.fuseraft/settings.json when omitted).")]
     public string? Endpoint { get; set; }
 
     [CommandOption("--var")]
