@@ -64,8 +64,7 @@ internal static partial class ReplCommands
         else if (!ctx.NoBanner)
         {
             AnsiConsole.Clear();
-            var pluginNames = new List<string>(ctx.ToolsByCategory.Keys);
-            if (ctx.MemoryCount > 0) pluginNames.Add("Memory");
+            var pluginNames = ReplToolState.HeaderPlugins(ctx.ToolsByCategory.Keys, ctx.DisabledCategories, ctx.MemoryCount > 0);
             MessageRenderer.RenderReplHeader(
                 ctx.ModelId, ctx.Cwd, pluginNames, ctx.SessionId,
                 memoryCount: ctx.MemoryCount,

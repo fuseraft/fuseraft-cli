@@ -944,9 +944,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         if (!jsonMode && !noBanner)
         {
-            // Build plugin name list: tool categories + "Memory" if memories are loaded.
-            var pluginNames = toolsByCategory.Keys.Where(k => !startOffCategories.Contains(k)).ToList();
-            if (memoryBlock is not null) pluginNames.Add("Memory");
+            var pluginNames = ReplToolState.HeaderPlugins(toolsByCategory.Keys, startOffCategories, memoryBlock is not null);
 
             MessageRenderer.RenderReplHeader(
                 modelId, cwd, pluginNames, sessionId,
