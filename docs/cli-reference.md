@@ -321,7 +321,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Todo | `todo_write`, `todo_read` — self-directed checklist the model uses to plan and track multi-step work within the session (in-memory only, not persisted). |
 | Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make (see [Ask](plugins.md#ask)). Offered in an interactive terminal and in the VS Code panel; not offered with piped stdin or to subagents. |
 | Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time; `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
-| Session | `repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`, `compact_context`, `get_context_status` |
+| Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) go only to `/assist`; see [Session](plugins.md#session). |
 | Skills | `load_skill`, `run_skill_script` (only when skills are installed — see [Skills](skills.md)) |
 
 **Optional plugins** — not loaded by default; pass `--plugins <name>,<name>` (comma-separated) to enable them. Kept opt-in because every registered tool adds its schema to every request — a smaller default tool surface means smaller, faster requests and less chance of tripping a provider's tool-schema limits. Persist a set of plugins you always want with `fuseraft settings set repl.plugins <name>,<name>` — they're unioned with whatever `--plugins` passes for that invocation. Every chat still builds them, switched off, so `/tools enable Http` (or the tools menu in VS Code) can turn one on partway through a chat.
@@ -424,6 +424,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/paste` | Enter multi-line paste mode; type `.done` on its own line to finish. The full-screen REPL takes a multi-line paste in its prompt directly, so there it only says so |
 | `/save` | Save a Markdown transcript to `repl-<sessionId>.md` in the current directory: every message, and every tool call with its arguments and the start of its result (the first 20 lines or 2,000 characters; arguments are cut only past 100 lines or 10,000 characters, and each cut says how much it shows). Messages fuseraft sent the model on its own are labelled; the system prompt is left out |
 | `/save <file>` | Save the transcript to a specific file |
+| `/last` | Print the last reply again. |
 | `/snapshot` | Write a full debug snapshot of the current session state — metadata, active modes, context stats, tool inventory, plan state, and full message history — to a timestamped JSON file in `/tmp/fuseraft/`. Prints the file path on completion. |
 | `/context` | Show context window usage: token count vs. budget, explicit budget label, completed turn count, per-role message counts, per-category breakdown, delta since last check, and projected turns remaining after 2+ turns. The headline token count uses the real size the provider reported for the most recently completed turn's opening request when available, falling back to a char-based estimate before the first turn or when the provider never reports usage (e.g. Ollama); the per-category breakdown always stays estimated. Also shows cumulative session usage — actual input/output tokens reported by the provider across every LLM call so far, summed across tool-call round trips since the chat started (not reset by `/rewind` or `/compact`; `/clear` starts a new chat, so it starts again), plus a cumulative cache-read count when the provider reports prompt-cache hits (native Anthropic Messages API, and OpenAI-compatible providers that report `cached_tokens`) |
 | `/events` | Show event stats for the current session: turns, total tool calls, per-turn tool breakdown, top tools by frequency, and total plus per-turn actual input/output tokens (real provider-reported usage, shown only for turns where the provider reported it) |
@@ -1116,7 +1117,7 @@ Every session appends structured JSONL events to its own `~/.fuseraft/logs/{proj
 | `turn_end` | Model finishes a turn — includes `elapsed_ms`, `estimated_tokens`, `tool_rounds` (model calls the turn made), `tool_count` |
 | `assistant_response` | Final assistant message for a turn |
 | `tool_call` | Each individual tool invocation |
-| `compaction` | Compaction actually applied — manual `/compact`, `compact_context` tool, or the automatic threshold trigger (75% by default) — includes `before_tokens`, `after_tokens`, `source`, `focus` |
+| `compaction` | Compaction actually applied — manual `/compact` or the automatic threshold trigger (75% by default) — includes `before_tokens`, `after_tokens`, `source`, `focus` |
 | `cancelled` | Turn cancelled by Ctrl+C |
 | `context_warning` | Context usage crosses the auto-compact threshold (75% of the context budget by default) — includes `estimated_tokens`, `is_actual`, `budget`, `pct`, `auto_compact` |
 | `correction_injected` | Harness injects a write-tool correction after a mutation claim with no tool call |
@@ -1269,6 +1270,8 @@ fuseraft validate <path> [options]
 | `--strict` | off | Fail if any agent references a plugin not in the default built-in registry. |
 | `--diagram` | off | Print a Mermaid flowchart of the workflow after validation. |
 | `--check-connectivity` / `-c` | off | Make a minimal live test call to each unique provider endpoint to verify the API key is valid and the endpoint is reachable. See below. |
+| `--show-paths` | off | Print every runtime path after its tokens are filled in, to check that `{project_slug}` and `{session_id}` resolve where you expect. See [Variables](variables.md). |
+| `--session-id <id>` | a preview ID | With `--show-paths`, the session ID to fill in. |
 | `--json` | off | Print one JSON object listing every issue instead of the report (see [Wire Protocol](protocol.md#resource-queries)). The exit code is the same. Can't be combined with `--diagram` or `--show-paths`. |
 
 **Checks performed**

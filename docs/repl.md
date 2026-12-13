@@ -69,7 +69,8 @@ Unless `--no-tools` is passed, the model gets a curated core toolset by default:
 | Git | Status, diff, log, add, commit |
 | Todo | A self-directed checklist the model uses to plan and track multi-step work |
 | Subagent | `subagent_explore` / `subagent_locate` / `subagent_delegate` — the same tools behind [`/explore`, `/locate` and `/delegate`](#subagents-and-getting-unstuck), callable mid-turn; `subagent_explore_many` to run up to 4 read-only explorations at the same time; plus `subagent_run` when you've defined [custom subagents](subagents.md) |
-| Session | Context-budget self-management (`compact_context`, `get_context_status`) |
+| Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make |
+| Session | `repl_session_get_context_status` — how much of the context budget is used |
 | Skills | `load_skill` / `run_skill_script`, when [skills](#skills) are installed |
 
 Rarer or destructive operations (`delete_directory`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.

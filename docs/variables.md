@@ -96,7 +96,7 @@ They're expanded in:
 
 | Field | |
 |-------|---|
-| `mcpServers.*.url`, `headers`, `env`, `oauth.clientSecret` | in team files and in `~/.fuseraft/config` |
+| `mcpServers.*.url`, `headers`, `env`, `oAuth.clientSecret` | in team files and in `~/.fuseraft/config` |
 | `agents.*.remoteAgent.headers` | |
 | `security.httpAllowedHosts` | |
 | `advanced.apiProfiles.*.baseUrl`, `defaultHeaders` | |

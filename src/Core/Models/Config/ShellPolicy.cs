@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace fuseraft.Core.Models.Config;
 
 /// <summary>
@@ -33,6 +35,7 @@ public record ShellPolicy
     public const string AllowModeSegments  = "segments";
 
     /// <summary>True when <see cref="AllowMode"/> selects per-segment matching (case-insensitive).</summary>
+    [JsonIgnore]
     public bool AllowSegments =>
         string.Equals(AllowMode, AllowModeSegments, StringComparison.OrdinalIgnoreCase);
 

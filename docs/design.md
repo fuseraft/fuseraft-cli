@@ -475,7 +475,7 @@ Example — a Reviewer that inspects files and git history but cannot write, del
 
 **`FileVersionStore`** (`~/.fuseraft/state/{project_slug}/file_versions.json`): A lightweight per-file version counter, also initialized by `OrchestratorBuilder`. Every successful `write_file` call increments the counter. Agents call `get_file_info` to probe the current version and pass `baseVersion` to `write_file` to detect concurrent-write conflicts. If the store file is corrupt or unreadable, the failure is emitted via `ILogger<FileVersionStore>` at Warning level and the counter resets to zero for the session — agents will see all files at version 0 and conflict detection will not fire until files are written again.
 
-**Downstream use:** The `Changes` plugin exposes `changes_read` and `changes_read_latest` so agents (typically Tester or Reviewer) can read what previous agents actually did rather than inferring it from chat history. `RequireShellPass` and `RequireWriteFile` validators also read this log to verify deterministic pre-conditions before routes fire.
+**Downstream use:** The `Changes` plugin exposes `changes_read` and `changes_read_latest` so agents (typically Tester or Reviewer) can read what previous agents actually did rather than inferring it from chat history. Gates such as `commandSucceeded`, `filesWritten` and `anyFileWritten` also read this log to check what actually happened before a handoff goes through.
 
 **`SetSessionIdAsync`** is called by `SessionRunner` once the session ID is established, stamping the `ActiveSessionId` field so multiple sessions in the same working directory can be distinguished.
 
@@ -605,11 +605,11 @@ The `Microsoft.Agents.AI.Workflows` package was dropped with the team-file forma
 |---|---|
 | `AgentWorkflowBuilder.BuildConcurrent` (Concurrent orchestration) | Fan-out/fan-in via MAF; no per-branch retry loop (the actual incompatibility — see §16); implemented instead at fuseraft level |
 | Conditional edge predicates / `SwitchBuilder` | Routing logic lives inside executors (requires retry loop that graph edges cannot provide) |
-| `StatefulExecutor` | `AgentContext` (a fuseraft type, not a MAF one) as a shared context object serves the same purpose without scoped state isolation |
+| `StatefulExecutor` | The session checkpoint (`SessionCheckpoint`, a fuseraft type) holds the run's state; no executor needs scoped state of its own |
 | `AggregatingExecutor` | No incremental aggregation pattern in any current orchestrator |
 | `RequestPort` (external request handling) | Currently unused |
 | `CheckpointManager` / `FileSystemJsonCheckpointStore` | Framework layer captures workflow execution state; our layer captures conversation semantics — different problems |
-| `Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` (session-level compaction) | Operate on `ChatMessage`/`CompactionMessageGroup`, not `AgentMessage`/`AgentContext.History` (a different, fuseraft-owned model carrying `TurnIndex`, `Usage`, `IsCompactionSummary`, checkpoint state); neither strategy knows about `HandoffPlugin` routing signals, so `TryPinLastRoutingSignal` (§11) would still need reimplementing on top — see §17 |
+| `Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` (session-level compaction) | Operate on `ChatMessage`/`CompactionMessageGroup`, not `AgentMessage`/`SessionCheckpoint.Messages` (a different, fuseraft-owned model carrying `TurnIndex`, `Usage`, `IsCompactionSummary`, checkpoint state); neither strategy knows about `HandoffPlugin` routing signals, so `TryPinLastRoutingSignal` (§11) would still need reimplementing on top — see §17 |
 | `AgentWorkflowBuilder.CreateHandoffBuilderWith()` (Handoff orchestration) | Mesh routing via auto-injected handoff tool calls; shared history across all participants is incompatible with per-agent `ContextWindow` filtering; autonomous mode (graduated out of experimental as of a version already an ancestor of what we pin) does inject a continuation message and re-invoke the agent when the handoff tool isn't called — see §17 for what that changes and doesn't |
 
 ---
@@ -654,14 +654,11 @@ Not adopted as the parallelism primitive. MAF's `BuildConcurrent` fans out to a 
 
 The actual incompatibility is **retry semantics**. MAF concurrent branches fire once. When a parallel agent fails to emit its routing keyword, the `CorrectionEngine` must inject a correction message and re-invoke the agent. That loop must live inside the branch's executor, not at the graph-edge level. The concurrent builder has no built-in retry path — this is the reason we didn't adopt it, on its own, without needing the shared-history argument.
 
-**What we do instead.** Parallel node execution is implemented entirely within `GraphOrchestrator`:
+**What we do instead.** `GraphOrchestrator` forked the history per branch and ran a correction loop inside each one. It is gone; today a parallel `to` or an `each` edge runs in the state machine (`StateMachineSelectionStrategy.TrySelectParallelAsync` and the parallel branch in `AgentOrchestrator`):
 
-- Nodes marked `Parallel: true` in the graph config participate in a fan-out group. When the source agent emits the group's trigger keyword, `GraphOrchestrator.RunNodeExecutorAsync` forks the `AgentContext` via `ForkContext` — creating isolated `History` snapshots that share only the `MessageSink` (already `SingleWriter = false`).
-- Each parallel worker runs `RunParallelNodeAsync` — a full correction-retry loop identical to `RunNodeExecutorAsync` but without MAF routing calls. Workers run concurrently via `Task.WhenAll`.
-- After all workers complete, `MergeParallelContexts` appends each worker's post-fork messages to the parent history under a labelled section header, aggregates token counts, and takes the maximum turn index.
-- The source node's executor then calls `wfCtx.SendMessageAsync` to the merge-target node, which was registered in the MAF DAG via a bridging edge during `BuildPhaseWorkflow`.
-
-This preserves the full correction-loop guarantee for each parallel branch while keeping parallel execution transparent to the MAF workflow layer.
+- Each branch agent runs one turn, concurrently, on its own snapshot of the shared history (an `each` edge caps how many run at once with `maxConcurrency`).
+- `MergeEngine` combines their outputs by the edge's `merge` strategy and appends the result to the shared history.
+- The `join` agent then runs, and the gates on its own edges check the combined work. A branch doesn't hand off, so there is no per-branch gate to retry against.
 
 ---
 

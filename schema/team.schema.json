@@ -167,9 +167,6 @@
             "allowMode": {
               "type": "string"
             },
-            "allowSegments": {
-              "type": "boolean"
-            },
             "deny": {
               "type": "array",
               "items": {
@@ -1094,15 +1091,6 @@
                 "string",
                 "null"
               ]
-            },
-            "conflictResolution": {
-              "type": [
-                "array",
-                "null"
-              ],
-              "items": {
-                "type": "string"
-              }
             }
           },
           "additionalProperties": false

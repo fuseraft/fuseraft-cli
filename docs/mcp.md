@@ -35,7 +35,7 @@ fuseraft-cli supports the [Model Context Protocol (MCP)](https://modelcontextpro
 | `url` | string | — | **http only.** Endpoint URL (e.g. `"https://mcp.example.com/mcp"`). Supports `${ENV_VAR}` tokens. |
 | `headers` | object | `{}` | **http only.** Extra HTTP headers sent with every request — e.g. a static API key or bearer token. Values support `${ENV_VAR}` tokens. |
 | `transportMode` | string | `"auto"` | **http only.** `"auto"`, `"streamable-http"`, or `"sse"`. Pin this for a server that only implements one, or when auto-detection is unreliable behind a proxy. |
-| `oauth` | object | — | **http only.** Enables interactive OAuth 2.1 login. See [OAuth login](#oauth-login) below. |
+| `oAuth` | object | — | **http only.** Enables interactive OAuth 2.1 login. See [OAuth login](#oauth-login) below. |
 
 ---
 
@@ -69,7 +69,7 @@ at most 10 hops are followed.
 
 ### OAuth login
 
-For a server that requires OAuth 2.1 (the MCP spec's native auth flow), set `oauth` on the
+For a server that requires OAuth 2.1 (the MCP spec's native auth flow), set `oAuth` on the
 server entry — most fields are optional, since fuseraft-cli requests dynamic client registration
 automatically when the server supports it:
 
@@ -78,11 +78,11 @@ mcpServers:
   - name: HostedMcp
     transport: http
     url: https://mcp.example.com/mcp
-    oauth: {}
+    oAuth: {}
 ```
 
 The first time fuseraft connects, it opens your default browser to the server's consent page and
-listens on `http://localhost:1179/callback` (configurable via `oauth.callbackPort`) for the
+listens on `http://localhost:1179/callback` (configurable via `oAuth.callbackPort`) for the
 redirect. Once you approve, the resulting tokens are cached in your OS keychain (macOS Keychain,
 GNOME Keyring, or Windows Credential Manager — never plaintext on disk) keyed by server name, so
 later sessions reconnect silently until the token is revoked or expires with no refresh token.

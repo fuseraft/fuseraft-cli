@@ -334,7 +334,7 @@ flow:
     Coordinator:
       - to: [LegalReviewer, TechnicalReviewer, BusinessReviewer]
         join: LeadReviewer
-        merge: { strategy: union }
+        merge: { strategy: Union }
     LeadReviewer:
       - to: end
 ```

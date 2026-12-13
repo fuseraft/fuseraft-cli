@@ -100,6 +100,7 @@ Read and write a Git repository.
 
 **Options in `commitRef` / `ref`.** `git_show`'s `commitRef` and `git_log`'s `ref` take a commit, ref, or path plus display options — `--stat`, `-p`, `--name-only`, `--oneline`, `-U<n>`, `--pretty=…`, `--author=…`, `--since=…`, and similar. Any other option is refused with `[DENIED] git option '…' is not accepted here`: `--output=<file>` would otherwise make git write the unfiltered patch to a file of the agent's choosing, outside the sandbox if it liked, and `--ext-diff` runs a program. Each word reaches git as its own argument, and words after `--` are always pathspecs. `git_diff`'s `range` and `git_blame`'s `ref` take commits only, no options, and `paths` always reach git after `--`.
 | `git_is_inside_work_tree` | `repoPath` (optional) | Returns `"true"` if the path is inside a git working tree, `"false"` otherwise (exit codes 128 or 129 map to `"false"`). Use this to guard git operations when the sandbox may not be a git repository. |
+| `git_is_repo_root` | `repoPath` (optional) | Returns `"true"` only if the path is the top of its own git repository. A folder inside a work tree can belong to an unrelated parent repo (say, a home directory tracked for dotfiles), so check this before committing. |
 
 **Write operations**
 
@@ -356,40 +357,19 @@ Root cause found:        investigation_identify_root_cause("SessionReadCache doe
 
 ## Session
 
-Gives REPL agents first-class access to their own session metadata, saved-session history, diagnostic log files, and context management. Always available in the REPL when tools are enabled; not applicable to `fuseraft run` orchestrations.
+REPL-only tools for the agent's own session: its context budget, and its session metadata and diagnostic logs. Not applicable to `fuseraft run` orchestrations.
 
-| Function | Parameters | Description |
-|----------|-----------|-------------|
-| `repl_session_current` | — | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
-| `repl_session_list` | — | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
-| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
-| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
-| `compact_context` | `focus` (optional) | Compact the conversation history into a concise handoff summary and replace it immediately. Pass an optional one-line focus hint (e.g. `"fix build error in SharePointClient.cs"`) to steer the summary. Call this when `get_context_status` shows the budget mostly used or the agent is repeatedly hitting budget errors. |
-| `get_context_status` | — | Return the current context budget: `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and `turn`. Call before a multi-file investigation or whenever you want to check how much headroom remains. |
+The chat model gets only `repl_session_get_context_status`. The four diagnostic tools can read another session's full event log, so they're kept out of the default set and given only to `/assist`'s diagnose loop. The plugin also defines `repl_session_compact_context`, but no agent is given it: fuseraft compacts between turns on its own, and `/compact` does it on demand.
+
+| Function | Parameters | Who gets it | Description |
+|----------|-----------|-------------|-------------|
+| `repl_session_get_context_status` | — | the chat model | Return the current context budget: `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and `turn`. Call before a multi-file investigation or whenever you want to check how much headroom remains. |
+| `repl_session_current` | — | `/assist` | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
+| `repl_session_list` | — | `/assist` | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
+| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | `/assist` | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
+| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | `/assist` | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
 
 **Session context in system prompt:** The current session ID, start time, snapshot path, and event log path are injected into the system prompt automatically — the agent always knows its session without needing to call a tool first.
-
-**Typical usage:**
-
-```
-# Find my session ID and log locations
-repl_session_current()
-
-# Compare this session with past ones
-repl_session_list()
-
-# Debug what happened in the last 20 events
-repl_session_read_event_log(maxLines=20)
-
-# Check for provider errors
-repl_session_read_log(logName="provider_errors")
-
-# Check how full the context window is before a large investigation
-get_context_status()
-
-# Free up context when nearing the 80k ceiling
-compact_context(focus="finish fixing the auth middleware")
-```
 
 ---
 
