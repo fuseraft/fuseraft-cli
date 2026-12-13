@@ -18,7 +18,7 @@ internal static class OllamaServer
 
     internal static readonly TimeSpan Timeout = ModelLimitsClient.Timeout;
 
-    private static readonly HttpClient Http = new() { Timeout = Timeout };
+    private static readonly HttpClient Http = UserAgentHandler.Client(Timeout);
 
     // Only answers a server gave are kept, so a server that wasn't running yet is asked again next time.
     private static readonly ConcurrentDictionary<string, bool> IsOllamaByRoot = new(StringComparer.OrdinalIgnoreCase);

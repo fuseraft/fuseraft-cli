@@ -19,7 +19,7 @@ public static class ProviderModelsClient
     // invocations or REPL setup-wizard retries risks socket exhaustion and skips whatever
     // retry/timeout policy a pooled client would apply. Per-call auth still varies (different
     // API keys), so it's carried on each HttpRequestMessage rather than DefaultRequestHeaders.
-    private static readonly HttpClient _shared = new();
+    private static readonly HttpClient _shared = UserAgentHandler.Client();
 
     /// <summary>
     /// Fetches available model IDs from the provider's models endpoint.
