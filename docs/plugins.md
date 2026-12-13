@@ -618,6 +618,8 @@ Every instance validates `content` against its required format before writing (`
 
 Each write tool takes `content` (full file content) and `format` (must be exactly `md`, `json`, or `yaml` — and must match the instance's required format above).
 
+When `write_file` or `patch_file` on one of these paths is refused by `security.fileSystemPermissions`, the error names the artifact's writer tool and says whether the file exists — see [Denial response](security.md#denial-response).
+
 ```yaml
 agents:
   Auditor:

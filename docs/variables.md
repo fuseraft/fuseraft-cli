@@ -131,4 +131,4 @@ You'll see these in transcripts and `fuseraft sessions` output. Agents read them
 | `[Task Reminder]` | The task, repeated at the end of a long context so it's near the agent's attention. |
 | `[tool result — evicted: read_file(path). Preview: "…"]` | An old tool result dropped to save room. The agent re-reads with a targeted range if it needs it. |
 | `[UNVERIFIED ASSUMPTION: …]` | A claim carried over by compaction that no tool has confirmed. Agents check it before acting on it. |
-| `REPLAN BLOCKED` | In a correction: a handoff back to planning was refused while a forward gate is still failing. |
+| `REPLAN BLOCKED` | In a correction: a handoff back to an earlier step was refused once while a forward gate is still failing. Asking for the same route again takes it. |

@@ -60,6 +60,8 @@ public sealed class SandboxEnforcementFilter
     private readonly Matcher? _fsReadMatcher;
     private readonly Matcher? _fsWriteMatcher;
     private readonly IReadOnlyList<string> _fsWritePatterns = [];
+    private readonly IReadOnlyCollection<ArtifactWriterInfo> _artifactWriters;
+    private readonly HashSet<string> _agentPlugins;
 
     // Prefixes of OS directories that contain executables and shared libraries.
     private static readonly string[] SystemPrefixes = OperatingSystem.IsWindows()
@@ -189,9 +191,13 @@ public sealed class SandboxEnforcementFilter
         PromptInjectionDetector? injectionDetector = null,
         ExecutionRing ring = ExecutionRing.Ring2,
         IReadOnlyList<string>? changeEnvelope = null,
-        FileSystemPermissions? fsPermissions = null)
+        FileSystemPermissions? fsPermissions = null,
+        IReadOnlyCollection<ArtifactWriterInfo>? artifactWriters = null,
+        IEnumerable<string>? agentPlugins = null)
     {
         _sandboxRoot       = FuseraftPaths.ExpandPath(sandboxRoot);
+        _artifactWriters   = artifactWriters ?? [];
+        _agentPlugins      = new HashSet<string>(agentPlugins ?? [], StringComparer.OrdinalIgnoreCase);
         _injectionDetector = injectionDetector;
         _ring              = ring;
         _limits            = RingResourceLimits.Defaults[ring];
@@ -263,12 +269,52 @@ public sealed class SandboxEnforcementFilter
             || (hasGlobMatcher && AllExtendedFsFunctions.Contains(functionName));
 
         if (isFsFunction)
-            return InspectFileSystem(functionName, args);
+        {
+            var fsDenial = InspectFileSystem(functionName, args);
+            return fsDenial is null ? null : ArtifactDenial(functionName, args) ?? fsDenial;
+        }
 
         if (ShellFunctions.Any(f =>
                 string.Equals(f, functionName, StringComparison.OrdinalIgnoreCase)))
             return InspectShell(args);
 
+        return null;
+    }
+
+    // A refused write to an artifact's path reads as "the sandbox blocks the task" to a model, and in evals
+    // agents gave up or bounced the run over it. Say whose file it is, how it is written, and whether it exists.
+    private string? ArtifactDenial(string functionName, IReadOnlyDictionary<string, object?>? args)
+    {
+        if (args is null || _artifactWriters.Count == 0) return null;
+        if (!WriteOnlyFsFunctions.Contains(functionName) && !MixedReadWriteFunctions.Contains(functionName)) return null;
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var argName in (ReadOnlySpan<string>)FsPathArgNames)
+        {
+            if (MixedReadWriteFunctions.Contains(functionName) && !string.Equals(argName, "destination", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!args.TryGetValue(argName, out var val) || !TryGetArgString(val, out var raw)) continue;
+
+            string resolved;
+            try { resolved = Path.GetFullPath(FileSystemSandbox.ResolveAgainstRoot(raw, _sandboxRoot)); }
+            catch { continue; }
+
+            var writer = _artifactWriters.FirstOrDefault(w => string.Equals(w.Path, resolved, comparison));
+            if (writer is null) continue;
+
+            const string notSandbox = " This is not a sandbox problem: the rest of your work is unaffected.";
+            if (_agentPlugins.Contains(writer.Plugin))
+                return PluginResult.Denied(
+                    $"'{resolved}' is the session's {writer.Plugin} artifact, which {functionName} can't change. " +
+                    $"Write it with {writer.ToolName}, passing the whole file as content." + notSandbox);
+
+            var info = new FileInfo(resolved);
+            var state = info.Exists
+                ? $"It exists ({info.Length} bytes, written {info.LastWriteTimeUtc:HH:mm:ss} UTC): read it with read_file and carry on."
+                : "It doesn't exist yet. If your work can't go on without it, say so in your handoff to the agent that writes it.";
+            return PluginResult.Denied(
+                $"'{resolved}' is the session's {writer.Plugin} artifact, written by another agent with {writer.ToolName}. " +
+                $"It is not yours to write. {state}" + notSandbox);
+        }
         return null;
     }
 
@@ -542,7 +588,7 @@ public sealed class SandboxEnforcementFilter
             matches = true;
 
         return (matchMeansDeny ? matches : !matches)
-            ? PluginResult.Denied($"[DENIED] '{relative}': {reason}")
+            ? PluginResult.Denied($"'{relative}': {reason}")
             : null;
     }
 

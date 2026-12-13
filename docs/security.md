@@ -141,6 +141,11 @@ For every filesystem function call, the three lists are checked in this order:
 [DENIED] 'src/auth/token.go': Path is outside the configured FileSystem write permissions.
 ```
 
+A refused write to one of the [artifact writers'](plugins.md#artifact) files, such as `brief.json`, says whose file it is instead, so the agent doesn't take it as the sandbox blocking the task:
+
+- **An agent that has the writer** is told to use its tool, for example `write_file_brief`.
+- **Any other agent** is told the file isn't its to write, and either that it exists and can be read with `read_file`, or that it doesn't exist yet and the agent that writes it should be asked in a handoff.
+
 ### REPL support and the default secrets deny list
 
 `fileSystemPermissions.deny` is enforced in both `fuseraft run` orchestration and the REPL — the REPL loads it from `security.fileSystemPermissions` in `.fuseraft/config/orchestration.yaml`, if that file exists, no orchestration session needs to actually run for it to apply.

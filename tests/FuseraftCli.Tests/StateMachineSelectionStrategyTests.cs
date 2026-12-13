@@ -231,6 +231,48 @@ public sealed class StateMachineSelectionStrategyTests
         Assert.Contains(history, m => m.Text == "[fuseraft:blocked Lead→Join]");
     }
 
+    // In evals, a Reviewer whose approval failed a gate judged the work not ready and routed back to the
+    // Developer 32 times; every attempt was refused until the run hit maxTurns.
+    [Fact]
+    public async Task BackEdgeAfterAGateFailure_IsRefusedOnce_ThenTaken()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"review-{Guid.NewGuid():N}.json");
+        var states = new Dictionary<string, StateConfig>
+        {
+            ["Dev"] = new StateConfig { Agent = "Dev", Transitions = [new TransitionConfig { To = "Rev", Signal = "Rev" }] },
+            ["Rev"] = new StateConfig { Agent = "Rev", Transitions =
+            [
+                new TransitionConfig { To = "end", Signal = "end", Contract = "ready" },
+                new TransitionConfig { To = "Dev", Signal = "Dev" },
+                new TransitionConfig { To = "Plan", Signal = "Plan" },
+            ] },
+            ["Plan"] = new StateConfig { Agent = "Plan", Transitions = [new TransitionConfig { To = "Dev", Signal = "Dev" }] },
+            ["end"] = new StateConfig { Agent = string.Empty, Terminal = true },
+        };
+        var sm = new StateMachineSelectionStrategy(new StateMachineConfig { Initial = "Plan", States = states },
+            contractEngine: new ContractEngine([FileContract(missing)]));
+        IReadOnlyList<AIAgent> pool = [Agent("Plan"), Agent("Dev"), Agent("Rev")];
+        var history = new List<ChatMessage> { Handoff("Plan", "Dev") };
+        sm.SetHistory(history);
+
+        Assert.Equal("Dev", (await sm.SelectAsync(pool, history))!.Name);
+        history.Add(Handoff("Dev", "Rev"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+        history.Add(Handoff("Rev", "end"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+
+        history.Add(Handoff("Rev", "Dev"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+        Assert.Contains(history, m => m.Text?.StartsWith("REPLAN BLOCKED") == true && m.Text.Contains("route to 'Dev' again"));
+
+        // Trying another back-edge in between must not reset the first one's refusal.
+        history.Add(Handoff("Rev", "Plan"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+
+        history.Add(Handoff("Rev", "Dev"));
+        Assert.Equal("Dev", (await sm.SelectAsync(pool, history))!.Name);
+    }
+
     [Fact]
     public async Task GateFailureFixed_TellsTheNextAgentItIsResolved()
     {
