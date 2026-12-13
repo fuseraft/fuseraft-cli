@@ -30,7 +30,7 @@ Each of these commands accepts `--json` and then prints **exactly one line** to 
 On failure the command exits with status `1` and prints an error envelope instead:
 
 ```json
-{"protocolVersion":1,"error":"fuseraft is not configured. Run 'fuseraft setup' to set an API key."}
+{"protocolVersion":1,"error":"fuseraft is not configured. No API key for https://api.openai.com: none is stored in GNOME Keyring (secret-tool), and OPENAI_API_KEY isn't set. Store a key with FUSERAFT_API_KEY=<key> fuseraft keychain --set, or run fuseraft repl in a terminal to set one up."}
 ```
 
 A command that returns one thing uses `"item":{ ... }` in place of `items`. An empty result is `"items":[]`, never a missing field. Diagnostics may still appear on stderr, so parse stdout only.

@@ -7,7 +7,7 @@ description: "fuseraft acp serves the Agent Client Protocol over stdio, so Zed, 
 
 ![fuseraft in Zed's agent panel, asking to apply a patch to receipts.py, with the diff and Allow, Always allow and Deny buttons](src/assets/zed-approval.png)
 
-fuseraft needs a model set up first: run `fuseraft setup` once in a terminal, or check that `fuseraft repl` works.
+fuseraft needs a model set up first: run `fuseraft repl` once in a terminal, which asks for a provider, key and model if none are set.
 
 ## Zed
 

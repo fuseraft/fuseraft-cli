@@ -53,14 +53,16 @@ public sealed class ModelsCommand : AsyncCommand<ModelsSettings>
         if (userCfg is null || !userCfg.IsConfigured)
         {
             bool isInteractive = !Console.IsInputRedirected && !OrchestratorConfigLoader.VsCodeMode;
+            var reason = SetupReason.Describe(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable ? keyStore.StoreName : null);
             if (settings.Json)
-                return WireProtocol.WriteError("fuseraft is not configured. Run 'fuseraft setup' to set an API key.");
+                return WireProtocol.WriteError($"fuseraft is not configured. {reason} {SetupReason.Fix(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable)}");
             if (!isInteractive)
             {
-                AnsiConsole.MarkupLine("[yellow]fuseraft is not configured. Run 'fuseraft setup' to set an API key.[/]");
+                AnsiConsole.MarkupLine($"[yellow]{Markup.Escape(reason)}[/]");
+                AnsiConsole.MarkupLine($"[dim]{Markup.Escape(SetupReason.Fix(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable))}[/]");
                 return 1;
             }
-            AnsiConsole.MarkupLine($"[dim]No configuration found at[/] [bold]{Markup.Escape(UserConfigStore.ConfigPath)}[/]");
+            AnsiConsole.MarkupLine($"[dim]{Markup.Escape(reason)}[/]");
             AnsiConsole.WriteLine();
             string? wizardKey;
             bool selectedFromList;
