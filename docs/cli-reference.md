@@ -3001,11 +3001,11 @@ Settings are read when the REPL starts, so `settings set` from another shell doe
 
 Configs created before this file was sectioned (a flat `{"modelId": ..., "endpoint": ..., "provider": ...}` object, and — if you'd added MCP servers — a separate `~/.fuseraft/repl-mcp-servers.json`) are migrated automatically and transparently the first time any `fuseraft` command runs: the fields are mapped into the new `provider`/`repl` sections, any standalone MCP servers file is folded into `mcpServers` and deleted, and the file is rewritten in place. No action needed — just run `fuseraft settings show` afterward to confirm.
 
+The file used to be named `~/.fuseraft/config`. fuseraft still reads a file by that name, and renames it to `settings.json` the first time it reads it. If both exist, `settings.json` is used and `config` is left alone.
+
 ### `fuseraft settings trust`
 
 Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers, models, plugins, MCP servers, approval policy and `security.denyCredentialFiles` aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools, deny rules, a lower turn cap, `approvalPolicy: off`) always apply. See [Project settings](repl.md#project-settings).
-The file used to be named `~/.fuseraft/config`. fuseraft still reads a file by that name, and renames it to `settings.json` the first time it reads it. If both exist, `settings.json` is used and `config` is left alone.
-
 
 | Option | Description |
 |--------|-------------|
