@@ -333,12 +333,19 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         bool keyStored   = true;
         if (userCfg == null || !userCfg.IsConfigured)
         {
+            var reason = SetupReason.Describe(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable ? keyStore.StoreName : null);
             if (jsonMode)
             {
-                ReplJsonBridge.Emit(new { type = "error", text = "fuseraft is not configured. Run 'fuseraft setup' or use the fuseraft: Configure fuseraft command in VS Code." });
+                ReplJsonBridge.Emit(new { type = "error", text = $"fuseraft is not configured. {reason} Use the fuseraft: Configure fuseraft command in VS Code." });
                 return 1;
             }
-            AnsiConsole.MarkupLine($"[dim]No configuration found at[/] [bold]{Markup.Escape(UserConfigStore.ConfigPath)}[/]");
+            if (Console.IsInputRedirected)
+            {
+                AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(reason)}");
+                AnsiConsole.MarkupLine($"[dim]{Markup.Escape(SetupReason.Fix(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable))}[/]");
+                return 1;
+            }
+            AnsiConsole.MarkupLine($"[dim]{Markup.Escape(reason)}[/]");
             AnsiConsole.WriteLine();
             string? wizardKey;
             bool selectedFromList;
@@ -380,7 +387,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         if (string.IsNullOrEmpty(modelId))
         {
             if (jsonMode)
-                ReplJsonBridge.Emit(new { type = "error", text = "No model specified and no supported API key found. Run fuseraft setup to configure." });
+                ReplJsonBridge.Emit(new { type = "error", text = "No model specified and no supported API key found. Use the fuseraft: Configure fuseraft command in VS Code, or pass --model." });
             else
             {
                 AnsiConsole.MarkupLine("[red]✗ No model specified and no supported API key found.[/]");
