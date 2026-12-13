@@ -341,7 +341,7 @@ flow:
 | `onStuck` | An agent to call in after the gates on this edge fail twice in a row, e.g. a Developer to fix what a Tester can't. |
 | `name` | The route name the agent hands off with. Defaults to the target agent (or `end`); only needed when one step has two edges to the same agent. |
 | `join` | For a parallel `to` or an `each` edge, the agent that runs after every branch finishes. Required with either. |
-| `merge` | For a parallel `to` or an `each` edge, how branch outputs are combined before `join`. |
+| `merge` | For a parallel `to` or an `each` edge, how branch outputs are combined before `join`: `strategy`, and `agent` for the strategies that need one. See [Merging branches](#merging-branches). |
 | `each` | Run the `to` agent once per item of a JSON list in an artifact, in parallel: `plan.items` (a field) or `plan` (the file is the list). Needs `join`. See [Fan-out](#fan-out). |
 | `maxConcurrency` | With `each`, the most items running at once. Default `4`; `0` is unlimited. |
 | `maxRevisits` | On a loop back to an earlier step, escalate after this many repeats. The escalation quotes the first artifact this step's agent `writes` (e.g. a review), so the earlier agent sees the outstanding objections. |
@@ -351,18 +351,18 @@ flow:
 
 **Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel and fan-out branches.
 
-**Parallel branches**
+#### Parallel branches
 
 ```yaml
 Lead:
   - to: [Backend, Frontend]
     join: Integrator
-    merge: { strategy: union }
+    merge: { strategy: Union }
 ```
 
 `Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs with their merged results.
 
-**Fan-out**
+#### Fan-out
 
 ```yaml
 artifacts:
@@ -375,6 +375,27 @@ Splitter:
 ```
 
 `Mapper` runs once per item of the list in `plan.items`, up to `maxConcurrency` at a time, and then `Reducer` runs with every result. The edge checks that the artifact exists, matches its shape and holds a list at `plan.items` before anything runs. A fan-out counts as one turn toward `limits.maxTurns`. See [Flows → Fan-out over a list](strategies.md#fan-out-over-a-list).
+
+#### Merging branches
+
+`merge.strategy` decides what the `join` agent receives. With one branch, it gets that branch's output as is.
+
+| Strategy | What the join agent gets |
+|----------|--------------------------|
+| `Union` (default) | Every branch's output, in order. |
+| `Consensus` | When every branch ends on the same last line, that line marked as agreed, then every output. Otherwise the same as `Union`. |
+| `Vote` | The last line most branches end on, marked as the winner, then every output. On a tie, the same as `Union`. |
+| `Ranked` | The reply of `merge.agent`, which is given every output and picks the best or combines the strongest parts. |
+| `SemanticDiff` | The reply of `merge.agent`, which reconciles the outputs: keeps what they agree on, resolves conflicts and adds what only one branch found. |
+
+`Ranked` and `SemanticDiff` need `agent`, naming an agent declared under `agents`; leaving it out is a load error.
+
+```yaml
+Lead:
+  - to: [ReviewerA, ReviewerB, ReviewerC]
+    join: Editor
+    merge: { strategy: Ranked, agent: Judge }
+```
 
 There are no flow patterns. `magentic`, `adversarial`, `scattergather` and `mapreduce` were removed: each is a steps flow now, described in [Flows → Common shapes](strategies.md#common-shapes), and a team file that names one is rejected with a pointer to its recipe.
 
@@ -527,10 +548,12 @@ advanced:
 | `tokenBudget` | `80000` | Token budget for `window` mode. |
 | `includeReasoning` | `true` | Prepend `[REASONING EXCERPTS]` from the run's reasoning events. |
 | `includeSymbolGraph` | `true` | Prepend the symbol dependency graph for files written this run. |
+| `includeExploration` | `true` | Prepend an `[EXPLORATION HISTORY]` block: files read and grepped, and shell search patterns, from the run's tool calls. See [Context Management](context-management.md). |
 | `maxCharsPerHistoryMessage` | `8000` | Truncate any single message passed to the summarizer. `0` disables. |
 | `antiThrashMinSavingsRatio` | `0.10` | Skip compaction while recent ones saved less than this fraction. `0` disables. |
 | `antiThrashWindow` | `10` | How many recent compactions the anti-thrash guard looks at. |
 | `summaryTemplate` | built-in | Custom summary prompt; see below. |
+| `pinLastRoutingSignal` | `true` | If compaction would drop the most recent `handoff` call and its route hasn't been taken yet, put it back at the start of the kept turns. Only the last one is kept, so with parallel branches earlier ones can still go. |
 
 | Mode | Behaviour |
 |------|-----------|

@@ -102,18 +102,17 @@ Sessions are never automatically deleted. Remove old ones manually from `~/.fuse
 
 ## Session self-inspection (REPL agents)
 
-REPL agents can inspect their own session and diagnostic logs using the built-in `repl_session_*` tools. The current session ID, start time, snapshot path, and event log path are also injected into the system prompt so the agent can orient itself immediately.
+The current session ID, start time, snapshot path, and event log path are injected into the system prompt so a REPL agent can orient itself immediately. The built-in `repl_session_*` tools read the rest:
 
-**Tools available to the agent:**
+| Tool | Who gets it | What it returns |
+|------|-------------|----------------|
+| `repl_session_get_context_status` | the chat model | `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and current `turn` index |
+| `repl_session_current` | `/assist` | Session ID, model, start time, working directory, snapshot path, and all log file locations |
+| `repl_session_list` | `/assist` | All saved sessions newest-first — the active session is marked `◄ current` |
+| `repl_session_read_event_log` | `/assist` | Entries from a session's `repl_events/{session_id}.jsonl` (current session by default; an ID or prefix reads another session's log) |
+| `repl_session_read_log` | `/assist` | Tail of any diagnostic log: `repl_events`, `events`, `provider_errors`, or `app` |
 
-| Tool | What it returns |
-|------|----------------|
-| `repl_session_current` | Session ID, model, start time, working directory, snapshot path, and all log file locations |
-| `repl_session_list` | All saved sessions newest-first — the active session is marked `◄ current` |
-| `repl_session_read_event_log` | Entries from a session's `repl_events/{session_id}.jsonl` (current session by default; an ID or prefix reads another session's log) |
-| `repl_session_read_log` | Tail of any diagnostic log: `repl_events`, `events`, `provider_errors`, or `app` |
-| `get_context_status` | `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and current `turn` index |
-| `compact_context` | Compact history into a summary; optional `focus` hint steers the summary |
+The four diagnostic tools can read another session's log, so the chat model doesn't get them; `/assist`'s diagnose loop does. To compact, use `/compact` — fuseraft also compacts on its own between turns.
 
 **Log files (global, keyed by `{project_slug}` and — for `repl_events`/`events` — `{session_id}`):**
 
@@ -142,7 +141,7 @@ REPL agents can inspect their own session and diagnostic logs using the built-in
 | `context_efficiency` | End of each turn — payload: `turn` and `session`, each with `requests`, `prompt_tokens`, `cached_tokens`, `cache_write_tokens`, `cache_hit_rate`, `offloads`, `offloaded_tokens`, `retrievals`, `retrieval_tokens`, `evictions`, `evicted_tokens`, `evictions_by_kind` (`shortened`, `omitted`, `dropped`), `refetches`, `refetch_tokens`, `resent_tokens`, `unreferenced_resent_tokens`, `prefix_breaks` (by cause). See [Measuring context efficiency](context-management.md#measuring-context-efficiency) |
 | `context_policy` | The [adaptive context policy](context-management.md#adaptive-context-policy) moved a limit at the end of a turn — payload: `setting` (`low_water_ratio` or `offload_scale`), `from`, `to`, `reason` |
 | `tool_call` | Each individual tool invocation |
-| `compaction` | Context compacted (manual `/compact`, `compact_context` tool, or automatic threshold trigger, 75% by default) — payload: `before_tokens`, `after_tokens`, `source`, `focus` |
+| `compaction` | Context compacted (manual `/compact` or the automatic threshold trigger, 75% by default) — payload: `before_tokens`, `after_tokens`, `source`, `focus` |
 | `cancelled` | Turn cancelled by Ctrl+C |
 | `context_warning` | Context usage crosses the auto-compact threshold (75% of the context budget by default; `repl.autoCompactThreshold`) — payload: `estimated_tokens`, `is_actual`, `budget`, `pct`, `auto_compact`. Also written, with `cold_cache: true`, `idle_seconds`, `cache_ttl_seconds`, `compacted` and `error`, when a chat near the threshold is compacted before a message sent after the prompt cache expired (see [Adaptive context policy](context-management.md#adaptive-context-policy)) |
 | `goal_started` / `goal_audit` / `goal_ended` | A [`/goal`](repl.md#working-until-its-really-done-goal) run — payloads: the objective, audit budget and `continued` (true when a reply resumed a paused goal); per audit `iteration`, `score`, `complete`, `blocked`, `missing`, `action`; and the final `end` (`Complete`, `Capped`, `Stalled`, `Blocked`, `Interrupted`, `JudgeFailed`). |

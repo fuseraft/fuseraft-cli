@@ -98,7 +98,7 @@ Reviewer:
 Architect:
   - to: [Backend, Frontend, Migrations]
     join: Integrator
-    merge: { strategy: union }
+    merge: { strategy: Union }
 ```
 
 Each branch agent runs one turn at the same time, with its own snapshot of the history. Their outputs are merged, then the `join` agent runs with the merged results and the run's task; the handoff that started the branches was addressed to them, so the join doesn't see it. Branch agents don't need their own `steps` entry.
@@ -200,7 +200,7 @@ flow:
     Lead:
       - to: [LegalReviewer, TechnicalReviewer, BusinessReviewer]
         join: Synthesizer
-        merge: { strategy: union }
+        merge: { strategy: Union }
     Synthesizer:
       - to: end
 ```
