@@ -110,6 +110,17 @@ jobs:
       - name: Publish via build.cake
         run: ./build.sh --target=Publish --runtime=${{ matrix.rid }} --skipTests=true
 
+      # The binary carries its own .NET runtime, so it must be the latest .NET 10 patch.
+      - name: Check bundled .NET runtime is current
+        run: |
+          latest=$(curl -fsSL https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json | jq -r '."latest-runtime"')
+          bundled=$(grep -haoE 'Microsoft\.NETCore\.App\.Runtime\.${{ matrix.rid }}/[0-9.]+' bin/fuseraft bin/fuseraft.exe 2>/dev/null | head -1 | cut -d/ -f2)
+          echo "bundled .NET runtime: ${bundled:-unknown}, latest: $latest"
+          if [ "$bundled" != "$latest" ]; then
+            echo "::error::The binary bundles .NET runtime ${bundled:-unknown}, but $latest is the latest .NET 10 patch."
+            exit 1
+          fi
+
       - name: Archive (tar)
         if: matrix.archive == 'tar'
         run: |
