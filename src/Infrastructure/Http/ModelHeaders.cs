@@ -31,7 +31,7 @@ public static partial class ModelHeaders
         if (value.Length > 8192)
             return $"The value of {name} is longer than 8192 characters.";
         if (!allowVariables && value.Contains("${"))
-            return $"The value of {name} uses ${{...}}, which a project file can't: put headers that need a variable in ~/.fuseraft/config.";
+            return $"The value of {name} uses ${{...}}, which a project file can't: put headers that need a variable in ~/.fuseraft/settings.json.";
         return null;
     }
 

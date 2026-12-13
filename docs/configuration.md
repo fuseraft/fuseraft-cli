@@ -25,7 +25,7 @@ flow:
       - to: end
 ```
 
-An agent with no `model` uses your default model from `~/.fuseraft/config`. See `config/examples/orchestration.yaml` for a complete team with artifacts and gated handoffs.
+An agent with no `model` uses your default model from `~/.fuseraft/settings.json`. See `config/examples/orchestration.yaml` for a complete team with artifacts and gated handoffs.
 
 **Unknown fields are errors.** A misspelled field, check, agent or artifact name stops the run before the first turn, with a message naming the field. Nothing is silently ignored.
 
@@ -57,7 +57,7 @@ The schema describes the camelCase spelling. `fuseraft validate` remains the ful
 | `flow` | yes | Who runs next, and what each handoff requires. See [Flow](#flow). |
 | `limits` | no | Hard caps on a run. See [Limits](#limits). |
 | `security` | no | Sandbox, permissions and network rules. See [Security](#security). |
-| `mcpServers` | no | MCP servers whose tools agents can use. An agent can also name a server saved in `~/.fuseraft/config` (with the REPL's `/mcp add`) without declaring it here. See [MCP](mcp.md). |
+| `mcpServers` | no | MCP servers whose tools agents can use. An agent can also name a server saved in `~/.fuseraft/settings.json` (with the REPL's `/mcp add`) without declaring it here. See [MCP](mcp.md). |
 | `advanced` | no | Opt-in layers: compaction, verifier, telemetry and more. See [Advanced](#advanced). |
 
 ---

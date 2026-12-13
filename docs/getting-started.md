@@ -59,11 +59,11 @@ Other targets:
 
 ### Option A — user config (recommended)
 
-`fuseraft` (or `fuseraft repl`) detects first-time usage and walks you through a short setup wizard before starting the session. It asks for a provider URL and API key (leave the key blank for Ollama), tests the endpoint's model listing, and lets you pick a model from the live results — falling back to a free-typed model ID if the endpoint can't be reached. Settings are then stored in `~/.fuseraft/config` (without the key) and your OS keychain (for the key):
+`fuseraft` (or `fuseraft repl`) detects first-time usage and walks you through a short setup wizard before starting the session. It asks for a provider URL and API key (leave the key blank for Ollama), tests the endpoint's model listing, and lets you pick a model from the live results — falling back to a free-typed model ID if the endpoint can't be reached. Settings are then stored in `~/.fuseraft/settings.json` (without the key) and your OS keychain (for the key):
 
 ```
 $ fuseraft
-No configuration found at ~/.fuseraft/config
+No configuration found at ~/.fuseraft/settings.json
 
 Provider setup
 Configure your provider and API key, then pick a model.
@@ -127,7 +127,7 @@ For quick questions or single-model chat, run fuseraft with no subcommand:
 fuseraft
 ```
 
-No config file needed. The REPL auto-detects your provider from the API key stored in `~/.fuseraft/config` (or runs the setup wizard on first use). Type a message and press Enter. Use `/help` inside the session to see available commands.
+No config file needed. The REPL auto-detects your provider from the API key stored in `~/.fuseraft/settings.json` (or runs the setup wizard on first use). Type a message and press Enter. Use `/help` inside the session to see available commands.
 
 Every session is auto-saved after each turn. Resume a previous session at any time:
 
@@ -162,7 +162,7 @@ The fastest way to get started is `fuseraft init`. It walks you through a short 
 fuseraft init
 ```
 
-You'll be prompted to pick a team template, confirm a model (auto-detected from your API keys), confirm a provider URL (defaults to the endpoint saved in `~/.fuseraft/config`), and choose an output path. Start with **Solo Agent** if you're new; **Software Engineering Team** is the full evidence-gated team. Then:
+You'll be prompted to pick a team template, confirm a model (auto-detected from your API keys), confirm a provider URL (defaults to the endpoint saved in `~/.fuseraft/settings.json`), and choose an output path. Start with **Solo Agent** if you're new; **Software Engineering Team** is the full evidence-gated team. Then:
 
 ```bash
 fuseraft run -c .fuseraft/config/orchestration.yaml "Add a hello-world endpoint to this project"

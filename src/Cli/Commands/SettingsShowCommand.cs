@@ -19,7 +19,7 @@ public sealed class SettingsShowSettings : CommandSettings
 }
 
 /// <summary>
-/// Pretty-prints the global <c>~/.fuseraft/config</c> file (provider, sampling, REPL, memory, subagent,
+/// Pretty-prints the global <c>~/.fuseraft/settings.json</c> file (provider, sampling, REPL, memory, subagent,
 /// telemetry, skill, and MCP server sections) — the global counterpart to <see cref="ShowConfigCommand"/>,
 /// which renders a project's <c>orchestration.yaml</c> instead.
 /// </summary>

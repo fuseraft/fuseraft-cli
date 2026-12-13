@@ -33,7 +33,7 @@ public sealed class SettingsSetSettings : CommandSettings
 }
 
 /// <summary>
-/// Sets one field of the global <c>~/.fuseraft/config</c> file by dotted key. Creates the file
+/// Sets one field of the global <c>~/.fuseraft/settings.json</c> file by dotted key. Creates the file
 /// (with everything else left at its default) if it doesn't exist yet — a non-interactive
 /// alternative to the REPL's <c>/provider setup</c> wizard, useful for scripting/CI.
 /// </summary>
@@ -84,6 +84,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(error)}");
             return 1;
         }
+        if (ProjectSettings.IsGlobalFile(cwd))
+            return Fail($"{ProjectSettings.FileName} here is your global settings file. Run without --project, or from the project's directory.");
         var (before, problems) = ProjectSettings.Load(cwd);
         if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ProjectSettings.FileName)))
             return Fail($"{problems[0]} Fix the file first.");

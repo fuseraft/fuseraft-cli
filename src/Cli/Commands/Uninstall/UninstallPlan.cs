@@ -10,7 +10,7 @@ internal static class UninstallPlan
 
     // The entries a fuseraft home is made of; a directory holding none of them isn't one.
     private static readonly string[] HomeMarkers =
-        ["config", "repl-sessions", "sessions", "logs", "state", "skills", "memory", "schedule", "knowledge", "crashdump", "run"];
+        ["settings.json", "config", "repl-sessions", "sessions", "logs", "state", "skills", "memory", "schedule", "knowledge", "crashdump", "run"];
 
     /// <summary>Whether this is root acting for another user through sudo, whose own data and keys a purge would miss.</summary>
     internal static bool UnderSudo(string userName, string? sudoUser) =>

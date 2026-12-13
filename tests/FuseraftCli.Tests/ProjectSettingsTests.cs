@@ -270,4 +270,17 @@ public sealed class ProjectSettingsTests : IDisposable
         Assert.Equal(0, Set("repl.safeMode", ""));
         Assert.False(File.Exists(Path.Combine(_project, ProjectSettings.FileName)));
     }
+
+    [Fact]
+    public void In_the_home_directory_the_global_settings_file_is_never_read_or_written_as_a_projects()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, Path.Combine(_project, ".fuseraft"));
+        WriteFile("""{"provider":{"modelId":"cheap-model"},"repl":{"safeMode":true}}""");
+
+        Assert.True(ProjectSettings.IsGlobalFile(_project));
+        Assert.True(ProjectSettings.Load(_project).Settings.IsEmpty);
+        Assert.Throws<InvalidOperationException>(() => new ProjectSettings().Save(_project));
+        Assert.NotEqual(0, SettingsSetCommand.SetProjectSetting(_project, "repl.safeMode", "", json: false));
+        Assert.Contains("cheap-model", File.ReadAllText(Path.Combine(_project, ProjectSettings.FileName)));
+    }
 }

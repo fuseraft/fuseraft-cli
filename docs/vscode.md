@@ -70,7 +70,7 @@ Uninstalling only the extension, from the Extensions view, leaves the CLI and yo
 
 The panel starts `fuseraft repl --vscode` in your workspace and talks to it over a JSON bridge (see [Wire Protocol](protocol.md)). So everything the terminal REPL does applies here too:
 
-- **Configuration:** the same `~/.fuseraft/config` (see [`fuseraft settings`](cli-reference.md#fuseraft-settings)), API keys in the same OS keychain, the same `/commands`, skills, memory, and MCP servers.
+- **Configuration:** the same `~/.fuseraft/settings.json` (see [`fuseraft settings`](cli-reference.md#fuseraft-settings)), API keys in the same OS keychain, the same `/commands`, skills, memory, and MCP servers.
 - **Safety:** safe by default, as in the terminal. Changes ask first, and the agent is sandboxed to the workspace folder unless `repl.yolo` is set. See [Security & Sandbox](security.md).
 - **Chats:** saved the same way. A chat started in the panel can be resumed from a terminal with `fuseraft repl --resume <id>`, and one started in a terminal in this folder shows up in the **Chats** view.
 

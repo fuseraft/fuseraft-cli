@@ -234,10 +234,10 @@ fuseraft repl [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-m, --model <id>` | see below | Model ID to use (e.g. `gpt-4o`, `claude-sonnet-4-6`). Overrides `~/.fuseraft/config` when set. |
-| `--save` | off | Persist `--model` as the new default in `~/.fuseraft/config`. No effect without `--model`. |
-| `--endpoint <url>` | config | Provider base URL for this session (e.g. `https://api.x.ai/v1`, `http://localhost:11434`). Overrides `~/.fuseraft/config` without changing it, and is kept across `/model` and `/resume`, except that a vendor's own API (`https://api.x.ai/v1`) gives way when `/model` picks another vendor's model. |
-| `--provider <type>` | config | Provider type for this session: `openai` (any OpenAI-compatible API), `anthropic`, `azure` or `ollama`. Overrides `~/.fuseraft/config` without changing it. |
+| `-m, --model <id>` | see below | Model ID to use (e.g. `gpt-4o`, `claude-sonnet-4-6`). Overrides `~/.fuseraft/settings.json` when set. |
+| `--save` | off | Persist `--model` as the new default in `~/.fuseraft/settings.json`. No effect without `--model`. |
+| `--endpoint <url>` | config | Provider base URL for this session (e.g. `https://api.x.ai/v1`, `http://localhost:11434`). Overrides `~/.fuseraft/settings.json` without changing it, and is kept across `/model` and `/resume`, except that a vendor's own API (`https://api.x.ai/v1`) gives way when `/model` picks another vendor's model. |
+| `--provider <type>` | config | Provider type for this session: `openai` (any OpenAI-compatible API), `anthropic`, `azure` or `ollama`. Overrides `~/.fuseraft/settings.json` without changing it. |
 | `-s, --system <prompt>` | — | System prompt. Defaults to a coding/research prompt when tools are enabled. |
 | `--resume <id>` | — | Resume a previous REPL session by its session ID. The session's last few turns are re-displayed on startup (`repl.resumeReplayTurns`, default 3; `/replay` shows more). Use `/sessions` inside the REPL to list resumable sessions. Resuming from a different directory than the session ran in moves back into that directory first, so the sandbox, approvals and project instructions match the paths the session already uses. |
 | `--no-banner` | off | Skip the ASCII banner. Persist as the default with `fuseraft settings set repl.noBanner true`. |
@@ -278,9 +278,9 @@ The session ID is shown on every startup so you can note it down for later resum
 
 **First-time setup**
 
-If `~/.fuseraft/config` is missing or incomplete, `fuseraft repl` runs an interactive setup wizard before starting the session. It prompts for a provider URL and API key (leave the key blank for Ollama), tests the endpoint's model listing (`GET {endpoint}/models`, falling back to Ollama's `GET {endpoint}/api/tags`), and lets you pick a model from the live results — falling back to a free-typed model ID if neither endpoint responds. Settings are saved after the first successful reply — the wizard only ever fills in the `provider` section; the API key goes into the OS keychain, never the file. Use `/provider setup` to reconfigure at any time.
+If `~/.fuseraft/settings.json` is missing or incomplete, `fuseraft repl` runs an interactive setup wizard before starting the session. It prompts for a provider URL and API key (leave the key blank for Ollama), tests the endpoint's model listing (`GET {endpoint}/models`, falling back to Ollama's `GET {endpoint}/api/tags`), and lets you pick a model from the live results — falling back to a free-typed model ID if neither endpoint responds. Settings are saved after the first successful reply — the wizard only ever fills in the `provider` section; the API key goes into the OS keychain, never the file. Use `/provider setup` to reconfigure at any time.
 
-`~/.fuseraft/config` also holds sampling defaults, other REPL startup defaults, MCP servers, a global telemetry default, and skill-curation settings — see [`fuseraft settings`](#fuseraft-settings) below for the full picture and how to edit it from the command line.
+`~/.fuseraft/settings.json` also holds sampling defaults, other REPL startup defaults, MCP servers, a global telemetry default, and skill-curation settings — see [`fuseraft settings`](#fuseraft-settings) below for the full picture and how to edit it from the command line.
 
 **Custom and enterprise providers** — the wizard accepts any OpenAI-compatible endpoint. Supply the full base URL (e.g. `https://chat.mycompany.com/openai/`); if the endpoint exposes a models listing you can pick from the live results, otherwise type the model ID manually, including non-standard formats such as AWS Bedrock deployment IDs (`anthropic.claude-sonnet-4-6-20250929-v1:0`). When both a custom endpoint and an API key are provided, auto-detection is skipped entirely and the endpoint is treated as OpenAI-compatible.
 
@@ -289,7 +289,7 @@ See [Getting Started — Set your API key](getting-started.md#set-your-api-key) 
 **Model resolution order**
 
 1. `--model` flag (if passed)
-2. `provider.modelId` in `~/.fuseraft/config` (if the config is complete)
+2. `provider.modelId` in `~/.fuseraft/settings.json` (if the config is complete)
 3. First provider with an API key in the environment (fallback auto-detection):
 
 | Environment variable | Default model |
@@ -301,11 +301,11 @@ See [Getting Started — Set your API key](getting-started.md#set-your-api-key) 
 | `MISTRAL_API_KEY` | `mistral-small-latest` |
 | `DEEPSEEK_API_KEY` | `deepseek-chat` |
 
-`--model` alone only overrides the model for that session. Add `--save` to also write it to `~/.fuseraft/config` as the new default (e.g. `fuseraft repl --model claude-sonnet-4-6 --save`).
+`--model` alone only overrides the model for that session. Add `--save` to also write it to `~/.fuseraft/settings.json` as the new default (e.g. `fuseraft repl --model claude-sonnet-4-6 --save`).
 
 `--endpoint` and `--provider` point one session at a different connection, e.g. a local Ollama or a gateway, without touching the config: `fuseraft repl --model llama3.1:8b --provider ollama --endpoint http://gpu-box:11434`. Giving either one replaces both of the config's values, so the config's endpoint is never called as another provider. With only `--endpoint`, the model ID's prefix picks the provider, or an OpenAI-compatible API is assumed when it doesn't match one. Neither is ever saved, even with `--save`; `/provider` (re)configures the connection interactively and replaces them.
 
-In `--vscode` mode (how fuseraft-web and the VS Code extension run the REPL), `--model` plus `FUSERAFT_API_KEY` is a complete setup without a `~/.fuseraft/config`.
+In `--vscode` mode (how fuseraft-web and the VS Code extension run the REPL), `--model` plus `FUSERAFT_API_KEY` is a complete setup without a `~/.fuseraft/settings.json`.
 
 **Built-in tools**
 
@@ -399,11 +399,11 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/theme [name]` | Full-screen REPL: list color themes, switch to one for this session, or `/theme save <name>` to write the current colors to `~/.fuseraft/themes/<name>.json`. |
 | `/dock [top\|bottom]` | Full-screen REPL: show where the prompt is, or move it and the status line to the top or bottom of the screen for this session. |
 | `/mcp` | List MCP servers connected this session and their tools |
-| `/mcp add` | Interactive wizard to connect an MCP server (stdio or HTTP). Persists to the `mcpServers` section of `~/.fuseraft/config` so it reconnects automatically on future REPL launches. |
+| `/mcp add` | Interactive wizard to connect an MCP server (stdio or HTTP). Persists to the `mcpServers` section of `~/.fuseraft/settings.json` so it reconnects automatically on future REPL launches. |
 | `/mcp add --session-only` | Same as `/mcp add`, but don't persist past this session |
 | `/mcp log <name>` | Show the last 200 lines a stdio server wrote to stderr, which is where servers write their own logs; also kept for Ctrl+O |
 | `/mcp reconnect <name>` | Connect a server again with the settings it was connected with — saved or `--session-only` — after its process exited or its connection dropped. `/mcp` marks such a server `not running` |
-| `/mcp remove <name>` | Disconnect a server (closing its connection immediately, not just at session end), stop offering its tools, and delete it from `~/.fuseraft/config` — also clears any cached OAuth token for it. |
+| `/mcp remove <name>` | Disconnect a server (closing its connection immediately, not just at session end), stop offering its tools, and delete it from `~/.fuseraft/settings.json` — also clears any cached OAuth token for it. |
 | `/mcp login <name>` | (Re)connect a saved server by name — e.g. one that failed to auto-connect at REPL startup. Reuses a still-valid cached OAuth token if present; run `/mcp logout` first to force a fresh browser login. |
 | `/mcp logout <name>` | Clear a saved OAuth-configured server's cached token and disconnect it, without removing it from the saved config — `/mcp login <name>` (or the next REPL launch) will prompt for a fresh login. No-op message if the server isn't configured for OAuth. |
 | `/plan <task>` | Ask the model to produce a structured JSON plan (no tool calls). Each step has a description, an expected tool name, and an optional expected artifact path. |
@@ -469,13 +469,13 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 
 `/model <id>` switches the LLM mid-session without clearing history. `/reasoning <effort>` adjusts the reasoning depth of the current model without switching it. Both can be combined: `/model grok-4.3 high` switches to grok-4.3 and sets high reasoning effort in a single command.
 
-`/model` stays on the session's connection, the server `/models` lists, when that connection was named: an endpoint or provider in `~/.fuseraft/config`, `--endpoint` or `--provider`, or a key a host injected. Only the model changes, so a gateway can switch to any model it serves, including other vendors'. `/model` moves to another provider, such as from `claude-sonnet-4-6` to `gpt-4o`, when the connection came from the model's name (no endpoint or provider set), or when the connection is a vendor's own API and the new model is another vendor's: `api.x.ai` serves no Claude model, so `/model claude-sonnet-5-5` goes to Anthropic. A host-injected key never moves. It then uses that provider's own key: the one saved for its endpoint, or its environment variable (`OPENAI_API_KEY`). The current key never goes along.
+`/model` stays on the session's connection, the server `/models` lists, when that connection was named: an endpoint or provider in `~/.fuseraft/settings.json`, `--endpoint` or `--provider`, or a key a host injected. Only the model changes, so a gateway can switch to any model it serves, including other vendors'. `/model` moves to another provider, such as from `claude-sonnet-4-6` to `gpt-4o`, when the connection came from the model's name (no endpoint or provider set), or when the connection is a vendor's own API and the new model is another vendor's: `api.x.ai` serves no Claude model, so `/model claude-sonnet-5-5` goes to Anthropic. A host-injected key never moves. It then uses that provider's own key: the one saved for its endpoint, or its environment variable (`OPENAI_API_KEY`). The current key never goes along.
 
 Reasoning effort support and accepted values vary by provider and model — e.g. xAI `grok-4.3` accepts `none` / `low` / `medium` / `high`, and some newer models add finer tiers like `minimal` or `xhigh`/`max` for the low and high ends. `none` disables thinking tokens entirely for fast structured output; the highest tier a model supports uses maximum reasoning for complex tasks. The level is injected at the HTTP layer — no provider-specific SDK support is required, so the same mechanism works for any model that accepts a top-level `reasoning` object. fuseraft does not validate the value against a fixed list, so new provider tiers work without a CLI update; an unsupported value is rejected by the provider's API.
 
 **Sampling knobs (`/temperature`, `/top-p`, `/seed`)**
 
-These three, along with `/max-tokens`, are runtime settings applied to every request's `ChatOptions` for the rest of the session (or until changed again). A session starts from the `sampling` defaults in `~/.fuseraft/config`, if any are set (`fuseraft settings set sampling.temperature 0.7`, etc. — see [`fuseraft settings`](#fuseraft-settings)); these four commands only ever change the *current session's* values in memory and never write back to that file. Run with no argument to see the current value; `reset` clears it back to the provider's default (unset for `/seed`, since there's no "default" seed to restore). Some models reject `temperature` or `top_p` outright (e.g. reasoning models tuned to always sample at a fixed setting) — the provider's error surfaces immediately on the next turn if so.
+These three, along with `/max-tokens`, are runtime settings applied to every request's `ChatOptions` for the rest of the session (or until changed again). A session starts from the `sampling` defaults in `~/.fuseraft/settings.json`, if any are set (`fuseraft settings set sampling.temperature 0.7`, etc. — see [`fuseraft settings`](#fuseraft-settings)); these four commands only ever change the *current session's* values in memory and never write back to that file. Run with no argument to see the current value; `reset` clears it back to the provider's default (unset for `/seed`, since there's no "default" seed to restore). Some models reject `temperature` or `top_p` outright (e.g. reasoning models tuned to always sample at a fixed setting) — the provider's error surfaces immediately on the next turn if so.
 
 This is distinct from `fuseraft run`, where `temperature` is set per-model in `orchestration.yaml`'s `models` registry (see [`fuseraft run`](#fuseraft-run) above) — the REPL has no equivalent registry and does not read that file.
 
@@ -496,17 +496,17 @@ Connected 'filesystem' — 8 tool(s) available.
 Saved — will reconnect automatically on future REPL sessions.
 ```
 
-By default the server is saved to the `mcpServers` section of `~/.fuseraft/config` (`fuseraft settings show` lists connected server names) and reconnects automatically the next time you start `fuseraft repl` in any directory — pass `/mcp add --session-only` to skip persistence for a one-off connection. Environment variables are saved as typed, so give a secret as a `${ENV_VAR}` token (`DB_PASSWORD=${PROD_DB_PASSWORD}`) rather than its value; the token is filled in from fuseraft's own environment each time the server starts. A token whose variable isn't set is passed as empty, and the REPL warns which setting and variable when it starts the server. `/mcp` lists what's currently connected; `/mcp remove <name>` disconnects a server immediately and deletes it from the saved config. When a server's error points at its log, `/mcp log <name>` shows what it wrote to stderr. If a server stops mid-session (its process exits, or its connection drops), the model is told so on its next call to one of its tools, rather than a bare "Function failed", and asked not to keep calling them; `/mcp` marks the server `not running`, and `/mcp reconnect <name>` connects it again without going through `/mcp add`.
+By default the server is saved to the `mcpServers` section of `~/.fuseraft/settings.json` (`fuseraft settings show` lists connected server names) and reconnects automatically the next time you start `fuseraft repl` in any directory — pass `/mcp add --session-only` to skip persistence for a one-off connection. Environment variables are saved as typed, so give a secret as a `${ENV_VAR}` token (`DB_PASSWORD=${PROD_DB_PASSWORD}`) rather than its value; the token is filled in from fuseraft's own environment each time the server starts. A token whose variable isn't set is passed as empty, and the REPL warns which setting and variable when it starts the server. `/mcp` lists what's currently connected; `/mcp remove <name>` disconnects a server immediately and deletes it from the saved config. When a server's error points at its log, `/mcp log <name>` shows what it wrote to stderr. If a server stops mid-session (its process exits, or its connection drops), the model is told so on its next call to one of its tools, rather than a bare "Function failed", and asked not to keep calling them; `/mcp` marks the server `not running`, and `/mcp reconnect <name>` connects it again without going through `/mcp add`.
 
 For an `http` server, `/mcp add` also asks how to authenticate: a static header (API key or bearer token — supports `${ENV_VAR}` tokens) or OAuth (opens your browser to authorize; see [MCP Integration — OAuth login](mcp.md#oauth-login)). For an OAuth-configured server, `/mcp login <name>` reconnects it (e.g. after it failed to auto-connect at startup), reusing a cached token if one is still valid; `/mcp logout <name>` clears the cached token and disconnects without forgetting the server's config, so the next `/mcp login` (or REPL launch) prompts for a fresh login.
 
-Servers saved before this file was sectioned lived in a standalone `~/.fuseraft/repl-mcp-servers.json` — it's folded into `~/.fuseraft/config` and deleted automatically the next time any `fuseraft` command runs, no action needed.
+Servers saved before this file was sectioned lived in a standalone `~/.fuseraft/repl-mcp-servers.json` — it's folded into `~/.fuseraft/settings.json` and deleted automatically the next time any `fuseraft` command runs, no action needed.
 
 This is the REPL's interactive alternative to hand-editing `mcpServers` in a team file — see [MCP Integration](mcp.md) for the config-file approach used by `fuseraft run`.
 
 **Subagent model (`/explore`, `/locate`, `/delegate`)**
 
-By default, `/explore`, `/locate`, and `/delegate` (and their model-callable equivalents, `subagent_explore` / `subagent_locate` / `subagent_delegate`) run on the same model as the main REPL chat. Set `subagent.model` in `~/.fuseraft/config` to run them on a different — e.g. cheaper or faster — model instead:
+By default, `/explore`, `/locate`, and `/delegate` (and their model-callable equivalents, `subagent_explore` / `subagent_locate` / `subagent_delegate`) run on the same model as the main REPL chat. Set `subagent.model` in `~/.fuseraft/settings.json` to run them on a different — e.g. cheaper or faster — model instead:
 
 ```bash
 fuseraft settings set subagent.model gpt-4o-mini
@@ -524,7 +524,7 @@ fuseraft settings set subagent.apiKeyEnvVar LITELLM_KEY              # …unless
 
 **Subagent round caps and timeouts**
 
-A subagent's loop is capped in *rounds* — one model call each, so tools it fires in parallel count once. `/locate` is fixed at 5 rounds; `/explore` defaults to 20 and `/delegate` to 40. Raise (or reset) them in `~/.fuseraft/config`:
+A subagent's loop is capped in *rounds* — one model call each, so tools it fires in parallel count once. `/locate` is fixed at 5 rounds; `/explore` defaults to 20 and `/delegate` to 40. Raise (or reset) them in `~/.fuseraft/settings.json`:
 
 ```bash
 fuseraft settings set subagent.exploreMaxIterations 30
@@ -713,7 +713,7 @@ Naming a file or directory with `@` hands it to the model with your message (`wh
 
 The terminal bell rings when a turn finishes or a question waits after you've been away from the keyboard for 10 seconds; `fuseraft settings set repl.bell false` turns it off.
 
-**Themes and docking.** `/theme` lists color themes (default, bright, light, mono, rust, and any in `~/.fuseraft/themes/`) and `/theme <name>` switches for the session; keep one with `fuseraft settings set repl.theme <name>`. `/theme save <name>` writes the current colors to a theme file to edit. Theme files use the same format as [anchor's](https://fuseraft.ai/anchor/guides/themes/), and the repository's `themes/` folder has samples to copy in. `repl.colors` in `~/.fuseraft/config` sets single roles on top of the theme (`"colors": { "accent": "bold magenta" }`). `/dock top` moves the prompt and status line to the top of the screen; keep it with `fuseraft settings set repl.dock top`. The conversation, prompt and status line sit two columns in from each side of the terminal; change it with `fuseraft settings set repl.margin <0-8>` (0 uses the full width). A terminal narrower than about 60 columns gets no margin.
+**Themes and docking.** `/theme` lists color themes (default, bright, light, mono, rust, and any in `~/.fuseraft/themes/`) and `/theme <name>` switches for the session; keep one with `fuseraft settings set repl.theme <name>`. `/theme save <name>` writes the current colors to a theme file to edit. Theme files use the same format as [anchor's](https://fuseraft.ai/anchor/guides/themes/), and the repository's `themes/` folder has samples to copy in. `repl.colors` in `~/.fuseraft/settings.json` sets single roles on top of the theme (`"colors": { "accent": "bold magenta" }`). `/dock top` moves the prompt and status line to the top of the screen; keep it with `fuseraft settings set repl.dock top`. The conversation, prompt and status line sit two columns in from each side of the terminal; change it with `fuseraft settings set repl.margin <0-8>` (0 uses the full width). A terminal narrower than about 60 columns gets no margin.
 
 With `--plain`, or when stdin or stdout is piped, the REPL reads plain lines instead, with history navigation and in-line editing:
 
@@ -1278,7 +1278,7 @@ fuseraft validate <path> [options]
 
 1. The file exists and is valid YAML or JSON.
 2. It loads as a team file: every field is known, every agent, artifact and step a flow names is declared, every gate is a real check with valid options, artifact shapes are well formed, and the flow can reach `end`. A file in the old `Orchestration:` format, or one naming a removed `flow.pattern`, is reported as no longer supported.
-3. Every agent has a model, or a default model is set in `~/.fuseraft/config`; a model ID with no known provider prefix has an `endpoint`.
+3. Every agent has a model, or a default model is set in `~/.fuseraft/settings.json`; a model ID with no known provider prefix has an `endpoint`.
 4. `functionChoice`, `trustScore` and `contextWindow` values are in range.
 5. `advanced` sections are consistent (e.g. `contextBudget.cutoverAt` needs `compaction`; `telemetry.otlpEndpoint` is a valid URI).
 6. MCP servers are complete for their transport, and `security.shellPolicy.AllowMode` is valid.
@@ -1361,7 +1361,7 @@ Point your editor at it for completion and inline errors (see [Configuration —
 
 ## `fuseraft config`
 
-Display or list *project* team files (`orchestration.yaml`/`.json`). For the machine-wide `~/.fuseraft/config` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.
+Display or list *project* team files (`orchestration.yaml`/`.json`). For the machine-wide `~/.fuseraft/settings.json` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.
 
 ```
 fuseraft config [path] [options]
@@ -1416,7 +1416,7 @@ fuseraft init [output] [options]
 |------|---------|-------------|
 | `-t, --template <name\|path>` | interactive; `swe` with `--no-interactive` | A template name (see `--list-templates`), or the path to a template folder or a team file. |
 | `-m, --model <id>` | auto-detected | The `{{model}}` variable. Auto-detected if omitted (see below). |
-| `-e, --endpoint <url>` | `~/.fuseraft/config` | The `{{endpoint}}` variable: the provider URL. Defaults to the endpoint saved in `~/.fuseraft/config`. When it's empty, the template's `endpoint:` lines are left out. |
+| `-e, --endpoint <url>` | `~/.fuseraft/settings.json` | The `{{endpoint}}` variable: the provider URL. Defaults to the endpoint saved in `~/.fuseraft/settings.json`. When it's empty, the template's `endpoint:` lines are left out. |
 | `--var <name=value>` | — | Set a template variable. Repeat for each one. The wizard asks for any you leave out; with `--no-interactive`, a required one you leave out is an error. |
 | `--no-interactive` | off | Skip all prompts and generate with the supplied options and defaults. |
 | `-f, --force` | off | Overwrite the team file and every file the template writes without prompting, even if they already exist. |
@@ -1442,7 +1442,7 @@ Your own templates and the project's (`.fuseraft/templates/`) appear alongside t
 
 **Model auto-detection**
 
-If `--model` is not provided, `init` first checks the `modelId` saved in `~/.fuseraft/config`. If no model is saved there, it inspects environment variables in this order and picks the default model for the first provider that has a key set:
+If `--model` is not provided, `init` first checks the `modelId` saved in `~/.fuseraft/settings.json`. If no model is saved there, it inspects environment variables in this order and picks the default model for the first provider that has a key set:
 
 | Environment variable | Default model |
 |---------------------|---------------|
@@ -2660,9 +2660,9 @@ List all models available from the configured provider.
 fuseraft models
 ```
 
-Reads `~/.fuseraft/config` to resolve the provider endpoint and API key, then calls the provider's models listing endpoint (`GET {endpoint}/models` for OpenAI-compatible providers; `GET {endpoint}/api/tags` for Ollama; `GET {endpoint}/v1/models` with `x-api-key` auth via `Anthropic.SDK` for the native `anthropic` provider). The currently configured model is highlighted.
+Reads `~/.fuseraft/settings.json` to resolve the provider endpoint and API key, then calls the provider's models listing endpoint (`GET {endpoint}/models` for OpenAI-compatible providers; `GET {endpoint}/api/tags` for Ollama; `GET {endpoint}/v1/models` with `x-api-key` auth via `Anthropic.SDK` for the native `anthropic` provider). The currently configured model is highlighted.
 
-If `~/.fuseraft/config` is missing or incomplete, the command runs the same interactive setup wizard as `fuseraft repl` — prompting for a provider URL and API key, then a model picked from the live list — and saves the result before fetching the model list. Use `fuseraft settings show` to inspect the rest of the file (sampling, REPL, telemetry, and skill-curation defaults) without making a network call.
+If `~/.fuseraft/settings.json` is missing or incomplete, the command runs the same interactive setup wizard as `fuseraft repl` — prompting for a provider URL and API key, then a model picked from the live list — and saves the result before fetching the model list. Use `fuseraft settings show` to inspect the rest of the file (sampling, REPL, telemetry, and skill-curation defaults) without making a network call.
 
 The output ends with a hint pointing at `fuseraft repl --model <id>` (and `--save` to make it the default) — see [`fuseraft repl`](#fuseraft-repl) above.
 
@@ -2819,7 +2819,7 @@ fuseraft keychain [options]
 | `--set` | Read `FUSERAFT_API_KEY` from the environment and store it, overwriting any existing entry. |
 | `--get` | Print the stored key to stdout. Exits 1 if none is stored. |
 | `--delete` | Remove the stored key. |
-| `--endpoint <URL>` | The provider endpoint the key is for. Defaults to the one in `~/.fuseraft/config`. |
+| `--endpoint <URL>` | The provider endpoint the key is for. Defaults to the one in `~/.fuseraft/settings.json`. |
 
 With no flags, prints whether a key is currently stored (never the key itself).
 
@@ -2832,7 +2832,7 @@ export FUSERAFT_API_KEY=sk-...new-key...
 fuseraft keychain --set
 ```
 
-This is the mechanism `fuseraft settings set provider.apiKey` deliberately refuses to do inline — API keys are never written to `~/.fuseraft/config`. Inside the REPL, `/provider setup` does the equivalent interactively and rebuilds the session's chat client immediately, no restart needed.
+This is the mechanism `fuseraft settings set provider.apiKey` deliberately refuses to do inline — API keys are never written to `~/.fuseraft/settings.json`. Inside the REPL, `/provider setup` does the equivalent interactively and rebuilds the session's chat client immediately, no restart needed.
 
 **Examples**
 
@@ -2852,7 +2852,7 @@ export SOME_OTHER_TOOL_KEY=$(fuseraft keychain --get)
 
 ## `fuseraft settings`
 
-View or edit the global `~/.fuseraft/config` file — provider, sampling, REPL, telemetry, skill-curation, and model-override defaults shared by every project on the machine. For a project's own `orchestration.yaml`/`.json`, see [`fuseraft config`](#fuseraft-config) instead.
+View or edit the global `~/.fuseraft/settings.json` file — provider, sampling, REPL, telemetry, skill-curation, and model-override defaults shared by every project on the machine. For a project's own `orchestration.yaml`/`.json`, see [`fuseraft config`](#fuseraft-config) instead.
 
 ```
 fuseraft settings show [--json]
@@ -3004,6 +3004,8 @@ Configs created before this file was sectioned (a flat `{"modelId": ..., "endpoi
 ### `fuseraft settings trust`
 
 Shows what the current directory's `.fuseraft/settings.json` would change and asks whether to use it. A project's headers, models, plugins, MCP servers, approval policy and `security.denyCredentialFiles` aren't used until you approve them, and stop being used when they change, until you approve the file again; its restrictions (safe mode, the container sandbox, disabled tools, deny rules, a lower turn cap, `approvalPolicy: off`) always apply. See [Project settings](repl.md#project-settings).
+The file used to be named `~/.fuseraft/config`. fuseraft still reads a file by that name, and renames it to `settings.json` the first time it reads it. If both exist, `settings.json` is used and `config` is left alone.
+
 
 | Option | Description |
 |--------|-------------|
