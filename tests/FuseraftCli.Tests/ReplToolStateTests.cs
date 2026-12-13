@@ -243,4 +243,15 @@ public sealed class ReplToolStateTests : IDisposable
         public object? GetService(Type serviceType, object? key = null) => null;
         public void Dispose() { }
     }
+
+    [Fact]
+    public void HeaderPlugins_LeavesOutCategoriesThatAreOff()
+    {
+        var names = ReplToolState.HeaderPlugins(
+            ["Search", "FileSystem", "Http", "Extended", "Subagent"],
+            new HashSet<string>(["http", "Extended"], StringComparer.OrdinalIgnoreCase),
+            hasMemories: true);
+
+        Assert.Equal(["Search", "FileSystem", "Subagent", "Memory"], names);
+    }
 }

@@ -10,6 +10,14 @@ namespace fuseraft.Cli.Commands.Repl;
 /// </summary>
 internal static class ReplToolState
 {
+    /// <summary>The header's plugin list: the categories that are on, plus Memory when memories are loaded.</summary>
+    internal static List<string> HeaderPlugins(IEnumerable<string> categories, IReadOnlySet<string> off, bool hasMemories)
+    {
+        var names = categories.Where(c => !off.Contains(c)).ToList();
+        if (hasMemories) names.Add("Memory");
+        return names;
+    }
+
     /// <summary>
     /// What a chat starts with off: optional plugins nobody turned on, and every <c>repl.disabledTools</c> entry it has,
     /// the global config's and the project's.
