@@ -493,7 +493,7 @@ public sealed class PluginRegistry : IDisposable
         // Timeout.InfiniteTimeSpan — per-request timeouts are enforced via CancellationTokenSource
         // inside HttpPlugin so agents can specify different timeouts per call.
         var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("fuseraft/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentHandler.Value);
         return client;
     }
 }

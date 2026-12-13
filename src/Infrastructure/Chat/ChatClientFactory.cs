@@ -57,7 +57,7 @@ public sealed class ChatClientFactory(
     {
         var efforts = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var handler = BuildResilientHandler(errorLogPath, eventEmitter, logger, efforts, transport);
-        return (efforts, new HttpClient(handler) { Timeout = transport.RequestTimeout }, handler);
+        return (efforts, new HttpClient(new UserAgentHandler(handler)) { Timeout = transport.RequestTimeout }, handler);
     }
 
     private readonly (ConcurrentDictionary<string, string> Efforts, HttpClient Client, HttpMessageHandler Handler) _components =
@@ -491,8 +491,9 @@ public sealed class ChatClientFactory(
     }
 
     // The shared pipeline, with a model's headers on top; the pipeline stays the factory's to dispose.
+    // The model's headers go on after fuseraft's User-Agent, so one set there replaces it.
     private HttpClient WithHeaders(string origin, IReadOnlyDictionary<string, string> headers) =>
-        new(new ModelHeadersHandler(origin, headers) { InnerHandler = _components.Handler }, disposeHandler: false)
+        new(new UserAgentHandler(new ModelHeadersHandler(origin, headers) { InnerHandler = _components.Handler }), disposeHandler: false)
         {
             Timeout = _transport.RequestTimeout,
         };
@@ -504,9 +505,9 @@ public sealed class ChatClientFactory(
     internal HttpClient BuildOllamaHttpClient(Uri endpoint, (string Origin, IReadOnlyDictionary<string, string> Headers)? headers = null)
     {
         var client = headers is { } h
-            ? new HttpClient(new ModelHeadersHandler(h.Origin, h.Headers) { InnerHandler = new SocketsHttpHandler() })
+            ? new HttpClient(new UserAgentHandler(new ModelHeadersHandler(h.Origin, h.Headers) { InnerHandler = new SocketsHttpHandler() }))
                 { BaseAddress = endpoint, Timeout = _transport.RequestTimeout }
-            : new HttpClient { BaseAddress = endpoint, Timeout = _transport.RequestTimeout };
+            : new HttpClient(new UserAgentHandler(new SocketsHttpHandler())) { BaseAddress = endpoint, Timeout = _transport.RequestTimeout };
         _ollamaClients.Add(client);
         return client;
     }

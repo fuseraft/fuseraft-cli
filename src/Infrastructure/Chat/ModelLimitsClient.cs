@@ -25,7 +25,7 @@ internal static class ModelLimitsClient
 
     internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
 
-    private static readonly HttpClient Http = new() { Timeout = Timeout };
+    private static readonly HttpClient Http = UserAgentHandler.Client(Timeout);
 
     private static readonly string[] WindowFields = ["context_length", "context_window", "max_context_length", "max_model_len"];
 

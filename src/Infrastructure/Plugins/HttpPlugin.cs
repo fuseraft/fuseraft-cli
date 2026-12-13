@@ -37,7 +37,7 @@ public sealed class HttpPlugin : IDisposable
             AllowAutoRedirect = false,   // HttpPlugin follows redirects itself — see SendFollowingRedirectsAsync
         };
         var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("fuseraft/1.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentHandler.Value);
         return client;
     }
 

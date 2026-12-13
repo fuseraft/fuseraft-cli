@@ -184,6 +184,8 @@ Gateways often read extra headers: LiteLLM's `x-litellm-tags` for spend tracking
 
 **Headers go only where they were set.** Global and project headers go only to the global `provider.endpoint` (or, when it's empty, the provider's own server for `provider.modelId`). A model on another endpoint, such as a team-file model or one picked with `/model`, doesn't get them. A model's own `headers` go only to its own endpoint. Credentials and the headers fuseraft sets itself (`Authorization`, `x-api-key`, `api-key`, `Cookie`, `Content-Type`, `Host`, `x-litellm-session-id`, `x-grok-conv-id`, …) can't be set, and a value with a line break is refused.
 
+**User-Agent.** Every request to a model server, including model listings and LiteLLM's `/model_group/info`, says `User-Agent: fuseraft/<version>` (for example `fuseraft/1.45.0`), whatever the provider's SDK would have sent. LiteLLM tags spend by User-Agent, so fuseraft's traffic shows up under its own name. To report something else, set a `User-Agent` header the same way as any other.
+
 `fuseraft settings show` lists the global headers and the current project's, and whether the project's are approved.
 
 ### OS keychain fallback
