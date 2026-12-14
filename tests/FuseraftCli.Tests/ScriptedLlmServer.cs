@@ -22,6 +22,12 @@ internal sealed class ScriptedLlmServer : IAsyncDisposable
     /// <summary>A parsed request: the system prompt and the messages after it.</summary>
     internal sealed record Request(string System, JsonArray Messages)
     {
+        /// <summary>The whole request body, as sent.</summary>
+        public JsonObject Body { get; init; } = [];
+
+        /// <summary>The request's HTTP headers.</summary>
+        public System.Collections.Specialized.NameValueCollection Headers { get; init; } = [];
+
         /// <summary>Results of tool calls already made in this request's conversation.</summary>
         public int ToolResults => Messages.Count(m => m?["role"]?.GetValue<string>() == "tool");
 
@@ -43,7 +49,9 @@ internal sealed class ScriptedLlmServer : IAsyncDisposable
             var system = string.Join("\n", messages
                 .Where(m => m?["role"]?.GetValue<string>() == "system")
                 .Select(m => m!["content"] is JsonValue v ? v.GetValue<string>() : m["content"]!.ToJsonString()));
-            var turn = reply(new Request(system, messages));
+            var request = new Request(system, messages) { Body = json, Headers = req.Headers };
+            _requests.Enqueue(request);
+            var turn = reply(request);
             Interlocked.Increment(ref _calls);
 
             if (json["stream"]?.GetValue<bool>() == true)
@@ -56,6 +64,11 @@ internal sealed class ScriptedLlmServer : IAsyncDisposable
     public string Endpoint => _server.BaseUrl + "/v1";
 
     public int Calls => Volatile.Read(ref _calls);
+
+    /// <summary>Every request received, in order.</summary>
+    public IReadOnlyList<Request> Requests => [.. _requests];
+
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Request> _requests = new();
 
     private static string Completion(Turn turn)
     {

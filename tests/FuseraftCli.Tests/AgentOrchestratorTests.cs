@@ -231,6 +231,71 @@ public sealed class AgentOrchestratorTests : IDisposable
         Assert.Equal("""{"files_to_change":[]}""", File.ReadAllText(brief));
     }
 
+    // A provider caches a request's prefix. Each request an agent sends, on this turn or a later one, must start with
+    // every message of the one before, with the same tool_choice, and name the session so a gateway keeps it on the
+    // server holding that cache. A fork agent's directive came after the conversation and was dropped on its next
+    // turn; a required agent sent tool_choice only on a turn's first request; neither named the session.
+    [Fact]
+    public async Task EachAgentRequest_ExtendsItsPreviousOne_AndNamesTheSession()
+    {
+        var checks = 0;
+        await using var llm = new ScriptedLlmServer(req =>
+        {
+            var writer = req.SystemMentions("AGENT_W");
+            var round = req.Messages.Reverse().TakeWhile(m => m?["role"]?.GetValue<string>() != "user")
+                .Count(m => m?["role"]?.GetValue<string>() == "assistant");
+            if (round == 0) return ScriptedLlmServer.Turn.Call("shell_run", new { command = $"echo {(writer ? "write" : "check")}" });
+            if (writer) return ScriptedLlmServer.Turn.Call("handoff", new { route_keyword = "Checker", goal = $"check pass {checks}" });
+            return ScriptedLlmServer.Turn.Call("handoff", checks++ < 2
+                ? new { route_keyword = "again", goal = $"redo pass {checks}" }
+                : new { route_keyword = "done", goal = "finished" });
+        });
+
+        var orchestrator = Build(llm, """
+            team: Pair
+            agents:
+              Writer:
+                tools: [Shell]
+                sees: fork
+                instructions: AGENT_W. Write it.
+                advanced:
+                  functionChoice: required
+              Checker:
+                tools: [Shell]
+                sees: fork
+                instructions: AGENT_C. Check it.
+            flow:
+              start: Writer
+              steps:
+                Writer:
+                  - to: Checker
+                Checker:
+                  - to: Writer
+                    name: again
+                  - to: end
+                    name: done
+            """);
+        orchestrator.SetSessionId("cache-session");
+
+        await foreach (var _ in orchestrator.StreamAsync("Write and check.")) { }
+
+        Assert.Equal(3, checks);
+        Assert.All(llm.Requests, r => Assert.Equal("cache-session", r.Headers["x-litellm-session-id"]));
+        foreach (var agent in new[] { "AGENT_W", "AGENT_C" })
+        {
+            var requests = llm.Requests.Where(r => r.SystemMentions(agent)).ToList();
+            Assert.True(requests.Count >= 6, $"{agent}: {requests.Count} requests");
+            for (var i = 1; i < requests.Count; i++)
+            {
+                var before = requests[i - 1].Messages.Select(m => m!.ToJsonString()).ToList();
+                var after = requests[i].Messages.Select(m => m!.ToJsonString()).ToList();
+                Assert.True(after.Count > before.Count && before.SequenceEqual(after.Take(before.Count)),
+                    $"{agent} request {i} doesn't extend request {i - 1}");
+                Assert.Equal(requests[0].Body["tool_choice"]?.ToJsonString(), requests[i].Body["tool_choice"]?.ToJsonString());
+            }
+        }
+    }
+
     private string LogPath => Path.Combine(_dir, "changes.json");
 
     private ChangeLog ReadLog() => JsonSerializer.Deserialize<ChangeLog>(File.ReadAllText(LogPath),

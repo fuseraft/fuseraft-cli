@@ -415,4 +415,50 @@ public sealed class ToolResultWindowTrimmerTests
 
         Assert.Same(context, result);
     }
+
+    // ── Evictions remembered across turns ─────────────────────────────────────
+
+    private static List<ChatMessage> Results(int count, int chars = 1_000)
+    {
+        var context = new List<ChatMessage>();
+        for (var i = 1; i <= count; i++)
+        {
+            context.Add(ToolCall($"c{i}", "read_file", new() { ["path"] = $"f{i}.cs" }));
+            context.Add(ToolResult($"c{i}", new string((char)('a' + i), chars)));
+        }
+        return context;
+    }
+
+    private static string? ResultText(IList<ChatMessage> context, string callId) => context
+        .SelectMany(m => m.Contents.OfType<FunctionResultContent>())
+        .Single(fr => fr.CallId == callId).Result?.ToString();
+
+    // Each turn over budget evicted one more of the oldest results, so every turn's request differed from the last
+    // one early on and the provider's cached prefix was lost.
+    [Fact]
+    public void WithEvictions_AnEvictionGoesToLowWater_AndLaterTurnsKeepItWithoutEvictingAgain()
+    {
+        var evictions = new ToolResultEvictions();
+        var budget = Budget(maxTokens: 1_000, window: 1); // each result ~250 tokens
+
+        var (first, firstManifest) = ToolResultWindowTrimmer.ApplyWithManifest(Results(5), budget, evictions: evictions);
+        Assert.NotNull(firstManifest);
+        var evicted = Enumerable.Range(1, 5).Where(i => ResultText(first, $"c{i}")!.StartsWith("[tool result — evicted")).ToList();
+        Assert.Equal([1, 2, 3], evicted); // 1 250 tokens down to at most 600, not just under 1 000
+
+        // A turn later, one more result: still under budget with the earlier tombstones, so nothing new is evicted.
+        var (second, secondManifest) = ToolResultWindowTrimmer.ApplyWithManifest(Results(6), budget, evictions: evictions);
+        Assert.Null(secondManifest);
+        foreach (var i in new[] { 1, 2, 3 })
+            Assert.Equal(ResultText(first, $"c{i}"), ResultText(second, $"c{i}"));
+        Assert.Equal(new string('e', 1_000), ResultText(second, "c4"));
+        Assert.Equal(first.Select(m => m.Text), second.Take(first.Count).Select(m => m.Text));
+    }
+
+    [Fact]
+    public void WithoutEvictions_TrimmingStillStopsJustUnderBudget()
+    {
+        var (result, _) = ToolResultWindowTrimmer.ApplyWithManifest(Results(5), Budget(maxTokens: 1_000, window: 1));
+        Assert.Single(Enumerable.Range(1, 5), i => ResultText(result, $"c{i}")!.StartsWith("[tool result — evicted"));
+    }
 }

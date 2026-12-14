@@ -489,6 +489,24 @@ what operations were attempted.
 This prevents a single verbose agent turn — a large shell output or a file read embedded in the
 reply — from dominating the summary prompt and inflating LLM cost.
 
+### Summarizing from the cached conversation
+
+When the agent that ran last sees the whole conversation (`sees: conversation` or `fork`, with no
+`contextWindow` filter), its last request already holds the history, and the provider has just
+cached it. If that agent's model is the compaction model and the provider reported serving part of
+that request from its cache, the summary call is that request again, with the summary prompt after
+it: the same client, the same tools (as declarations only, so none can run) and the same
+`tool_choice` (a forced tool call is relaxed so the model can answer in text). The provider then
+reads the conversation from its cache and bills only the prompt in full. In `summaryTemplate`,
+`{{$history}}` becomes a pointer to the conversation above.
+
+Otherwise (a `handoff` agent ran last, the models differ, or the provider isn't caching), the
+history is pre-pruned as above and summarized as text: a full-price copy of a capped history costs
+less than an uncached copy of the whole conversation. The same happens if the cached call fails or
+comes back empty, or if the run sat idle longer than the model's cache lifetime since that request.
+The REPL's `/compact` and auto-compaction work the same way (see
+[Compacting a session](cli-reference.md#fuseraft-repl)).
+
 ```yaml
 advanced:
   compaction:
@@ -655,6 +673,8 @@ When the cumulative estimated token cost of all tool-result messages in the cont
 ```
 
 When evictions occur, a `[Context Manifest]` message is also appended at the end of the context slice listing active tool results still in context alongside the superseded (evicted) ones, so the agent knows which reads are still available and which must be re-issued with targeted ranges.
+
+**Evictions stick, so the cache holds.** Each agent's evictions are remembered across its turns: a result evicted once is sent as the same tombstone from then on, and an eviction goes down to 60% of `maxToolResultTokens`, not just under it. The agent's next few turns then grow its request without evicting again, so they reuse its cached prefix; only the turn that evicts a new batch misses the cache. The manifest is sent on that turn only.
 
 **Key difference from `maxInTurnToolPairs`:** `maxInTurnToolPairs` is an agent-level count-based cap that engages once a turn crosses the size trigger described above (see [In-turn tool-result sliding window](#in-turn-tool-result-sliding-window)). `maxToolResultTokens` is a session-level token-budget cap applied at the `contextBudget` layer — it only fires when the total tool-result token footprint actually exceeds the threshold, preserving full context for turns with few or small results.
 

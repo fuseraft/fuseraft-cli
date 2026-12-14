@@ -115,6 +115,8 @@ Tombstones now include the evicted tool's name, a key argument label, and up to 
 [tool result — evicted: read_file(src/Foo.cs). Preview: "using System;…". Re-read with targeted ranges if needed.]
 ```
 
+`AgentOrchestrator` passes each agent's `ToolResultEvictions`, so an evicted result keeps its tombstone on later turns and an eviction goes down to a low-water mark; the manifest is returned only on a call that evicted something new.
+
 `ToolResultWindowTrimmer.Apply` is still the zero-manifest entry point used by callers that don't need the manifest. Both delegate to the private `ApplyCore`.
 
 ---
@@ -131,6 +133,8 @@ Compaction may replace old messages with a summary, but must preserve:
 - turn-boundary markers (`[fuseraft: A → B]`)
 - last-speaker identity (`AuthorName`)
 - all routing signals that could still be active
+
+**Each agent's requests are append-only between trims.** A provider caches a request's prefix, so a request an agent sends, on the same turn or a later one, must start with the agent's previous request: same system prompt, tools, `tool_choice` and earlier messages. In a turn, `CacheStableRequestView` keeps that. Across turns, `TurnContextAnchors` keeps what a `conversation`/`fork` agent was sent after the conversation (context sources, directive, manifest) where it was sent, and `ToolResultEvictions` keeps tombstones stable. A compaction summary, in a run or the REPL, starts from the last request when it holds the conversation and its cache is warm (`LastRequests`, `AdaptiveTrimTracker.WarmLastRequest`, `ConversationCompactor.CachedPrefixFor`, `ReplCommands.CachedSummaryRequest`); clear `LastRequests` whenever history is replaced. A per-turn message inserted before older content, or one that vanishes on the next turn, breaks the cache for everything after it; `AgentOrchestratorTests.EachAgentRequest_ExtendsItsPreviousOne_AndNamesTheSession` checks this on the wire.
 
 **Never strip or re-order messages in physical history outside of compaction.** Doing so breaks routing, stale-signal detection, and turn-boundary markers.
 
