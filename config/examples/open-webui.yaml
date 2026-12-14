@@ -1,3 +1,4 @@
+version: 1
 team: OpenWebUIDevTeam
 description: "Four-agent dev pipeline backed by your organization's Open WebUI instance (OpenAI-compatible, OAS 3.1). Each handoff is gated on real on-disk evidence before the next agent starts."
 

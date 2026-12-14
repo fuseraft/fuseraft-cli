@@ -3,6 +3,7 @@
 ## Run:      fuseraft run --config config/examples/orchestration.yaml "Your task"
 ## Validate: fuseraft validate config/examples/orchestration.yaml
 
+version: 1
 team: SoftwareDevelopmentTeam
 description: Four-agent pipeline with evidence-gated handoffs.
 

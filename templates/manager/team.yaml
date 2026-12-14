@@ -1,3 +1,4 @@
+version: 1
 team: Manager Team
 description: "A Manager plans the work, keeps a plan-and-progress ledger, and hands each step to the right specialist. Specialists report back with a handoff; the Manager sees those reports, never their transcripts. The Manager benefits from a reasoning-capable model; workers default to '{{model}}'."
 

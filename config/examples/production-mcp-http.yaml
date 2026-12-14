@@ -6,6 +6,7 @@
 ## Run:      fuseraft run --config config/examples/production-mcp-http.yaml "List the available tools"
 ## Validate: fuseraft validate config/examples/production-mcp-http.yaml
 
+version: 1
 team: ProductionMcpHttpExample
 description: "Single-agent setup that connects to a remote MCP server over HTTP with authentication — demonstrates a static bearer-token header and, separately, OAuth 2.1 login."
 

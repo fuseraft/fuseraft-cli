@@ -1,3 +1,4 @@
+version: 1
 team: Brownfield Pipeline
 description: "Archaeologist → Planner → Developer → Reviewer. One-time recon writes a convention profile and discovery brief; all subsequent agents read these rather than re-exploring the codebase. Reviewer can send work back to Developer or Planner."
 

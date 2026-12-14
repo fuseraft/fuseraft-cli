@@ -1,0 +1,220 @@
+## Team format version 1, as frozen: every top-level field, edge field, gate and `sees` value.
+## Never edit this file. A later fuseraft that can't load and compile it has broken version 1.
+
+version: 1
+team: KitchenSink
+description: Uses every part of team format version 1.
+
+models:
+  fast:
+    modelId: grok-4.3
+    endpoint: https://api.x.ai/v1
+    apiKeyEnvVar: XAI_API_KEY
+    maxTokens: 4096
+  plain: gpt-4o
+
+artifacts:
+  brief:
+    path: .fuseraft/artifacts/brief.json
+    shape:
+      goal: string
+      files_to_change: [string]
+      acceptance_criteria: [string]
+      checklist: [string]
+      verify_command: string
+      priority: low|high
+      estimate: number
+      urgent: bool
+      steps: int
+      owner:
+        name: string
+  testResults:
+    path: .fuseraft/artifacts/test-report.json
+    shape:
+      results:
+        - criterion: string
+          status: PASS|FAIL
+          command: string
+          exit_code: int
+  plan:
+    path: .fuseraft/artifacts/plan.json
+    shape:
+      items: [string]
+  review:
+    path: .fuseraft/artifacts/review.md
+
+agents:
+  Planner:
+    role: Writes the brief.
+    model: fast
+    tools: [FileSystem, Search, Scratchpad, Subagent]
+    writes: [brief]
+    instructions: Write the brief.
+    advanced:
+      subagentModel: plain
+      subagentPlugins: [FileSystem, Search]
+      subagentMaxToolCalls: 10
+      deferTools: 0
+
+  Developer:
+    role: Implements the brief.
+    model: { modelId: fast, maxTokens: 8192 }
+    tools: [FileSystem, Shell, Git, Search, Changes, SessionContext, RemoteTools]
+    reads: [brief]
+    sees: handoff
+    instructions: Implement the brief.
+    advanced:
+      functionChoice: required
+      maxToolCallsPerTurn: 40
+      maxInTurnContextTokens: 60000
+      maxInTurnToolPairs: 12
+      trustScore: 0.8
+      skipExecutionState: true
+      context:
+        - source: session_context
+        - source: changes_recent:5
+        - source: brief_field:goal
+      capabilities:
+        Git: [read, write]
+
+  Tester:
+    role: Tests the change.
+    model: plain
+    tools: [FileSystem, Shell, Changes]
+    reads: [brief]
+    writes: [testResults]
+    sees: fork
+    instructions: Test the change.
+
+  Lead:
+    instructions: Send the change to two reviewers.
+
+  ReviewerA:
+    tools: [FileSystem, Git]
+    instructions: Review the change for correctness.
+    advanced:
+      capabilities:
+        FileSystem: [read]
+        Git: [read]
+
+  ReviewerB:
+    tools: [FileSystem, Git]
+    instructions: Review the change for tests.
+
+  Judge:
+    instructions: Pick the stronger review.
+
+  Editor:
+    writes: [plan, review]
+    instructions: Write the review and split follow-ups into a plan.
+
+  Mapper:
+    tools: [FileSystem]
+    instructions: Handle one follow-up item.
+
+  Auditor: agents/auditor.md
+
+  RemoteChecker:
+    instructions: Check the run remotely.
+    remoteAgent:
+      url: https://checker.example.com
+      timeoutSeconds: 60
+      headers:
+        Authorization: Bearer ${CHECKER_TOKEN}
+
+flow:
+  start: Planner
+  steps:
+    Planner:
+      - to: Developer
+        when: the brief is written
+        requires:
+          - brief
+          - fileExists: .fuseraft/artifacts/brief.json
+        approve: true
+    Developer:
+      - to: Tester
+        when: the change is implemented
+        requires:
+          - anyFileWritten: ~
+            fallback: write_file
+          - filesWritten: brief.files_to_change
+          - commandSucceeded: brief.verify_command
+            fallback: dotnet test
+          - relatedTestsPass
+          - sessionContextWritten
+          - noRepeatedShellFailures
+        onStuck: Planner
+    Tester:
+      - to: Lead
+        when: every criterion passes
+        requires:
+          - testReport: testResults
+            noFailures: true
+            hasAssertions: true
+          - checklistComplete: brief.checklist
+      - to: Developer
+        name: fix
+        when: a criterion fails
+        maxRevisits: 3
+    Lead:
+      - to: [ReviewerA, ReviewerB]
+        join: Editor
+        merge: { strategy: Ranked, agent: Judge }
+    Editor:
+      - to: Mapper
+        each: plan.items
+        join: Auditor
+        maxConcurrency: 2
+        merge: { strategy: Union }
+    Auditor:
+      - to: RemoteChecker
+        name: remote
+        requires: reviewJudgement
+      - to: end
+        when: the audit passes
+        requires: [acceptanceCriteriaPassed: brief]
+    RemoteChecker:
+      - to: end
+
+limits:
+  maxTurns: 60
+  maxTokens: 2000000
+
+security:
+  fileSystemSandboxPath: /tmp/kitchen-sink
+  fileSystemPermissions:
+    read: ["**"]
+    write: [src/**, tests/**, .fuseraft/**]
+    deny: [secrets/**]
+  shellPolicy:
+    allow: [dotnet, git]
+    allowMode: segments
+    deny: [rm -rf]
+  changeEnvelope: [src/**, tests/**]
+  httpAllowedHosts: [api.github.com]
+  denyCredentialFiles: true
+  allowPrivateHosts: false
+  readFileSizeLimit: 30000
+  shellContainer: { network: false }
+
+mcpServers:
+  - name: RemoteTools
+    transport: http
+    url: https://mcp.example.com/mcp
+    transportMode: streamable-http
+    headers:
+      Authorization: "Bearer ${REMOTE_MCP_TOKEN}"
+
+advanced:
+  warnTurnTokens: 100000
+  compaction:
+    triggerTurnCount: 30
+    keepRecentTurns: 8
+  failureHandling:
+    missingEvidence: { action: Reinstruct, threshold: 3 }
+    noProgress: { action: Abort, threshold: 3 }
+    maxConsecutiveContractFailures: 6
+  testSelector:
+    findRelatedCommand: "dotnet test --list-tests {file}"
+    fullSuiteCommand: dotnet test

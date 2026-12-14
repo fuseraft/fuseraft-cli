@@ -29,6 +29,20 @@ internal static class TeamChecks
         ["noRepeatedShellFailures"]  = [],
     };
 
+    // Format version 1 reserves these, so an artifact can't take one. A check added later never invalidates a file:
+    // an artifact that already has its name keeps it, and a bare name in requires: still means the artifact.
+    private static readonly HashSet<string> ReservedV1 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "fileExists", "filesWritten", "checklistComplete", "commandSucceeded", "testReport", "relatedTestsPass",
+        "anyFileWritten", "reviewJudgement", "acceptanceCriteriaPassed", "sessionContextWritten", "noRepeatedShellFailures",
+    };
+
+    /// <summary>True when an artifact can't be called <paramref name="name"/>: it is a check name team format 1 reserves.</summary>
+    public static bool IsReserved(string name) => ReservedV1.Contains(name);
+
+    /// <summary>The options <paramref name="check"/> takes.</summary>
+    public static IReadOnlyList<string> OptionsOf(string check) => Options[check];
+
     /// <summary>Names of every built-in check, for error messages and docs.</summary>
     public static IEnumerable<string> Names => Options.Keys;
 

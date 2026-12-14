@@ -4,6 +4,7 @@
 ## Run:      fuseraft run --config config/examples/devops-team.yaml "Your task"
 ## Validate: fuseraft validate config/examples/devops-team.yaml
 
+version: 1
 team: DevOpsTeam
 description: "Three-agent DevOps pipeline: Architect designs and writes a plan, Engineer implements and validates with real shell commands, Operator executes the deployment. Each handoff is gated on evidence on disk."
 

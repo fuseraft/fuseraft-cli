@@ -6,9 +6,12 @@ using fuseraft.Core.Models.Team;
 
 namespace fuseraft.Cli.Team;
 
-/// <summary>Reads a v2 team file (YAML or JSON) strictly: unknown fields are errors, never ignored.</summary>
+/// <summary>Reads a team file (YAML or JSON) strictly: unknown fields are errors, never ignored.</summary>
 public static class TeamConfigLoader
 {
+    /// <summary>The team file format this build reads.</summary>
+    public const int FormatVersion = 1;
+
     internal static readonly JsonSerializerOptions StrictOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -65,6 +68,7 @@ public static class TeamConfigLoader
         var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
 
         RejectCaseDuplicates(root, "");
+        CheckVersion(root, path);
 
         if (Find(root, "Orchestration") is not null)
             throw new TeamConfigException(
@@ -86,6 +90,24 @@ public static class TeamConfigLoader
             }
 
         return Deserialize<TeamConfig>(root, path);
+    }
+
+    // Checked before the fields, so a newer file reports its version rather than the first field this build doesn't know.
+    private static void CheckVersion(JsonObject root, string path)
+    {
+        if (Find(root, "Version") is not { } pair) return;
+
+        int? version = pair.Value is JsonValue v
+            ? v.TryGetValue<int>(out var n) ? n
+            : v.TryGetValue<string>(out var text) && int.TryParse(text, out n) ? n : null
+            : null;
+
+        if (version == FormatVersion) return;
+        if (version > FormatVersion)
+            throw new TeamConfigException(
+                $"'{path}' is written in team format version {version}; this fuseraft reads version {FormatVersion}. " +
+                "Run 'fuseraft update' to get a fuseraft that reads it.");
+        throw new TeamConfigException($"version: expected {FormatVersion}, the team file format, or leave it out.");
     }
 
     /// <summary>Deserializes <paramref name="node"/> strictly, turning binding failures into readable errors.</summary>

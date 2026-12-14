@@ -68,6 +68,11 @@ public static class TeamSchema
                     Ref("agent")),
             },
         };
+        props["version"] = new JsonObject
+        {
+            ["enum"] = new JsonArray(TeamConfigLoader.FormatVersion),
+            ["description"] = "The team file format. Optional: a file without it is read as version 1.",
+        };
         props["flow"]     = Flow();
         props["advanced"] = Subset(Export<OrchestrationConfig>(), TeamCompiler.AdvancedTopLevel,
             "Opt-in layers (compaction, verifier, telemetry, ...).");

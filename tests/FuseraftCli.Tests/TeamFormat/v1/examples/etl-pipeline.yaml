@@ -1,0 +1,94 @@
+## Example: two-agent ETL pipeline for scripted / event-driven invocation.
+## Extractor reads and validates raw input; Transformer normalizes it, writes the
+## result to the output location, and files a machine-checkable test report.
+##
+## Designed to be called from a wrapper script (see scripts/run-pipeline.sh and
+## scripts/run_pipeline.py) in response to an external event — a file landing in
+## a watched directory, a queue message, a webhook, a cron tick — rather than run
+## by hand. Output.Json below means every invocation prints one JSON summary line
+## to stdout and exits 0/1/2; comment it out (or pass --json only when you want it)
+## if you'd rather use this config interactively.
+##
+## Run:      fuseraft run -c config/examples/etl-pipeline.yaml --json --ci -f task.md
+## Validate: fuseraft validate config/examples/etl-pipeline.yaml
+
+version: 1
+team: EtlPipeline
+description: "Extractor reads and validates raw input; Transformer normalizes it, writes the result to the output path, and reports PASS/FAIL acceptance criteria for --ci. Both agents run at most once each — this is a linear pipeline, not an open-ended chat."
+
+models:
+  fast:
+    modelId: claude-haiku-4-5-20251001
+    apiKeyEnvVar: ANTHROPIC_API_KEY
+
+artifacts:
+  testResults:
+    path: .fuseraft/artifacts/test-report.json
+    shape:
+      results:
+        - criterion: string
+          status: PASS|FAIL
+
+agents:
+  Extractor:
+    role: Reads and validates the raw input data named in the task.
+    model: fast
+    tools: [FileSystem]
+    sees: conversation
+    instructions: |
+      You extract and validate raw pipeline input. You never write files.
+
+      1. Read the task — it names an input path (a file or directory) and the
+         expected record shape.
+      2. Use list_files / read_file to load the input data.
+      3. Validate it: each record must match the expected shape. Note the total
+         record count and list any malformed records you had to skip.
+      4. Report your findings as plain text: record count, inferred schema,
+         any bad records skipped and why. This becomes the Transformer's input
+         on the next turn — be specific enough that it doesn't need to re-derive
+         anything you already figured out.
+
+      Do not attempt to write output.
+    advanced:
+      functionChoice: required
+      capabilities:
+        FileSystem: [read]
+  Transformer:
+    role: Normalizes the extracted data and writes it to the output path.
+    model: fast
+    tools: [FileSystem]
+    sees: conversation
+    writes: [testResults]
+    instructions: |
+      You transform validated pipeline data and write the result. You run
+      immediately after the Extractor and see its findings above.
+
+      1. Re-read the task for the output path and target schema.
+      2. Normalize the Extractor's records into the target schema.
+      3. Write the result with write_file to the output path given in the task.
+      4. Write the test report. Use FAIL for any criterion that did not hold
+         (e.g. the output file could not be written, or the record count didn't
+         match) and explain why in your final message. --ci reads the report and
+         exits non-zero on any FAIL.
+    advanced:
+      functionChoice: required
+
+flow:
+  start: Extractor
+  steps:
+    Extractor:
+      - to: Transformer
+    Transformer:
+      - to: end
+        requires: [testResults]
+
+limits:
+  maxTurns: 4
+
+security:
+  fileSystemSandboxPath: .
+  changeEnvelope: [output/**, .fuseraft/artifacts/**]
+
+advanced:
+  output:
+    json: true

@@ -1,3 +1,4 @@
+version: 1
 team: Research Team
 description: Researcher gathers information with cited sources; Critic adversarially reviews findings before the Writer begins; Writer synthesises the final document.
 

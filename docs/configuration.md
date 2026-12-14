@@ -29,7 +29,9 @@ An agent with no `model` uses your default model from `~/.fuseraft/settings.json
 
 **Unknown fields are errors.** A misspelled field, check, agent or artifact name stops the run before the first turn, with a message naming the field. Nothing is silently ignored.
 
-**Keys are camelCase** (`maxTurns`, `onStuck`), as in every example here. Matching ignores case, so a file written in PascalCase still loads, but writing the same field twice in different cases is an error. Names you choose (agents, artifacts, model aliases, environment variables) are used exactly as written, and an artifact can't share a gate's name: call a test report artifact `testResults`, not `testReport`.
+**Keys are camelCase** (`maxTurns`, `onStuck`), as in every example here. Matching ignores case, so a file written in PascalCase still loads, but writing the same field twice in different cases is an error. Names you choose (agents, artifacts, model aliases, environment variables) are used exactly as written, and an artifact can't share a version 1 gate's name: call a test report artifact `testResults`, not `testReport`.
+
+**The format is stable.** Team file format version 1 is frozen: a team file that loads today keeps loading in every later release. See [Stability](#stability).
 
 > **Older configs.** Files that start with `Orchestration:`, and agents that use `agentFile:`, are an earlier format that no longer loads. Rewrite them as a team file, with agents as markdown files.
 
@@ -49,6 +51,7 @@ The schema describes the camelCase spelling. `fuseraft validate` remains the ful
 
 | Field | Required | Description |
 |-------|----------|-------------|
+| `version` | no | The team file format: `1`. A file without it is read as version 1. Added in v1.47.0; leave it out for an older fuseraft. See [Stability](#stability). |
 | `team` | yes | Team name, shown when a run starts. |
 | `description` | no | One-line summary. |
 | `models` | no | Named model aliases. See [Models](models.md). |
@@ -818,6 +821,39 @@ advanced:
 | `timeoutSeconds` | `30` | Request timeout. |
 
 `${ENV_VAR}` tokens in `httpAllowedHosts` and profile values are expanded at startup and never written back to disk or logs; unset variables become empty strings. `httpAllowedHosts` is still enforced after a profile resolves. An agent calls `http_get(url="/repos/o/r", profile="github")`. See [Plugins → Http](plugins.md#http).
+
+---
+
+## Stability
+
+Team files are written in format **version 1**, which is frozen. Write `version: 1` at the top to say so; a file without it is read as version 1.
+
+**What version 1 guarantees.** A team file that loads in a release keeps loading, and means the same thing, in every later release. That covers:
+
+- every field on this page and its accepted values, in team files and in [agent files](#agent-files)
+- the [gate](#gates) names and their options
+- the built-in tool groups in [Plugins](plugins.md)
+- `sees` values, edge fields, `end`, and merge strategies
+- the `${ENV_VAR}` and `{session_id}` tokens in [Variables & Special Strings](variables.md)
+- the documented defaults of every field outside `advanced`, except that a security fix can make a `security` default stricter
+
+The published [schema](https://raw.githubusercontent.com/fuseraft/fuseraft-cli/main/schema/team.schema.json) always accepts every version 1 file.
+
+**What can still change in version 1:**
+
+- **Additions.** New optional fields, gates, gate options, tool groups, merge strategies and values can be added. A file that uses one needs a fuseraft at least as new as the release that added it; an older fuseraft rejects it as an unknown field.
+- **Wording.** Error and warning messages, the generated [Team protocol](#generated-prompt-text) text and the base system prompt are improved freely.
+- **Fixes.** A run that behaved against this page is a bug, and is fixed.
+
+**`advanced` is provisional.** Its fields keep loading for all of version 1, but their behaviour and defaults can change between releases, and a field can be retired: it then loads with a warning that says it no longer does anything. Nothing under `advanced` is ever ignored without that warning.
+
+**Deprecation.** A field or value can be deprecated. It keeps loading and working for all of version 1, and `fuseraft validate` warns about it and names what to use instead. Only a future format version can remove it.
+
+**Gate names and artifact names.** An artifact can't share the name of a version 1 gate (`testReport`, `filesWritten`, …). A gate added later never conflicts with your artifacts: if you already have an artifact with its name, a bare name in `requires` still means your artifact.
+
+**A future version 2.** If the format ever changes incompatibly, the new format will be opt-in with `version: 2`, and version 1 files will keep loading alongside it. A version 2 file given to an older fuseraft fails with a message naming the version, not with an unknown field.
+
+**Not covered:** CLI flags and output, session and checkpoint files, and the content of `fuseraft init` [templates](templates.md). The team files templates wrote keep loading. The older `Orchestration:` format came before version 1 and is not supported.
 
 ---
 
