@@ -146,6 +146,15 @@ public sealed class AgentOrchestrator(
         contextPipeline?.SetSessionId(sessionId);
     }
 
+    // Names the session on every request the next agent call makes, its subagents' included, so a gateway keeps the
+    // session on the server that holds its prompt cache (see SessionAffinityHandler). Set per call: an async
+    // iterator's ExecutionContext doesn't carry an AsyncLocal across its yields.
+    private void NameSession() => fuseraft.Infrastructure.Context.RequestSession.Id.Value = _sessionId;
+
+    // Per agent, so each agent's request on its next turn extends the one it sent on this one (see BuildContextAsync).
+    private readonly TurnContextAnchors _turnAnchors = new();
+    private readonly Dictionary<string, ToolResultEvictions> _toolResultEvictions = new(StringComparer.Ordinal);
+
     private TaskModel? _structuredTask;
 
     /// <summary>
@@ -422,6 +431,7 @@ public sealed class AgentOrchestrator(
                         AgentResponse response;
                         try
                         {
+                            NameSession();
                             response = governanceKernel?.CircuitBreaker is { } cb
                                 ? await cb.ExecuteAsync(() => branchAgent.RunAsync(context, null, null, cancellationToken))
                                 : await branchAgent.RunAsync(context, null, null, cancellationToken);
@@ -474,6 +484,7 @@ public sealed class AgentOrchestrator(
                                     ? [new ChatMessage(ChatRole.System, mInstr), .. ctx]
                                     : ctx;
 
+                                NameSession();
                                 AgentResponse mr = governanceKernel?.CircuitBreaker is { } cb
                                     ? await cb.ExecuteAsync(() => mergeAgent.RunAsync(mContext, null, null, ct))
                                     : await mergeAgent.RunAsync(mContext, null, null, ct);
@@ -617,6 +628,7 @@ public sealed class AgentOrchestrator(
             AgentResponse response;
             try
             {
+                NameSession();
                 response = governanceKernel?.CircuitBreaker is { } cb
                     ? await cb.ExecuteAsync(() => agent.RunAsync(contextList, null, null, cancellationToken))
                     : await agent.RunAsync(contextList, null, null, cancellationToken);
@@ -917,17 +929,20 @@ public sealed class AgentOrchestrator(
         }
 
         var contextList = context as IList<ChatMessage> ?? context.ToList();
+        var seesConversation = agentCfg?.Isolation is AgentIsolation.Shared or AgentIsolation.Fork;
+        if (seesConversation)
+            contextList = _turnAnchors.Apply(agentName, contextList, history);
         if (config.ContextBudget is { MaxToolResultTokens: > 0 } toolBudget)
         {
+            if (!_toolResultEvictions.TryGetValue(agentName, out var evictions))
+                _toolResultEvictions[agentName] = evictions = new ToolResultEvictions();
             var (trimmed, manifest) = ToolResultWindowTrimmer.ApplyWithManifest(contextList, toolBudget,
-                ContextPins, ContextPolicy?.Mode == fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive);
+                ContextPins, ContextPolicy?.Mode == fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive, evictions);
             if (manifest is not null)
             {
-                var withManifest = new List<ChatMessage>(trimmed)
-                {
-                    new ChatMessage(ChatRole.User, manifest)
-                };
-                return withManifest;
+                var manifestMessage = new ChatMessage(ChatRole.User, manifest);
+                if (seesConversation) _turnAnchors.AddToTail(agentName, manifestMessage);
+                return [.. trimmed, manifestMessage];
             }
             return trimmed;
         }
@@ -1019,6 +1034,7 @@ public sealed class AgentOrchestrator(
             verifierAgent.Name ?? string.Empty, task, history, verifierAgentCfg,
             agentInstructions, currentTurn, cancellationToken);
 
+        NameSession();
         AgentResponse vResponse = governanceKernel?.CircuitBreaker is { } vcb
             ? await vcb.ExecuteAsync(() => verifierAgent.RunAsync(vContextList, null, null, cancellationToken))
             : await verifierAgent.RunAsync(vContextList, null, null, cancellationToken);

@@ -151,6 +151,8 @@ agents:
 | `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion. |
 | `fork` | The shared conversation, plus the handoff directive on top. |
 
+A `conversation` or `fork` agent gets its context sources (and a `fork` agent its directive) after the conversation. On its later turns they stay where it saw them, and the new ones come at the end, so each request starts with the agent's previous one and the provider's cached prefix holds. Past about 40,000 characters of these, the earlier ones are dropped together, which costs one cache miss.
+
 `handoff` keeps contexts small and stops agents copying each other's mistakes. It works because artifacts carry the durable facts and `handoff` carries the instructions.
 
 ### Generated prompt text
@@ -169,7 +171,7 @@ Don't repeat any of that in `instructions`. Write about the work itself.
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `functionChoice` | `auto` | `auto`, `required` (must call a tool every turn; use for agents that act), or `none` (only for pattern agents: an agent with `steps` routes has to call `handoff`). |
+| `functionChoice` | `auto` | `auto`, `required` (must call a tool every turn; use for agents that act), or `none` (only for pattern agents: an agent with `steps` routes has to call `handoff`). With `required`, an agent in a `steps` flow is asked for a tool call on every request of its turn, which ends with `handoff`, so the setting doesn't change mid-turn and cost the provider's cache. |
 | `capabilities` | `{}` | Per-plugin tool filter. See [Capabilities](#capabilities). |
 | `contextWindow` | — | Filters shared history for `conversation`/`fork` agents. See [`contextWindow`](#contextwindow). |
 | `context` | — | Extra context sources: `session_context`, `changes_recent:N`, `brief_field:FIELD`, `file:PATH`, `own_history:N`, `execution_state`, `investigation_log`. |
@@ -552,7 +554,7 @@ advanced:
 | `includeReasoning` | `true` | Prepend `[REASONING EXCERPTS]` from the run's reasoning events. |
 | `includeSymbolGraph` | `true` | Prepend the symbol dependency graph for files written this run. |
 | `includeExploration` | `true` | Prepend an `[EXPLORATION HISTORY]` block: files read and grepped, and shell search patterns, from the run's tool calls. See [Context Management](context-management.md). |
-| `maxCharsPerHistoryMessage` | `8000` | Truncate any single message passed to the summarizer. `0` disables. |
+| `maxCharsPerHistoryMessage` | `8000` | Truncate any single message passed to the summarizer. `0` disables. Not used when the summary starts from the last agent's cached request (see [Context Management](context-management.md#summarizing-from-the-cached-conversation)). |
 | `antiThrashMinSavingsRatio` | `0.10` | Skip compaction while recent ones saved less than this fraction. `0` disables. |
 | `antiThrashWindow` | `10` | How many recent compactions the anti-thrash guard looks at. |
 | `summaryTemplate` | built-in | Custom summary prompt; see below. |
@@ -598,7 +600,7 @@ advanced:
 | `warnAt` | `0` | Warn once per agent per cycle at this many cumulative input tokens. |
 | `cutoverAt` | `0` | Compact before the next turn at this many. Needs `compaction`. Must exceed `warnAt`. |
 | `maxSingleTurnInputTokens` | `0` | Compact before the next turn when one turn's input passed this. Needs `compaction`. |
-| `maxToolResultTokens` | `0` | Cap on tool-result tokens per invocation; older results become one-line tombstones. |
+| `maxToolResultTokens` | `0` | Cap on tool-result tokens per invocation; older results become one-line tombstones. An eviction goes down to 60% of the cap, and an evicted result stays evicted, so an agent's next turns keep its cached prefix. |
 | `inTurnToolWindow` | `20` | Most-recent tool results always kept when `maxToolResultTokens` applies. |
 
 Counters reset after each compaction, and the first turn after one is exempt, so the compacted history can't trigger an immediate second compaction. Set `warnTurnTokens` below `cutoverAt`. Events: `context_budget_warn`, `context_budget_cutover`.

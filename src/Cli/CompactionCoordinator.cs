@@ -269,7 +269,9 @@ internal sealed class CompactionCoordinator(
 
         var (summary, retained) = await compactor.CompactAsync(
             task, checkpoint.Messages, cancellationToken, snapshotter,
-            preferDeterministic: _pendingCompactionReason == CompactionReason.ContextExceeded);
+            preferDeterministic: _pendingCompactionReason == CompactionReason.ContextExceeded,
+            lastRequest: adaptiveTrimTracker?.WarmLastRequest());
+        adaptiveTrimTracker?.LastRequests.Clear();
 
         if (modifiedFilesNote.Length > 0)
             summary = summary with { Content = summary.Content + modifiedFilesNote };

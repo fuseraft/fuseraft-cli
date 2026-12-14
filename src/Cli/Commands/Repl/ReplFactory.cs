@@ -180,6 +180,8 @@ internal static class ReplFactory
                 Name = ReplAgentName,
                 Model = resolved,
                 MaxToolCallsPerTurn = maxIterations,
+                // The REPL's one agent sees the whole conversation, so its requests can start a compaction summary.
+                Isolation = AgentIsolation.Shared,
             };
 
             // Routes through the same context-trim/adaptive-retry middleware AgentFactory wraps

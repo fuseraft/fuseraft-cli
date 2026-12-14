@@ -75,4 +75,24 @@ public sealed class AgentMiddlewareBuilderToolChoiceTests
         Assert.True(AgentMiddlewareBuilder.IsToolChoiceRejection(new InvalidOperationException(Rejection)));
         Assert.False(AgentMiddlewareBuilder.IsToolChoiceRejection(new InvalidOperationException("prompt is too long")));
     }
+
+    // A tool_choice that changes between a turn's requests costs the provider's cached messages. An agent that ends its
+    // turn with the handoff tool never needs a final text reply, so it keeps the same tool_choice for the whole turn.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void AfterAToolResult_OnlyAHandoffAgentKeepsRequired(bool endsWithHandoff, bool keepsRequired)
+    {
+        var defaults = new ChatOptions { Tools = [AIFunctionFactory.Create(() => "x", "read_file")], ToolMode = ChatToolMode.RequireAny };
+        List<ChatMessage> messages =
+        [
+            new(ChatRole.User, "go"),
+            new(ChatRole.Assistant, [new FunctionCallContent("c1", "read_file")]),
+            new(ChatRole.Tool, [new FunctionResultContent("c1", "x")]),
+        ];
+
+        var merged = AgentMiddlewareBuilder.MergeOptions(messages, request: null, defaults, endsWithHandoff);
+
+        Assert.Equal(keepsRequired, merged.ToolMode is RequiredChatToolMode);
+    }
 }

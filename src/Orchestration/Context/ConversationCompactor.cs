@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using fuseraft.Core;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
+using fuseraft.Infrastructure.Agents;
 using fuseraft.Infrastructure.Chat;
 
 namespace fuseraft.Orchestration.Context;
@@ -32,7 +33,8 @@ public sealed class ConversationCompactor(
     fuseraft.Infrastructure.Objectives.ObjectiveManager? objectiveManager = null,
     string? readCachePath = null,
     string? executionStatePath = null,
-    string? briefPath = null)
+    string? briefPath = null,
+    string? summaryModelId = null)
 {
     // Tracks savings ratios from the last AntiThrashWindow compactions so we can detect
     // conversations that are thrashing (repeatedly compacting but saving very little).
@@ -159,7 +161,8 @@ public sealed class ConversationCompactor(
         IReadOnlyList<AgentMessage> messages,
         CancellationToken cancellationToken = default,
         IContextSnapshotter? snapshotter = null,
-        bool preferDeterministic = false)
+        bool preferDeterministic = false,
+        LastRequests.Request? lastRequest = null)
     {
         if (messages.Count < 2)
         {
@@ -179,6 +182,8 @@ public sealed class ConversationCompactor(
         logger.LogDebug(
             "Compacting {Compacted} turns (0–{LastCompacted}) into a summary; retaining {Kept} recent turns.",
             toCompact.Count, toCompact[^1].TurnIndex, toRetain.Count);
+
+        var cachedPrefix = CachedPrefixFor(lastRequest, toCompact);
 
         var mode = (config.Mode ?? CompactionModes.Llm).ToLowerInvariant();
         if (preferDeterministic && mode is CompactionModes.Llm or CompactionModes.Hybrid)
@@ -230,7 +235,7 @@ public sealed class ConversationCompactor(
 
         // Hybrid: prepend reconstruction before the LLM summary.
         if (mode == CompactionModes.Hybrid && snapshotter is not null)
-            return await CompactHybridAsync(task, toCompact, toRetain, snapshotter, prefixBlock, filteredCompact, executionStateNote, cancellationToken);
+            return await CompactHybridAsync(task, toCompact, toRetain, snapshotter, prefixBlock, filteredCompact, executionStateNote, cachedPrefix, cancellationToken);
 
         // LLM mode (default) — existing behaviour.
         if (mode is CompactionModes.Lossless or CompactionModes.Intent)
@@ -238,7 +243,7 @@ public sealed class ConversationCompactor(
                 "Compaction mode is '{Mode}' but no snapshotter or intent log is available — falling back to LLM mode.",
                 mode);
 
-        return await CompactWithLlmAsync(task, toCompact, toRetain, prefixBlock, filteredCompact, executionStateNote, intentFallbackNotice, cancellationToken);
+        return await CompactWithLlmAsync(task, toCompact, toRetain, prefixBlock, filteredCompact, executionStateNote, intentFallbackNotice, cachedPrefix, cancellationToken);
     }
 
     // Intent-log-derived summary path: fully deterministic, no LLM call.
@@ -301,6 +306,7 @@ public sealed class ConversationCompactor(
         string prefixBlock,
         IReadOnlyList<AgentMessage> filteredCompact,
         string? executionStateNote,
+        LastRequests.Request? cachedPrefix,
         CancellationToken cancellationToken)
     {
         var snapshot      = await snapshotter.SnapshotAsync(cancellationToken);
@@ -311,7 +317,7 @@ public sealed class ConversationCompactor(
             var clText         = ReadChangeLog();
             var hybridTrace    = ToolTrace.BuildBlock(toCompact);
             var (summText, summUsage) = await GenerateSummaryShrinkingOnOverflowAsync(
-                task, filteredCompact, clText, hybridTrace, toCompact.Count, cancellationToken, executionStateNote);
+                task, filteredCompact, clText, hybridTrace, toCompact.Count, cancellationToken, executionStateNote, cachedPrefix);
 
             var hybridContent =
                 reconstructed.Content + "\n\n---\n\n" +
@@ -352,6 +358,7 @@ public sealed class ConversationCompactor(
         IReadOnlyList<AgentMessage> filteredCompact,
         string? executionStateNote,
         string? intentFallbackNotice,
+        LastRequests.Request? cachedPrefix,
         CancellationToken cancellationToken)
     {
         var changeLogText = ReadChangeLog();
@@ -360,7 +367,7 @@ public sealed class ConversationCompactor(
         try
         {
             var (summaryText, summaryUsage) = await GenerateSummaryShrinkingOnOverflowAsync(
-                task, filteredCompact, changeLogText, toolTrace, toCompact.Count, cancellationToken, executionStateNote);
+                task, filteredCompact, changeLogText, toolTrace, toCompact.Count, cancellationToken, executionStateNote, cachedPrefix);
 
             var summary = new AgentMessage
             {
@@ -526,8 +533,28 @@ public sealed class ConversationCompactor(
         string? toolTraceText,
         int turnCount,
         CancellationToken cancellationToken,
-        string? executionStateNote = null)
+        string? executionStateNote = null,
+        LastRequests.Request? cachedPrefix = null)
     {
+        fuseraft.Infrastructure.Context.RequestSession.Id.Value = _sessionId;
+
+        if (cachedPrefix is not null)
+        {
+            try
+            {
+                var fromCache = await GenerateSummaryFromCachedPrefixAsync(
+                    cachedPrefix, task, changeLogText, toolTraceText, turnCount, cancellationToken, executionStateNote);
+                if (fromCache is not null) return fromCache.Value;
+                logger.LogInformation("Compaction summary from {Agent}'s cached request came back empty; summarizing the history text instead.", cachedPrefix.Agent);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                logger.LogInformation("Compaction summary from {Agent}'s cached request failed ({Error}); summarizing the history text instead.",
+                    cachedPrefix.Agent, ex.Message[..Math.Min(ex.Message.Length, 160)].Replace('\n', ' '));
+            }
+        }
+
         var maxChars = config.MaxCharsPerHistoryMessage;
 
         for (var attempt = 0; ; attempt++)
@@ -558,14 +585,8 @@ public sealed class ConversationCompactor(
         }
     }
 
-    private async Task<(string Text, TokenUsage? Usage)> GenerateSummaryAsync(
-        string task,
-        string historyText,
-        string? changeLogText,
-        string? toolTraceText,
-        int turnCount,
-        CancellationToken cancellationToken,
-        string? executionStateNote = null)
+    // The change log, tool trace and execution-state note the summary prompt carries, in that order.
+    private static string EvidenceBlocks(string? changeLogText, string? toolTraceText, string? executionStateNote)
     {
         var changeLogBlock = changeLogText is not null
             ? $"""
@@ -589,14 +610,67 @@ public sealed class ConversationCompactor(
             ? $"\n\n{executionStateNote}\n\n"
             : string.Empty;
 
+        return changeLogBlock + toolTraceBlock + executionStateBlock;
+    }
+
+    private string BuildSummaryPrompt(string task, string historyText, string evidence, int turnCount)
+    {
         var template = !string.IsNullOrWhiteSpace(config.SummaryTemplate)
             ? config.SummaryTemplate
             : SummaryPrompt;
-        var prompt = template
+        return template
             .Replace("{{$task}}",        task)
             .Replace("{{$turn_count}}",  turnCount.ToString())
-            .Replace("{{$change_log}}", changeLogBlock + toolTraceBlock + executionStateBlock)
+            .Replace("{{$change_log}}", evidence)
             .Replace("{{$history}}",     historyText);
+    }
+
+    // The last request an agent sent its model already holds the conversation, and the provider has just cached it.
+    // Sent again with the summary prompt after it, through the same client with the same tools, the summary call reads
+    // that prefix from the cache; with the history pasted into one new message it shared nothing with it and was billed
+    // whole. Null when the reply has no text (a model that called a tool instead), so the caller falls back.
+    private async Task<(string Text, TokenUsage? Usage)?> GenerateSummaryFromCachedPrefixAsync(
+        LastRequests.Request cached,
+        string task,
+        string? changeLogText,
+        string? toolTraceText,
+        int turnCount,
+        CancellationToken cancellationToken,
+        string? executionStateNote)
+    {
+        var prompt = BuildSummaryPrompt(task, CachedHistoryPointer, EvidenceBlocks(changeLogText, toolTraceText, executionStateNote), turnCount)
+            + "\n\nReply with the summary as plain text. Don't call a tool.";
+        var result = await LastRequests.ResendAsync(cached, prompt, cancellationToken);
+        var text = result.Text?.Trim();
+        return string.IsNullOrEmpty(text) ? null : (text, ExtractUsage(result));
+    }
+
+    private const string CachedHistoryPointer =
+        "(the conversation above this message, from its start. Its most recent turns are also kept word for word " +
+        "after this summary, so cover them briefly.)";
+
+    // Usable only when it holds what's being summarized (an agent that saw the whole conversation, on the model this
+    // compactor summarizes with) and the provider is caching it. It's the whole conversation with every tool result in
+    // full, where the history text caps each message, so a provider that served none of it from cache would bill more.
+    internal LastRequests.Request? CachedPrefixFor(LastRequests.Request? last, IReadOnlyList<AgentMessage> toCompact)
+    {
+        if (last is not { SeesHistory: true, CacheReadTokens: > 0 }) return null;
+        if (summaryModelId is not null && !summaryModelId.Equals(last.ModelId, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var probe = toCompact.Select(m => m.Content?.Trim()).LastOrDefault(c => c is { Length: >= 20 });
+        return probe is null || LastRequests.Holds(last, probe) ? last : null;
+    }
+
+    private async Task<(string Text, TokenUsage? Usage)> GenerateSummaryAsync(
+        string task,
+        string historyText,
+        string? changeLogText,
+        string? toolTraceText,
+        int turnCount,
+        CancellationToken cancellationToken,
+        string? executionStateNote = null)
+    {
+        var prompt = BuildSummaryPrompt(task, historyText, EvidenceBlocks(changeLogText, toolTraceText, executionStateNote), turnCount);
 
         ChatResponse result;
         try

@@ -811,7 +811,8 @@ public static class OrchestratorBuilder
                 resumptionNote, changeLogPath, intentLog, config.Events?.Path, evidenceStore,
                 objectiveManager, readCachePath,
                 executionStatePath: executionStatePath,
-                briefPath: config.Validation?.BriefPath);
+                briefPath: config.Validation?.BriefPath,
+                summaryModelId: summaryModel.ModelId);
 
             if ((compactionConfig.Mode ?? string.Empty).Equals(CompactionModes.Intent, StringComparison.OrdinalIgnoreCase)
                 && intentLog is null)

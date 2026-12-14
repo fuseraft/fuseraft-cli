@@ -119,7 +119,7 @@ internal sealed class AgentMiddlewareBuilder(
                     if (hasHandoff && HandoffWasInvoked(messages))
                         return new ChatResponse(new ChatMessage(ChatRole.Assistant, string.Empty));
 
-                    var merged  = chatOptions is not null ? MergeOptions(messages, options, chatOptions) : options;
+                    var merged  = chatOptions is not null ? MergeOptions(messages, options, chatOptions, hasHandoff) : options;
                     if (forcedToolChoiceRejected) merged = Unforced(merged);
                     if (outputCapRejected) merged = Uncapped(merged);
                     var baseMsg = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
@@ -169,6 +169,7 @@ internal sealed class AgentMiddlewareBuilder(
                             var change = rewrites.ObserveSent(run, ctx, merged?.Tools, attempt);
                             if (attempt == 0) meter?.ObserveSent(MeterKey(run), ctx, change.Cause);
                             var response = await inner.GetResponseAsync(ctx, merged, ct);
+                            RecordSent(run, inner, ctx, merged, response.Usage.CacheReadTokens());
                             meter?.ObserveUsage(response.Usage.PromptTokens(), response.Usage.CacheReadTokens(), response.Usage.CacheWriteTokens(),
                                 attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
                             calibration.Record(
@@ -270,6 +271,16 @@ internal sealed class AgentMiddlewareBuilder(
             return now.Dropped > 0 ? WithoutDropped(rendered, pins) : rendered;
         }
 
+        // A subagent's run isn't the conversation, so only the agent's own requests are kept for compaction to start from.
+        void RecordSent(string? run, IChatClient inner, IEnumerable<ChatMessage> sent, ChatOptions? options, long cacheRead)
+        {
+            if (run is not null || adaptiveTrimTracker is null) return;
+            adaptiveTrimTracker.LastRequests.Record(new(
+                config.Name, inner, [.. sent], options, config.Model.ModelId,
+                SeesHistory: config.Isolation is AgentIsolation.Shared or AgentIsolation.Fork && config.ContextWindow is null,
+                CacheReadTokens: cacheRead));
+        }
+
         void RecordImagesRejected(Exception ex)
         {
             imagesRejected = true;
@@ -305,7 +316,7 @@ internal sealed class AgentMiddlewareBuilder(
             if (hasHandoff && HandoffWasInvoked(messages))
                 yield break;
 
-            var merged = chatOptions is not null ? MergeOptions(messages, options, chatOptions) : options;
+            var merged = chatOptions is not null ? MergeOptions(messages, options, chatOptions, hasHandoff) : options;
             if (forcedToolChoiceRejected) merged = Unforced(merged);
             if (outputCapRejected) merged = Uncapped(merged);
 
@@ -412,6 +423,7 @@ internal sealed class AgentMiddlewareBuilder(
                         usage = MergeUsage(enumerator.Current, usage);
                         yield return enumerator.Current;
                     }
+                    RecordSent(run, inner, ctxMsgs, merged, usage.CacheReadTokens());
                     calibration.Record(AgentContextCompactionFilters.EstimateTotalChars(ctxMsgs) + toolSchemaChars, usage.PromptTokens());
                     meter?.ObserveUsage(usage.PromptTokens(), usage.CacheReadTokens(), usage.CacheWriteTokens(),
                         attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
@@ -1017,18 +1029,22 @@ internal sealed class AgentMiddlewareBuilder(
         return auto;
     }
 
-    private static ChatOptions MergeOptions(
+    internal static ChatOptions MergeOptions(
         IEnumerable<ChatMessage> messages,
         ChatOptions? request,
-        ChatOptions defaults)
+        ChatOptions defaults,
+        bool endsWithHandoff = false)
     {
         // ToolMode (e.g. RequireAny) must only fire on the *first* LLM call of a turn —
         // i.e. before any tool has been invoked. Once the context contains a tool-result
         // message the agent is already inside the tool loop, and forcing RequireAny again
         // would prevent it from ever emitting a final text response.
         // This mirrors SK's FunctionChoice.Required semantics.
+        // An agent whose turn ends with the handoff tool needs no final text response (the loop stops at the handoff),
+        // so it keeps one ToolMode for the whole turn: a tool_choice that changes mid-turn costs the provider's cache
+        // of the messages on the next request.
         var lastRole = messages.LastOrDefault()?.Role;
-        var effectiveToolMode = lastRole == ChatRole.Tool ? null : defaults.ToolMode;
+        var effectiveToolMode = lastRole == ChatRole.Tool && !endsWithHandoff ? null : defaults.ToolMode;
 
         // Tools: prefer what the caller supplied; fall back to the agent's own list stored
         // in defaults. This ensures the tools array is always present in the request when
