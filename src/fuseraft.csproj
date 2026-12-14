@@ -84,6 +84,7 @@
   <ItemGroup>
     <!-- Agent Governance Toolkit — policy enforcement, audit, rate limiting, injection detection -->
     <PackageReference Include="Microsoft.AgentGovernance" Version="5.0.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
