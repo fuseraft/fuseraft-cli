@@ -139,7 +139,7 @@ All paths are configurable via their corresponding config keys. The table above 
 
 ## 4. Configuration
 
-Users write a **team file** (`team`, `models`, `artifacts`, `agents`, `flow`, `limits`, `security`, `mcpServers`, `advanced`; see [Configuration](configuration.md)). Keys are written in camelCase and matched case-insensitively, so a PascalCase file still loads; a field written twice in different cases is an error. It is never executed directly. Loading runs in two stages:
+Users write a **team file** (`version`, `team`, `models`, `artifacts`, `agents`, `flow`, `limits`, `security`, `mcpServers`, `advanced`; see [Configuration](configuration.md)). Keys are written in camelCase and matched case-insensitively, so a PascalCase file still loads; a field written twice in different cases is an error. It is never executed directly. Loading runs in two stages:
 
 1. **`TeamConfigLoader`** reads YAML or JSON strictly: every unknown field is an error, a field written twice in different cases is an error, an agent written as a `.md` path is read from that file (frontmatter fields, body as instructions, checked as strictly as the team file), and an old `Orchestration:` file or an `agentFile:` agent is rejected.
 2. **`TeamCompiler`** compiles the `TeamConfig` into the runtime `OrchestrationConfig`, which everything below consumes.
@@ -154,11 +154,12 @@ The compiler is where the format's "say each fact once" rule pays off:
 | an edge's `approve: true` | `TransitionConfig.RequireHumanApproval`, asked through `IHumanApprovalService.PromptRouteApprovalAsync` after the contract passes |
 | `artifacts` + `reads`/`writes` | `file:` context sources, `Validation.BriefPath`/`TestReportPath`, and the generated "Team protocol" section of each agent's instructions (`TeamPrompt`) |
 | `sees` | `AgentConfig.Isolation` (`handoff` → `Fresh`, `conversation` → `Shared`, `fork` → `Fork`); `Fresh` flow agents also get `own_history:4` |
-| `flow.pattern` | `Selection.Type` of the same name with its config block |
 | `limits` | `OrchestrationConfig.MaxTurns` and `MaxTotalTokens` |
 | `advanced` | the matching `OrchestrationConfig` sections, bound unchanged |
 
 `ChangeTracking`, `EvidenceStore`, `Events` and `Checkpoint` are always enabled at their default paths, so gates always have evidence to read.
+
+**The format is frozen at version 1** ([Configuration → Stability](configuration.md#stability)). `TeamConfigLoader` checks `version` before anything else, so a file from a newer format names its version instead of failing on the first field this build doesn't know. Version 1 only grows: `TeamFormatV1Tests` keeps a frozen copy of the schema, the gate vocabulary, the tool groups, the examples and a kitchen-sink team under `tests/FuseraftCli.Tests/TeamFormat/v1/`, and fails if the current build no longer accepts any of them. Gate names are the one place a team's own names meet fuseraft's, so only the version 1 gates are reserved from artifact names; a bare name in `requires` resolves to an artifact first, so a gate added later can't break a team that already uses its name.
 
 **Environment variable expansion** for `security.httpAllowedHosts`, `advanced.apiProfiles[*].baseUrl`, and all `apiProfiles` header values is performed at startup via `${ENV_VAR}` tokens. Credentials never appear in agent instructions or conversation history.
 

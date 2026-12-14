@@ -1,3 +1,4 @@
+version: 1
 team: Solo Agent
 description: "A single capable agent with lossless compaction. The right starting point for simple tasks, scripts, and one-shot jobs."
 

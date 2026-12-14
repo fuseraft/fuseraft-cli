@@ -151,7 +151,7 @@ The canonical style is already established in `StateMachineSelectionStrategy.Bui
 
 ## Configuration schema
 
-Users write **team files**: a top-level `team:` key, then `models`, `artifacts`, `agents` (a map keyed by name), `flow` (`start` + `steps`), `limits`, `security`, `mcpServers` and `advanced`. Keys are camelCase in everything we ship (examples, templates, docs); the loader matches them case-insensitively and rejects a field written twice in different cases. Gate names are camelCase too (`filesWritten`), so an artifact can't share a gate's name. The format is documented in `docs/configuration.md`.
+Users write **team files**: an optional `version: 1`, a top-level `team:` key, then `models`, `artifacts`, `agents` (a map keyed by name), `flow` (`start` + `steps`), `limits`, `security`, `mcpServers` and `advanced`. Keys are camelCase in everything we ship (examples, templates, docs); the loader matches them case-insensitively and rejects a field written twice in different cases. Gate names are camelCase too (`filesWritten`), so an artifact can't share a version 1 gate's name. The format is documented in `docs/configuration.md`.
 
 - `src/Core/Models/Team/TeamConfig.cs` — the user-facing records.
 - `src/Cli/Team/TeamConfigLoader.cs` — strict loading: unknown fields are errors; markdown agent files (`Reviewer: agents/reviewer.md`); old `Orchestration:` files and `agentFile:` agents are rejected.
@@ -163,6 +163,15 @@ Users write **team files**: a top-level `team:` key, then `models`, `artifacts`,
 Team files are declarative only: don't add includes, overlays, inheritance, variables or expressions (see `docs/design.md#4-configuration`). Reuse is a markdown agent file or a global setting in `~/.fuseraft/settings.json`.
 
 `OrchestrationConfig` and its records are now an internal compile target. Every user-visible fact (a path, a route, an end condition) must have exactly one home in the team file; don't add a team field that duplicates one, and don't add a field that is ignored in some mode — make it a load error instead.
+
+**Team format version 1 is frozen** (`docs/configuration.md#stability`). A team file that loads today must load, and mean the same thing, in every later release:
+
+- Only add. Never remove or rename a field, gate, gate option, tool group, `sees` value, edge field or merge strategy; never make a field required; never narrow a type, enum or limit. `TeamFormatV1Tests` checks the build against the frozen copies in `tests/FuseraftCli.Tests/TeamFormat/v1/`. Never edit those files: if that test fails, the change breaks version 1.
+- Don't change the documented default of a field outside `advanced`, except to make a `security` default stricter for a security fix.
+- `advanced` is provisional: its fields' behaviour can change, but each field keeps loading. To retire one, make it load with a warning that says it does nothing; never ignore it silently.
+- To deprecate anything else, keep it working and report a warning through `TeamLint` (shown by `fuseraft validate`) naming the replacement. Removal waits for a format version 2.
+- A new gate is not added to `TeamChecks.ReservedV1`: artifacts named like it keep working.
+- Mark each addition in the docs with the release that added it (`Added in v1.47.0`), so a team knows which fuseraft it needs.
 
 When adding a gate check, add it to `TeamChecks` (name, options, compiled predicates, the sentence agents are told, and `Guidance` if it parses a format the agent writes), to the table in `docs/configuration.md#gates`, and to `docs/validators.md`.
 

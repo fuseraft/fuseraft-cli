@@ -99,7 +99,7 @@ public static class TeamCompiler
         {
             if (string.IsNullOrWhiteSpace(artifact.Path))
                 throw new TeamConfigException($"artifacts.{name}: path is required.");
-            if (TeamChecks.IsCheck(name))
+            if (TeamChecks.IsReserved(name))
                 throw new TeamConfigException($"artifacts.{name}: '{name}' is also a check name, so 'requires: [{name}]' would be ambiguous; rename the artifact (e.g. '{name}File').");
             if (artifact.Shape is { } shape && ArtifactShape.Describe(shape, $"artifacts.{name}.shape") is { } shapeError)
                 throw new TeamConfigException(shapeError);
@@ -280,7 +280,7 @@ public static class TeamCompiler
                         gateText.Add(new CompiledCheck([], $"`{edge.Each}` is a list (one {edge.To[0]} runs per item)"));
                     }
                     // Named after its gates, so diagrams and failure messages say what is checked.
-                    contractName = string.Join(" + ", edge.Requires.Select(GateLabel).Append(each is null ? null : $"each {edge.Each}").OfType<string>());
+                    contractName = string.Join(" + ", edge.Requires.Select(r => GateLabel(r, team.Artifacts)).Append(each is null ? null : $"each {edge.Each}").OfType<string>());
                     if (contracts.Any(c => c.Name == contractName))
                         contractName += $" ({step.Name} → {signal})";
                     contracts.Add(new ContractConfig { Name = contractName, Requires = predicates });
@@ -341,9 +341,11 @@ public static class TeamCompiler
         return new(selection, contracts, routes, flowAgents);
     }
 
-    private static string GateLabel(JsonElement item) => item.ValueKind switch
+    private static string GateLabel(JsonElement item, Dictionary<string, ArtifactConfig> artifacts) => item.ValueKind switch
     {
-        JsonValueKind.String => TeamChecks.IsCheck(item.GetString()!) ? TeamChecks.Canonical(item.GetString()!) : item.GetString()!,
+        JsonValueKind.String => artifacts.ContainsKey(item.GetString()!) || !TeamChecks.IsCheck(item.GetString()!)
+            ? item.GetString()!
+            : TeamChecks.Canonical(item.GetString()!),
         JsonValueKind.Object => item.EnumerateObject().First(p => TeamChecks.IsCheck(p.Name)) is var check
             && check.Value.ValueKind == JsonValueKind.String
                 ? $"{TeamChecks.Canonical(check.Name)} {check.Value.GetString()}"

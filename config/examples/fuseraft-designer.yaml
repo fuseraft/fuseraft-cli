@@ -2,6 +2,7 @@
 ## Run:      fuseraft run -c config/examples/fuseraft-designer.yaml "<describe your use case>"
 ## Validate: fuseraft validate config/examples/fuseraft-designer.yaml
 
+version: 1
 team: TeamDesigner
 description: Designs a fuseraft team file for a use case, writes it to disk and validates it.
 

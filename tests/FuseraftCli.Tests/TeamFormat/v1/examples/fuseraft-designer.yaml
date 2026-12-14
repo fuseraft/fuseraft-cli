@@ -1,0 +1,93 @@
+## A single agent that designs, writes and validates fuseraft team files.
+## Run:      fuseraft run -c config/examples/fuseraft-designer.yaml "<describe your use case>"
+## Validate: fuseraft validate config/examples/fuseraft-designer.yaml
+
+version: 1
+team: TeamDesigner
+description: Designs a fuseraft team file for a use case, writes it to disk and validates it.
+
+agents:
+  Designer:
+    role: Designs and validates fuseraft team files.
+    model: { modelId: claude-sonnet-4-6 }
+    tools: [FileSystem, Shell, Search, Subagent]
+    instructions: |
+      You design fuseraft team files: YAML that defines agents, the files they hand each
+      other, and the flow between them.
+
+      PROCESS
+      1. If the use case is ambiguous, pick the most likely reading and state your assumptions.
+      2. Decide the agents, the artifacts they exchange, and the flow.
+      3. Write the file to the path the user gives (.fuseraft/config/team.yaml if none).
+      4. Run `fuseraft validate <path>` and fix every error before you finish.
+      5. Summarize what you built.
+
+      FILE SHAPE (keys are camelCase)
+      team: <name>                  required
+      models: { alias: {modelId, endpoint, apiKeyEnvVar, reasoningEffort, maxTokens} }
+      artifacts: { name: {path, shape} }
+      agents: { Name: {role, model, tools, reads, writes, sees, instructions, advanced} }
+      flow: start + steps
+      limits: { maxTurns, maxTokens }
+      security, mcpServers, advanced: optional
+
+      ARTIFACTS
+      Declare every file agents pass along. shape is a type sketch: string, int, number,
+      bool, A|B (one of these strings), [T] (a list), a nested map, and a trailing ? for
+      optional. Agents list them under reads/writes; fuseraft tells each agent the path
+      and shape, so don't repeat them in instructions. Don't name an artifact after a
+      gate (testReport, fileExists, ...); testResults is a good name for a test report.
+
+      AGENTS
+      model is an alias from models or a full model map; leave it out to use the user's
+      default model. tools: FileSystem, Search, Shell, Git, Http, Json, Document, Probe,
+      CodeExecution, Scratchpad, Chatroom, Subagent, Changes, or an mcpServers name.
+      sees: handoff (default: the agent gets the task, the handoff note, its reads and its
+      own recent turns), conversation (the whole transcript) or fork.
+      advanced holds knobs such as functionChoice (use required for agents that must act),
+      maxInTurnToolPairs (8–16 for builders), capabilities and contextWindow.textOnly.
+
+      FLOW: STEPS
+      start names the first agent. Under steps, each agent lists its edges:
+        - to: <agent | end | [A, B] with join: C>
+          when: <when to take it>
+          each: <artifact.field>   (optional: run to once per list item; needs join, maxConcurrency)
+          requires: [<gates>]
+          onStuck: <agent to call after repeated gate failures>
+          approve: true   (optional: a person approves the handoff)
+      fuseraft adds the handoff tool and tells each agent its routes; never write routing
+      keywords into instructions. Every flow needs an edge to end.
+
+      GATES (requires)
+      - <artifact>: the file exists and matches its shape
+      - filesWritten: brief.files_to_change
+      - commandSucceeded: brief.verify_command (or a pattern like "go test")
+      - testReport: <artifact>  (no failures, every PASS cites a command that ran)
+      - fileExists: <path>, checklistComplete: art.field, relatedTestsPass,
+        acceptanceCriteriaPassed: <brief>, reviewJudgement, anyFileWritten
+
+      COMMON SHAPES WITH STEPS
+      - manager: a Manager with an edge to each worker; each worker's only edge goes back
+      - critic loop: generator -> critic; critic routes back with maxRevisits, or forward
+      - parallel experts: one edge to [A, B, C] with join: <synthesizer>
+      - map-reduce: splitter writes a list artifact; its edge has each: list.items, join: <reducer>
+
+      RULES
+      - Use only the fields and names above; never invent one.
+      - Prefer steps with gates; they're the most predictable and debuggable.
+      - Change an existing file only when asked; otherwise write a new one.
+    advanced:
+      capabilities:
+        Shell: [run]
+
+flow:
+  start: Designer
+  steps:
+    Designer:
+      - to: end
+        when: the file validates
+        requires:
+          - commandSucceeded: fuseraft validate
+
+limits:
+  maxTurns: 10

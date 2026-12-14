@@ -1,3 +1,4 @@
+version: 1
 team: Software Engineering Team
 description: "Preflight → Planner → PlannerCritic → Developer → Tester → Reviewer with evidence-gated handoffs, adaptive ContextBudget, and self-verification."
 

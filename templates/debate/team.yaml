@@ -1,3 +1,4 @@
+version: 1
 team: Debate Pipeline
 description: "Decision-focused debate. The Proposer argues a position with evidence; the Challenger, who sees only the position paper, critiques it for up to 3 rounds. The Moderator writes the final verdict with recommendation, rationale, and dissenting points."
 

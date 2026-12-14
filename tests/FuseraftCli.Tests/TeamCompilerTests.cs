@@ -363,6 +363,21 @@ public class TeamCompilerTests : IDisposable
         Assert.Contains("no longer supported", Fails("Orchestration:\n  Name: x\n").Message);
 
     [Fact]
+    public void Version1_Loads() =>
+        Assert.Single(Compile("version: 1\n" + Minimal).Agents);
+
+    [Fact]
+    public void NewerVersion_IsReportedBeforeItsUnknownFields() =>
+        Assert.Contains("team format version 2", Fails("version: 2\nhooks: {}\n" + Minimal).Message);
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("one")]
+    [InlineData("[1]")]
+    public void InvalidVersion_IsRejected(string value) =>
+        Assert.Contains("version: expected 1", Fails($"version: {value}\n" + Minimal).Message);
+
+    [Fact]
     public void MissingTeamKey_IsRejected() =>
         Assert.Contains("missing the top-level 'team:'", Fails("Agents: {}\n").Message);
 

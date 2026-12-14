@@ -5,6 +5,12 @@
   "description": "A fuseraft team file. See docs/configuration.md.",
   "type": "object",
   "properties": {
+    "version": {
+      "enum": [
+        1
+      ],
+      "description": "The team file format. Optional: a file without it is read as version 1."
+    },
     "team": {
       "type": "string"
     },

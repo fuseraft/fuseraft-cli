@@ -16,6 +16,7 @@
 ## Run:      fuseraft run --config config/examples/brownfield.yaml
 ## Validate: fuseraft validate config/examples/brownfield.yaml
 
+version: 1
 team: BrownfieldPipeline
 description: "Five-agent brownfield pipeline with recon phase, change envelope enforcement, convention profile injection, and incremental test selection."
 

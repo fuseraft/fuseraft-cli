@@ -12,6 +12,7 @@
 ## Run:      fuseraft run -c config/examples/etl-pipeline.yaml --json --ci -f task.md
 ## Validate: fuseraft validate config/examples/etl-pipeline.yaml
 
+version: 1
 team: EtlPipeline
 description: "Extractor reads and validates raw input; Transformer normalizes it, writes the result to the output path, and reports PASS/FAIL acceptance criteria for --ci. Both agents run at most once each — this is a linear pipeline, not an open-ended chat."
 
