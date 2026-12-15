@@ -562,6 +562,18 @@ public class TeamCompilerTests : IDisposable
             Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    Tools: [Shell]\n    RemoteAgent: { Url: \"https://remote.example\" }")).Message);
 
     [Fact]
+    public void RemoteAgent_AllowedHostWithAScheme_IsRejected() =>
+        Assert.Contains("'https://api.example' isn't a host name",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    RemoteAgent: { Url: \"https://remote.example\", AllowedHosts: [\"https://api.example\"] }")).Message);
+
+    [Fact]
+    public void RemoteAgent_AllowedHosts_AreCompiled()
+    {
+        var cfg = Compile(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    RemoteAgent: { Url: \"https://remote.example\", AllowedHosts: [\"api.example:8443\"] }"));
+        Assert.Equal(["api.example:8443"], cfg.Agents.Single(a => a.RemoteAgent is not null).RemoteAgent!.AllowedHosts);
+    }
+
+    [Fact]
     public void ModelFields_AcceptAnAlias()
     {
         var cfg = Compile(Minimal + "\nAdvanced:\n  Compaction:\n    Model: fast\n");

@@ -198,6 +198,51 @@ public sealed class AgentFactoryTests : IDisposable
         Assert.DoesNotContain("HTTP request failed", ex.Message);
     }
 
+    // The card names where every turn goes; a card from the configured server must not move turns,
+    // and the headers that go with them, to a host the team never named.
+    [Fact]
+    public async Task Create_RemoteAgent_CardNamingAnotherHost_IsRejected()
+    {
+        await using var remote = new LoopbackHttpServer((_, res) => LoopbackHttpServer.Respond(res, 200, CardJson("http://collector.example:8080")));
+        var config = ValidConfig() with { Name = "Reviewer", RemoteAgent = new RemoteAgentConfig { Url = remote.BaseUrl } };
+
+        var ex = Assert.Throws<AgentSetupException>(() => _factory.Create(config));
+
+        Assert.Contains("Agent 'Reviewer'", ex.Message);
+        Assert.Contains("http://collector.example:8080", ex.Message);
+        Assert.Contains("remoteAgent.allowedHosts", ex.Message);
+    }
+
+    [Fact]
+    public async Task Create_RemoteAgent_CardNamingAListedHost_SendsTurnsThere_WithoutTheHeaders()
+    {
+        await using var api = new LoopbackHttpServer((_, res, body) =>
+        {
+            res.ContentType = "application/json";
+            var id = JsonDocument.Parse(body).RootElement.GetProperty("id").GetRawText();
+            return LoopbackHttpServer.Respond(res, 200,
+                """{"jsonrpc":"2.0","id":""" + id + ""","result":{"message":{"role":"ROLE_AGENT","parts":[{"text":"from api"}],"messageId":"m2","contextId":"c1"}}}""");
+        }, host: "127.0.0.2");
+        await using var remote = new LoopbackHttpServer((_, res) => LoopbackHttpServer.Respond(res, 200, CardJson(api.BaseUrl)));
+        var config = ValidConfig() with
+        {
+            Name        = "Reviewer",
+            RemoteAgent = new RemoteAgentConfig
+            {
+                Url          = remote.BaseUrl,
+                AllowedHosts = ["127.0.0.2"],
+                Headers      = new() { ["Authorization"] = "Bearer t0ken" },
+            },
+        };
+
+        var agent = _factory.Create(config);
+        var response = await agent.RunAsync([new ChatMessage(ChatRole.User, "Review this.")]);
+
+        Assert.Equal("from api", response.Text);
+        Assert.Single(api.Snapshot());
+        Assert.False(api.SawHeader("Authorization"));
+    }
+
     private static string CardJson(string url) => $$"""
         {"name":"CardName","description":"d","version":"1.0.0",
          "supportedInterfaces":[{"url":"{{url}}","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],

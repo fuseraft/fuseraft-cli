@@ -173,15 +173,27 @@ public sealed class AgentFactory(
             AIAgent remoteAgent;
             try
             {
-                // Any host and http addresses, as before MAF 1.29 added these checks: headers already go
-                // only to the configured url's origin, and `fuseraft serve --a2a` hosts agents over http.
-                // AllowAgentCardHostsInsecureHttp is [Experimental] (MAAI001).
+                // The card names the address every turn is sent to. It may name only the url's own host
+                // and the configured allowedHosts, and http only when the url is http: a card can't move
+                // turns to another host or downgrade an https agent. AllowAgentCardHostsInsecureHttp is
+                // [Experimental] (MAAI001).
 #pragma warning disable MAAI001
-                var options = new Microsoft.Agents.AI.A2A.A2AAgentOptions { Name = config.Name, AllowAgentCardHostsInsecureHttp = true };
+                var options = new Microsoft.Agents.AI.A2A.A2AAgentOptions
+                {
+                    Name = config.Name,
+                    AllowAgentCardHostsInsecureHttp = RemoteAgentHttpClient.CardMayUseHttp(remoteCfg),
+                };
 #pragma warning restore MAAI001
-                remoteAgent = Task.Run(() => resolver.GetAIAgentAsync(
-                                  allowedHosts: null, options, httpClient, loggerFactory: loggerFactory))
-                              .GetAwaiter().GetResult();
+                var card = Task.Run(() => resolver.GetAgentCardAsync()).GetAwaiter().GetResult();
+                try
+                {
+                    remoteAgent = card.AsAIAgent(RemoteAgentHttpClient.CardHosts(remoteCfg), options, httpClient, loggerFactory: loggerFactory);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new AgentSetupException(RemoteAgentHttpClient.DescribeCardHostsRejected(
+                        config.Name, remoteCfg, card.SupportedInterfaces?.Select(i => i?.Url) ?? []), ex);
+                }
             }
             catch (A2AException ex)
             {

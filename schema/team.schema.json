@@ -887,6 +887,12 @@
             },
             "timeoutSeconds": {
               "type": "integer"
+            },
+            "allowedHosts": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "additionalProperties": false
