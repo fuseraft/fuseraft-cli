@@ -14,6 +14,7 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
 
     private readonly HttpListener _listener;
     private readonly Task _loop;
+    private readonly CancellationTokenSource _stopping = new();
 
     public int Port { get; }
     public string Host { get; }
@@ -62,7 +63,9 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
             while (_listener.IsListening)
             {
                 HttpListenerContext ctx;
-                try { ctx = await _listener.GetContextAsync(); }
+                // Closing the listener can leave a pending GetContextAsync unfinished forever (managed
+                // HttpListener), which hung DisposeAsync and with it the test; _stopping ends the wait.
+                try { ctx = await _listener.GetContextAsync().WaitAsync(_stopping.Token); }
                 catch { return; }
 
                 var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -113,7 +116,9 @@ internal sealed class LoopbackHttpServer : IAsyncDisposable
     {
         // Best-effort: HttpListener.Close() can throw "Address already in use" while unregistering
         // its prefix, and a teardown failure must not fail the test that already passed.
+        _stopping.Cancel();
         try { _listener.Close(); } catch (HttpListenerException) { }
         try { await _loop; } catch { }
+        _stopping.Dispose();
     }
 }

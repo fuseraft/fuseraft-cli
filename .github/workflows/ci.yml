@@ -10,11 +10,17 @@ on:
 permissions:
   contents: read   # minimum needed for actions/checkout on all jobs
 
+# A new push to a pull request replaces its running checks; pushes to main and tags always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Build & Test — runs on every push and PR
   build:
     name: Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -30,13 +36,27 @@ jobs:
         run: ./build.sh --target=Build
 
       - name: Test
-        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --logger "console;verbosity=normal" --blame-hang-timeout 5m --blame-hang-dump-type none
+        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --logger "console;verbosity=normal" --blame-hang-timeout 5m --blame-hang-dump-type full
+
+      # A hung test host leaves a dump. Print its threads and pending async work into the log, then delete
+      # it: a memory dump holds whatever the process held, so it's never uploaded.
+      - name: Print where a hung test was stuck
+        if: failure()
+        run: |
+          dumps=$(find tests/FuseraftCli.Tests/TestResults -name '*.dmp' 2>/dev/null)
+          [ -n "$dumps" ] || exit 0
+          dotnet tool install --tool-path "$RUNNER_TEMP/tools" dotnet-dump --version 10.0.750501
+          for d in $dumps; do
+            "$RUNNER_TEMP/tools/dotnet-dump" analyze "$d" -c "clrstack -all" -c "dumpasync" -c "exit"
+          done
+          find tests/FuseraftCli.Tests/TestResults -name '*.dmp' -delete
 
   # Bots lock files, run git and gh, and decide which shell commands may run unasked by how cmd.exe, PowerShell and
   # sh read them, so their tests run where those differ.
   bots:
     name: Bot tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
 
     strategy:
       fail-fast: false

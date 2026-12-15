@@ -73,11 +73,9 @@ public sealed class McpOAuthBrowserFlowTests
 
         cts.Cancel();
 
-        // Must unblock (via Stop()) rather than hang forever waiting for a callback that never
-        // arrives — either an OperationCanceledException or a null result is an acceptable
-        // resolution; hanging is the only failure mode this guards against.
-        var completed = await Task.WhenAny(resultTask, Task.Delay(TimeSpan.FromSeconds(5)));
-        Assert.Same(resultTask, completed);
+        // Stopping the listener can leave its pending GetContextAsync unfinished forever, so the
+        // cancellation must end the wait itself, as a cancellation.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => resultTask.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
     private static int GetFreeLoopbackPort()
