@@ -123,6 +123,13 @@ public sealed class AgentOrchestrator(
     /// </summary>
     public fuseraft.Core.Interfaces.IContextSnapshotter? CurrentSnapshotter => _activeSession?.Snapshotter;
 
+    // The last turn's tool calls and results, kept because the session runner stops reading after a
+    // turn to compact, before that turn's handoff is checked: the resumed run checks it, and a replayed
+    // AgentMessage has none of the evidence its gates read.
+    private TurnEvidence? _lastTurnEvidence;
+
+    private sealed record TurnEvidence(int TurnIndex, string AgentName, IReadOnlyList<ChatMessage> Messages);
+
     // Guards single hook registration across multiple StreamAsync calls on the same instance.
     // 0 = unregistered, 1 = registered. Written with Interlocked.CompareExchange to prevent
     // double-registration when two concurrent StreamAsync calls race to register.
@@ -269,6 +276,9 @@ public sealed class AgentOrchestrator(
 
         history.Add(new ChatMessage(ChatRole.User, task));
 
+        if (priorHistory is not { Count: > 0 })
+            _lastTurnEvidence = null;
+
         // Re-inject prior history so agents continue where they left off.
         if (priorHistory?.Count > 0)
         {
@@ -289,8 +299,16 @@ public sealed class AgentOrchestrator(
                     validSignalsForCurrentState.Add(t.Signal!);
             }
 
+            var pending = PendingTurnEvidence(priorHistory);
+
             foreach (var prior in priorHistory)
             {
+                if (pending is not null && ReferenceEquals(prior, pending.Value.Message))
+                {
+                    history.AddRange(pending.Value.Evidence.Messages.Select(CloneMessage));
+                    continue;
+                }
+
                 var role    = prior.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant;
                 var content = ContextWindowFilter.TruncateReplayContent(prior);
 
@@ -678,6 +696,7 @@ public sealed class AgentOrchestrator(
             };
 
             eventEmitter?.SetTurn(agentMessage.TurnIndex);
+            _lastTurnEvidence = new TurnEvidence(agentMessage.TurnIndex, agentMessage.AgentName, EvidenceOf(response.Messages));
 
             cumulativeTokens += agentMessage.Usage?.TotalTokens ?? 0;
 
@@ -1077,4 +1096,49 @@ public sealed class AgentOrchestrator(
             ToolCalls = ExtractToolCalls(vResponse.Messages, verifierAgent.Name ?? AgentNames.Verifier)
         };
     }
+
+    internal const int EvidenceResultChars = 500;
+
+    // The replayed turn whose evidence this orchestrator still holds, when the resumed history still has it.
+    private (AgentMessage Message, TurnEvidence Evidence)? PendingTurnEvidence(IReadOnlyList<AgentMessage> priorHistory)
+    {
+        if (_lastTurnEvidence is not { } evidence) return null;
+        var match = priorHistory.LastOrDefault(m =>
+            m.Role == MessageRole.Assistant
+            && m.TurnIndex == evidence.TurnIndex
+            && string.Equals(m.AgentName, evidence.AgentName, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : (match, evidence);
+    }
+
+    // A turn's text, tool calls and shortened tool results: what gates read, without the bulk compaction removes.
+    internal static IReadOnlyList<ChatMessage> EvidenceOf(IEnumerable<ChatMessage> messages)
+    {
+        var kept = new List<ChatMessage>();
+        foreach (var msg in messages)
+        {
+            var contents = new List<AIContent>();
+            foreach (var item in msg.Contents)
+            {
+                switch (item)
+                {
+                    case TextContent { Text: { Length: > 0 } text } when msg.Role == ChatRole.Assistant:
+                        contents.Add(new TextContent(StringHelpers.Truncate(text, ContextWindowFilter.DefaultMaxReplayChars)));
+                        break;
+                    case FunctionCallContent call when msg.Role == ChatRole.Assistant:
+                        contents.Add(new FunctionCallContent(call.CallId, call.Name, call.Arguments));
+                        break;
+                    case FunctionResultContent result when msg.Role == ChatRole.Tool:
+                        contents.Add(new FunctionResultContent(result.CallId,
+                            StringHelpers.Truncate(result.Result?.ToString() ?? string.Empty, EvidenceResultChars)));
+                        break;
+                }
+            }
+            if (contents.Count > 0)
+                kept.Add(new ChatMessage(msg.Role, contents) { AuthorName = msg.AuthorName });
+        }
+        return kept;
+    }
+
+    private static ChatMessage CloneMessage(ChatMessage msg) =>
+        new(msg.Role, [.. msg.Contents]) { AuthorName = msg.AuthorName };
 }

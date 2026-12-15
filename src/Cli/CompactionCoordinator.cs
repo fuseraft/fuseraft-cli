@@ -35,6 +35,8 @@ internal sealed class CompactionCoordinator(
     // MaxSingleTurnInputTokens is NOT suppressed: a single-turn explosion must always compact.
     private bool _justCompacted;
 
+    private const int MinMessagesToCompact = 2;
+
     public void SetPendingReason(string reason) => _pendingCompactionReason = reason;
 
     // Returns true when the pre-turn context-size estimate already exceeds MaxSingleTurnInputTokens.
@@ -42,6 +44,7 @@ internal sealed class CompactionCoordinator(
     public bool NeedsPreTurnCompaction(SessionCheckpoint checkpoint, ContextBudgetConfig? contextBudget) =>
         !_justCompacted
         && compactor is not null
+        && checkpoint.Messages.Count >= MinMessagesToCompact
         && contextBudget?.MaxSingleTurnInputTokens > 0
         && checkpoint.Messages.Sum(m => TokenEstimator.EstimateTokens(m.Content?.Length ?? 0, dense: true))
             > contextBudget.MaxSingleTurnInputTokens;
@@ -55,6 +58,10 @@ internal sealed class CompactionCoordinator(
         bool statusActive)
     {
         var agentName = msg.AgentName ?? AgentNames.Unknown;
+
+        // With one message there is nothing to compact, and a compaction would still restart the run.
+        if (checkpoint.Messages.Count < MinMessagesToCompact)
+            return false;
 
         // SingleTurnLimit: never suppressed by _justCompacted — a per-turn explosion must
         // always compact even on the turn immediately after a previous compaction.
@@ -261,7 +268,7 @@ internal sealed class CompactionCoordinator(
             return checkpoint;
         }
 
-        if (checkpoint.Messages.Count < 2)
+        if (checkpoint.Messages.Count < MinMessagesToCompact)
         {
             AnsiConsole.MarkupLine("[yellow]  Compaction skipped: fewer than 2 messages in history — nothing to compact.[/]");
             return checkpoint;

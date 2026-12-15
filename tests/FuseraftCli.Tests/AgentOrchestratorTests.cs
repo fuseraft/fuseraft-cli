@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.Extensions.AI;
+using fuseraft.Core.Models;
 using fuseraft.Cli.Team;
 using fuseraft.Core.Models.Session;
 using fuseraft.Infrastructure.Agents;
@@ -57,6 +59,70 @@ public sealed class AgentOrchestratorTests : IDisposable
         var entry = Assert.Single(ReadLog().Entries);
         Assert.Equal("Dev", entry.Agent);
         Assert.Contains(entry.CommandsRun, c => c.Command.Contains("echo recorded"));
+    }
+
+    // The session runner stops reading after a turn to compact, before the turn's handoff is checked, and
+    // resumes from the checkpoint. The replayed turn had no tool calls, so anyFileWritten blocked a handoff
+    // whose agent had written its files.
+    [Fact]
+    public async Task StreamAsync_ResumedAfterTheTurnThatHandedOff_ItsGateStillSeesTheWrites()
+    {
+        await using var llm = new ScriptedLlmServer(req =>
+            req.SystemMentions("You plan") ? ScriptedLlmServer.Turn.Call("handoff", new { route_keyword = "end" })
+            : req.Saw("Handoff blocked") ? ScriptedLlmServer.Turn.Say("blocked")
+            : req.ToolResults == 0 ? ScriptedLlmServer.Turn.Call("write_file", new { path = Path.Combine(_dir, "notes.md"), content = "recon" })
+            : ScriptedLlmServer.Turn.Call("handoff", new { route_keyword = "Planner" }));
+
+        var orchestrator = Build(llm, """
+            team: Recon
+            agents:
+              Recon:
+                tools: [FileSystem]
+                instructions: You recon.
+              Planner:
+                instructions: You plan.
+            flow:
+              start: Recon
+              steps:
+                Recon:
+                  - to: Planner
+                    requires: [anyFileWritten]
+                Planner:
+                  - to: end
+            """);
+
+        var prior = new List<AgentMessage>();
+        await foreach (var msg in orchestrator.StreamAsync("Recon the project."))
+        {
+            prior.Add(msg);
+            break;
+        }
+
+        var resumed = new List<AgentMessage>();
+        await foreach (var msg in orchestrator.StreamAsync("Recon the project.", prior))
+            resumed.Add(msg);
+
+        Assert.True(File.Exists(Path.Combine(_dir, "notes.md")));
+        Assert.Equal("Planner", Assert.Single(resumed).AgentName);
+        Assert.True(orchestrator.ReachedEnd);
+    }
+
+    [Fact]
+    public void EvidenceOf_KeepsCallsAndShortenedResults_DropsReasoning()
+    {
+        var bulk = new string('x', AgentOrchestrator.EvidenceResultChars * 3);
+        var kept = AgentOrchestrator.EvidenceOf(
+        [
+            new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("thinking"), new FunctionCallContent("c1", "read_file")]) { AuthorName = "Dev" },
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent("c1", bulk)]),
+            new ChatMessage(ChatRole.Assistant, [new TextReasoningContent("only thinking")]),
+        ]);
+
+        Assert.Equal(2, kept.Count);
+        Assert.Equal("Dev", kept[0].AuthorName);
+        Assert.IsType<FunctionCallContent>(Assert.Single(kept[0].Contents));
+        var result = Assert.IsType<FunctionResultContent>(Assert.Single(kept[1].Contents));
+        Assert.True(result.Result!.ToString()!.Length < bulk.Length);
     }
 
     // The verifier's turn was never flushed: its commands stayed queued and were credited to the next
