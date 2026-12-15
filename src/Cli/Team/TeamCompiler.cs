@@ -451,6 +451,10 @@ public static class TeamCompiler
         if (agent.RemoteAgent is not null && (agent.Model is not null || agent.Tools.Count > 0 || agent.Advanced is not null || agent.Sees is not null))
             throw new TeamConfigException($"{at}: a remoteAgent runs on its own server, so model, tools, sees and advanced don't apply; remove them.");
 
+        foreach (var host in agent.RemoteAgent?.AllowedHosts ?? [])
+            if (!Infrastructure.Agents.RemoteAgentHttpClient.IsHostEntry(host))
+                throw new TeamConfigException($"{at}.remoteAgent.allowedHosts: '{host}' isn't a host name or IP address with an optional port; leave out the scheme, path and wildcards.");
+
         if (agent.RemoteAgent is null && string.IsNullOrWhiteSpace(agent.Instructions))
             throw new TeamConfigException($"{at}.instructions: required; say what this agent does and how.");
 

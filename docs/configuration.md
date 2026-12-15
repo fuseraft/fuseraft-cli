@@ -271,6 +271,9 @@ RemoteReviewer:
 | `url` | — | Base URL of the remote agent. |
 | `timeoutSeconds` | `120` | Timeout for card resolution and each turn. |
 | `headers` | — | Headers sent with every request; values support `${ENV_VAR}`. Sent only to `url`'s origin. |
+| `allowedHosts` | `[]` | Other hosts the agent card may send turns to, such as `api.example.com` or `api.example.com:8443`. Headers still go only to `url`'s origin. *Added in v1.48.0.* |
+
+The agent card names the address each turn is sent to. It may name only `url`'s own host, or a host in `allowedHosts`, and it may use `http` only when `url` does, so a card can't move turns elsewhere or downgrade an `https` agent. A card that breaks either rule stops the run at startup and names the address it gave. *Since v1.48.0; earlier releases accepted any address.*
 
 A remote agent runs on its own server, so `model`, `tools`, `sees` and `advanced` don't apply and are rejected. It is sent only its own `instructions`; fuseraft's base prompt and local environment details never leave this machine. A remote agent hands off by writing a route name on its own line.
 
