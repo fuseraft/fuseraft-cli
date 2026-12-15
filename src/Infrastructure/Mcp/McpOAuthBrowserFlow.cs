@@ -55,15 +55,12 @@ public sealed class McpOAuthBrowserFlow(string serverName, ILogger? logger = nul
 
         OpenBrowser(authorizationUrl);
 
-        // GetContextAsync has no CancellationToken overload — Stop() is what unblocks it.
-        using var registration = cancellationToken.Register(() =>
-        {
-            try { listener.Stop(); } catch { /* already stopped/disposed */ }
-        });
-
         try
         {
-            var httpContext = await listener.GetContextAsync();
+            // GetContextAsync takes no token, and stopping the listener doesn't reliably end it: .NET's
+            // managed HttpListener can leave a pending call unfinished forever, which hung a cancelled
+            // login. WaitAsync ends the wait on cancellation whatever the listener does.
+            var httpContext = await listener.GetContextAsync().WaitAsync(cancellationToken);
             var query = HttpUtility.ParseQueryString(httpContext.Request.Url?.Query ?? string.Empty);
             var code  = query["code"];
             var state = query["state"];

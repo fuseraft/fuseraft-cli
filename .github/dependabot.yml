@@ -1,14 +1,25 @@
 version: 2
 updates:
-  # NuGet packages (PackageReference in .csproj)
+  # NuGet packages (PackageReference in .csproj) and .NET tools (.config/dotnet-tools.json)
   - package-ecosystem: "nuget"
     directory: "/"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    groups:
+      # The agent framework packages and the A2A SDK they build on ship in lockstep: bumped one at a
+      # time they don't compile, so they always come as one PR.
+      agent-framework:
+        patterns: ["Microsoft.Agents.AI*", "A2A"]
+      # Every other minor or patch bump comes as one PR a week; a major bump still gets its own.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
 
   # GitHub Actions used in .github/workflows (checkout, setup-dotnet, etc.)
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]
