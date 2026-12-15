@@ -173,9 +173,14 @@ public sealed class AgentFactory(
             AIAgent remoteAgent;
             try
             {
+                // Any host and http addresses, as before MAF 1.29 added these checks: headers already go
+                // only to the configured url's origin, and `fuseraft serve --a2a` hosts agents over http.
+                // AllowAgentCardHostsInsecureHttp is [Experimental] (MAAI001).
+#pragma warning disable MAAI001
+                var options = new Microsoft.Agents.AI.A2A.A2AAgentOptions { Name = config.Name, AllowAgentCardHostsInsecureHttp = true };
+#pragma warning restore MAAI001
                 remoteAgent = Task.Run(() => resolver.GetAIAgentAsync(
-                                  new Microsoft.Agents.AI.A2A.A2AAgentOptions { Name = config.Name },
-                                  httpClient, loggerFactory: loggerFactory))
+                                  allowedHosts: null, options, httpClient, loggerFactory: loggerFactory))
                               .GetAwaiter().GetResult();
             }
             catch (A2AException ex)
