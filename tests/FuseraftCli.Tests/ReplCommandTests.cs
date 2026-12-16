@@ -5,8 +5,26 @@ using fuseraft.Core.Models.Config;
 
 namespace FuseraftCli.Tests;
 
+// ResumeFailed's tests swap ReplJsonBridge.Writer, which the bridge tests in this collection share.
+[Collection("FuseraftHomeEnv")]
 public sealed class ReplCommandTests
 {
+    [Fact]
+    public void ResumeFailed_InTheBridge_IsAnErrorEventThePanelShows()
+    {
+        var original = ReplJsonBridge.Writer;
+        var writer = new StringWriter();
+        ReplJsonBridge.Writer = writer;
+        int code;
+        try { code = ReplCommand.ResumeFailed("No saved session found with ID 'gone'.", jsonMode: true); }
+        finally { ReplJsonBridge.Writer = original; }
+
+        Assert.Equal(1, code);
+        using var doc = JsonDocument.Parse(writer.ToString().Trim());
+        Assert.Equal("error", doc.RootElement.GetProperty("type").GetString());
+        Assert.Contains("'gone'", doc.RootElement.GetProperty("text").GetString());
+    }
+
     [Fact]
     public void ReadyEvent_KeepsEveryFieldVsCodeReads_AndAddsProtocolVersion()
     {

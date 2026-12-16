@@ -222,6 +222,19 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         else          AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
     }
 
+    // The VS Code and web panels read only the bridge's events, so a plain-text error left them showing nothing.
+    internal static int ResumeFailed(string message, bool jsonMode)
+    {
+        if (jsonMode)
+        {
+            ReplJsonBridge.Emit(new { type = "error", text = message });
+            return 1;
+        }
+        AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(message)}[/]");
+        AnsiConsole.MarkupLine("[dim]  Use /sessions inside the REPL to list resumable sessions.[/]");
+        return 1;
+    }
+
     private async Task<int> RunAsync(
         ReplSettings settings, bool jsonMode, ReplTui? tui, CancellationToken cancellationToken)
     {
@@ -236,21 +249,13 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             {
                 snapshot = LatestSessionIn(await ReplSessionSnapshot.ListAsync(), Directory.GetCurrentDirectory());
                 if (snapshot is null)
-                {
-                    AnsiConsole.MarkupLine("[red]✗ No saved session found for this directory.[/]");
-                    AnsiConsole.MarkupLine("[dim]  Use /sessions inside the REPL to list resumable sessions.[/]");
-                    return 1;
-                }
+                    return ResumeFailed("No saved session found for this directory.", jsonMode);
             }
             else
             {
                 snapshot = await ReplSessionSnapshot.LoadAsync(resumeId);
                 if (snapshot is null)
-                {
-                    AnsiConsole.MarkupLine($"[red]✗ No saved session found with ID '[/][bold]{Markup.Escape(resumeId)}[/][red]'.[/]");
-                    AnsiConsole.MarkupLine("[dim]  Use /sessions inside the REPL to list resumable sessions.[/]");
-                    return 1;
-                }
+                    return ResumeFailed($"No saved session found with ID '{resumeId}'.", jsonMode);
             }
             if (snapshot.Bot is { } owner && !string.Equals(owner, settings.Bot?.Trim(), StringComparison.Ordinal))
             {
