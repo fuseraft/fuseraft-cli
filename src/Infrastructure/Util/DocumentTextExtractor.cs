@@ -134,19 +134,31 @@ public static class DocumentTextExtractor
 
     private static (string Text, string Info) ExtractPptx(string path)
     {
-        using var pres      = PresentationDocument.Open(path, false);
-        var slideParts = pres.PresentationPart?.SlideParts?.ToList() ?? [];
-        var sb         = new StringBuilder();
-        int slideNum   = 0;
+        using var pres = PresentationDocument.Open(path, false);
+        var part       = pres.PresentationPart;
+        // The slide list holds the order the deck shows; the slide parts are in the order they were added.
+        var slideParts = (part?.Presentation?.SlideIdList?.Elements<DocumentFormat.OpenXml.Presentation.SlideId>() ?? [])
+            .Select(id => id.RelationshipId?.Value is { } rel ? part!.GetPartById(rel) as SlidePart : null)
+            .OfType<SlidePart>()
+            .ToList();
+        var sb       = new StringBuilder();
+        int slideNum = 0;
 
         foreach (var slidePart in slideParts)
         {
             slideNum++;
             sb.AppendLine($"=== Slide {slideNum} ===");
-            foreach (var text in slidePart.Slide?.Descendants<DocumentFormat.OpenXml.Drawing.Text>() ?? [])
+            // One line per paragraph: a bold word is a run of its own, and must stay on its paragraph's line.
+            foreach (var paragraph in slidePart.Slide?.Descendants<DocumentFormat.OpenXml.Drawing.Paragraph>() ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(text.Text))
-                    sb.AppendLine(text.Text);
+                var text = string.Concat(paragraph.Descendants().Select(e => e switch
+                {
+                    DocumentFormat.OpenXml.Drawing.Text t => t.Text,
+                    DocumentFormat.OpenXml.Drawing.Break => " ",
+                    _ => "",
+                })).Trim();
+                if (text.Length > 0)
+                    sb.AppendLine(text);
             }
             sb.AppendLine();
         }
