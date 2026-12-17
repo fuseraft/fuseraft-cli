@@ -25,56 +25,57 @@ namespace fuseraft.Cli.Commands.Repl;
 
 public sealed class ReplSettings : CommandSettings
 {
-    [CommandOption("-m|--model")]
-    [Description("Model ID to use (e.g. gpt-4o, claude-sonnet-4-6, grok-4). Overrides ~/.fuseraft/settings.json if set.")]
+    [CommandOption("-m|--model <ID>")]
+    [Description("Model to chat with (e.g. claude-sonnet-4-6, gpt-4o, grok-4), for this session. Add --save to make it the default.")]
     public string? Model { get; set; }
 
-    [CommandOption("--endpoint")]
-    [Description("Provider base URL for this session (e.g. https://api.x.ai/v1, http://localhost:11434). Overrides ~/.fuseraft/settings.json without changing it.")]
+    [CommandOption("--endpoint <URL>")]
+    [Description("Provider URL for this session (e.g. https://api.x.ai/v1, http://localhost:11434). Your settings stay as they are.")]
     public string? Endpoint { get; set; }
 
-    [CommandOption("--provider")]
-    [Description("Provider type for this session: openai (any OpenAI-compatible API), anthropic, azure or ollama. Overrides ~/.fuseraft/settings.json without changing it.")]
+    [CommandOption("--provider <TYPE>")]
+    [Description("Provider for this session: openai (any OpenAI-compatible API), anthropic, azure or ollama. Your settings stay as they are.")]
     public string? Provider { get; set; }
 
     [CommandOption("--save")]
-    [Description("Persist --model as the new default in ~/.fuseraft/settings.json.")]
+    [Description("Save --model as your default model (in ~/.fuseraft/settings.json).")]
     public bool Save { get; set; }
 
-    [CommandOption("-s|--system")]
-    [Description("System prompt for the REPL session.")]
+    [CommandOption("-s|--system <PROMPT>")]
+    [Description("Instructions for the model, for this session (a system prompt).")]
     public string? SystemPrompt { get; set; }
 
     [CommandOption("--no-banner")]
-    [Description("Skip the startup banner.")]
+    [Description("Don't show the startup banner.")]
     public bool NoBanner { get; set; }
 
     [CommandOption("--no-tools")]
-    [Description("Disable all built-in tools (FileSystem, Shell, Search, Git, and any enabled optional plugins).")]
+    [Description("Chat only: the model gets no tools (no files, shell, search or Git).")]
     public bool NoTools { get; set; }
 
     [CommandOption("--verbose")]
-    [Description("Show debug-level log output.")]
+    [Description("Show debug logs.")]
     public bool Verbose { get; set; }
 
     [CommandOption("--resume [ID]")]
-    [Description("Resume a previous REPL session by ID (e.g. --resume abc123ef). Omit the ID to resume the most recent session in this directory.")]
+    [Description("Continue an earlier chat: the latest one in this folder, or the one with this ID (see fuseraft sessions).")]
     public FlagValue<string>? Resume { get; set; }
 
-    [CommandOption("--plugins")]
-    [Description("Comma-separated list of optional plugins to enable: Http, Changes, Chatroom, SessionContext, Scratchpad, Extended.")]
+    [CommandOption("--plugins <LIST>")]
+    [Description("Turn on extra tools, comma-separated: Extended, Http, Scratchpad, Changes, SessionContext, Chatroom.")]
     public string? Plugins { get; set; }
 
-    [CommandOption("--vscode")]
-    [Description("Run in VS Code webview mode (JSON bridge over stdio). Set globally by Program.cs pre-parse; declared here so Spectre does not reject it as an unknown flag.")]
+    // Program.cs pre-parses --vscode; it is declared so Spectre accepts it, and hidden because only the VS Code extension passes it.
+    [CommandOption("--vscode", IsHidden = true)]
+    [Description("Speak the JSON bridge over stdio, for the VS Code extension.")]
     public bool VsCode { get; set; }
 
     [CommandOption("--yolo")]
-    [Description("Skip the default safety gates: no /hitl approval prompts and no filesystem/shell/git sandbox. Restores fully-open behavior for trusted, unattended sessions.")]
+    [Description("Turn off the safety checks: no approval prompts, and files, shell and Git aren't confined to this folder. Only for work you trust.")]
     public bool Yolo { get; set; }
 
     [CommandOption("--sandbox <MODE>")]
-    [Description("Where shell commands run: path (here, confined to the launch folder; the default) or container (in a podman or docker container with the folder mounted, no network).")]
+    [Description("Where shell commands run: path (here, confined to this folder; the default) or container (in a podman or docker container with this folder mounted, no network).")]
     public string? Sandbox { get; set; }
 
     [CommandOption("--sandbox-network")]
@@ -93,8 +94,8 @@ public sealed class ReplSettings : CommandSettings
     [Description("Run as one of this project's bots (.fuseraft/bots/<name>.md): its instructions, goal, notes and tools, resuming its session. fuseraft bot chat <name> does this for you.")]
     public string? Bot { get; set; }
 
-    [CommandOption("--include")]
-    [Description("Add an additional allowed root directory beyond the primary sandbox root (the launch directory). Repeatable. Ignored under --yolo (already unsandboxed).")]
+    [CommandOption("--include <DIR>")]
+    [Description("Let the model use another folder besides this one. Repeat it for more folders.")]
     public string[]? Include { get; set; }
 
     internal IReadOnlySet<string> EnabledPlugins =>
