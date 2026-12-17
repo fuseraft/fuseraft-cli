@@ -74,6 +74,21 @@ public sealed class GitPluginTests : IDisposable
     }
 
     [Fact]
+    public async Task AddAsync_StagesFilesUnderDotFuseraft()
+    {
+        var plugin = new GitPlugin();
+        await plugin.InitAsync(_dir);
+        var skill = Path.Combine(_dir, ".fuseraft", "skills", "build", "SKILL.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(skill)!);
+        await File.WriteAllTextAsync(skill, "---\nname: build\n---\n");
+
+        await plugin.AddAsync(".fuseraft/skills/build/SKILL.md", _dir);
+
+        var staged = await ProcessHelper.RunAsync("git", ["diff", "--cached", "--name-only"], _dir);
+        Assert.Contains(".fuseraft/skills/build/SKILL.md", staged.Stdout);
+    }
+
+    [Fact]
     public async Task CommitAsync_ApproveActionSeesActionNameAndMessage()
     {
         (string Action, string Detail)? seen = null;
