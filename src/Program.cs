@@ -172,7 +172,8 @@ services.AddTransient<SettingsTrustCommand>();
 
 // Use CommandApp<ReplCommand> so bare `fuseraft` drops straight into the REPL.
 var registrar = new ServiceCollectionRegistrar(services);
-ICommandApp app = new CommandApp<ReplCommand>(registrar);
+var app = new CommandApp<ReplCommand>(registrar);
+app.WithDescription("Chat with a model in your terminal, or run a team of agents. Run fuseraft with no command to start a chat; the options below set up that chat.");
 
 // MinVer stamps the full semver (including pre-release and git hash) into
 // AssemblyInformationalVersionAttribute at build time — no manual file needed.
@@ -234,53 +235,21 @@ app.Configure(cfg =>
         return 1;
     });
 
-    // Register "run" explicitly so `fuseraft run "task"` also works.
-    cfg.AddCommand<RunCommand>("run")
-        .WithDescription("Run a session with the agent team defined in a team file.")
-        .WithExample(["run", "\"Build a REST API in Go with JWT auth\""])
-        .WithExample(["run", "--config", "config/examples/devops-team.yaml", "\"Deploy to staging\""]);
+    cfg.AddExample();
+    cfg.AddExample("--model", "claude-sonnet-4-6");
+    cfg.AddExample("--resume");
+    cfg.AddExample("init");
+    cfg.AddExample("run", "\"Add input validation to the signup form\"");
 
-    cfg.AddCommand<ServeCommand>("serve")
-        .WithDescription("Start a long-lived idle-mode daemon that waits for a human (fuseraft attach) or another agent (MCP) to dispatch tasks.")
-        .WithExample(["serve"])
-        .WithExample(["serve", "--config", ".fuseraft/config/orchestration.yaml"])
-        .WithExample(["serve", "--unattended-policy", "allow"])
-        .WithExample(["serve", "--bind", "0.0.0.0"]);
-
-    cfg.AddCommand<AttachCommand>("attach")
-        .WithDescription("Attach to a running `fuseraft serve` daemon and dispatch tasks interactively.")
-        .WithExample(["attach"])
-        .WithExample(["attach", "--url", "ws://build-box.lan:24601/attach"]);
-
-    cfg.AddCommand<fuseraft.Cli.Acp.AcpCommand>("acp")
-        .WithDescription("Serve the Agent Client Protocol over stdio, for editors such as Zed and JetBrains IDEs.")
-        .WithExample(["acp"])
-        .WithExample(["acp", "--model", "claude-sonnet-4-6"]);
-
-    cfg.AddCommand<PluginsCommand>("plugins")
-        .WithDescription("List all registered plugins and their functions.")
-        .WithExample(["plugins"])
-        .WithExample(["plugins", "--plugin", "Git"]);
-
-    cfg.AddCommand<ShowConfigCommand>("config")
-        .WithDescription("Display a team file as rich tables.")
-        .WithAlias("show-config")
-        .WithExample(["config"])
-        .WithExample(["config", "config/examples/devops-team.yaml"])
-        .WithExample(["config", "--list"]);
-
-    cfg.AddCommand<ValidateConfigCommand>("validate")
-        .WithDescription("Validate a team file and report all issues.")
-        .WithExample(["validate", ".fuseraft/config/orchestration.yaml"])
-        .WithExample(["validate", ".fuseraft/config/my-team.yaml", "--strict"]);
-
-    cfg.AddCommand<SchemaCommand>("schema")
-        .WithDescription("Print the JSON Schema for team files, for editors and for scripts that generate them.")
-        .WithExample(["schema"])
-        .WithExample(["schema", "--output", "team.schema.json"]);
+    cfg.AddCommand<ReplCommand>("repl")
+        .WithDescription("Chat with a model (the same as fuseraft with no command).")
+        .WithExample(["repl"])
+        .WithExample(["repl", "--model", "gpt-4o"])
+        .WithExample(["repl", "--model", "claude-sonnet-4-6", "--system", "You are a helpful coding assistant."])
+        .WithExample(["repl", "--model", "claude-sonnet-4-6", "--save"]);
 
     cfg.AddCommand<SessionsCommand>("sessions")
-        .WithDescription("List, inspect, or delete persisted session checkpoints.")
+        .WithDescription("List, show, export or delete saved chats and runs.")
         .WithExample(["sessions"])
         .WithExample(["sessions", "--all"])
         .WithExample(["sessions", "--delete", "a1b2c3d4"])
@@ -290,8 +259,62 @@ app.Configure(cfg =>
         .WithExample(["sessions", "--cleanup", "--older-than", "2w", "--project", "brewer"])
         .WithExample(["sessions", "--export", "3b264d9f", "--output", "chat.md"]);
 
+    cfg.AddCommand<ModelsCommand>("models")
+        .WithDescription("List the models your provider offers.")
+        .WithExample(["models"]);
+
+    cfg.AddBranch("memory", branch =>
+    {
+        branch.SetDescription("List and delete what chats and agents have remembered.");
+
+        branch.AddCommand<MemoryListCommand>("list")
+            .WithDescription("List stored REPL/agent memories.")
+            .WithExample(["memory", "list"])
+            .WithExample(["memory", "list", "--agent", "reviewer"]);
+
+        branch.AddCommand<MemoryAgentsCommand>("agents")
+            .WithDescription("List the agents that have stored memories.")
+            .WithExample(["memory", "agents"]);
+
+        branch.AddCommand<MemoryDeleteCommand>("delete")
+            .WithDescription("Delete a stored REPL/agent memory by name, wipe the store with --all, or clear all generated history with --everything.")
+            .WithExample(["memory", "delete", "build-command"])
+            .WithExample(["memory", "delete", "--all"])
+            .WithExample(["memory", "delete", "--all", "--agent", "reviewer"])
+            .WithExample(["memory", "delete", "--everything"]);
+    });
+
+    cfg.AddBranch("skills", branch =>
+    {
+        branch.SetDescription("Add, list and remove skills, for every chat and team.");
+
+        branch.AddCommand<SkillsAddCommand>("add")
+            .WithDescription("Copy a skill into ~/.fuseraft/skills and add it to the search index.")
+            .WithExample(["skills", "add", "../skills/sandbox-test"])
+            .WithExample(["skills", "add", "~/my-skills/triage"]);
+
+        branch.AddCommand<SkillsListCommand>("list")
+            .WithDescription("List all installed global skills.")
+            .WithExample(["skills", "list"]);
+
+        branch.AddCommand<SkillsRemoveCommand>("remove")
+            .WithDescription("Remove a global skill and drop it from the search index.")
+            .WithExample(["skills", "remove", "triage"]);
+
+        branch.AddCommand<SkillsCurationLogCommand>("curation-log")
+            .WithDescription("View the skill curation log (~/.fuseraft/skill-curation.jsonl).")
+            .WithExample(["skills", "curation-log"])
+            .WithExample(["skills", "curation-log", "--last", "20"])
+            .WithExample(["skills", "curation-log", "--outcome", "failed"]);
+
+        branch.AddCommand<SkillsValidateCommand>("validate")
+            .WithDescription("Validate a SKILL.md's frontmatter against the Agent Skills specification.")
+            .WithExample(["skills", "validate"])
+            .WithExample(["skills", "validate", "../skills/sandbox-test"]);
+    });
+
     cfg.AddCommand<InitCommand>("init")
-        .WithDescription("Write a ready-to-run team file from a template, in a short wizard or with flags.")
+        .WithDescription("Set up a team file for this project from a template.")
         .WithExample(["init"])
         .WithExample(["init", ".fuseraft/config/my-team.yaml"])
         .WithExample(["init", "--template", "swe", "--model", "claude-sonnet-4-6"])
@@ -299,16 +322,51 @@ app.Configure(cfg =>
         .WithExample(["init", "--template", "./my-template", "--var", "testCommand=npm test"])
         .WithExample(["init", "--list-templates"]);
 
-    cfg.AddCommand<ReplCommand>("repl")
-        .WithDescription("Start an interactive REPL chat session with a single model (no config needed).")
-        .WithExample(["repl"])
-        .WithExample(["repl", "--model", "gpt-4o"])
-        .WithExample(["repl", "--model", "claude-sonnet-4-6", "--system", "You are a helpful coding assistant."])
-        .WithExample(["repl", "--model", "claude-sonnet-4-6", "--save"]);
+    // Register "run" explicitly so `fuseraft run "task"` also works.
+    cfg.AddCommand<RunCommand>("run")
+        .WithDescription("Give a task to a team of agents, as set up in a team file.")
+        .WithExample(["run", "\"Build a REST API in Go with JWT auth\""])
+        .WithExample(["run", "--config", "config/examples/devops-team.yaml", "\"Deploy to staging\""]);
+
+    cfg.AddCommand<ValidateConfigCommand>("validate")
+        .WithDescription("Check a team file and list every problem in it.")
+        .WithExample(["validate", ".fuseraft/config/orchestration.yaml"])
+        .WithExample(["validate", ".fuseraft/config/my-team.yaml", "--strict"]);
+
+    cfg.AddCommand<ShowConfigCommand>("config")
+        .WithDescription("Show a team file's agents, flow and settings.")
+        .WithAlias("show-config")
+        .WithExample(["config"])
+        .WithExample(["config", "config/examples/devops-team.yaml"])
+        .WithExample(["config", "--list"]);
+
+    cfg.AddBranch("templates", branch =>
+    {
+        branch.SetDescription("Manage the templates fuseraft init uses: yours, this project's and the built-ins.");
+
+        branch.AddCommand<TemplatesListCommand>("list")
+            .WithDescription("List every template init can use, and where each comes from.")
+            .WithExample(["templates", "list"]);
+
+        branch.AddCommand<TemplatesValidateCommand>("validate")
+            .WithDescription("Check that a template renders into a team file that loads, without writing anything.")
+            .WithExample(["templates", "validate"])
+            .WithExample(["templates", "validate", "./my-template"])
+            .WithExample(["templates", "validate", "swe"]);
+
+        branch.AddCommand<TemplatesAddCommand>("add")
+            .WithDescription("Check a template folder, then install it into ~/.fuseraft/templates (or the project's, with --project).")
+            .WithExample(["templates", "add", "../team-templates/review-team"])
+            .WithExample(["templates", "add", "./review-team", "--project"]);
+
+        branch.AddCommand<TemplatesRemoveCommand>("remove")
+            .WithDescription("Remove an installed template.")
+            .WithExample(["templates", "remove", "review-team"]);
+    });
 
     cfg.AddBranch("context", branch =>
     {
-        branch.SetDescription("Manage reference material available to all agents in a session.");
+        branch.SetDescription("Add documents and other reference material for a team's agents.");
 
         branch.AddCommand<ContextAddCommand>("add")
             .WithDescription("Import a file or directory into the session context store.")
@@ -330,9 +388,28 @@ app.Configure(cfg =>
             .WithExample(["context", "replay", "8af2106f", "--budget", "32000"]);
     });
 
+    cfg.AddBranch("objective", branch =>
+    {
+        branch.SetDescription("Track a long-running goal across sessions.");
+
+        branch.AddCommand<ObjectiveCreateCommand>("create")
+            .WithDescription("Create a new long-horizon objective.")
+            .WithExample(["objective", "create", "--title", "Ship the v2 API", "--description", "Every endpoint migrated and documented"])
+            .WithExample(["objective", "create", "--title", "Refactor auth", "--tasks", "Design,Implement,Test"]);
+
+        branch.AddCommand<ObjectiveListCommand>("list")
+            .WithDescription("List objectives, optionally filtered by status.")
+            .WithExample(["objective", "list"])
+            .WithExample(["objective", "list", "--status", "Active"]);
+
+        branch.AddCommand<ObjectiveStatusCommand>("status")
+            .WithDescription("Show detailed status and progress for a specific objective.")
+            .WithExample(["objective", "status", "OBJ-0001"]);
+    });
+
     cfg.AddBranch("schedule", branch =>
     {
-        branch.SetDescription("Create and run scheduled fuseraft sessions via cron expressions.");
+        branch.SetDescription("Run team tasks on a schedule (cron).");
 
         branch.AddCommand<ScheduleAddCommand>("add")
             .WithDescription("Create a new scheduled job.")
@@ -362,191 +439,28 @@ app.Configure(cfg =>
             .WithExample(["schedule", "run", "--dry-run"]);
     });
 
-    cfg.AddBranch("templates", branch =>
+    cfg.AddBranch("eval", branch =>
     {
-        branch.SetDescription("Manage the team templates `fuseraft init` writes from: yours, this project's and the built-ins.");
+        branch.SetDescription("Test a team against a suite of cases (evals).");
 
-        branch.AddCommand<TemplatesListCommand>("list")
-            .WithDescription("List every template init can use, and where each comes from.")
-            .WithExample(["templates", "list"]);
+        branch.AddCommand<EvalCommand>("run")
+            .WithDescription("Run an eval suite and report pass/fail per case.")
+            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml"])
+            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml", "--filter", "smoke"])
+            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml", "--output", "results.jsonl"])
+            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml", "--ci"]);
 
-        branch.AddCommand<TemplatesValidateCommand>("validate")
-            .WithDescription("Check that a template renders into a team file that loads, without writing anything.")
-            .WithExample(["templates", "validate"])
-            .WithExample(["templates", "validate", "./my-template"])
-            .WithExample(["templates", "validate", "swe"]);
-
-        branch.AddCommand<TemplatesAddCommand>("add")
-            .WithDescription("Check a template folder, then install it into ~/.fuseraft/templates (or the project's, with --project).")
-            .WithExample(["templates", "add", "../team-templates/review-team"])
-            .WithExample(["templates", "add", "./review-team", "--project"]);
-
-        branch.AddCommand<TemplatesRemoveCommand>("remove")
-            .WithDescription("Remove an installed template.")
-            .WithExample(["templates", "remove", "review-team"]);
-    });
-
-    cfg.AddBranch("skills", branch =>
-    {
-        branch.SetDescription("Manage global skills available to all agent sessions.");
-
-        branch.AddCommand<SkillsAddCommand>("add")
-            .WithDescription("Copy a skill into ~/.fuseraft/skills and add it to the search index.")
-            .WithExample(["skills", "add", "../skills/sandbox-test"])
-            .WithExample(["skills", "add", "~/my-skills/triage"]);
-
-        branch.AddCommand<SkillsListCommand>("list")
-            .WithDescription("List all installed global skills.")
-            .WithExample(["skills", "list"]);
-
-        branch.AddCommand<SkillsRemoveCommand>("remove")
-            .WithDescription("Remove a global skill and drop it from the search index.")
-            .WithExample(["skills", "remove", "triage"]);
-
-        branch.AddCommand<SkillsCurationLogCommand>("curation-log")
-            .WithDescription("View the skill curation log (~/.fuseraft/skill-curation.jsonl).")
-            .WithExample(["skills", "curation-log"])
-            .WithExample(["skills", "curation-log", "--last", "20"])
-            .WithExample(["skills", "curation-log", "--outcome", "failed"]);
-
-        branch.AddCommand<SkillsValidateCommand>("validate")
-            .WithDescription("Validate a SKILL.md's frontmatter against the Agent Skills specification.")
-            .WithExample(["skills", "validate"])
-            .WithExample(["skills", "validate", "../skills/sandbox-test"]);
-    });
-
-    cfg.AddBranch("log", branch =>
-    {
-        branch.SetDescription("View fuseraft log files.");
-
-        branch.AddCommand<LogEventsCommand>("events")
-            .WithDescription("View orchestration event logs (.fuseraft/sessions/{id}/events.jsonl).")
-            .WithExample(["log", "events"])
-            .WithExample(["log", "events", "--last", "50"])
-            .WithExample(["log", "events", "--event", "session_error"])
-            .WithExample(["log", "events", "--session", "abc123"]);
-
-        branch.AddCommand<LogReplCommand>("repl")
-            .WithDescription("View REPL event logs, one file per session (.fuseraft/logs/repl_events/{session_id}.jsonl).")
-            .WithExample(["log", "repl"])
-            .WithExample(["log", "repl", "--last", "50"])
-            .WithExample(["log", "repl", "--event", "command"])
-            .WithExample(["log", "repl", "--session", "abc123"]);
-
-        branch.AddCommand<LogCacheCommand>("cache")
-            .WithDescription("Summarize how much of each REPL request the provider's prompt cache served, and why the rest missed.")
-            .WithExample(["log", "cache"])
-            .WithExample(["log", "cache", "--all"])
-            .WithExample(["log", "cache", "--session", "abc123"]);
-
-        branch.AddCommand<LogAppCommand>("app")
-            .WithDescription("View the application log (.fuseraft/logs/app.log).")
-            .WithExample(["log", "app"])
-            .WithExample(["log", "app", "--last", "100"])
-            .WithExample(["log", "app", "--level", "err"]);
-
-        branch.AddCommand<LogAuditCommand>("audit")
-            .WithDescription("View or verify the hash-chain governance audit log (.fuseraft/sessions/{id}/audit-chain.jsonl).")
-            .WithExample(["log", "audit"])
-            .WithExample(["log", "audit", "--session", "abc123"])
-            .WithExample(["log", "audit", "--decision", "deny"])
-            .WithExample(["log", "audit", "--verify"])
-            .WithExample(["log", "audit", "--session", "abc123", "--verify"]);
-    });
-
-    cfg.AddCommand<ModelsCommand>("models")
-        .WithDescription("List models available from the configured provider.")
-        .WithExample(["models"]);
-
-    cfg.AddCommand<UpdateCommand>("update")
-        .WithDescription("Fetch the latest fuseraft release from GitHub and replace the running binary.")
-        .WithExample(["update"])
-        .WithExample(["update", "--check"]);
-
-    cfg.AddCommand<fuseraft.Cli.Commands.Uninstall.UninstallCommand>("uninstall")
-        .WithDescription("Remove the fuseraft CLI. --purge also removes your data (~/.fuseraft) and keychain entries.")
-        .WithExample(["uninstall"])
-        .WithExample(["uninstall", "--purge"])
-        .WithExample(["uninstall", "--dry-run", "--purge"]);
-
-    cfg.AddCommand<KeychainCommand>("keychain")
-        .WithDescription("Manage the fuseraft API key in the OS keychain (bidirectional sync with the VS Code extension).")
-        .IsHidden();
-
-    cfg.AddBranch("settings", branch =>
-    {
-        branch.SetDescription("View or edit the global config (~/.fuseraft/settings.json): provider, sampling, REPL, telemetry, and skill-curation defaults.");
-
-        branch.AddCommand<SettingsShowCommand>("show")
-            .WithDescription("Display the global config, keyed by the names settings set takes.")
-            .WithExample(["settings", "show"])
-            .WithExample(["settings", "show", "--json"]);
-
-        branch.AddCommand<SettingsToolsCommand>("tools")
-            .WithDescription("List the chat tools new chats start with on or off (repl.plugins, repl.disabledTools).")
-            .WithExample(["settings", "tools"])
-            .WithExample(["settings", "tools", "--json"]);
-
-        branch.AddCommand<SettingsSetCommand>("set")
-            .WithDescription("Set one global config field by dotted key. Run with no arguments to list valid keys.")
-            .WithExample(["settings", "set"])
-            .WithExample(["settings", "set", "sampling.temperature", "0.7"])
-            .WithExample(["settings", "set", "repl.noBanner", "true"])
-            .WithExample(["settings", "set", "sampling.temperature", "\"\""])
-            .WithExample(["settings", "set", "--project", "provider.headers.x-litellm-tags", "payments-api"]);
-
-        branch.AddCommand<SettingsTrustCommand>("trust")
-            .WithDescription("Review and approve this project's .fuseraft/settings.json; its settings aren't used until you do, or after it changes.")
-            .WithExample(["settings", "trust"])
-            .WithExample(["settings", "trust", "--revoke"]);
-    });
-
-    cfg.AddBranch("memory", branch =>
-    {
-        branch.SetDescription("Persistent REPL/agent memories: list and delete them.");
-
-        branch.AddCommand<MemoryListCommand>("list")
-            .WithDescription("List stored REPL/agent memories.")
-            .WithExample(["memory", "list"])
-            .WithExample(["memory", "list", "--agent", "reviewer"]);
-
-        branch.AddCommand<MemoryAgentsCommand>("agents")
-            .WithDescription("List the agents that have stored memories.")
-            .WithExample(["memory", "agents"]);
-
-        branch.AddCommand<MemoryDeleteCommand>("delete")
-            .WithDescription("Delete a stored REPL/agent memory by name, wipe the store with --all, or clear all generated history with --everything.")
-            .WithExample(["memory", "delete", "build-command"])
-            .WithExample(["memory", "delete", "--all"])
-            .WithExample(["memory", "delete", "--all", "--agent", "reviewer"])
-            .WithExample(["memory", "delete", "--everything"]);
-    });
-
-    cfg.AddBranch("crew", branch =>
-    {
-        branch.SetDescription("Which machine runs the project's crew of bots. One runs it at a time, through a lease on the origin remote; the others stand by.");
-        branch.SetDefaultCommand<fuseraft.Cli.Commands.Bot.CrewStatusCommand>();
-
-        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewStatusCommand>("status")
-            .WithDescription("Show which machine runs the crew, checked on the remote now.")
-            .WithExample(["crew", "status"]);
-
-        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewTakeCommand>("take")
-            .WithDescription("Run the crew on this machine from now on, taking it over from the one running it.")
-            .WithExample(["crew", "take"]);
-
-        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewReleaseCommand>("release")
-            .WithDescription("Stop running the crew here. The next machine that ticks takes it, with its triggers where they stand.")
-            .WithExample(["crew", "release"]);
-
-        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewLeaseCommand>("lease")
-            .WithDescription("off: run the crew here without coordinating machines (for a repo you can't push to). on: coordinate again.")
-            .WithExample(["crew", "lease", "off"]);
+        branch.AddCommand<EvalInitCommand>("init")
+            .WithDescription("Scaffold a new eval suite YAML with annotated example cases.")
+            .WithExample(["eval", "init"])
+            .WithExample(["eval", "init", ".fuseraft/evals/my-suite.yaml"])
+            .WithExample(["eval", "init", "--name", "Smoke Tests", "--config", ".fuseraft/config/orchestration.yaml"])
+            .WithExample(["eval", "init", "--no-interactive"]);
     });
 
     cfg.AddBranch("bot", branch =>
     {
-        branch.SetDescription("Bots: long-lived agents with a goal, triggers that wake them, their own notes and an inbox. Bots in one project are a crew.");
+        branch.SetDescription("Create and manage bots: agents with a goal that wake on a schedule or event and work on their own.");
 
         branch.AddCommand<fuseraft.Cli.Commands.Bot.BotNewCommand>("new")
             .WithDescription("Create a bot (.fuseraft/bots/<name>.md).")
@@ -627,43 +541,137 @@ app.Configure(cfg =>
             .WithExample(["bot", "rm", "ci-medic"]);
     });
 
-    cfg.AddBranch("objective", branch =>
+    cfg.AddBranch("crew", branch =>
     {
-        branch.SetDescription("Long-horizon objective tracking across sessions.");
+        branch.SetDescription("Choose which machine runs this project's bots, when several could.");
+        branch.SetDefaultCommand<fuseraft.Cli.Commands.Bot.CrewStatusCommand>();
 
-        branch.AddCommand<ObjectiveCreateCommand>("create")
-            .WithDescription("Create a new long-horizon objective.")
-            .WithExample(["objective", "create", "--title", "Ship the v2 API", "--description", "Every endpoint migrated and documented"])
-            .WithExample(["objective", "create", "--title", "Refactor auth", "--tasks", "Design,Implement,Test"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewStatusCommand>("status")
+            .WithDescription("Show which machine runs the crew, checked on the remote now.")
+            .WithExample(["crew", "status"]);
 
-        branch.AddCommand<ObjectiveListCommand>("list")
-            .WithDescription("List objectives, optionally filtered by status.")
-            .WithExample(["objective", "list"])
-            .WithExample(["objective", "list", "--status", "Active"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewTakeCommand>("take")
+            .WithDescription("Run the crew on this machine from now on, taking it over from the one running it.")
+            .WithExample(["crew", "take"]);
 
-        branch.AddCommand<ObjectiveStatusCommand>("status")
-            .WithDescription("Show detailed status and progress for a specific objective.")
-            .WithExample(["objective", "status", "OBJ-0001"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewReleaseCommand>("release")
+            .WithDescription("Stop running the crew here. The next machine that ticks takes it, with its triggers where they stand.")
+            .WithExample(["crew", "release"]);
+
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.CrewLeaseCommand>("lease")
+            .WithDescription("off: run the crew here without coordinating machines (for a repo you can't push to). on: coordinate again.")
+            .WithExample(["crew", "lease", "off"]);
     });
 
-    cfg.AddBranch("eval", branch =>
+    cfg.AddCommand<ServeCommand>("serve")
+        .WithDescription("Keep a team running in the background, taking tasks from you (fuseraft attach) or from other agents (MCP).")
+        .WithExample(["serve"])
+        .WithExample(["serve", "--config", ".fuseraft/config/orchestration.yaml"])
+        .WithExample(["serve", "--unattended-policy", "allow"])
+        .WithExample(["serve", "--bind", "0.0.0.0"]);
+
+    cfg.AddCommand<AttachCommand>("attach")
+        .WithDescription("Connect to a running fuseraft serve and give it tasks.")
+        .WithExample(["attach"])
+        .WithExample(["attach", "--url", "ws://build-box.lan:24601/attach"]);
+
+    cfg.AddCommand<fuseraft.Cli.Acp.AcpCommand>("acp")
+        .WithDescription("Serve the Agent Client Protocol over stdio, for editors such as Zed and JetBrains IDEs.")
+        .WithExample(["acp"])
+        .WithExample(["acp", "--model", "claude-sonnet-4-6"]);
+
+    cfg.AddBranch("settings", branch =>
     {
-        branch.SetDescription("Run and manage eval suites against agent teams.");
+        branch.SetDescription("View or change your settings (~/.fuseraft/settings.json): provider, model, chat defaults and more.");
 
-        branch.AddCommand<EvalCommand>("run")
-            .WithDescription("Run an eval suite and report pass/fail per case.")
-            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml"])
-            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml", "--filter", "smoke"])
-            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml", "--output", "results.jsonl"])
-            .WithExample(["eval", "run", ".fuseraft/evals/suite.yaml", "--ci"]);
+        branch.AddCommand<SettingsShowCommand>("show")
+            .WithDescription("Display the global config, keyed by the names settings set takes.")
+            .WithExample(["settings", "show"])
+            .WithExample(["settings", "show", "--json"]);
 
-        branch.AddCommand<EvalInitCommand>("init")
-            .WithDescription("Scaffold a new eval suite YAML with annotated example cases.")
-            .WithExample(["eval", "init"])
-            .WithExample(["eval", "init", ".fuseraft/evals/my-suite.yaml"])
-            .WithExample(["eval", "init", "--name", "Smoke Tests", "--config", ".fuseraft/config/orchestration.yaml"])
-            .WithExample(["eval", "init", "--no-interactive"]);
+        branch.AddCommand<SettingsToolsCommand>("tools")
+            .WithDescription("List the chat tools new chats start with on or off (repl.plugins, repl.disabledTools).")
+            .WithExample(["settings", "tools"])
+            .WithExample(["settings", "tools", "--json"]);
+
+        branch.AddCommand<SettingsSetCommand>("set")
+            .WithDescription("Set one global config field by dotted key. Run with no arguments to list valid keys.")
+            .WithExample(["settings", "set"])
+            .WithExample(["settings", "set", "sampling.temperature", "0.7"])
+            .WithExample(["settings", "set", "repl.noBanner", "true"])
+            .WithExample(["settings", "set", "sampling.temperature", "\"\""])
+            .WithExample(["settings", "set", "--project", "provider.headers.x-litellm-tags", "payments-api"]);
+
+        branch.AddCommand<SettingsTrustCommand>("trust")
+            .WithDescription("Review and approve this project's .fuseraft/settings.json; its settings aren't used until you do, or after it changes.")
+            .WithExample(["settings", "trust"])
+            .WithExample(["settings", "trust", "--revoke"]);
     });
+
+    cfg.AddCommand<PluginsCommand>("plugins")
+        .WithDescription("List the tools agents can use, grouped by plugin.")
+        .WithExample(["plugins"])
+        .WithExample(["plugins", "--plugin", "Git"]);
+
+    cfg.AddBranch("log", branch =>
+    {
+        branch.SetDescription("Read fuseraft's logs: runs, chats, prompt caching, audit.");
+
+        branch.AddCommand<LogEventsCommand>("events")
+            .WithDescription("View orchestration event logs (.fuseraft/sessions/{id}/events.jsonl).")
+            .WithExample(["log", "events"])
+            .WithExample(["log", "events", "--last", "50"])
+            .WithExample(["log", "events", "--event", "session_error"])
+            .WithExample(["log", "events", "--session", "abc123"]);
+
+        branch.AddCommand<LogReplCommand>("repl")
+            .WithDescription("View REPL event logs, one file per session (.fuseraft/logs/repl_events/{session_id}.jsonl).")
+            .WithExample(["log", "repl"])
+            .WithExample(["log", "repl", "--last", "50"])
+            .WithExample(["log", "repl", "--event", "command"])
+            .WithExample(["log", "repl", "--session", "abc123"]);
+
+        branch.AddCommand<LogCacheCommand>("cache")
+            .WithDescription("Summarize how much of each REPL request the provider's prompt cache served, and why the rest missed.")
+            .WithExample(["log", "cache"])
+            .WithExample(["log", "cache", "--all"])
+            .WithExample(["log", "cache", "--session", "abc123"]);
+
+        branch.AddCommand<LogAppCommand>("app")
+            .WithDescription("View the application log (.fuseraft/logs/app.log).")
+            .WithExample(["log", "app"])
+            .WithExample(["log", "app", "--last", "100"])
+            .WithExample(["log", "app", "--level", "err"]);
+
+        branch.AddCommand<LogAuditCommand>("audit")
+            .WithDescription("View or verify the hash-chain governance audit log (.fuseraft/sessions/{id}/audit-chain.jsonl).")
+            .WithExample(["log", "audit"])
+            .WithExample(["log", "audit", "--session", "abc123"])
+            .WithExample(["log", "audit", "--decision", "deny"])
+            .WithExample(["log", "audit", "--verify"])
+            .WithExample(["log", "audit", "--session", "abc123", "--verify"]);
+    });
+
+    cfg.AddCommand<SchemaCommand>("schema")
+        .WithDescription("Print the JSON Schema for team files, for editor completion and checks.")
+        .WithExample(["schema"])
+        .WithExample(["schema", "--output", "team.schema.json"]);
+
+    cfg.AddCommand<UpdateCommand>("update")
+        .WithDescription("Update fuseraft to the latest release.")
+        .WithExample(["update"])
+        .WithExample(["update", "--check"]);
+
+    cfg.AddCommand<fuseraft.Cli.Commands.Uninstall.UninstallCommand>("uninstall")
+        .WithDescription("Remove fuseraft. --purge also removes your data (~/.fuseraft) and saved API keys.")
+        .WithExample(["uninstall"])
+        .WithExample(["uninstall", "--purge"])
+        .WithExample(["uninstall", "--dry-run", "--purge"]);
+
+    cfg.AddCommand<KeychainCommand>("keychain")
+        .WithDescription("Manage the fuseraft API key in the OS keychain (bidirectional sync with the VS Code extension).")
+        .IsHidden();
+
 });
 
 try
