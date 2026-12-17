@@ -199,10 +199,8 @@ public sealed class GitPlugin
         // Split on whitespace so "src/ tests/" stages two paths safely.
         var parts = paths.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var args = new[] { "add" }.Concat(parts);
+        // No unstaging of .fuseraft/: it holds team files, skills and bots people commit; runtime data lives in ~/.fuseraft.
         var result = await ProcessHelper.RunAsync("git", args, resolved);
-        // Always unstage fuseraft's own working directory — .fuseraft/ contains session
-        // artifacts (event logs, summaries, memory) that should never be committed by the agent.
-        await ProcessHelper.RunAsync("git", ["reset", "--", ".fuseraft/"], resolved);
         return result.ToPluginOutput();
     }
 
