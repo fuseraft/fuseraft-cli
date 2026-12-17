@@ -36,7 +36,8 @@ public sealed class HtmlTextTests
         Assert.Contains("Run the installer, then restart.", text);
         Assert.Contains("- Linux", text);
         Assert.Contains("- macOS <14>", text);
-        Assert.Contains("Key | Value |", text);
+        Assert.Contains("- Linux\n- macOS <14>\n", text);
+        Assert.Contains("Key | Value\na | 1", text);
         Assert.True(text.IndexOf("# Install", StringComparison.Ordinal) < text.IndexOf("- Linux", StringComparison.Ordinal));
     }
 
@@ -74,4 +75,26 @@ public sealed class HtmlTextTests
     [InlineData(null, false)]
     public void IsHtml_KnowsAPage(string? mediaType, bool expected) =>
         Assert.Equal(expected, HtmlText.IsHtml(mediaType));
+
+    // .NET's NonBacktracking regex drops a trailing (?<b>.*) capture when the page ends in a newline, which once
+    // turned such a page into no text at all.
+    [Theory]
+    [InlineData("<html><body><p>Restart the job.</p></body></html>\n")]
+    [InlineData("<html><body><main><p>Restart the job.</p></main></body></html>\n")]
+    [InlineData("<html><body><article><p>Restart the job.</p></article></body></html>\n")]
+    [InlineData("<html><body><p>Restart the job.</p></body></html>\r\n")]
+    public void PageEndingInANewline_KeepsItsText(string html)
+    {
+        Assert.Equal("Restart the job.", HtmlText.Convert(html).Text);
+    }
+
+    [Fact]
+    public void MainLeavesTheRestOfThePageOut()
+    {
+        var (_, text) = HtmlText.Convert("<body><p>Banner</p><main><p>One</p><main>x</main><p>Two</p></main><p>Footer</p></body>\n");
+
+        Assert.DoesNotContain("Banner", text);
+        Assert.DoesNotContain("Footer", text);
+        Assert.Contains("Two", text);
+    }
 }
