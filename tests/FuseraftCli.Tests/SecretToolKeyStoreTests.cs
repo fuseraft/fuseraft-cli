@@ -38,10 +38,8 @@ public sealed class SecretToolKeyStoreTests
     {
         if (OperatingSystem.IsWindows()) return;
         var dir    = Directory.CreateTempSubdirectory("fuseraft-secret-tool-");
-        var script = Path.Combine(dir.FullName, "secret-tool");
         // A locked keyring: the lookup waits on an unlock prompt nobody answers.
-        File.WriteAllText(script, "#!/bin/sh\nsleep 60\n");
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var script = FakeSecretTool(dir, "sleep 60\n");
         try
         {
             var store = new SecretToolKeyStore(program: script, timeout: TimeSpan.FromMilliseconds(300));
@@ -94,11 +92,19 @@ public sealed class SecretToolKeyStoreTests
         finally { dir.Delete(recursive: true); }
     }
 
+    // Written by a child sh, not this process: a write handle here could be inherited by a process another test
+    // forks at that moment, and running the script would fail with "Text file busy" until that child execs.
     private static string FakeSecretTool(DirectoryInfo dir, string body)
     {
         var script = Path.Combine(dir.FullName, "secret-tool");
-        File.WriteAllText(script, "#!/bin/sh\n" + body);
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh") { RedirectStandardInput = true };
+        foreach (var arg in new[] { "-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh", script })
+            psi.ArgumentList.Add(arg);
+        using var writer = System.Diagnostics.Process.Start(psi)!;
+        writer.StandardInput.Write("#!/bin/sh\n" + body);
+        writer.StandardInput.Close();
+        writer.WaitForExit();
+        Assert.Equal(0, writer.ExitCode);
         return script;
     }
 
