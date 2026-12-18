@@ -119,6 +119,30 @@ The skill covers launching the line-based REPL (`--plain`) in a detached tmux se
 
 ---
 
+### `launchpad`
+
+Cuts a fuseraft release. Triggers only when the user asks to release, cut or tag a version of fuseraft-cli, fuseraft-web or the VS Code extension.
+
+The skill picks the version from what's in the range, waits for green CI on the exact commit, tags it signed and annotated (the CLI and web are tag-driven; the extension releases from a version-bump PR), watches the release run, verifies the downloaded artifact's `--version` and the feature it ships, and adds curated release notes above the generated PR list.
+
+---
+
+### `wiretap`
+
+Shows exactly what fuseraft sends to the model. Triggers when investigating prompt-cache misses, or verifying a trimming, compaction or context change on the wire.
+
+The skill runs a real `fuseraft repl` or `fuseraft run` in an isolated home against a bundled fake OpenAI-compatible server (`scripts/fake_openai.py`) that records every request, then checks with `scripts/prefix_check.py` that each caller's requests are append-only: the same system prompt, tools and `tool_choice`, with earlier messages as a prefix. Breaks are reported with the first message that differs.
+
+---
+
+### `ripple`
+
+Carries a CLI change out to the VS Code extension and fuseraft-web. Triggers after changing bridge events, `--json` output, `serve`/`attach`, commands or settings a client reads, or when a client has drifted from the CLI.
+
+The skill lists every client-visible change, keeps it additive under [the protocol's versioning rules](protocol.md#versioning), finds each client's consumers (including replay paths), gates on the CLI version where an older CLI would misbehave, and live-tests each client against the real CLI build in an isolated home.
+
+---
+
 ### Installing these skills
 
 Clone the fuseraft repository and install any of them globally with `fuseraft skills add`:
@@ -127,7 +151,7 @@ Clone the fuseraft repository and install any of them globally with `fuseraft sk
 fuseraft skills add path/to/fuseraft/skills/craft-orchestration
 ```
 
-General-purpose productivity skills (not specific to fuseraft) live in the separate [fuseraft/skills](https://github.com/fuseraft/skills) repository — e.g. `commit`, `sandbox-test`, `build-docx`, `datamap`, `dbconnect`, `terminal-screenshot`, and `azure-devops`. Clone that repo and install from it the same way:
+General-purpose productivity skills (not specific to fuseraft) live in the separate [fuseraft/skills](https://github.com/fuseraft/skills) repository — e.g. `commit`, `sandbox-test`, `build-docx`, `datamap`, `dbconnect`, `terminal-screenshot`, `azure-devops`, and the planning and verification skills `mise-en-plan`, `service`, `receipts`, `canary`, and `mutant-hunt`. Clone that repo and install from it the same way:
 
 ```bash
 fuseraft skills add path/to/skills/commit
