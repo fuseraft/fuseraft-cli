@@ -9,7 +9,11 @@ namespace fuseraft.Infrastructure.Plugins;
 internal static class DirectoryFilters
 {
     internal static readonly string[] DefaultExcludedDirs =
-        [".git", "node_modules", "bin", "obj", ".vs", ".idea", ".nuget", "packages", ".venv", "__pycache__", ".fuseraft", "vendor"];
+        [".git", "node_modules", "bin", "obj", ".vs", ".idea", ".nuget", "packages", ".venv", "__pycache__", "vendor"];
+
+    // .fuseraft/ holds team files, skills and bots the model is asked to work on, so it is walked; its context/
+    // folder is skipped because `fuseraft context add` copies whole documents there, which would duplicate every match.
+    private static readonly string[] ExcludedSubtrees = [Path.Combine(".fuseraft", "context")];
 
     // Checks only path segments below `root`, not `root`'s own path. Without this, a caller
     // that explicitly points `root` at (or inside) an excluded tree — e.g. searching directly
@@ -31,10 +35,13 @@ internal static class DirectoryFilters
         // still be excluded; case-sensitive on Linux, where they're genuinely different paths.
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-        return dirs.Any(d =>
-            relative.Contains($"{sep}{d}{sep}", comparison) ||
-            relative.StartsWith($"{d}{sep}", comparison) ||
-            relative.EndsWith($"{sep}{d}", comparison) ||
-            relative.Equals(d, comparison));
+        return dirs.Any(d => ContainsSegments(relative, d, sep, comparison))
+            || (excludedDirs is null && ExcludedSubtrees.Any(t => ContainsSegments(relative, t, sep, comparison)));
     }
+
+    private static bool ContainsSegments(string relative, string segments, char sep, StringComparison comparison) =>
+        relative.Contains($"{sep}{segments}{sep}", comparison) ||
+        relative.StartsWith($"{segments}{sep}", comparison) ||
+        relative.EndsWith($"{sep}{segments}", comparison) ||
+        relative.Equals(segments, comparison);
 }

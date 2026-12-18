@@ -167,7 +167,7 @@ public sealed class SandboxEnforcementFilter
     };
 
     // Functions that write internal metadata about a path — Deny glob applies to the path arg
-    // but write/read globs and the change envelope do not (the write target is .fuseraft/summaries/).
+    // but write/read globs and the change envelope do not (the write target is the summary cache under ~/.fuseraft/state/).
     private static readonly HashSet<string> DenyCheckedFsFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
         "save_file_summary",

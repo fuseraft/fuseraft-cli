@@ -552,7 +552,6 @@ public sealed class SubagentPlugin(
             reasonable interpretation of any ambiguity and proceed.
             Working directory: {cwd}
             Available tools: {toolList}
-            Skip .fuseraft/ — it is fuseraft-cli runtime metadata, not application code.
             Avoid destructive or irreversible actions unless the task explicitly asks for them.
             When finished, reply with a concise report: what you found or changed (with file paths),
             commands run and their outcome, and anything the caller must follow up on. Summarize rather
@@ -870,7 +869,6 @@ public sealed class SubagentPlugin(
             Aim to answer within {maxToolCalls} tool calls using targeted queries.
             Do NOT implement, edit, delete, commit, or push anything.
             Never run mutating shell commands (no git add, git commit, rm, mv, write_file, etc.).
-            Skip .fuseraft/ — it is fuseraft-cli runtime metadata, not application code.
             {outputInstructions}
             """;
     }
@@ -897,7 +895,6 @@ public sealed class SubagentPlugin(
             {toolPriority}
 
             Use at most {LocateMaxToolCalls} tool calls.
-            Skip .fuseraft/ — it is fuseraft-cli runtime metadata, not application code.
             Reply in EXACTLY this format (one line per result):
               {cwd}/relative/path/to/file.ext:{lineToken} — brief description
             If not found after exhausting available tools, reply: "Not found."
@@ -923,7 +920,6 @@ public sealed class SubagentPlugin(
             files before editing them. After writing or patching a file, re-read it to confirm the
             change is correct. If the task implies verification (build, tests, a specific command),
             run it and fix failures before finishing.
-            Skip .fuseraft/ — it is fuseraft-cli runtime metadata, not application code.
             Avoid destructive or irreversible actions (force-push, deleting files/branches, `rm -rf`)
             and do not commit or push unless the task explicitly asks for it.
             {(toolNames.Contains("git_add") || toolNames.Contains("git_commit") ? "" : "You do not have git write access — leave any commits to the parent agent.\n")}

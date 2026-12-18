@@ -49,7 +49,7 @@ internal sealed class FileSystemManagementOps
             .ToList();
         _includedRoots    = includedRoots ?? IncludedRootsState.Empty;
         var baseDir       = _sandboxRoot ?? Directory.GetCurrentDirectory();
-        _summaryDir       = Path.Combine(baseDir, ".fuseraft", "summaries");
+        _summaryDir       = FuseraftPaths.FileSummariesDir(baseDir);
         _sessionCache     = sessionCache;
         _versionStore     = versionStore;
         _readThisTurn     = owner.ReadThisTurnState;
