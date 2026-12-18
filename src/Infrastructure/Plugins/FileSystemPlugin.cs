@@ -111,7 +111,7 @@ public sealed class FileSystemPlugin : ITurnResettable
         _readFileSizeLimit = readFileSizeLimit > 0 ? readFileSizeLimit : 20_000;
         _readBudgetPerTurn = readBudgetPerTurn > 0 ? readBudgetPerTurn : 150_000;
         var baseDir        = _sandboxRoot ?? Directory.GetCurrentDirectory();
-        _summaryDir        = Path.Combine(baseDir, ".fuseraft", "summaries");
+        _summaryDir        = FuseraftPaths.FileSummariesDir(baseDir);
         _versionStore      = versionStore;
         _sessionCache      = sessionCache;
         _onCacheHit        = onCacheHit;

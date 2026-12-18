@@ -168,6 +168,8 @@ public static class FuseraftPaths
     public const string LocalFileVersions         = "~/.fuseraft/state/{project_slug}/file_versions.json";
     public const string LocalExecutionState       = "~/.fuseraft/state/{project_slug}/execution-state.json";
     public const string LocalInvestigationLog     = "~/.fuseraft/state/{project_slug}/investigation-log.json";
+    public const string LocalFileSummaries        = "~/.fuseraft/state/{project_slug}/summaries";
+    public const string LocalCodeReplSessions     = "~/.fuseraft/state/{project_slug}/code-repl-sessions.json";
 
     // `fuseraft serve` — one daemon per project. The pidfile is project_slug-templated like
     // everything else under state/; the socket is NOT (see DaemonSocketPath below).
@@ -273,6 +275,10 @@ public static class FuseraftPaths
     /// project subdirectory under <c>~/.fuseraft/logs/sessions/</c>.
     /// Example: <c>/home/scs/github/fuseraft/brewer</c> → <c>home-scs-github-fuseraft-brewer</c>
     /// </summary>
+    /// <summary>The save_file_summary cache for the project at <paramref name="projectRoot"/>: keyed by absolute path, so never in the project.</summary>
+    public static string FileSummariesDir(string projectRoot) =>
+        ExpandProjectPaths(LocalFileSummaries, ProjectSlug(Path.GetFullPath(projectRoot)));
+
     public static string ProjectSlug(string absolutePath)
     {
         var path = absolutePath;
@@ -496,11 +502,14 @@ public static class FuseraftPaths
 
         (string Path, string Line)[] projectFiles =
         [
+            (".fuseraft/config",              "  .fuseraft/config/               — team files (fuseraft run)"),
+            (".fuseraft/skills",              "  .fuseraft/skills/               — this project's skills"),
+            (".fuseraft/bots",                "  .fuseraft/bots/                 — this project's bots"),
+            (".fuseraft/evals",               "  .fuseraft/evals/                — eval suites (fuseraft eval)"),
             (".fuseraft/docs",                "  .fuseraft/docs/                 — write all markdown notes, reports, and drafts here"),
             (".fuseraft/tests",               "  .fuseraft/tests/                — write all test scripts and test support files here"),
             (".fuseraft/tests/fixtures",      "  .fuseraft/tests/fixtures/       — seed data, stubs, and fixture files"),
             (".fuseraft/context",             "  .fuseraft/context/              — injected reference documents (see .fuseraft/context/index.json)"),
-            (".fuseraft/summaries",           "  .fuseraft/summaries/            — compaction summaries"),
         ];
         var shown = onlyExistingProjectFiles
             ? projectFiles.Where(f => Directory.Exists(Path.Combine(Directory.GetCurrentDirectory(), f.Path))).ToArray()

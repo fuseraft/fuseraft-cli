@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.FileSystemGlobbing;
@@ -187,7 +188,7 @@ public sealed class GitPlugin
 
     [Description("Stage files for commit.")]
     public async Task<string> AddAsync(
-        [Description("File path(s) or '.' for everything.")] string paths,
+        [Description("File path(s), space-separated, or '.' for everything. Put a path with spaces in double quotes.")] string paths,
         [Description("Repo path.")] string repoPath = "")
     {
         var pathDenial = ValidateRepoPath(repoPath, out var resolved);
@@ -196,12 +197,33 @@ public sealed class GitPlugin
         var approvalDenial = await CheckApprovalAsync("git_add", paths);
         if (approvalDenial is not null) return approvalDenial;
 
-        // Split on whitespace so "src/ tests/" stages two paths safely.
-        var parts = paths.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var args = new[] { "add" }.Concat(parts);
+        var args = new[] { "add", "--" }.Concat(SplitPaths(paths, resolved));
         // No unstaging of .fuseraft/: it holds team files, skills and bots people commit; runtime data lives in ~/.fuseraft.
         var result = await ProcessHelper.RunAsync("git", args, resolved);
         return result.ToPluginOutput();
+    }
+
+    // "src/ tests/" is two paths, but "My Docs/a.md" is one when it exists; double quotes group a path with spaces among others.
+    internal static List<string> SplitPaths(string paths, string repoDir)
+    {
+        var whole = paths.Trim().Trim('"');
+        if (whole.Contains(' ') && Path.Exists(Path.Combine(repoDir, whole)))
+            return [whole];
+
+        var parts = new List<string>();
+        var current = new StringBuilder();
+        var quoted = false;
+        foreach (var c in paths)
+        {
+            if (c == '"') quoted = !quoted;
+            else if (!quoted && char.IsWhiteSpace(c))
+            {
+                if (current.Length > 0) { parts.Add(current.ToString()); current.Clear(); }
+            }
+            else current.Append(c);
+        }
+        if (current.Length > 0) parts.Add(current.ToString());
+        return parts;
     }
 
     [Description("Create a commit.")]

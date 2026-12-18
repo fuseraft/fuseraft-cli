@@ -110,6 +110,8 @@ A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from
 | `~/.fuseraft/state/{project_slug}/changes.json` | Change tracker: file/shell/git activity per turn |
 | `~/.fuseraft/state/{project_slug}/evidence.json` | Evidence graph: typed nodes for contract evaluation |
 | `~/.fuseraft/state/{project_slug}/file_versions.json` | Per-file monotonic write counters for conflict detection |
+| `~/.fuseraft/state/{project_slug}/summaries/` | File summaries written by `save_file_summary` |
+| `~/.fuseraft/state/{project_slug}/code-repl-sessions.json` | `CodeExecution` REPL sessions |
 | `~/.fuseraft/logs/{project_slug}/repl_events/{session_id}.jsonl` | REPL session events, one file per session |
 | `~/.fuseraft/logs/{project_slug}/provider_errors.jsonl` | LLM provider error records |
 | `~/.fuseraft/logs/{project_slug}/app.log` | Warning+ diagnostic log (always-on Serilog file sink, 5 MB rolling, 3 retained) |
@@ -122,18 +124,19 @@ A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from
 
 **Local (`.fuseraft/` relative to CWD)**
 
-Only a few artifacts remain project-local; everything session- or state-scoped now lives under `~/.fuseraft/` (above).
+Only files people keep remain project-local; everything session- or state-scoped lives under `~/.fuseraft/` (above). Agents see `.fuseraft/` like any other folder: searches from the project root skip only `.fuseraft/context/`, which holds copies of imported documents.
 
 | Path | Contents |
 |------|----------|
-| `.fuseraft/config/orchestration.yaml` | Orchestration config file (default path passed to `fuseraft run`) |
+| `.fuseraft/config/orchestration.yaml` | Team file (default path passed to `fuseraft run`) |
+| `.fuseraft/skills/`, `.fuseraft/bots/`, `.fuseraft/evals/` | Project skills, bots and eval suites |
+| `.fuseraft/settings.json` | Project settings (used once approved with `fuseraft settings trust`) |
 | `.fuseraft/artifacts/test-report.json` | Tester report (validator input) |
 | `.fuseraft/context/` | Context store entries and index |
-| `.fuseraft/summaries/` | File summaries written by FileSystem plugin |
 
 All paths are configurable via their corresponding config keys. The table above shows defaults.
 
-**Folder orientation for agents** — `FuseraftPaths.BuildFolderOrientationBlock()` generates a compact manifest of the runtime directory layout (both the local `.fuseraft/` artifacts and the global `~/.fuseraft/` session/state paths above) and is appended to every agent's instructions by `OrchestratorBuilder` at session start. This means agents never need to call `list_files` on `.fuseraft/` to discover its layout — they already have it. In REPL mode the log-file entries are omitted (the session section already covers them; agents are directed to the `repl_session_*` tools). `SubagentPlugin` prompts receive a one-line skip directive instead of the full manifest to keep their system prompts compact.
+**Folder orientation for agents** — `FuseraftPaths.BuildFolderOrientationBlock()` generates a compact manifest of the runtime directory layout (both the local `.fuseraft/` artifacts and the global `~/.fuseraft/` session/state paths above) and is appended to every agent's instructions by `OrchestratorBuilder` at session start. This means agents never need to call `list_files` on `.fuseraft/` to discover its layout — they already have it. In REPL mode the log-file entries are omitted (the session section already covers them; agents are directed to the `repl_session_*` tools). `SubagentPlugin` prompts get no manifest, to keep them compact.
 
 ---
 

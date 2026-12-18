@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using fuseraft.Infrastructure.Plugins;
 
 namespace FuseraftCli.Tests;
@@ -11,8 +12,20 @@ namespace FuseraftCli.Tests;
 /// compiles. Requires a working `docker` CLI (real Docker Engine or podman-docker compat); the
 /// project's dev/CI environment has one.
 /// </summary>
-public sealed class CodeExecutionPluginTests
+[Collection("FuseraftHomeEnv")] // REPL sessions are saved under FUSERAFT_HOME
+public sealed class CodeExecutionPluginTests : IDisposable
 {
+    private readonly string? _originalHome = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+    private readonly string _home = Path.Combine(Path.GetTempPath(), "fuseraft_codeexec_home_" + Guid.NewGuid().ToString("N")[..8]);
+
+    public CodeExecutionPluginTests() => Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _home);
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _originalHome);
+        if (Directory.Exists(_home)) Directory.Delete(_home, recursive: true);
+    }
+
     private static CodeExecutionPlugin NewPlugin() => new();
 
     // -----------------------------------------------------------------------

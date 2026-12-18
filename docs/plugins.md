@@ -106,7 +106,7 @@ Read and write a Git repository.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `git_add` | `paths`, `repoPath` | Stage files. Pass `"."` to stage everything. |
+| `git_add` | `paths`, `repoPath` | Stage files: space-separated paths, or `"."` for everything. A path with spaces is staged whole when it exists, or can be put in double quotes. Every argument is a path, never an option. |
 | `git_commit` | `message`, `repoPath`, `stageAll` (default false) | Commit staged changes. |
 | `git_checkout` | `target`, `repoPath`, `createBranch` (default false) | Switch to a branch or restore files. |
 | `git_create_branch` | `branchName`, `repoPath` | Create a new branch from HEAD. |

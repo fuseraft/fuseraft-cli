@@ -89,6 +89,54 @@ public sealed class GitPluginTests : IDisposable
     }
 
     [Fact]
+    public async Task AddAsync_StagesAPathWithSpaces()
+    {
+        var plugin = new GitPlugin();
+        await plugin.InitAsync(_dir);
+        Directory.CreateDirectory(Path.Combine(_dir, "My Docs"));
+        await File.WriteAllTextAsync(Path.Combine(_dir, "My Docs", "notes.md"), "notes");
+
+        var result = await plugin.AddAsync("My Docs/notes.md", _dir);
+
+        var staged = await ProcessHelper.RunAsync("git", ["diff", "--cached", "--name-only"], _dir);
+        Assert.Contains("My Docs/notes.md", staged.Stdout);
+        Assert.DoesNotContain("[ERROR]", result);
+    }
+
+    [Theory]
+    [InlineData("src/ tests/", new[] { "src/", "tests/" })]
+    [InlineData("a.md", new[] { "a.md" })]
+    [InlineData("\"My Docs/a.md\" b.md", new[] { "My Docs/a.md", "b.md" })]
+    [InlineData("Missing Folder/a.md", new[] { "Missing", "Folder/a.md" })]
+    public void SplitPaths_SplitsOnSpacesOutsideQuotes(string paths, string[] expected)
+    {
+        Assert.Equal(expected, GitPlugin.SplitPaths(paths, _dir));
+    }
+
+    [Fact]
+    public void SplitPaths_KeepsAnExistingPathWithSpacesWhole()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "My Docs"));
+        File.WriteAllText(Path.Combine(_dir, "My Docs", "a.md"), "");
+
+        Assert.Equal(["My Docs/a.md"], GitPlugin.SplitPaths("My Docs/a.md", _dir));
+    }
+
+    [Fact]
+    public async Task AddAsync_TreatsALeadingDashAsAPath_NotAnOption()
+    {
+        var plugin = new GitPlugin();
+        await plugin.InitAsync(_dir);
+        await File.WriteAllTextAsync(Path.Combine(_dir, ".gitignore"), "secret.env\n");
+        await File.WriteAllTextAsync(Path.Combine(_dir, "secret.env"), "KEY=1");
+
+        await plugin.AddAsync("-f secret.env", _dir);
+
+        var staged = await ProcessHelper.RunAsync("git", ["diff", "--cached", "--name-only"], _dir);
+        Assert.DoesNotContain("secret.env", staged.Stdout);
+    }
+
+    [Fact]
     public async Task CommitAsync_ApproveActionSeesActionNameAndMessage()
     {
         (string Action, string Detail)? seen = null;
