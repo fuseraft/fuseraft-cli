@@ -34,6 +34,12 @@ public static class ServeA2AHost
 {
     public const string TokenVariable = "FUSERAFT_A2A_TOKEN";
 
+    /// <summary>How long an A2A conversation is kept after its last call.</summary>
+    public static readonly TimeSpan SessionIdleTimeout = TimeSpan.FromHours(24);
+
+    /// <summary>How many A2A conversations each hosted agent keeps; past it, the least recently used is forgotten.</summary>
+    public const int MaxSessionsPerAgent = 1000;
+
     /// <summary>The agents to host: every local agent, or the named ones. Throws on a name the config doesn't have, or one that is itself remote.</summary>
     public static IReadOnlyList<AgentConfig> SelectAgents(IReadOnlyList<AgentConfig> agents, IReadOnlyList<string> names)
     {
@@ -80,7 +86,8 @@ public static class ServeA2AHost
             // The session store is [Experimental] (MAAI001); without one the server forgets each
             // A2A context between calls, so a caller's multi-turn conversation starts over every time.
 #pragma warning disable MAAI001
-            builder.Services.AddKeyedSingleton<AgentSessionStore>(config.Name, new InMemoryAgentSessionStore());
+            builder.Services.AddKeyedSingleton<AgentSessionStore>(config.Name,
+                new ExpiringAgentSessionStore(SessionIdleTimeout, MaxSessionsPerAgent));
 #pragma warning restore MAAI001
             builder.AddA2AServer(new GatedAgent(agent, runGate));
         }
