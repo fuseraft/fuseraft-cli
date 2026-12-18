@@ -67,6 +67,10 @@ internal sealed class PromptView : Editor
     void Accept()
     {
         var item = Suggestions[Selected].Text;
+        // A skill's name is always followed by its arguments or sent as is. Not a /command: a space would list its
+        // subcommands, and Enter would take the first instead of sending the command.
+        if (item.StartsWith('$') && (CaretOffset >= Text.Length || Text[CaretOffset] != ' '))
+            item += " ";
         Document!.Replace(_start, CaretOffset - _start, item);
         CaretOffset = _start + item.Length;
         Suggest();
