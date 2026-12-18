@@ -11,6 +11,16 @@ The CLI is the engine; VS Code and fuseraft-web are clients of it over a version
 panel, a lost message or a feature only the terminal has. This skill follows every change out to its
 clients in the same piece of work.
 
+## Arguments
+
+Text after `$ripple`, for example `$ripple main..HEAD`:
+
+| Argument | Meaning |
+|---|---|
+| `<range or PR>` | The CLI change to carry out: a commit range, a branch or a PR number. Default: the current branch against `main`. |
+
+Without arguments, it works from the current branch's diff against `main`. Words that aren't listed here are context for the task, not errors.
+
 ## Workflow
 
 ### 1. Name what changed on the wire

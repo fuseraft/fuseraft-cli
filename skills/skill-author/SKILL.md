@@ -75,6 +75,10 @@ Structure the body as a Markdown document with these sections:
 
 One sentence on what this skill does and why it exists.
 
+## Arguments   ← only if the skill reads text after `$<skill-name>`
+
+What the words after `$<skill-name>` mean (a path, a target, a flag such as `--dry-run`), and what happens without them.
+
 ## When to Use
 
 Bullet list: specific situations that should trigger this skill.
@@ -92,6 +96,8 @@ Include a short "Do not use" list to prevent false activations.
 
 - `references/<file>.md` — what it contains and when to load it
 ```
+
+**Arguments:** `$<skill-name> <text>` hands the text to the model after the skill's instructions, unparsed. A skill that expects a path, a target or flags should name them in an `## Arguments` table and say what it does without them; `@file` mentions in the text are attached like any message's.
 
 **Writing steps:**
 - Name each step with a verb (Gather, Read, Build, Validate, Apply, Report).

@@ -10,6 +10,18 @@ Unit tests check the request a component builds; the provider sees the request t
 sends. This skill records the real wire traffic of a real run and checks it, so cache and context
 claims rest on bytes, not on reading the code.
 
+## Arguments
+
+Text after `$wiretap`, for example `$wiretap run config/examples/brownfield.yaml --compare main`:
+
+| Argument | Meaning |
+|---|---|
+| `repl` | Record a REPL session (the default). |
+| `run <team file>` | Record a team run of that file. |
+| `--compare <ref>` | Also record the same scenario on a build of `<ref>` and compare the break counts. |
+
+Without arguments, it records a two-turn REPL session and checks it. Words that aren't listed here are context for the task, not errors.
+
 ## When to Use
 
 - Cache hit rates are low and you need to know which request rewrote its prefix, and why.
