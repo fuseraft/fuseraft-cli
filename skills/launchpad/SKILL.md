@@ -10,6 +10,18 @@ Every fuseraft release follows the same shape: release from a green commit, let 
 published artifact is the one you meant, then write notes a user can act on. No version file exists for
 the CLI or web: MinVer reads the tag.
 
+## Arguments
+
+Text after `$launchpad`, for example `$launchpad cli web 1.49.0 --dry-run`:
+
+| Argument | Meaning |
+|---|---|
+| `cli`, `web`, `vscode` | The products to release, in the order given. Required: a release is never inferred. |
+| `<version>` | The version, without the `v`. Default: the next minor version (patch if the range holds only fixes); say which and why. |
+| `--dry-run` | Check CI, pick the version and draft the notes, but don't tag, merge or publish. |
+
+Without a product, it asks which ones; it never guesses. Words that aren't listed here are context for the task, not errors.
+
 ## When to Use
 
 Only when the user asks for a release. Merging a PR, or "ship it" about a PR, is not a release ask.

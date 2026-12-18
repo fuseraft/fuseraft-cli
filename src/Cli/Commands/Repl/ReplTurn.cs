@@ -716,10 +716,13 @@ internal static class ReplTurn
                     continue;
                 }
 
-                var skillContent = await skill.GetContentAsync(cancellationToken);
-                var input = string.IsNullOrEmpty(args) ? skillContent : $"{skillContent}\n\n{args}";
-
-                await ExecuteAsync(ctx, input, isStepRequest: false, capturePlan: false, activeStep: null, cancellationToken);
+                var turn = await BuildSkillTurnAsync(ctx, skill, args, bridgeImages, cancellationToken);
+                var growthFrom = ctx.EstimateTokens();
+                await ExecuteAsync(
+                    ctx, turn.Input,
+                    isStepRequest: false, capturePlan: false, activeStep: null,
+                    cancellationToken, attachments: turn.Attachments, mentioned: turn.Mentioned);
+                ctx.LastTurnGrowth = Math.Max(0, ctx.EstimateTokens() - growthFrom);
                 _ = SaveSnapshotAsync(ctx);
                 continue;
             }
@@ -778,6 +781,22 @@ internal static class ReplTurn
         await ctx.Emitter.EmitAsync(EventTypes.UserInput, turn: ctx.TurnIndex, payload: new { content = carried, images = 0, interjection = true });
         var withMentions = await AttachMentionsAsync(ctx, carried, ct) is { } mentioned ? carried + "\n\n" + mentioned : carried;
         return joined is null ? withMentions : withMentions + "\n\n" + joined;
+    }
+
+    /// <summary>A <c>$skill args</c> turn: the skill's body, then the user's words, with what those words name with @ attached like any message's.</summary>
+    internal static async Task<(string Input, IReadOnlyList<DataContent> Attachments, string? Mentioned)> BuildSkillTurnAsync(
+        ReplSessionContext ctx, Microsoft.Agents.AI.AgentSkill skill, string args, IReadOnlyList<DataContent> bridgeImages, CancellationToken ct)
+    {
+        var content = await skill.GetContentAsync(ct);
+        var input = string.IsNullOrEmpty(args) ? content : $"{content}\n\n{args}";
+
+        // Only the user's words: a skill body can hold @ that isn't a mention, such as git's @{upstream}.
+        var inline = ImageAttachments.ExtractInlineReferences(args, ctx.Cwd);
+        ReplImages.ReportErrors(ctx, inline.Errors);
+        ReplImages.Announce(ctx, inline.Images);
+        IReadOnlyList<DataContent> images = bridgeImages.Count == 0 ? inline.Images : [.. bridgeImages, .. inline.Images];
+        var mentioned = args.Length == 0 ? null : await AttachMentionsAsync(ctx, args, ct);
+        return (input, images, mentioned);
     }
 
     // The files and directories the message names with @, read through the session's tools, and what was attached.
