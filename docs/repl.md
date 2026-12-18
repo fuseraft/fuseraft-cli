@@ -209,9 +209,10 @@ If [skills](skills.md) are installed, invoke one directly with `$<skill-name>`:
 
 ```
 1> $commit
+1> $review check @src/app.py --strict
 ```
 
-Tab-completes after typing `$`. The model can also load skills itself via the `load_skill` tool without you naming one — `$skill` is just the fast path when you already know which one you want.
+Whatever follows the name goes to the model after the skill's instructions, and `@` mentions in it attach files and images as in any message. Tab-completes after typing `$`. The model can also load skills itself via the `load_skill` tool without you naming one — `$skill` is just the fast path when you already know which one you want.
 
 ---
 
