@@ -196,4 +196,18 @@ public sealed class UninstallPlanTests : IDisposable
         Assert.Contains("-Recurse", script);
         Assert.Contains(@"'C:\x\fuseraft\bin'", script);
     }
+
+    [Fact]
+    public void HomeProjectEntries_NamesProjectFilesInTheHomesOwnFolder_Only()
+    {
+        var profile = Dir("profile");
+        var root = Dir("profile", ".fuseraft");
+        Dir("profile", ".fuseraft", "bots");
+        Dir("profile", ".fuseraft", "knowledge", "objectives");
+        Dir("profile", ".fuseraft", "sessions");
+        File.WriteAllText(Path.Combine(root, "changes.json"), "");
+
+        Assert.Equal(["bots", "knowledge/objectives", "changes.json"], UninstallPlan.HomeProjectEntries(root, profile));
+        Assert.Empty(UninstallPlan.HomeProjectEntries(root, Dir("elsewhere")));
+    }
 }

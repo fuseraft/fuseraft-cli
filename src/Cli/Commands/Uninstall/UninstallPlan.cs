@@ -90,6 +90,24 @@ internal static class UninstallPlan
             : $"{root} doesn't look like a fuseraft home (no config, sessions or logs in it).";
     }
 
+    private static readonly string[] ProjectOnlyEntries =
+        ["config", "bots", "docs", "checkpoints", "tests", "context", "evals", "artifacts", "data", Path.Combine("knowledge", "objectives"), "changes.json", ".fuseraftignore"];
+
+    /// <summary>
+    /// The project files in <paramref name="globalRoot"/> when it is also the home folder's own <c>.fuseraft/</c>: what
+    /// running fuseraft in the home folder wrote there (a team file, bots, docs, objectives, ...). Elsewhere these would be
+    /// kept as a project's files; a purge removes them with the rest, so it names them first.
+    /// </summary>
+    internal static IReadOnlyList<string> HomeProjectEntries(string globalRoot, string profile)
+    {
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetFullPath(globalRoot).TrimEnd(Path.DirectorySeparatorChar),
+                Path.GetFullPath(Path.Combine(profile, ".fuseraft")).TrimEnd(Path.DirectorySeparatorChar), cmp))
+            return [];
+        return [.. ProjectOnlyEntries.Where(e => Directory.Exists(Path.Combine(globalRoot, e)) || File.Exists(Path.Combine(globalRoot, e)))
+            .Select(e => e.Replace(Path.DirectorySeparatorChar, '/'))];
+    }
+
     /// <summary>
     /// The project folders fuseraft ran in that still have a <c>.fuseraft/</c> folder, read from the saved chats and sessions under
     /// <paramref name="globalRoot"/>. The home's own folder never counts, though a chat started in the home folder points at it.

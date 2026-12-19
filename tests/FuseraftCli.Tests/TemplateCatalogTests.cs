@@ -128,4 +128,16 @@ public sealed class TemplateCatalogTests : IDisposable
     [InlineData("a/b", true)]
     public void LooksLikePath(string value, bool expected) =>
         Assert.Equal(expected, TemplateCatalog.LooksLikePath(value));
+
+    [Fact]
+    public void RunFromTheHomeFolder_TheSharedFolderIsReadOnce_AsTheUsers()
+    {
+        Template(UserDir, "mine");
+
+        var catalog = TemplateCatalog.Discover(UserDir, UserDir + Path.DirectorySeparatorChar, Builtins);
+
+        Assert.Empty(catalog.Shadowed);
+        Assert.Empty(catalog.Problems);
+        Assert.Equal(TemplateSource.User, Assert.Single(catalog.Templates, t => t.Source != TemplateSource.Builtin).Source);
+    }
 }

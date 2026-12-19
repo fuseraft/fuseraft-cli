@@ -54,6 +54,8 @@ public sealed class TemplateCatalog
     {
         var problems = new List<string>();
         var winners  = new Dictionary<string, TeamTemplate>(StringComparer.OrdinalIgnoreCase);
+        // Run from the home folder, the project's templates folder is the user one: read it once, as yours.
+        if (projectDir is not null && userDir is not null && SameDirectory(projectDir, userDir)) projectDir = null;
         var shadowed = new List<(TeamTemplate, TeamTemplate)>();
 
         void Add(TeamTemplate t)
@@ -87,6 +89,10 @@ public sealed class TemplateCatalog
 
         return new TemplateCatalog([.. winners.Values], shadowed, problems);
     }
+
+    private static bool SameDirectory(string a, string b) =>
+        string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar),
+            OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>The template called <paramref name="name"/>, or null.</summary>
     public TeamTemplate? Find(string name) => _byName.GetValueOrDefault(name);

@@ -16,7 +16,8 @@ internal static class MemoryWipe
             [FuseraftPaths.GlobalLogsRoot], []),
         new("memories",
             "Persistent REPL/agent memories, and repository memory left by older versions",
-            [FuseraftPaths.GlobalMemoryRoot, FuseraftPaths.GlobalKnowledgeRoot], []),
+            [FuseraftPaths.GlobalMemoryRoot, .. KnowledgeToWipe(FuseraftPaths.GlobalKnowledgeRoot).Dirs],
+            KnowledgeToWipe(FuseraftPaths.GlobalKnowledgeRoot).Files),
         new("sessions",
             "Session checkpoints, REPL session snapshots, and postmortem snapshots, for every project",
             [FuseraftPaths.GlobalSessions, FuseraftPaths.GlobalReplSessions, FuseraftPaths.GlobalSnapshotsRoot], []),
@@ -33,6 +34,19 @@ internal static class MemoryWipe
             "Skill auto-curation history",
             [], [FuseraftPaths.GlobalSkillCurationLog]),
     ];
+
+    /// <summary>
+    /// What to clear in the global knowledge folder: everything but <c>objectives/</c>. Objectives live in a project's
+    /// <c>.fuseraft/knowledge/objectives</c>, so the only ones here were made by running fuseraft in the home folder,
+    /// and they're that project's files, which a wipe never touches.
+    /// </summary>
+    internal static (string[] Dirs, string[] Files) KnowledgeToWipe(string knowledgeRoot)
+    {
+        if (!Directory.Exists(knowledgeRoot)) return ([], []);
+        var objectives = Path.GetFullPath(Path.Combine(knowledgeRoot, "objectives"));
+        var dirs = Directory.EnumerateDirectories(knowledgeRoot).Where(d => Path.GetFullPath(d) != objectives).ToArray();
+        return (dirs, [.. Directory.EnumerateFiles(knowledgeRoot)]);
+    }
 
     private static (int Files, long Bytes) Stat(WipeCategory c)
     {

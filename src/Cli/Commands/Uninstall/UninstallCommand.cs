@@ -87,7 +87,12 @@ public sealed class UninstallCommand : AsyncCommand<UninstallSettings>
 
         if (settings.Purge)
         {
-            if (rootExists) Row("your data", $"{Markup.Escape(Tilde(root))} ({DescribeHome(root)})");
+            if (rootExists)
+            {
+                var homeProject = UninstallPlan.HomeProjectEntries(root, profile);
+                Row("your data", $"{Markup.Escape(Tilde(root))} ({DescribeHome(root)})" +
+                    (homeProject.Count == 0 ? "" : $"\n[yellow]with the project files made by running fuseraft in your home folder: {Markup.Escape(string.Join(", ", homeProject))}[/]"));
+            }
             if (!store.IsAvailable || keychainError is not null)
                 Row("keychain", $"[yellow]can't check it: {Markup.Escape(keychainError ?? store.StoreName)}[/]");
             else if (accounts.Count > 0)
