@@ -99,6 +99,18 @@ public sealed class OfficeDocumentWriterTests : IDisposable
     }
 
     [Fact]
+    public void Docx_ANewLineInAParagraph_IsALineBreak()
+    {
+        var path = Save("breaks.docx", s => OfficeDocumentWriter.WriteDocx(s, "**To:** The Board\n**Subject:** Q3\n\nNext paragraph."));
+
+        using var doc = WordprocessingDocument.Open(path, false);
+        var first = doc.MainDocumentPart!.Document!.Body!.Elements<W.Paragraph>().First();
+        Assert.Single(first.Descendants<W.Break>());
+        Assert.Equal("To: The BoardSubject: Q3", first.InnerText);
+        Assert.Equal(2, doc.MainDocumentPart.Document.Body.Elements<W.Paragraph>().Count());
+    }
+
+    [Fact]
     public void Docx_NumberedListsRestartAtOne()
     {
         var path = Save("lists.docx", s => OfficeDocumentWriter.WriteDocx(s, "1. a\n2. b\n\nText between.\n\n1. c\n2. d"));
@@ -120,6 +132,119 @@ public sealed class OfficeDocumentWriterTests : IDisposable
         Assert.Empty(doc.MainDocumentPart!.Document!.Body!.Descendants<W.Hyperlink>());
         Assert.Contains("Open this now.", doc.MainDocumentPart.Document.Body.InnerText);
     }
+
+    // A real 1x1 PNG, and image headers that are only as long as the size reader needs.
+    internal static readonly byte[] TinyPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
+    internal static byte[] PngHeader(int width, int height)
+    {
+        var b = new byte[33];
+        new byte[] { 0x89, (byte)'P', (byte)'N', (byte)'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R' }.CopyTo(b, 0);
+        BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(width)).CopyTo(b, 16);
+        BitConverter.GetBytes(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(height)).CopyTo(b, 20);
+        return b;
+    }
+
+    private static byte[] JpegHeader(int width, int height) =>
+    [
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, (byte)'J', (byte)'F', (byte)'I', (byte)'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+        0xFF, 0xC0, 0x00, 0x11, 0x08, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+    ];
+
+    [Theory]
+    [InlineData("png", 640, 480)]
+    [InlineData("jpeg", 1024, 768)]
+    [InlineData("gif", 300, 200)]
+    [InlineData("bmp", 50, 70)]
+    public void ImageInfo_ReadsTheSizeFromTheBytes(string kind, int width, int height)
+    {
+        byte[] bytes = kind switch
+        {
+            "png"  => PngHeader(width, height),
+            "jpeg" => JpegHeader(width, height),
+            "gif"  => [(byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a', (byte)width, (byte)(width >> 8), (byte)height, (byte)(height >> 8)],
+            _      => [.. "BM"u8.ToArray(), .. new byte[16], .. BitConverter.GetBytes(width), .. BitConverter.GetBytes(-height)],
+        };
+
+        var (_, w, h) = OfficeDocumentWriter.ImageInfo(bytes, "x");
+
+        Assert.Equal((width, height), (w, h));
+    }
+
+    [Fact]
+    public void ImageInfo_RejectsAFileThatIsNotAnImage() =>
+        Assert.Contains("isn't a PNG, JPEG, GIF or BMP", Assert.Throws<ArgumentException>(() =>
+            OfficeDocumentWriter.ImageInfo("<svg xmlns='http://www.w3.org/2000/svg'/>"u8.ToArray(), "chart.svg")).Message);
+
+    [Fact]
+    public void ImageSources_ListsEachOnce_OutsideCodeBlocks() =>
+        Assert.Equal(["a.png", "b.jpg"], OfficeDocumentWriter.ImageSources(
+            "![A](a.png){width=50%}\n\nSee ![b](b.jpg \"B\") and ![again](a.png).\n\n```\n![not](code.png)\n```"));
+
+    [Fact]
+    public void Docx_EmbedsImages_ScaledToFit_WithACaption()
+    {
+        var images = new Dictionary<string, byte[]> { ["big.png"] = PngHeader(4000, 1000), ["dot.png"] = TinyPng };
+        var path = Save("pictures.docx", s => OfficeDocumentWriter.WriteDocx(s,
+            "# Report\n\n![Sales by month](big.png \"Figure 1: Sales\")\n\nA dot ![dot](dot.png) inline, and the chart again:\n\n![Sales](big.png)",
+            images));
+
+        using var doc = WordprocessingDocument.Open(path, false);
+        AssertValid(doc);
+        var main = doc.MainDocumentPart!;
+        Assert.Equal(2, main.ImageParts.Count());
+
+        var extents = main.Document!.Descendants<DocumentFormat.OpenXml.Drawing.Wordprocessing.Extent>().ToList();
+        Assert.Equal(3, extents.Count);
+        Assert.Equal(5943600L, extents[0].Cx!.Value);
+        Assert.Equal(5943600L / 4, extents[0].Cy!.Value);
+        Assert.Equal(9525L, extents[1].Cx!.Value);
+
+        var ids = main.Document.Descendants<DocumentFormat.OpenXml.Drawing.Wordprocessing.DocProperties>().Select(d => d.Id!.Value).ToList();
+        Assert.Equal(ids.Count, ids.Distinct().Count());
+        Assert.Equal("Sales by month", main.Document.Descendants<DocumentFormat.OpenXml.Drawing.Wordprocessing.DocProperties>().First().Description!.Value);
+
+        var caption = main.Document.Body!.Elements<W.Paragraph>().Single(p => p.ParagraphProperties?.ParagraphStyleId?.Val?.Value == "Caption");
+        Assert.Equal("Figure 1: Sales", caption.InnerText);
+        Assert.Contains("A dot  inline", main.Document.Body.InnerText);
+    }
+
+    [Fact]
+    public void Docx_AnImageWidth_IsKept_AndATallImageIsCapped()
+    {
+        var images = new Dictionary<string, byte[]> { ["wide.png"] = PngHeader(1600, 900), ["tall.png"] = PngHeader(600, 2000) };
+        var path = Save("sizes.docx", s => OfficeDocumentWriter.WriteDocx(s,
+            "![a](wide.png){width=50%}\n\n![b](wide.png){width=2in}\n\n![c](tall.png)\n\nInline ![d](wide.png){width=1cm} here.",
+            images));
+
+        using var doc = WordprocessingDocument.Open(path, false);
+        AssertValid(doc);
+        var extents = doc.MainDocumentPart!.Document!.Descendants<DocumentFormat.OpenXml.Drawing.Wordprocessing.Extent>().ToList();
+        Assert.Equal(5943600L / 2, extents[0].Cx!.Value);
+        Assert.Equal(914400L * 2, extents[1].Cx!.Value);
+        Assert.Equal(4114800L, extents[2].Cy!.Value);
+        Assert.Equal(360000L, extents[3].Cx!.Value);
+        Assert.Equal(2, doc.MainDocumentPart.ImageParts.Count());
+    }
+
+    [Fact]
+    public void Docx_ReadsBackWithItsImagesNamed()
+    {
+        var images = new Dictionary<string, byte[]> { ["c.png"] = TinyPng };
+        var path = Save("named.docx", s => OfficeDocumentWriter.WriteDocx(s, "Intro.\n\n![Sales by month](c.png)\n\nLogo ![logo](c.png) inline.", images));
+
+        var (text, info) = DocumentTextExtractor.Extract(path);
+
+        Assert.Contains("[image: Sales by month]", text);
+        Assert.Contains("Logo  inline. [image: logo]", text);
+        Assert.Contains("2 image(s)", info);
+    }
+
+    [Fact]
+    public void Docx_AnImageItWasNotGiven_IsAnError() =>
+        Assert.Contains("wasn't found", Assert.Throws<ArgumentException>(() =>
+            OfficeDocumentWriter.WriteDocx(new MemoryStream(), "![x](missing.png)")).Message);
 
     [Fact]
     public void Xlsx_IsSchemaValid_AndTypesItsCells()

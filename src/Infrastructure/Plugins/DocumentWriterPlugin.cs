@@ -20,15 +20,31 @@ public sealed class DocumentWriterPlugin(
     private readonly IncludedRootsState _includedRoots = includedRoots ?? IncludedRootsState.Empty;
     private readonly Microsoft.Extensions.FileSystemGlobbing.Matcher? _denyMatcher = FileSystemSandbox.BuildDenyMatcher(denyPatterns);
 
+    private const long MaxImageBytes = 25 * 1024 * 1024;
+
     [Description(
         "Write a Word document (.docx) from Markdown. Supports # headings, paragraphs, **bold**, *italic*, `code`, " +
         "[links](https://…), - bullets and 1. numbered lists (indent two spaces to nest), > quotes, | tables | with a " +
-        "|---| header separator, ``` code blocks and --- rules. Replaces the file if it exists.")]
-    public Task<string> WriteDocx(
+        "|---| header separator, ``` code blocks, --- rules, and images: ![alt text](charts/sales.png \"Optional caption\") " +
+        "on its own line is centered with its caption below, and inside a sentence sits in the text. Add {width=50%}, " +
+        "{width=3in} or {width=8cm} right after an image to size it; without one it keeps its own size, at most the page's " +
+        "width and 4.5in tall. Images are PNG, JPEG, GIF or BMP files in the workspace. Replaces the file if it exists.")]
+    public async Task<string> WriteDocx(
         [Description("Path of the .docx to write.")] string path,
-        [Description("The document's content as Markdown.")] string markdown) =>
-        WriteAsync("write_docx", path, ".docx", markdown,
-            stream => OfficeDocumentWriter.WriteDocx(stream, markdown));
+        [Description("The document's content as Markdown.")] string markdown)
+    {
+        markdown ??= string.Empty;
+        var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var documentDir = Path.GetDirectoryName(FileSystemSandbox.ResolveAgainstRoot(path ?? string.Empty, _sandboxRoot));
+        foreach (var source in OfficeDocumentWriter.ImageSources(markdown))
+        {
+            var (error, bytes) = await LoadImageAsync(source, documentDir);
+            if (error is not null) return error;
+            images[source] = bytes!;
+        }
+        return await WriteAsync("write_docx", path!, ".docx", markdown,
+            stream => OfficeDocumentWriter.WriteDocx(stream, markdown, images));
+    }
 
     [Description(
         "Write an Excel workbook (.xlsx). Each sheet is a name and its rows, each row a list of cells. Give numbers as " +
@@ -93,6 +109,39 @@ public sealed class DocumentWriterPlugin(
         var (_, info) = DocumentTextExtractor.Extract(resolved);
         return $"Wrote {resolved} ({info}).";
     }
+
+    // A relative image path is tried from the working folder, then from the document's folder, as Markdown would have it.
+    private async Task<(string? Error, byte[]? Bytes)> LoadImageAsync(string source, string? documentDir)
+    {
+        if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "data")
+            return (PluginResult.Error($"Image '{source}' isn't a file: write_docx only embeds image files from the workspace."), null);
+
+        var candidates = new List<string> { Uri.UnescapeDataString(source) };
+        if (!Path.IsPathRooted(candidates[0]) && documentDir is not null)
+            candidates.Add(Path.Combine(documentDir, candidates[0]));
+
+        string? firstDenial = null;
+        foreach (var candidate in candidates)
+        {
+            var denial = FileSystemSandbox.ResolveSafe(candidate, _sandboxRoot, [], _includedRoots.Snapshot(), out var resolved, _denyMatcher);
+            if (denial is not null) { firstDenial ??= denial; continue; }
+            if (File.Exists(resolved)) return await ReadImageAsync(source, resolved);
+        }
+
+        if (firstDenial is not null)
+        {
+            var resolved = FileSystemSandbox.ResolveAgainstRoot(candidates[0], _sandboxRoot);
+            var escalated = await _includedRoots.DenyOrEscalateAsync(firstDenial, resolved, "write_docx", approveAction);
+            if (escalated is not null) return (escalated, null);
+            if (File.Exists(resolved)) return await ReadImageAsync(source, resolved);
+        }
+        return (PluginResult.Error($"Image '{source}' wasn't found. Give its path from the working folder or from the document's folder."), null);
+    }
+
+    private static async Task<(string? Error, byte[]? Bytes)> ReadImageAsync(string source, string resolved) =>
+        new FileInfo(resolved).Length > MaxImageBytes
+            ? (PluginResult.Error($"Image '{source}' is over {MaxImageBytes / (1024 * 1024)} MB."), null)
+            : (null, await File.ReadAllBytesAsync(resolved));
 
     private static string ExistingText(string resolved)
     {

@@ -105,11 +105,16 @@ public static class DocumentTextExtractor
         if (body is null) return (string.Empty, "DOCX — empty document");
 
         var sb = new StringBuilder();
+        var images = 0;
         foreach (var elem in body.ChildElements)
         {
             if (elem is Paragraph para)
             {
-                var text = para.InnerText;
+                // A picture has no text; name it by its description so a reader knows it's there.
+                var pictures = para.Descendants<DocumentFormat.OpenXml.Drawing.Wordprocessing.DocProperties>().ToList();
+                images += pictures.Count;
+                var text = para.InnerText + string.Concat(pictures.Select(p =>
+                    $"{(para.InnerText.Length > 0 ? " " : "")}[image: {(string.IsNullOrWhiteSpace(p.Description?.Value) ? p.Name?.Value ?? "picture" : p.Description.Value)}]"));
                 if (!string.IsNullOrWhiteSpace(text))
                     sb.AppendLine(text);
             }
@@ -127,7 +132,7 @@ public static class DocumentTextExtractor
 
         var extracted = sb.ToString().Trim();
         var wordCount = extracted.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-        return (extracted, $"DOCX — ~{wordCount:N0} word(s)");
+        return (extracted, $"DOCX — ~{wordCount:N0} word(s){(images > 0 ? $", {images} image(s)" : "")}");
     }
 
     // PPTX

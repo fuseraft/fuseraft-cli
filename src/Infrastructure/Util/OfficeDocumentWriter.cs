@@ -25,12 +25,17 @@ public static partial class OfficeDocumentWriter
     private const int BulletAbstractId = 1;
     private const int DecimalAbstractId = 2;
 
-    /// <summary>Writes a .docx built from a Markdown subset: headings, paragraphs, lists, quotes, tables, code blocks, rules, and inline bold, italic, code and links.</summary>
-    public static void WriteDocx(Stream stream, string markdown)
+    /// <summary>
+    /// Writes a .docx built from a Markdown subset: headings, paragraphs, lists, quotes, tables, code blocks, rules, images, and
+    /// inline bold, italic, code and links. <paramref name="images"/> holds the bytes of each image the Markdown names, by its
+    /// source as written (see <see cref="ImageSources"/>).
+    /// </summary>
+    public static void WriteDocx(Stream stream, string markdown, IReadOnlyDictionary<string, byte[]>? images = null)
     {
         using var doc = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document);
         var main = doc.AddMainDocumentPart();
         main.AddNewPart<StyleDefinitionsPart>().Styles = DocxStyles();
+        var ctx = new DocxContext(main, images ?? new Dictionary<string, byte[]>());
 
         var body = new W.Body();
         var numberedLists = new List<int>();
@@ -38,10 +43,17 @@ public static partial class OfficeDocumentWriter
         var paragraph = new List<string>();
         var lastWasNumbered = false;
 
+        // In a document a new line means a new line, so the lines of one paragraph are kept apart by breaks, not joined.
         void FlushParagraph()
         {
             if (paragraph.Count == 0) return;
-            body.Append(DocxParagraph(main, string.Join(" ", paragraph), style: null));
+            var p = new W.Paragraph();
+            for (var n = 0; n < paragraph.Count; n++)
+            {
+                if (n > 0) p.Append(new W.Run(new W.Break()));
+                p.Append(InlineRuns(ctx, paragraph[n].TrimEnd('\\').Trim(), bold: false));
+            }
+            body.Append(p);
             paragraph.Clear();
         }
 
@@ -69,7 +81,7 @@ public static partial class OfficeDocumentWriter
             else if (HeadingRegex().Match(trimmed) is { Success: true } heading)
             {
                 FlushParagraph();
-                body.Append(DocxParagraph(main, heading.Groups[2].Value.Trim(), $"Heading{heading.Groups[1].Value.Length}"));
+                body.Append(DocxParagraph(ctx, heading.Groups[2].Value.Trim(), $"Heading{heading.Groups[1].Value.Length}"));
             }
             else if (RuleRegex().IsMatch(trimmed))
             {
@@ -82,19 +94,19 @@ public static partial class OfficeDocumentWriter
             else if (BulletRegex().Match(line) is { Success: true } bullet)
             {
                 FlushParagraph();
-                body.Append(DocxListItem(main, bullet.Groups[2].Value, IndentLevel(bullet.Groups[1].Value), BulletNumId));
+                body.Append(DocxListItem(ctx, bullet.Groups[2].Value, IndentLevel(bullet.Groups[1].Value), BulletNumId));
             }
             else if (NumberedRegex().Match(line) is { Success: true } numbered)
             {
                 FlushParagraph();
                 if (!lastWasNumbered) numberedLists.Add(BulletNumId + 1 + numberedLists.Count);
-                body.Append(DocxListItem(main, numbered.Groups[2].Value, IndentLevel(numbered.Groups[1].Value), numberedLists[^1]));
+                body.Append(DocxListItem(ctx, numbered.Groups[2].Value, IndentLevel(numbered.Groups[1].Value), numberedLists[^1]));
                 numberedNow = true;
             }
             else if (trimmed.StartsWith('>'))
             {
                 FlushParagraph();
-                body.Append(DocxParagraph(main, trimmed.TrimStart('>').Trim(), "Quote"));
+                body.Append(DocxParagraph(ctx, trimmed.TrimStart('>').Trim(), "Quote"));
             }
             else if (IsTableRow(trimmed))
             {
@@ -102,8 +114,17 @@ public static partial class OfficeDocumentWriter
                 var rows = new List<string>();
                 for (; i < lines.Length && IsTableRow(lines[i].Trim()); i++) rows.Add(lines[i].Trim());
                 i--;
-                body.Append(DocxTable(main, rows));
+                body.Append(DocxTable(ctx, rows));
                 body.Append(new W.Paragraph(new W.ParagraphProperties { SpacingBetweenLines = new W.SpacingBetweenLines { After = "0" } }));
+            }
+            else if (ImageLineRegex().Match(trimmed) is { Success: true } image)
+            {
+                FlushParagraph();
+                body.Append(new W.Paragraph(
+                    new W.ParagraphProperties { KeepNext = image.Groups["title"].Success ? new W.KeepNext() : null, Justification = new W.Justification { Val = W.JustificationValues.Center } },
+                    ctx.Picture(image.Groups["src"].Value, image.Groups["alt"].Value, ImageWidth(image))));
+                if (image.Groups["title"].Success && image.Groups["title"].Value.Trim().Length > 0)
+                    body.Append(DocxParagraph(ctx, image.Groups["title"].Value.Trim(), "Caption"));
             }
             else
             {
@@ -124,16 +145,16 @@ public static partial class OfficeDocumentWriter
 
     private static bool IsTableRow(string line) => line.Length > 1 && line.StartsWith('|') && line.EndsWith('|');
 
-    private static W.Paragraph DocxParagraph(MainDocumentPart main, string text, string? style)
+    private static W.Paragraph DocxParagraph(DocxContext ctx, string text, string? style)
     {
         var p = new W.Paragraph();
         if (style is not null)
             p.Append(new W.ParagraphProperties { ParagraphStyleId = new W.ParagraphStyleId { Val = style } });
-        p.Append(InlineRuns(main, text, bold: false));
+        p.Append(InlineRuns(ctx, text, bold: false));
         return p;
     }
 
-    private static W.Paragraph DocxListItem(MainDocumentPart main, string text, int level, int numId)
+    private static W.Paragraph DocxListItem(DocxContext ctx, string text, int level, int numId)
     {
         var p = new W.Paragraph(new W.ParagraphProperties
         {
@@ -142,11 +163,11 @@ public static partial class OfficeDocumentWriter
                 new W.NumberingLevelReference { Val = level },
                 new W.NumberingId { Val = numId }),
         });
-        p.Append(InlineRuns(main, text.Trim(), bold: false));
+        p.Append(InlineRuns(ctx, text.Trim(), bold: false));
         return p;
     }
 
-    private static W.Table DocxTable(MainDocumentPart main, List<string> rows)
+    private static W.Table DocxTable(DocxContext ctx, List<string> rows)
     {
         var cells = rows.Select(SplitTableRow).ToList();
         var hasHeader = cells.Count > 1 && cells[1].All(c => TableSeparatorRegex().IsMatch(c));
@@ -177,7 +198,7 @@ public static partial class OfficeDocumentWriter
                         Shading = new W.Shading { Val = W.ShadingPatternValues.Clear, Color = "auto", Fill = "D9E2F3" },
                     });
                 var p = new W.Paragraph(new W.ParagraphProperties { SpacingBetweenLines = new W.SpacingBetweenLines { After = "0" } });
-                p.Append(InlineRuns(main, text, bold: header));
+                p.Append(InlineRuns(ctx, text, bold: header));
                 cell.Append(p);
                 row.Append(cell);
             }
@@ -191,13 +212,138 @@ public static partial class OfficeDocumentWriter
 
     private sealed record Inline(bool Bold = false, bool Italic = false, bool Code = false);
 
-    private static IEnumerable<OpenXmlElement> InlineRuns(MainDocumentPart main, string text, bool bold)
+    // 6.5in wide, the page between margins; 4.5in tall unless a width is given, so one picture can't fill a page by itself.
+    private const long MaxImageWidth = 5943600, DefaultMaxImageHeight = 4114800, MaxImageHeight = 8229600, EmuPerPixel = 9525;
+
+    private sealed record ImageRef(string Src, long? Width);
+
+    // {width=50%}, {width=3in} or {width=8cm} after an image, as Pandoc writes it; null without one.
+    private static long? ImageWidth(Match m)
     {
-        foreach (var (segment, style, url) in ParseInline(text, new Inline(Bold: bold)))
+        if (!m.Groups["width"].Success) return null;
+        var value = double.Parse(m.Groups["width"].Value, CultureInfo.InvariantCulture);
+        var emu = m.Groups["unit"].Value switch
         {
-            if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
+            "%"  => MaxImageWidth * value / 100,
+            "in" => value * 914400,
+            _    => value * 360000,
+        };
+        return (long)Math.Clamp(emu, 9525, MaxImageWidth);
+    }
+
+    /// <summary>The image sources a document's Markdown names, outside code blocks, each once, as written.</summary>
+    public static IReadOnlyList<string> ImageSources(string markdown)
+    {
+        var sources = new List<string>();
+        var inCode = false;
+        foreach (var line in (markdown ?? string.Empty).ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (line.Trim().StartsWith("```", StringComparison.Ordinal)) { inCode = !inCode; continue; }
+            if (inCode) continue;
+            foreach (Match m in InlineRegex().Matches(line))
+                if (m.Groups["src"].Success && !sources.Contains(m.Groups["src"].Value, StringComparer.Ordinal))
+                    sources.Add(m.Groups["src"].Value);
+        }
+        return sources;
+    }
+
+    // One document's images: each file is embedded once however often it's shown, and each picture gets its own id.
+    private sealed class DocxContext(MainDocumentPart main, IReadOnlyDictionary<string, byte[]> images)
+    {
+        private readonly Dictionary<string, (string RelId, int Width, int Height)> _embedded = new(StringComparer.Ordinal);
+        private uint _nextId = 1;
+
+        public MainDocumentPart Main { get; } = main;
+
+        public W.Run Picture(string src, string alt, long? width = null)
+        {
+            if (!_embedded.TryGetValue(src, out var embedded))
             {
-                var rel = main.AddHyperlinkRelationship(uri, isExternal: true);
+                if (!images.TryGetValue(src, out var bytes))
+                    throw new ArgumentException($"Image '{src}' wasn't found.");
+                var (type, w, h) = ImageInfo(bytes, src);
+                var part = Main.AddImagePart(type);
+                using (var data = new MemoryStream(bytes)) part.FeedData(data);
+                embedded = (Main.GetIdOfPart(part), w, h);
+                _embedded[src] = embedded;
+            }
+
+            // A width given is kept (within the page); otherwise the picture keeps its own size, shrunk to fit.
+            double naturalCx = embedded.Width * (double)EmuPerPixel, naturalCy = embedded.Height * (double)EmuPerPixel;
+            var scale = width is { } wanted
+                ? Math.Min(wanted / naturalCx, MaxImageHeight / naturalCy)
+                : Math.Min(1.0, Math.Min(MaxImageWidth / naturalCx, DefaultMaxImageHeight / naturalCy));
+            var image = (embedded.RelId, Cx: (long)(naturalCx * scale), Cy: (long)(naturalCy * scale));
+
+            var id = _nextId++;
+            var name = SecurityElement.Escape(Path.GetFileName(src));
+            var description = SecurityElement.Escape(alt);
+            return new W.Run(new W.Drawing(
+                "<w:drawing xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" " +
+                "xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\" " +
+                "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" " +
+                "xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\" " +
+                "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
+                "<wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">" +
+                $"<wp:extent cx=\"{image.Cx}\" cy=\"{image.Cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>" +
+                $"<wp:docPr id=\"{id}\" name=\"Picture {id}\" descr=\"{description}\"/>" +
+                "<wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr>" +
+                "<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic>" +
+                $"<pic:nvPicPr><pic:cNvPr id=\"0\" name=\"{name}\" descr=\"{description}\"/><pic:cNvPicPr/></pic:nvPicPr>" +
+                $"<pic:blipFill><a:blip r:embed=\"{image.RelId}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>" +
+                $"<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{image.Cx}\" cy=\"{image.Cy}\"/></a:xfrm>" +
+                "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>" +
+                "</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"));
+        }
+    }
+
+    /// <summary>An image's type and pixel size, read from its bytes; a file that isn't PNG, JPEG, GIF or BMP is an error.</summary>
+    internal static (PartTypeInfo Type, int Width, int Height) ImageInfo(byte[] b, string src)
+    {
+        static int Be16(byte[] b, int i) => (b[i] << 8) | b[i + 1];
+        static int Le16(byte[] b, int i) => b[i] | (b[i + 1] << 8);
+
+        (PartTypeInfo, int, int)? info = null;
+        if (b.Length >= 24 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G')
+            info = (ImagePartType.Png, (Be16(b, 16) << 16) | Be16(b, 18), (Be16(b, 20) << 16) | Be16(b, 22));
+        else if (b.Length >= 10 && b[0] == 'G' && b[1] == 'I' && b[2] == 'F')
+            info = (ImagePartType.Gif, Le16(b, 6), Le16(b, 8));
+        else if (b.Length >= 26 && b[0] == 'B' && b[1] == 'M')
+            info = (ImagePartType.Bmp, BitConverter.ToInt32(b, 18), Math.Abs(BitConverter.ToInt32(b, 22)));
+        else if (b.Length >= 4 && b[0] == 0xFF && b[1] == 0xD8)
+        {
+            for (var i = 2; i + 9 < b.Length;)
+            {
+                if (b[i] != 0xFF) { i++; continue; }
+                var marker = b[i + 1];
+                if (marker is 0xD8 or 0x01 or 0xFF || marker is >= 0xD0 and <= 0xD7) { i += marker == 0xFF ? 1 : 2; continue; }
+                if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
+                {
+                    info = (ImagePartType.Jpeg, Be16(b, i + 7), Be16(b, i + 5));
+                    break;
+                }
+                i += 2 + Be16(b, i + 2);
+            }
+        }
+
+        if (info is not { } found)
+            throw new ArgumentException($"Image '{src}' isn't a PNG, JPEG, GIF or BMP file.");
+        if (found.Item2 <= 0 || found.Item3 <= 0 || found.Item2 > 100_000 || found.Item3 > 100_000)
+            throw new ArgumentException($"Image '{src}' has a size that can't be read.");
+        return found;
+    }
+
+    private static IEnumerable<OpenXmlElement> InlineRuns(DocxContext ctx, string text, bool bold)
+    {
+        foreach (var (segment, style, url, image) in ParseInline(text, new Inline(Bold: bold)))
+        {
+            if (image is not null)
+            {
+                yield return ctx.Picture(image.Src, segment, image.Width);
+            }
+            else if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
+            {
+                var rel = ctx.Main.AddHyperlinkRelationship(uri, isExternal: true);
                 var run = TextRun(segment, style);
                 run.RunProperties ??= new W.RunProperties();
                 run.RunProperties.Color = new W.Color { Val = "0563C1" };
@@ -225,24 +371,27 @@ public static partial class OfficeDocumentWriter
         return run;
     }
 
-    // Splits **bold**, *italic*/_italic_, `code` and [text](url) into styled segments; anything unmatched is plain text.
-    private static IEnumerable<(string Text, Inline Style, string? Url)> ParseInline(string text, Inline outer)
+    // Splits ![alt](image), **bold**, *italic*/_italic_, `code` and [text](url) into styled segments; anything unmatched is plain
+    // text. An image comes back as its alt text with Image set to its source.
+    private static IEnumerable<(string Text, Inline Style, string? Url, ImageRef? Image)> ParseInline(string text, Inline outer)
     {
         var pos = 0;
         foreach (Match m in InlineRegex().Matches(text))
         {
-            if (m.Index > pos) yield return (text[pos..m.Index], outer, null);
-            if (m.Groups["bold"].Success)
+            if (m.Index > pos) yield return (text[pos..m.Index], outer, null, null);
+            if (m.Groups["src"].Success)
+                yield return (m.Groups["alt"].Value, outer, null, new ImageRef(m.Groups["src"].Value, ImageWidth(m)));
+            else if (m.Groups["bold"].Success)
                 foreach (var inner in ParseInline(m.Groups["bold"].Value, outer with { Bold = true })) yield return inner;
             else if (m.Groups["italic"].Success || m.Groups["italic2"].Success)
                 foreach (var inner in ParseInline(m.Groups["italic"].Success ? m.Groups["italic"].Value : m.Groups["italic2"].Value, outer with { Italic = true })) yield return inner;
             else if (m.Groups["code"].Success)
-                yield return (m.Groups["code"].Value, outer with { Code = true }, null);
+                yield return (m.Groups["code"].Value, outer with { Code = true }, null, null);
             else
-                yield return (m.Groups["label"].Value, outer, m.Groups["url"].Value);
+                yield return (m.Groups["label"].Value, outer, m.Groups["url"].Value, null);
             pos = m.Index + m.Length;
         }
-        if (pos < text.Length) yield return (text[pos..], outer, null);
+        if (pos < text.Length) yield return (text[pos..], outer, null, null);
     }
 
     private static W.Styles DocxStyles()
@@ -295,6 +444,9 @@ public static partial class OfficeDocumentWriter
                 Indentation = new W.Indentation { Left = "360" },
             },
             new W.StyleRunProperties { Italic = new W.Italic(), Color = new W.Color { Val = "595959" } }));
+        styles.Append(Paragraph("Caption", "caption",
+            new W.StyleParagraphProperties { Justification = new W.Justification { Val = W.JustificationValues.Center } },
+            new W.StyleRunProperties { Italic = new W.Italic(), Color = new W.Color { Val = "595959" }, FontSize = new W.FontSize { Val = "20" } }));
         styles.Append(Paragraph("Code", "Code",
             new W.StyleParagraphProperties
             {
@@ -706,7 +858,7 @@ public static partial class OfficeDocumentWriter
     private static string Runs(string text, int size, bool bold, string color, bool major)
     {
         var sb = new StringBuilder();
-        foreach (var (segment, style, _) in ParseInline(text, new Inline(Bold: bold)))
+        foreach (var (segment, style, _, _) in ParseInline(text, new Inline(Bold: bold)))
         {
             if (segment.Length == 0) continue;
             sb.Append($"<a:r><a:rPr lang=\"en-US\" sz=\"{size}\"{(style.Bold ? " b=\"1\"" : "")}{(style.Italic ? " i=\"1\"" : "")} dirty=\"0\">" +
@@ -771,10 +923,11 @@ public static partial class OfficeDocumentWriter
 
     [GeneratedRegex(@"^(#{1,6})\s+(.+)$")] private static partial Regex HeadingRegex();
     [GeneratedRegex(@"^(-{3,}|\*{3,}|_{3,})$")] private static partial Regex RuleRegex();
+    [GeneratedRegex(@"^!\[(?<alt>[^\]]*)\]\((?<src>[^)\s]+)(?:\s+""(?<title>[^""]*)"")?\)(?:\{width=(?<width>\d+(?:\.\d+)?)(?<unit>%|in|cm)\})?$")] private static partial Regex ImageLineRegex();
     [GeneratedRegex(@"^(\s*)[-*+]\s+(.+)$")] private static partial Regex BulletRegex();
     [GeneratedRegex(@"^(\s*)\d+[.)]\s+(.+)$")] private static partial Regex NumberedRegex();
     [GeneratedRegex(@"^:?-{1,}:?$")] private static partial Regex TableSeparatorRegex();
-    [GeneratedRegex(@"\*\*(?<bold>.+?)\*\*|(?<![\w*])\*(?<italic>[^*\s](?:[^*]*[^*\s])?)\*(?![\w*])|(?<!\w)_(?<italic2>[^_\s](?:[^_]*[^_\s])?)_(?!\w)|`(?<code>[^`]+)`|\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)")]
+    [GeneratedRegex(@"!\[(?<alt>[^\]]*)\]\((?<src>[^)\s]+)(?:\s+""(?<title>[^""]*)"")?\)(?:\{width=(?<width>\d+(?:\.\d+)?)(?<unit>%|in|cm)\})?|\*\*(?<bold>.+?)\*\*|(?<![\w*])\*(?<italic>[^*\s](?:[^*]*[^*\s])?)\*(?![\w*])|(?<!\w)_(?<italic2>[^_\s](?:[^_]*[^_\s])?)_(?!\w)|`(?<code>[^`]+)`|\[(?<label>[^\]]+)\]\((?<url>[^)\s]+)\)")]
     private static partial Regex InlineRegex();
     [GeneratedRegex(@"^(?<neg>-)?(?<sym>[$€£])\s?(?<n>\d{1,3}(,\d{3})*(\.\d+)?|\d+(\.\d+)?)$")] private static partial Regex CurrencyRegex();
     [GeneratedRegex(@"^-?\d{1,3}(,\d{3})+(\.\d+)?$")] private static partial Regex ThousandsRegex();
