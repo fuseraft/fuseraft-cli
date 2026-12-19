@@ -21,7 +21,9 @@ internal static class ReplToolCatalog
     internal static readonly HashSet<string> CoreFileSystemTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "read_file", "write_file", "patch_file", "get_file_summary",
-        "list_files", "grep_file", "get_file_info", "create_directory",
+        "list_files", "grep_file", "get_file_info", "inspect_file", "create_directory",
+        // One file at a time and approved under HITL: safer than the `rm`/`mv` a model runs through the shell without them.
+        "delete_file", "move_file",
     };
 
     internal static readonly HashSet<string> CoreShellTools = new(StringComparer.OrdinalIgnoreCase)
@@ -32,7 +34,7 @@ internal static class ReplToolCatalog
 
     internal static readonly HashSet<string> CoreGitTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "git_status", "git_diff", "git_log", "git_show", "git_branch_list",
+        "git_status", "git_diff", "git_log", "git_show", "git_blame", "git_branch_list",
         "git_add", "git_commit", "git_stash_list",
     };
 
@@ -66,7 +68,8 @@ internal static class ReplToolCatalog
         new("Session",    "Check how much of the context budget is used",                 Optional: false),
         new("Skills",     "Load and run installed skills",                                Optional: false),
         new("Subagent",   "Hand searches and tasks to helper agents",                     Optional: false),
-        new("Extended",   "More file, shell and Git tools: delete, move, push, background jobs", Optional: true),
+        new("Extended",   "More file, shell and Git tools: delete folders, copy, push, background jobs", Optional: true),
+        new("Documents",  "Read PDFs and Office files; write Word, Excel and PowerPoint files", Optional: true),
         new("Http",       "Make HTTP requests",                                           Optional: true),
         new("Scratchpad", "Named notes kept for the chat",                                Optional: true),
         new("Changes",    "Read the log of changes made in this project",                 Optional: true),
@@ -109,6 +112,7 @@ internal static class ReplToolCatalog
             "ask"            => Tools(typeof(AskPlugin)),
             "session"        => [.. Tools(typeof(ReplSessionPlugin)).Where(t => CoreSessionTools.Contains(t.Name))],
             "subagent"       => Tools(typeof(SubagentPlugin)),
+            "documents"      => [.. Tools(typeof(DocumentPlugin)), .. Tools(typeof(DocumentWriterPlugin))],
             "http"           => Tools(typeof(HttpPlugin)),
             "scratchpad"     => Tools(typeof(ScratchpadPlugin)),
             "changes"        => Tools(typeof(ChangesPlugin)),

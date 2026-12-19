@@ -146,7 +146,7 @@ Since only one task runs at a time, dispatching while another is in flight just 
 
 ## Objective-driven auto-dispatch
 
-Everything above is still reactive: the daemon only runs what it's told. `--auto-objective <id>` (repeatable) is the exception — when idle, the daemon checks the named [objective](knowledge.md#objective-tracking)'s remaining tasks and runs the next one itself, with nobody dispatching anything:
+Everything above is still reactive: the daemon only runs what it's told. `--auto-objective <id>` (repeatable) is the exception — when idle, the daemon checks the named [objective](cli-reference.md#fuseraft-objective)'s remaining tasks and runs the next one itself, with nobody dispatching anything:
 
 ```bash
 fuseraft objective create --title "Backlog" \
@@ -210,8 +210,9 @@ What a call does and doesn't include:
 - **The same approval rules.** A call has no attached dispatcher, so its mutating tool calls follow `--unattended-policy` like an MCP-dispatched task: denied by default, allowed with `--unattended-policy allow`.
 - **One thing at a time.** A call waits for a running task to finish, and a task waits for a running call, because both use the same agents and working directory. Set the caller's `remoteAgent.timeoutSeconds` (default 120) high enough to cover a queued task.
 - **Its own session.** Each call gets a fresh `a2a-xxxxxxxx` session ID for the change log and events. Anyone attached sees an `a2a_call` event when one starts.
+- **Conversations are kept for a day.** A caller that reuses an A2A context ID continues that conversation. The daemon keeps it in memory for 24 hours after its last call and at most 1,000 conversations per agent, forgetting the least recently used past that. A call to a forgotten context starts over. Nothing is kept across a restart.
 
-The endpoints listen on `localhost` unless `--a2a-bind` says otherwise. Binding beyond loopback requires `FUSERAFT_A2A_TOKEN`; every request, including the agent card, must then carry `Authorization: Bearer <token>`. The endpoints speak plain HTTP, so across an untrusted network put a TLS proxy in front (cards then name the address the proxy forwards, via `X-Forwarded-Proto`/`X-Forwarded-Host` from a proxy on the same machine) or use an SSH tunnel. A proxy needs the token too: without one, the endpoints answer only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]`, and refuse calls from browsers. `--a2a-agent <name>` (repeatable) hosts only the named agents, and `--a2a-port` changes the port (default: the MCP port + 1).
+The endpoints listen on `localhost` unless `--a2a-bind` says otherwise. Binding beyond loopback requires `FUSERAFT_A2A_TOKEN`; every request, including the agent card, must then carry `Authorization: Bearer <token>`. The endpoints speak plain HTTP, so across an untrusted network put a TLS proxy in front (cards then name the address the proxy forwards, via `X-Forwarded-Proto`/`X-Forwarded-Host` from a proxy on the same machine, which is the address a caller's `remoteAgent` card check expects) or use an SSH tunnel. A proxy needs the token too: without one, the endpoints answer only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]`, and refuse calls from browsers. `--a2a-agent <name>` (repeatable) hosts only the named agents, and `--a2a-port` changes the port (default: the MCP port + 1).
 
 See [Security — `fuseraft serve` trust model](security.md#fuseraft-serve-trust-model) for what the token does and doesn't protect.
 
@@ -230,6 +231,6 @@ One daemon serves one working directory — there's no multi-tenant mode for sev
 - [Security — `fuseraft serve` trust model](security.md#fuseraft-serve-trust-model) — the unauthenticated MCP endpoint, the A2A token, unattended policy, approval routing
 - [Configuration — `remoteAgent`](configuration.md) — the caller's side of an A2A agent
 - [Scripting & Automation — dispatch into a resident daemon](scripting.md#or-dispatch-into-a-resident-fuseraft-serve-daemon) — using `serve` instead of shelling out to `fuseraft run` per event
-- [Knowledge Layer](knowledge.md) — objectives, ADRs, and the repository graph
+- [CLI Reference — `fuseraft objective`](cli-reference.md#fuseraft-objective) — creating and tracking the objectives `--auto-objective` runs
 - [MCP Integration](mcp.md) — connecting fuseraft *out* to other MCP servers (the other direction from this page)
-- [Design](design.md#19-the-fuseraft-serve-daemon) — architecture rationale: why the queue is serialized, why the socket path is hashed, why approval and broadcast are split
+- [Design](design.md#18-the-fuseraft-serve-daemon) — architecture rationale: why the queue is serialized, why the socket path is hashed, why approval and broadcast are split

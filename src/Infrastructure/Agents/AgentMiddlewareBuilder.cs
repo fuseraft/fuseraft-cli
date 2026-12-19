@@ -6,6 +6,7 @@ using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using fuseraft.Core;
+using fuseraft.Core.Images;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Chat;
 using fuseraft.Infrastructure.Plugins;
@@ -25,7 +26,9 @@ internal sealed class AgentMiddlewareBuilder(
     ChangeTracker? changeTracker,
     SecurityConfig? securityConfig,
     GovernanceKernel? governanceKernel,
-    AdaptiveTrimTracker? adaptiveTrimTracker = null)
+    AdaptiveTrimTracker? adaptiveTrimTracker = null,
+    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null,
+    IReadOnlyCollection<ArtifactWriterInfo>? artifactWriters = null)
 {
     /// <summary>
     /// Composes the context-trim and adaptive-retry middleware layer around
@@ -57,6 +60,14 @@ internal sealed class AgentMiddlewareBuilder(
         // so no later request fails the same way or switches tool_choice, which also costs the provider's message cache.
         var forcedToolChoiceRejected = false;
 
+        // A model whose output limit is below DefaultMaxOutputTokens refuses the default cap; after the first refusal
+        // this agent asks without one, as it would have before the default existed.
+        var outputCapRejected = false;
+
+        // A model that takes no images refuses every request with one in it, and an image inspect_file opened stays in the
+        // history; after the first refusal this agent sends a note in its place from then on.
+        var imagesRejected = false;
+
         // Reference budget for AgentContextCompactionFilters.CompactionTriggerRatio — gates
         // the sliding tool-pair window so it only engages once a turn is actually
         // approaching its budget, keeping the request prefix (and a provider's prompt cache)
@@ -70,11 +81,18 @@ internal sealed class AgentMiddlewareBuilder(
         // Requests under a quarter of the trigger are too small to judge by (see InputTokenCalibration).
         var calibration = new InputTokenCalibration(minSampleChars: triggerChars / 4);
         var rewrites = new RequestRewriteTracker();
+        var meter = adaptiveTrimTracker?.Meter;
+        string MeterKey(string? run) => run is null ? config.Name : $"{config.Name}/{run}";
         // A trim drops superseded content, collapses old tool rounds and shortens old results, all at once, down to
         // the view's low-water mark; between trims requests only grow.
+        var policy = adaptiveTrimTracker?.Policy;
+        var pins = adaptiveTrimTracker?.Pins;
+        var dropState = new System.Collections.Concurrent.ConcurrentDictionary<string, (int Version, int Dropped)>(StringComparer.Ordinal);
         var requestView = new CacheStableRequestView((stored, target, ct) => AgentContextCompactionFilters.TrimNearBudget(
             AgentContextCompactionFilters.DropSupersededContent(stored), maxInTurnToolPairs,
-            maxInTurnChars > 0 ? target : 0, triggerChars: 0, ct));
+            maxInTurnChars > 0 ? target : 0, triggerChars: 0, ct,
+            pins: pins, byUse: policy?.Mode == fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive), policy: policy,
+            cacheTtl: () => meter?.Lifetimes?.TtlFor(config.Model.ModelId) ?? fuseraft.Infrastructure.Context.ContextPolicy.DefaultCacheTtl);
         // The pre-flight checks count the tool schemas as well as the messages. With the view's budget above theirs, every
         // request in between was cut by the streaming pre-trim (or failed the context check and was retried trimmed),
         // shortening older tool results again on each one, so none of them matched the request before.
@@ -94,14 +112,16 @@ internal sealed class AgentMiddlewareBuilder(
                     var run = SubagentPlugin.CurrentRunId;
                     messages = await FilterAsync(messages, run, ct);
                     messages = WithPlainTextToolResults(messages);
+                    messages = ToolImages.WithToolImages(messages, imagesAllowed: !imagesRejected);
 
                     // Stop the FunctionInvokingChatClient loop immediately after handoff —
                     // no follow-up LLM call is made, so the agent cannot call more tools.
                     if (hasHandoff && HandoffWasInvoked(messages))
                         return new ChatResponse(new ChatMessage(ChatRole.Assistant, string.Empty));
 
-                    var merged  = chatOptions is not null ? MergeOptions(messages, options, chatOptions) : options;
+                    var merged  = chatOptions is not null ? MergeOptions(messages, options, chatOptions, hasHandoff) : options;
                     if (forcedToolChoiceRejected) merged = Unforced(merged);
+                    if (outputCapRejected) merged = Uncapped(merged);
                     var baseMsg = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
 
                     // Probe 3: emit a per-inner-call context snapshot after all trimming.
@@ -147,7 +167,11 @@ internal sealed class AgentMiddlewareBuilder(
                                     });
 
                             var change = rewrites.ObserveSent(run, ctx, merged?.Tools, attempt);
+                            if (attempt == 0) meter?.ObserveSent(MeterKey(run), ctx, change.Cause);
                             var response = await inner.GetResponseAsync(ctx, merged, ct);
+                            RecordSent(run, inner, ctx, merged, response.Usage.CacheReadTokens());
+                            meter?.ObserveUsage(response.Usage.PromptTokens(), response.Usage.CacheReadTokens(), response.Usage.CacheWriteTokens(),
+                                attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
                             calibration.Record(
                                 AgentContextCompactionFilters.EstimateTotalChars(ctx) + toolSchemaChars,
                                 response.Usage.PromptTokens());
@@ -164,6 +188,18 @@ internal sealed class AgentMiddlewareBuilder(
                         {
                             RecordForcedToolChoiceRejected(ex);
                             merged = Unforced(merged);
+                            attempt--;
+                        }
+                        catch (Exception ex) when (IsDefaultOutputCapRejection(merged, ex))
+                        {
+                            RecordOutputCapRejected(ex);
+                            merged = Uncapped(merged);
+                            attempt--;
+                        }
+                        catch (Exception ex) when (!imagesRejected && ToolImages.AnySent(baseMsg) && IsImageRejection(ex))
+                        {
+                            RecordImagesRejected(ex);
+                            baseMsg = ToolImages.Unsent(baseMsg);
                             attempt--;
                         }
                         catch (Exception ex) when (attempt < AdaptiveContextTrimMaxRetries
@@ -222,7 +258,41 @@ internal sealed class AgentMiddlewareBuilder(
         {
             var stored = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
             rewrites.ObserveInputs(run, stored, stored);
-            return await requestView.RenderAsync(run, stored, calibration.Scale(viewChars), ct);
+            meter?.ObserveStored(MeterKey(run), stored);
+            var rendered = await requestView.RenderAsync(run, stored, calibration.Scale(viewChars), ct);
+            if (pins is null) return rendered;
+            var now = (pins.Version, Dropped: pins.DroppedCount > 0
+                ? rendered.SelectMany(m => m.Contents).OfType<FunctionResultContent>().Count(r => pins.IsDropped(r.CallId))
+                : 0);
+            // Only a drop (or undrop) that changed a result in this run's request is what rewrote its prefix.
+            if (dropState.TryGetValue(run ?? "", out var seen) && seen.Version != now.Version && seen.Dropped != now.Dropped)
+                rewrites.ObserveUserDrop(run);
+            dropState[run ?? ""] = now;
+            return now.Dropped > 0 ? WithoutDropped(rendered, pins) : rendered;
+        }
+
+        // A subagent's run isn't the conversation, so only the agent's own requests are kept for compaction to start from.
+        void RecordSent(string? run, IChatClient inner, IEnumerable<ChatMessage> sent, ChatOptions? options, long cacheRead)
+        {
+            if (run is not null || adaptiveTrimTracker is null) return;
+            adaptiveTrimTracker.LastRequests.Record(new(
+                config.Name, inner, [.. sent], options, config.Model.ModelId,
+                SeesHistory: config.Isolation is AgentIsolation.Shared or AgentIsolation.Fork && config.ContextWindow is null,
+                CacheReadTokens: cacheRead));
+        }
+
+        void RecordImagesRejected(Exception ex)
+        {
+            imagesRejected = true;
+            logger.LogInformation("{Agent}: {Model} refused an image ({Error}); sending a note in place of images from now on",
+                config.Name, config.Model.ModelId, ex.Message[..Math.Min(ex.Message.Length, 120)].Replace('\n', ' '));
+        }
+
+        void RecordOutputCapRejected(Exception ex)
+        {
+            outputCapRejected = true;
+            logger.LogInformation("{Agent}: {Model} refused the default output cap of {Cap:N0} tokens ({Error}); asking without one from now on",
+                config.Name, config.Model.ModelId, DefaultMaxOutputTokens, ex.Message[..Math.Min(ex.Message.Length, 120)].Replace('\n', ' '));
         }
 
         void RecordForcedToolChoiceRejected(Exception ex)
@@ -242,11 +312,13 @@ internal sealed class AgentMiddlewareBuilder(
             var run = SubagentPlugin.CurrentRunId;
             messages = await FilterAsync(messages, run, ct);
             messages = WithPlainTextToolResults(messages);
+            messages = ToolImages.WithToolImages(messages, imagesAllowed: !imagesRejected);
             if (hasHandoff && HandoffWasInvoked(messages))
                 yield break;
 
-            var merged = chatOptions is not null ? MergeOptions(messages, options, chatOptions) : options;
+            var merged = chatOptions is not null ? MergeOptions(messages, options, chatOptions, hasHandoff) : options;
             if (forcedToolChoiceRejected) merged = Unforced(merged);
+            if (outputCapRejected) merged = Uncapped(merged);
 
             // Pre-trim proactively when limits are known — cheap and always safe up front.
             if (maxContextChars > 0 || maxPayloadBytes > 0)
@@ -291,6 +363,7 @@ internal sealed class AgentMiddlewareBuilder(
                         });
 
                 var change = rewrites.ObserveSent(run, ctxMsgs, merged?.Tools, attempt);
+                if (attempt == 0) meter?.ObserveSent(MeterKey(run), ctxMsgs, change.Cause);
                 var enumerator = inner.GetStreamingResponseAsync(ctxMsgs, merged, ct).GetAsyncEnumerator(ct);
                 try
                 {
@@ -303,6 +376,20 @@ internal sealed class AgentMiddlewareBuilder(
                     {
                         RecordForcedToolChoiceRejected(ex);
                         merged = Unforced(merged);
+                        attempt--;
+                        continue;
+                    }
+                    catch (Exception ex) when (IsDefaultOutputCapRejection(merged, ex))
+                    {
+                        RecordOutputCapRejected(ex);
+                        merged = Uncapped(merged);
+                        attempt--;
+                        continue;
+                    }
+                    catch (Exception ex) when (!imagesRejected && ToolImages.AnySent(baseMsg) && IsImageRejection(ex))
+                    {
+                        RecordImagesRejected(ex);
+                        baseMsg = ToolImages.Unsent(baseMsg);
                         attempt--;
                         continue;
                     }
@@ -336,7 +423,10 @@ internal sealed class AgentMiddlewareBuilder(
                         usage = MergeUsage(enumerator.Current, usage);
                         yield return enumerator.Current;
                     }
+                    RecordSent(run, inner, ctxMsgs, merged, usage.CacheReadTokens());
                     calibration.Record(AgentContextCompactionFilters.EstimateTotalChars(ctxMsgs) + toolSchemaChars, usage.PromptTokens());
+                    meter?.ObserveUsage(usage.PromptTokens(), usage.CacheReadTokens(), usage.CacheWriteTokens(),
+                        attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
 
                     if (emitter is not null)
                         _ = emitter.EmitAsync(EventTypes.ModelResponse,
@@ -436,6 +526,10 @@ internal sealed class AgentMiddlewareBuilder(
         // including [DENIED] responses from the sandbox — making every tool attempt auditable.
         AIAgent agent = baseAgent;
 
+        // Inside ChangeTracker, so a write the guard refused is logged with the guard's error.
+        if (artifactGuard is not null)
+            agent = artifactGuard.WrapAgent(agent);
+
         if (changeTracker is not null)
             agent = changeTracker.WrapAgent(agent, config.Name);
 
@@ -447,7 +541,9 @@ internal sealed class AgentMiddlewareBuilder(
                     governanceKernel?.InjectionDetector,
                     ring,
                     securityConfig.ChangeEnvelope,
-                    securityConfig.FileSystemPermissions)
+                    securityConfig.FileSystemPermissions,
+                    artifactWriters,
+                    config.Plugins)
                 .WrapAgent(agent);
         }
 
@@ -606,6 +702,21 @@ internal sealed class AgentMiddlewareBuilder(
 
     // Returns true when the exception should trigger an adaptive-trim retry.
     // Covers both our own pre-flight throws and provider-level ContextExceeded signals.
+    /// <summary>A request refused because of an image in it: a client error whose message names images.</summary>
+    internal static bool IsImageRejection(Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            var status = ProviderErrorClassifier.TryGetStatus(e);
+            var namesImages = e.Message.Contains("image", StringComparison.OrdinalIgnoreCase)
+                           || e.Message.Contains("vision", StringComparison.OrdinalIgnoreCase)
+                           || e.Message.Contains("multimodal", StringComparison.OrdinalIgnoreCase);
+            if (namesImages && status is null or (>= 400 and < 500 and not 401 and not 403 and not 408 and not 429))
+                return true;
+        }
+        return false;
+    }
+
     private static bool IsContextLimitException(Exception ex) =>
         ProviderErrorClassifier.Classify(ex) == FailoverReason.ContextExceeded ||
         (ex is InvalidOperationException &&
@@ -716,6 +827,28 @@ internal sealed class AgentMiddlewareBuilder(
             // Provider tokens per estimated token on the previous request; the in-turn budgets were divided by it.
             calibration,
         };
+    }
+
+    /// <summary>The request with each result the person dropped replaced by a note; the same every time, so it breaks the cache once.</summary>
+    internal static IReadOnlyList<ChatMessage> WithoutDropped(IReadOnlyList<ChatMessage> messages, fuseraft.Infrastructure.Context.ContextPins pins)
+    {
+        List<ChatMessage>? rewritten = null;
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var message = messages[i];
+            if (!message.Contents.Any(c => c is FunctionResultContent r && pins.IsDropped(r.CallId)))
+            {
+                rewritten?.Add(message);
+                continue;
+            }
+            rewritten ??= [.. messages.Take(i)];
+            var copy = message.Clone();
+            copy.Contents = [.. message.Contents.Select(c => c is FunctionResultContent r && pins.IsDropped(r.CallId)
+                ? new FunctionResultContent(r.CallId, fuseraft.Infrastructure.Context.ContextPins.DroppedNote)
+                : c)];
+            rewritten.Add(copy);
+        }
+        return rewritten ?? messages;
     }
 
     /// <summary>
@@ -865,6 +998,29 @@ internal sealed class AgentMiddlewareBuilder(
     private static bool IsForcedToolChoiceRejection(ChatOptions? options, Exception ex) =>
         options?.ToolMode is RequiredChatToolMode && IsToolChoiceRejection(ex);
 
+    /// <summary>Output cap an orchestration agent gets when its model sets no <c>maxTokens</c>.</summary>
+    // Without one a model can repeat itself to its full output limit: grok's is 128K tokens, about
+    // 20 minutes of a turn nobody can use. Normal replies, tool calls included, stay far below this.
+    public const int DefaultMaxOutputTokens = 32_000;
+
+    internal static bool IsDefaultOutputCapRejection(ChatOptions? options, Exception ex)
+    {
+        if (options?.MaxOutputTokens != DefaultMaxOutputTokens || ex is OperationCanceledException) return false;
+        var text = $"{ex.Message} {ex.InnerException?.Message}";
+        return text.Contains("max_tokens", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("max_completion_tokens", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("max_output_tokens", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("maxOutputTokens", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static ChatOptions? Uncapped(ChatOptions? options)
+    {
+        if (options?.MaxOutputTokens != DefaultMaxOutputTokens) return options;
+        var uncapped = options.Clone();
+        uncapped.MaxOutputTokens = null;
+        return uncapped;
+    }
+
     private static ChatOptions? Unforced(ChatOptions? options)
     {
         if (options?.ToolMode is not RequiredChatToolMode) return options;
@@ -873,18 +1029,22 @@ internal sealed class AgentMiddlewareBuilder(
         return auto;
     }
 
-    private static ChatOptions MergeOptions(
+    internal static ChatOptions MergeOptions(
         IEnumerable<ChatMessage> messages,
         ChatOptions? request,
-        ChatOptions defaults)
+        ChatOptions defaults,
+        bool endsWithHandoff = false)
     {
         // ToolMode (e.g. RequireAny) must only fire on the *first* LLM call of a turn —
         // i.e. before any tool has been invoked. Once the context contains a tool-result
         // message the agent is already inside the tool loop, and forcing RequireAny again
         // would prevent it from ever emitting a final text response.
         // This mirrors SK's FunctionChoice.Required semantics.
+        // An agent whose turn ends with the handoff tool needs no final text response (the loop stops at the handoff),
+        // so it keeps one ToolMode for the whole turn: a tool_choice that changes mid-turn costs the provider's cache
+        // of the messages on the next request.
         var lastRole = messages.LastOrDefault()?.Role;
-        var effectiveToolMode = lastRole == ChatRole.Tool ? null : defaults.ToolMode;
+        var effectiveToolMode = lastRole == ChatRole.Tool && !endsWithHandoff ? null : defaults.ToolMode;
 
         // Tools: prefer what the caller supplied; fall back to the agent's own list stored
         // in defaults. This ensures the tools array is always present in the request when
@@ -919,25 +1079,17 @@ internal sealed class AgentMiddlewareBuilder(
             _          => ChatToolMode.Auto,
         };
 
-        // Only create options when there is something non-default to configure.
         bool hasToolMode    = toolMode != ChatToolMode.Auto;
         bool hasTemperature = resolved.Temperature is not null;
-        bool hasMaxTokens   = resolved.MaxTokens > 0;
         bool hasTools       = tools.Count > 0;
 
-        if (!hasToolMode && !hasTemperature && !hasMaxTokens && !hasTools)
-            return null;
-
-        var options = new ChatOptions();
+        var options = new ChatOptions { MaxOutputTokens = resolved.MaxTokens > 0 ? resolved.MaxTokens : DefaultMaxOutputTokens };
 
         if (hasTools)
             options.Tools = tools.Cast<AITool>().ToList();
 
         if (hasTemperature)
             options.Temperature = (float)resolved.Temperature!.Value;
-
-        if (hasMaxTokens)
-            options.MaxOutputTokens = resolved.MaxTokens;
 
         if (hasToolMode)
             options.ToolMode = toolMode;

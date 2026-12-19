@@ -18,14 +18,8 @@ public static class WorkflowDiagramGenerator
 
         switch (config.Selection.Type.ToLowerInvariant())
         {
-            case OrchestratorTypes.Magentic:
-                RenderMagentic(sb, config);
-                break;
             case OrchestratorTypes.StateMachine when config.Selection.StateMachine is not null:
                 RenderStateMachine(sb, config.Selection.StateMachine);
-                break;
-            case OrchestratorTypes.Adversarial when config.Selection.Adversarial is not null:
-                RenderAdversarial(sb, config.Selection.Adversarial);
                 break;
             default:
                 RenderGeneric(sb, config);
@@ -36,25 +30,6 @@ public static class WorkflowDiagramGenerator
     }
 
     // Renderers
-
-    private static void RenderMagentic(StringBuilder sb, OrchestrationConfig config)
-    {
-        // node declarations
-        sb.AppendLine();
-        sb.AppendLine("  Task([Task])");
-        sb.AppendLine("  Manager([\"Manager\"])");
-        foreach (var agent in config.Agents)
-            sb.AppendLine($"  {NodeId(agent.Name)}[\"{Esc(agent.Name)}\"]");
-
-        // edges
-        sb.AppendLine();
-        sb.AppendLine("  Task --> Manager");
-        foreach (var agent in config.Agents)
-        {
-            sb.AppendLine($"  Manager -->|\"selects\"| {NodeId(agent.Name)}");
-            sb.AppendLine($"  {NodeId(agent.Name)} -.->|\"reports\"| Manager");
-        }
-    }
 
     private static void RenderStateMachine(StringBuilder sb, StateMachineConfig sm)
     {
@@ -95,43 +70,22 @@ public static class WorkflowDiagramGenerator
                 parts.AddRange(contracts.Select(c => Esc(c)));
                 if (t.RequireHumanApproval) parts.Add("⚑ approval");
 
+                if (t.Each is not null) parts.Insert(0, Esc($"each {t.Each.Source}"));
+
                 var label = parts.Count > 0 ? string.Join("<br/>", parts) : string.Empty;
                 var arrow = label.Length > 0 ? $"-->|\"{label}\"| " : "--> ";
+                if (t.Parallel && t.Targets is { Count: > 0 } branches)
+                {
+                    // Branches run, then the join: draw both legs.
+                    foreach (var branch in branches)
+                    {
+                        sb.AppendLine($"  {from} {arrow}{NodeId(branch)}");
+                        sb.AppendLine($"  {NodeId(branch)} -.-> {to}");
+                    }
+                    continue;
+                }
                 sb.AppendLine($"  {from} {arrow}{to}");
             }
-        }
-    }
-
-    private static void RenderAdversarial(StringBuilder sb, AdversarialConfig adv)
-    {
-        sb.AppendLine();
-        sb.AppendLine("  Task([Task])");
-
-        for (int i = 0; i < adv.Stages.Count; i++)
-        {
-            var stage   = adv.Stages[i];
-            var label   = stage.Label ?? $"{stage.Generator} → {stage.Critic}";
-            var genId   = $"gen{i}";
-            var critId  = $"crit{i}";
-            var passId  = $"pass{i}";
-
-            sb.AppendLine($"  {genId}[\"{Esc(stage.Generator)}\"]");
-            sb.AppendLine($"  {critId}[\"{Esc(stage.Critic)}\n(critic)\"]");
-            sb.AppendLine($"  {passId}([\"{Esc(label)} approved\"])");
-
-            if (i == 0)
-                sb.AppendLine($"  Task --> {genId}");
-            else
-                sb.AppendLine($"  pass{i - 1} --> {genId}");
-
-            sb.AppendLine($"  {genId} -->|artifact| {critId}");
-            sb.AppendLine($"  {critId} -->|\"{adv.PassKeyword}\"| {passId}");
-            sb.AppendLine($"  {critId} -->|revise| {genId}");
-        }
-
-        if (adv.Stages.Count > 0)
-        {
-            sb.AppendLine($"  pass{adv.Stages.Count - 1} --> Done([Done])");
         }
     }
 

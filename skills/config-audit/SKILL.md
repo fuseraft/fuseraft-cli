@@ -15,7 +15,7 @@ Use this skill when:
 - The user just wrote or changed a team file and wants a second opinion
 - The file passes `fuseraft validate` but the run behaves wrongly
 
-Do **not** use this skill to create a team from scratch; use `craft-orchestration`. If the file starts with `Orchestration:`, it's the old format: run `fuseraft migrate <file>` first and audit the result.
+Do **not** use this skill to create a team from scratch; use `craft-orchestration`. If the file starts with `Orchestration:`, it's an old format that no longer loads: rewrite it as a team file (with `craft-orchestration`) rather than auditing it.
 
 ## Workflow
 
@@ -66,8 +66,6 @@ For each agent, check its `tools` cover what its instructions ask for:
 | `changes_read`, `changes_read_latest` | `Changes` |
 | `subagent_explore`, `subagent_locate` | `Subagent` |
 | `scratchpad_*` | `Scratchpad` |
-| `decision_*` | `Decision` (`decision_create`/`decision_supersede` need the `write` capability if `capabilities` restricts it) |
-| `graph_*` | `Graph` (needs `fuseraft graph build`) |
 | `objective_*` | `Objective` |
 | a skill, e.g. `load_skill("git-commit")` | the skill installed (see `fuseraft skills list`) |
 
@@ -75,7 +73,7 @@ An agent that writes an artifact needs `FileSystem`. Agents never need `Handoff`
 
 #### D. Instructions
 
-1. **Routing in instructions:** flag `handoff(route_keyword: "...")` lines and "write X on its own line" signals. fuseraft generates routes and gates into each agent's prompt; hand-written ones drift. Any route named must be one of the agent's own edges (`InitTemplatesTests` checks this for shipped files).
+1. **Routing in instructions:** flag `handoff(route_keyword: "...")` lines and "write X on its own line" signals. fuseraft generates routes and gates into each agent's prompt; hand-written ones drift. Any route named must be one of the agent's own edges (`fuseraft validate` and `fuseraft templates validate` warn about one that isn't).
 2. **Paths and shapes in instructions:** flag paths or JSON formats that duplicate an artifact's `path`/`shape`. Declare them once under `artifacts` and list them in `reads`/`writes`.
 3. **Vague work:** "write the implementation" with no files named causes `filesWritten` failures. Point at the brief's `files_to_change` instead.
 4. **`functionChoice`:** agents that must act every turn (Developer, Tester) should set `advanced.functionChoice: required`.
@@ -92,7 +90,7 @@ An agent that writes an artifact needs `FileSystem`. Agents never need `Handoff`
 #### F. Limits, compaction and budget
 
 1. `limits.maxTurns` should fit the work: 40 suits a dev pipeline; raise it only for long research or generation.
-2. With `advanced.compaction`, `triggerTurnCount` must exceed `keepRecentTurns`. For `steps` flows prefer `mode: lossless` or `hybrid`; for patterns, `intent` or `llm`.
+2. With `advanced.compaction`, `triggerTurnCount` must exceed `keepRecentTurns`. Prefer `mode: lossless` or `hybrid`.
 3. With `advanced.contextBudget`: `cutoverAt` needs `compaction`; `warnAt < cutoverAt`; `warnTurnTokens < cutoverAt`; `maxSingleTurnInputTokens` around 1.5–2× `cutoverAt`.
 
 #### G. Models and remote agents

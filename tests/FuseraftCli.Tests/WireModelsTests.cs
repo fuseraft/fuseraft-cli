@@ -2,7 +2,7 @@ using System.Text.Json;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Cli.Protocol;
 using fuseraft.Core.Models.Config;
-using fuseraft.Core.Models.Knowledge;
+using fuseraft.Core.Models.Memory;
 using fuseraft.Core.Models.Session;
 using fuseraft.Infrastructure.Context;
 
@@ -52,7 +52,7 @@ public sealed class WireModelsTests
     {
         // Same names as fuseraft-vscode's ReplSessionInfo, so the extension can switch to this listing as-is.
         Assert.Equal(
-            ["sessionId", "modelId", "cwd", "title", "autoTitle", "startedAt", "lastUpdatedAt", "turnIndex", "firstUserMessage"],
+            ["sessionId", "modelId", "cwd", "title", "autoTitle", "startedAt", "lastUpdatedAt", "turnIndex", "firstUserMessage", "bot", "profile"],
             Keys(WireReplSession.From(Snapshot())));
     }
 

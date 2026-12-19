@@ -92,6 +92,12 @@ public sealed record ReplSessionSnapshot
 
     public SavedGoal?       Goal            { get; init; }
 
+    // The bot (fuseraft repl --bot) whose conversation this is: kept out of chat lists, and resumed only as that bot.
+    public string?          Bot             { get; init; }
+
+    // The chat's profile (repl --profile): null for coding, "work" for work. A resume keeps it.
+    public string?          Profile         { get; init; }
+
     // -------------------------------------------------------------------------
 
     public static ReplSessionSnapshot Capture(
@@ -107,8 +113,12 @@ public sealed record ReplSessionSnapshot
         SavedGoal?       goal            = null,
         int?             lastExtractedTurnIndex = null,
         string?          title           = null,
-        string?          autoTitle       = null) => new()
+        string?          autoTitle       = null,
+        string?          bot             = null,
+        string?          profile         = null) => new()
     {
+        Bot             = bot,
+        Profile         = profile,
         SessionId       = sessionId,
         Title           = title,
         AutoTitle       = autoTitle,

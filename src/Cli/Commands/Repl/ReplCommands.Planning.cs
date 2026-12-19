@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using fuseraft.Infrastructure.Agents;
 using Spectre.Console;
 using fuseraft.Core;
 using fuseraft.Core.Models;
@@ -304,6 +305,45 @@ internal static partial class ReplCommands
                text[tailStart..];
     }
 
+    // The instructions every compaction summary gets, after the one sentence that says what to summarize.
+    private static string CompactionPrompt(string scope, string suffix) =>
+        scope +
+        "Quote word for word each request and instruction the user gave in the conversation above, including how they " +
+        "asked to be answered. This message is not one of them: don't quote or describe it, or present writing this " +
+        "handoff as the user's request. " +
+        "Material the user pasted, such as a log, command output or a file, is not a request: say what it was and quote " +
+        "only the lines that matter, such as the errors. " +
+        "Reference file paths and symbols by name rather than quoting their full content. " +
+        "Redact any sensitive values such as API keys or passwords. " +
+        "For any facts about files, code, or system state that the assistant stated WITHOUT a corresponding tool call " +
+        "in that same turn (e.g. claimed a file exists, described code contents, or reported a command result without " +
+        "calling read_file / shell_run / grep_file etc.), do NOT include them as established facts. " +
+        "Instead write: [UNVERIFIED ASSUMPTION: <one-line description>]. " +
+        "Facts confirmed by actual tool output are verified and should be stated normally." +
+        suffix;
+
+    /// <summary>
+    /// The session's last request, when a summary can start from it: it holds this conversation, on the session's model,
+    /// the provider served part of it from cache and it's still warm, and both the end of what's summarized and the start
+    /// of the preserved tail are in it. <paramref name="stopAt"/> is how the tail's first message begins, for the prompt.
+    /// </summary>
+    internal static LastRequests.Request? CachedSummaryRequest(
+        ReplSessionContext ctx, IReadOnlyList<ChatMessage> toSummarize, IReadOnlyList<ChatMessage> preservedTail, out string stopAt)
+    {
+        stopAt = string.Empty;
+        if (ctx.AdaptiveTrimTracker.WarmLastRequest() is not { SeesHistory: true, CacheReadTokens: > 0 } last) return null;
+        if (!string.Equals(last.ModelId, ctx.ModelId, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var lastSummarized = toSummarize.Select(m => m.Text?.Trim()).LastOrDefault(t => t is { Length: >= 20 });
+        if (lastSummarized is not null && !LastRequests.Holds(last, lastSummarized)) return null;
+
+        var tailStart = preservedTail.Select(m => m.Text?.Trim()).FirstOrDefault(t => t is { Length: >= 20 });
+        if (tailStart is null || !LastRequests.Holds(last, tailStart)) return null;
+        var firstLine = tailStart.ReplaceLineEndings(" ");
+        stopAt = firstLine.Length <= 120 ? firstLine : firstLine[..120] + "…";
+        return last;
+    }
+
     /// <summary>The session's options with its tools as declarations only and tool calls turned off, or null with no tools.</summary>
     internal static ChatOptions? SummaryCallOptions(ChatOptions? session)
     {
@@ -366,26 +406,29 @@ internal static partial class ReplCommands
         // fold into a summary, so don't spend an LLM call summarising nothing.
         if (toSummarize.Count == 0) return (false, "nothing_to_compact", beforeEst, beforeEst);
 
+        fuseraft.Infrastructure.Context.RequestSession.Id.Value = ctx.SessionId;
+
         var focusNote = string.IsNullOrWhiteSpace(focus) ? string.Empty : $"\n\nFocus for the next session: {focus}";
-        var compactionPrompt =
+        var compactionPrompt = CompactionPrompt(
             "Summarize the conversation above concisely. Your summary replaces those messages in this same conversation, " +
             "so the work can carry on from it. " +
             "Include: what was being worked on, key decisions and findings, and the state as of the last message above. " +
             "The conversation continues past that point, and those later messages are kept word for word after this handoff, " +
-            "so don't list next steps or describe work as not yet done: the later messages show what happened next. " +
-            "Quote word for word each request and instruction the user gave in the conversation above, including how they " +
-            "asked to be answered. This message is not one of them: don't quote or describe it, or present writing this " +
-            "handoff as the user's request. " +
-            "Material the user pasted, such as a log, command output or a file, is not a request: say what it was and quote " +
-            "only the lines that matter, such as the errors. " +
-            "Reference file paths and symbols by name rather than quoting their full content. " +
-            "Redact any sensitive values such as API keys or passwords. " +
-            "For any facts about files, code, or system state that the assistant stated WITHOUT a corresponding tool call " +
-            "in that same turn (e.g. claimed a file exists, described code contents, or reported a command result without " +
-            "calling read_file / shell_run / grep_file etc.), do NOT include them as established facts. " +
-            "Instead write: [UNVERIFIED ASSUMPTION: <one-line description>]. " +
-            "Facts confirmed by actual tool output are verified and should be stated normally." +
-            focusNote;
+            "so don't list next steps or describe work as not yet done: the later messages show what happened next. ",
+            focusNote);
+
+        // The request the session sent last holds this whole conversation, the preserved tail included, and the provider
+        // has just cached it. Sent again with the prompt after it, the summary reads all of it from the cache; built from
+        // the history instead, it shares only the system prompt and tools with anything cached, since the newest request
+        // that ended where the summarized part ends was sent before the whole tail, and trimming may have changed it since.
+        var cached = CachedSummaryRequest(ctx, toSummarize, preservedTail, out var stopAt);
+        var cachedPrompt = cached is null ? null : CompactionPrompt(
+            $"Summarize the conversation above, up to the message that begins \"{stopAt}\", concisely. Your summary replaces " +
+            "the messages before that one in this same conversation, so the work can carry on from it. " +
+            "Include: what was being worked on, key decisions and findings, and the state just before that message. " +
+            "That message and everything after it are kept word for word after this handoff, so don't summarize them, list " +
+            "next steps or describe work as not yet done: those messages show what happened next. ",
+            focusNote + "\n\nReply with the summary as plain text. Don't call a tool.");
 
         // Sent with the conversation's own system prompt and tools, the summary call starts with the prefix the
         // provider just cached; without them it shared nothing with it and was billed whole. The tools are
@@ -412,17 +455,27 @@ internal static partial class ReplCommands
         async Task<string> SummarizeAsync(ChatOptions? options) =>
             (await ctx.Client.GetResponseAsync(messages, options, cancellationToken)).Text ?? string.Empty;
 
+        async Task<string> SummarizeFromCacheAsync()
+        {
+            if (cached is null) return string.Empty;
+            try { return (await LastRequests.ResendAsync(cached, cachedPrompt!, cancellationToken)).Text?.Trim() ?? string.Empty; }
+            catch (OperationCanceledException) { throw; }
+            catch { return string.Empty; }
+        }
+
         async Task<(bool, string?, int, int)> ReplaceWithSummaryAsync()
         {
             string summary;
             try
             {
+                summary = await SummarizeFromCacheAsync();
                 // Route through ctx.Client rather than a bare ctx.Factory.Create client: this call
                 // fires exactly when history is largest (75%+ of budget, or a forced post-overflow
                 // recovery), so it needs the same AgentMiddlewareBuilder adaptive-trim-and-retry
                 // protection normal turns get. Its tools are declarations only, so the wrapped
                 // FunctionInvokingChatClient never invokes one mid-summarization.
-                summary = await SummarizeAsync(summaryOptions);
+                if (string.IsNullOrWhiteSpace(summary))
+                    summary = await SummarizeAsync(summaryOptions);
                 // Some providers reject a "none" tool choice (Bedrock's has none); without tools the call still works,
                 // it just isn't cached.
                 if (string.IsNullOrWhiteSpace(summary) && summaryOptions is not null)
@@ -457,11 +510,15 @@ internal static partial class ReplCommands
             await memorySave;
             ctx.History.Clear();
             ctx.History.AddRange(candidate);
+            // The last request holds the conversation the summary just replaced; another compaction can't start from it.
+            ctx.AdaptiveTrimTracker.LastRequests.Clear();
 
             ctx.PrevTurnTokenEstimate = 0;
             ctx.PrevCtxEstimate       = 0;
             ctx.TurnTokenDeltas.Clear();
             ctx.ContextWarningShown   = false;
+            // The provider's count was for the history before this summary; left in place, it reads as still full.
+            ctx.LastActualContextTokens = null;
             ctx.ResetPlanState();
 
             var afterEst = ctx.EstimateTokens();

@@ -25,13 +25,15 @@ flow:
       - to: end
 ```
 
-An agent with no `model` uses your default model from `~/.fuseraft/config`. See `config/examples/orchestration.yaml` for a complete team with artifacts and gated handoffs.
+An agent with no `model` uses your default model from `~/.fuseraft/settings.json`. See `config/examples/orchestration.yaml` for a complete team with artifacts and gated handoffs.
 
 **Unknown fields are errors.** A misspelled field, check, agent or artifact name stops the run before the first turn, with a message naming the field. Nothing is silently ignored.
 
-**Keys are camelCase** (`maxTurns`, `onStuck`), as in every example here. Matching ignores case, so a file written in PascalCase still loads, but writing the same field twice in different cases is an error. Names you choose (agents, artifacts, model aliases, environment variables) are used exactly as written, and an artifact can't share a gate's name: call a test report artifact `testResults`, not `testReport`.
+**Keys are camelCase** (`maxTurns`, `onStuck`), as in every example here. Matching ignores case, so a file written in PascalCase still loads, but writing the same field twice in different cases is an error. Names you choose (agents, artifacts, model aliases, environment variables) are used exactly as written, and an artifact can't share a version 1 gate's name: call a test report artifact `testResults`, not `testReport`.
 
-> **Upgrading an older config?** Files that start with `Orchestration:` use the previous format, and agents that use `agentFile:` use the previous kind of agent file. Convert either with `fuseraft migrate <file>` (prints the result) or `fuseraft migrate <file> --write` (overwrites it and writes any new agent files). The converter keeps the leading comment block and notes anything it had to approximate.
+**The format is stable.** Team file format version 1 is frozen: a team file that loads today keeps loading in every later release. See [Stability](#stability).
+
+> **Older configs.** Files that start with `Orchestration:`, and agents that use `agentFile:`, are an earlier format that no longer loads. Rewrite them as a team file, with agents as markdown files.
 
 **Editor support.** `fuseraft schema` prints the team file's JSON Schema, which is also published at [`schema/team.schema.json`](https://raw.githubusercontent.com/fuseraft/fuseraft-cli/main/schema/team.schema.json). With the YAML language server (VS Code's YAML extension, for example), add this as the file's first line to get completion and inline errors:
 
@@ -41,7 +43,7 @@ An agent with no `model` uses your default model from `~/.fuseraft/config`. See 
 
 The schema describes the camelCase spelling. `fuseraft validate` remains the full check: it also catches what a schema can't, such as a flow naming an agent that isn't declared.
 
-**Team files are data, not code.** There are no includes, overlays, variables or expressions, so every team file reads the same way and its handoff gates can always be checked before a run starts. To share an agent between teams, give it its own [markdown file](#agent-files). If you need logic (one team per environment, generated agent lists), write a script in any language that produces the team file, and check the result with `fuseraft validate`.
+**Team files are data, not code.** There are no includes, overlays, variables or expressions, so every team file reads the same way and its handoff gates can always be checked before a run starts. (A [template](templates.md) has `{{variables}}`, but `fuseraft init` fills them all in once; the team file it writes has none. The `{session_id}` and `${ENV_VAR}` tokens the runtime expands are listed in [Variables & Special Strings](variables.md).) To share an agent between teams, give it its own [markdown file](#agent-files). If you need logic (one team per environment, generated agent lists), write a script in any language that produces the team file, and check the result with `fuseraft validate`.
 
 ---
 
@@ -49,6 +51,7 @@ The schema describes the camelCase spelling. `fuseraft validate` remains the ful
 
 | Field | Required | Description |
 |-------|----------|-------------|
+| `version` | no | The team file format: `1`. A file without it is read as version 1. Added in v1.47.0; leave it out for an older fuseraft. See [Stability](#stability). |
 | `team` | yes | Team name, shown when a run starts. |
 | `description` | no | One-line summary. |
 | `models` | no | Named model aliases. See [Models](models.md). |
@@ -57,7 +60,7 @@ The schema describes the camelCase spelling. `fuseraft validate` remains the ful
 | `flow` | yes | Who runs next, and what each handoff requires. See [Flow](#flow). |
 | `limits` | no | Hard caps on a run. See [Limits](#limits). |
 | `security` | no | Sandbox, permissions and network rules. See [Security](#security). |
-| `mcpServers` | no | MCP servers whose tools agents can use. An agent can also name a server saved in `~/.fuseraft/config` (with the REPL's `/mcp add`) without declaring it here. See [MCP](mcp.md). |
+| `mcpServers` | no | MCP servers whose tools agents can use. An agent can also name a server saved in `~/.fuseraft/settings.json` (with the REPL's `/mcp add`) without declaring it here. See [MCP](mcp.md). |
 | `advanced` | no | Opt-in layers: compaction, verifier, telemetry and more. See [Advanced](#advanced). |
 
 ---
@@ -87,7 +90,7 @@ artifacts:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `path` | yes | File path, relative to the working directory. `{project_slug}` and `{session_id}` are expanded at run time. |
+| `path` | yes | File path, relative to the working directory. `{project_slug}` and `{session_id}` are expanded at run time ([all tokens](variables.md#runtime-tokens-name)). |
 | `shape` | no | A sketch of the JSON the file must hold. Gates that name the artifact check the file against it. |
 
 **Shape syntax**
@@ -103,6 +106,7 @@ artifacts:
 **What fuseraft does with an artifact**
 
 - Agents list artifacts under `reads` and `writes`. fuseraft tells each agent the artifact's path and, for writers, its shape, so you never repeat them in `instructions`.
+- A write that leaves an artifact without a field a gate reads (a `filesWritten: brief.files_to_change` field, a required `shape` field) is answered with an error in the writer's own turn, so the writer fixes it rather than a later agent stalling on a file it can't change. If the artifact had every field before, that version is put back.
 - A `reads` artifact is included in the agent's context whenever the file exists.
 - A gate that names the artifact checks that it exists and matches its shape. See [Gates](#gates).
 
@@ -144,8 +148,10 @@ agents:
 | `sees` | Context each turn |
 |--------|-------------------|
 | `handoff` (default) | The task, or the `goal`/`background`/`constraints` the previous agent passed to `handoff`; the agent's `reads` artifacts; its own last few turns; and any correction addressed to it. It never sees other agents' transcripts. |
-| `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion, and for every agent in the `magentic` pattern (the default there). |
+| `conversation` | The whole shared conversation. Use it for agents that genuinely need the discussion. |
 | `fork` | The shared conversation, plus the handoff directive on top. |
+
+A `conversation` or `fork` agent gets its context sources (and a `fork` agent its directive) after the conversation. On its later turns they stay where it saw them, and the new ones come at the end, so each request starts with the agent's previous one and the provider's cached prefix holds. Past about 40,000 characters of these, the earlier ones are dropped together, which costs one cache miss.
 
 `handoff` keeps contexts small and stops agents copying each other's mistakes. It works because artifacts carry the durable facts and `handoff` carries the instructions.
 
@@ -154,7 +160,10 @@ agents:
 fuseraft appends a **Team protocol** section to every agent's instructions, built from the team file:
 
 - each artifact the agent reads or writes, with its path, and the shape it must write;
-- for agents in a `steps` flow, the routes it may hand off on, when to take each one, and the checks fuseraft runs before letting it through.
+- for agents in a `steps` flow, the routes it may hand off on, when to take each one, and the checks fuseraft runs before letting it through;
+- for a gate that reads what the agent writes (`reviewJudgement`, and `testReport` with `hasAssertions`), the exact format it needs.
+
+Agents also get short rules for the tools they have: how to read files efficiently with `FileSystem` (the same rule the REPL follows), and when to use `SessionContext` and `Subagent`.
 
 Don't repeat any of that in `instructions`. Write about the work itself.
 
@@ -162,19 +171,19 @@ Don't repeat any of that in `instructions`. Write about the work itself.
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `functionChoice` | `auto` | `auto`, `required` (must call a tool every turn; use for agents that act), or `none` (only for pattern agents: an agent with `steps` routes has to call `handoff`). |
+| `functionChoice` | `auto` | `auto`, `required` (must call a tool every turn; use for agents that act), or `none` (only for pattern agents: an agent with `steps` routes has to call `handoff`). With `required`, an agent in a `steps` flow is asked for a tool call on every request of its turn, which ends with `handoff`, so the setting doesn't change mid-turn and cost the provider's cache. |
 | `capabilities` | `{}` | Per-plugin tool filter. See [Capabilities](#capabilities). |
 | `contextWindow` | — | Filters shared history for `conversation`/`fork` agents. See [`contextWindow`](#contextwindow). |
 | `context` | — | Extra context sources: `session_context`, `changes_recent:N`, `brief_field:FIELD`, `file:PATH`, `own_history:N`, `execution_state`, `investigation_log`. |
 | `maxToolCallsPerTurn` | `0` | Hard cap on tool calls per turn; `0` means no limit. |
 | `maxInTurnContextTokens` | `0` | Soft cap on in-turn context tokens; the oldest tool results are replaced with placeholders to stay under it. |
 | `maxInTurnToolPairs` | `0` | Keep only the last N tool call/result pairs in full once a turn nears the context budget. 8–16 suits agents that act a lot. |
+| `deferTools` | `20` | Past this many MCP tools, their schemas aren't sent until the agent loads them with `find_tools`; tools its `instructions` name start out loaded. `0` sends every schema. See [MCP — Deferred tools](mcp.md#deferred-tools). |
 | `trustScore` | `0.7` | Governance trust score (0.0–1.0). See [Governance](governance.md#execution-rings). |
 | `subagentModel` | parent's model | Model for the `Subagent` plugin's explorer, e.g. a cheaper one. |
 | `subagentPlugins` | read-only set | Plugins the subagent may use. |
 | `subagentMaxToolCalls` | `20` | Round cap for `subagent_explore`. |
 | `skipExecutionState` | `false` | Don't prepend the build/test execution state to this agent's context. |
-| `knowledgeWeight` | — | Weighting for knowledge-layer retrieval. |
 
 ### Capabilities
 
@@ -191,9 +200,9 @@ Reviewer:
 
 | Plugin | Capability tags |
 |--------|----------------|
-| `FileSystem` | `read` (read_file, grep_file, get_file_summary, get_file_info, list_files) · `write` (write_file, patch_file, save_file_summary, create_directory, copy_file, move_file, set_permissions) · `delete` (delete_file, delete_directory) |
+| `FileSystem` | `read` (read_file, grep_file, get_file_summary, get_file_info, inspect_file, list_files) · `write` (write_file, patch_file, save_file_summary, create_directory, copy_file, move_file, set_permissions) · `delete` (delete_file, delete_directory) |
 | `Shell` | `read` (shell_get_env, shell_get_job_status, shell_get_job_output, shell_which, shell_get_working_directory, shell_get_session_temp_dir) · `run` (shell_run, shell_run_script, shell_run_background, shell_set_env, shell_kill_job) |
-| `Git` | `read` (git_status, git_diff, git_log, git_show, git_branch_list, git_stash_list, git_is_inside_work_tree, git_is_repo_root) · `write` (git_add, git_commit, git_checkout, git_create_branch, git_init, git_push, git_pull, git_stash, git_stash_pop, git_reset, git_rebase) |
+| `Git` | `read` (git_status, git_diff, git_log, git_show, git_blame, git_branch_list, git_stash_list, git_is_inside_work_tree, git_is_repo_root) · `write` (git_add, git_commit, git_checkout, git_create_branch, git_init, git_push, git_pull, git_stash, git_stash_pop, git_reset, git_rebase) |
 | `Http` | `get` (http_get, http_head) · `post` · `put` · `patch` · `delete` |
 | `Json` | `read` · `write` (json_merge) |
 | `Document` | `read` (document_extract_text, document_get_info, document_list_sheets, document_get_sheet) |
@@ -203,8 +212,6 @@ Reviewer:
 | `Chatroom` | `read` · `write` |
 | `Probe` | `run` |
 | `CodeExecution` | `read` (code_execution_check_docker) · `execute` (sandbox_run, repl_*) |
-| `Decision` | `read` (decision_search, decision_read) · `write` (decision_create, decision_supersede) |
-| `Graph` | `read` (graph_search, graph_refs, graph_dependents) |
 
 Tools not in this map, such as MCP tools, always pass through.
 
@@ -264,6 +271,9 @@ RemoteReviewer:
 | `url` | — | Base URL of the remote agent. |
 | `timeoutSeconds` | `120` | Timeout for card resolution and each turn. |
 | `headers` | — | Headers sent with every request; values support `${ENV_VAR}`. Sent only to `url`'s origin. |
+| `allowedHosts` | `[]` | Other hosts the agent card may send turns to, such as `api.example.com` or `api.example.com:8443`. Headers still go only to `url`'s origin. *Added in v1.48.0.* |
+
+The agent card names the address each turn is sent to. It may name only `url`'s own host, or a host in `allowedHosts`, and it may use `http` only when `url` does, so a card can't move turns elsewhere or downgrade an `https` agent. A card that breaks either rule stops the run at startup and names the address it gave. *Since v1.48.0; earlier releases accepted any address.*
 
 A remote agent runs on its own server, so `model`, `tools`, `sees` and `advanced` don't apply and are rejected. It is sent only its own `instructions`; fuseraft's base prompt and local environment details never leave this machine. A remote agent hands off by writing a route name on its own line.
 
@@ -297,7 +307,7 @@ Filters apply in order: `textOnly`/`excludeAgents`, then `maxTurnAge`, then `max
 
 ## `flow`
 
-`flow` takes one of two forms: **Steps**, where you draw the flow and gate each handoff, or a **Pattern** with built-in control logic.
+`flow` is a set of **steps**: you draw the flow and gate each handoff.
 
 ### Steps
 
@@ -338,43 +348,64 @@ flow:
 | `requires` | Gates that must pass before the handoff goes through. See [Gates](#gates). |
 | `onStuck` | An agent to call in after the gates on this edge fail twice in a row, e.g. a Developer to fix what a Tester can't. |
 | `name` | The route name the agent hands off with. Defaults to the target agent (or `end`); only needed when one step has two edges to the same agent. |
-| `join` | For a parallel `to`, the agent that runs after every branch finishes. Required with a list. |
-| `merge` | For a parallel `to`, how branch outputs are combined before `join`. |
+| `join` | For a parallel `to` or an `each` edge, the agent that runs after every branch finishes. Required with either. |
+| `merge` | For a parallel `to` or an `each` edge, how branch outputs are combined before `join`: `strategy`, and `agent` for the strategies that need one. See [Merging branches](#merging-branches). |
+| `each` | Run the `to` agent once per item of a JSON list in an artifact, in parallel: `plan.items` (a field) or `plan` (the file is the list). Needs `join`. See [Fan-out](#fan-out). |
+| `maxConcurrency` | With `each`, the most items running at once. Default `4`; `0` is unlimited. |
 | `maxRevisits` | On a loop back to an earlier step, escalate after this many repeats. The escalation quotes the first artifact this step's agent `writes` (e.g. a review), so the earlier agent sees the outstanding objections. |
 | `approve` | `true` to have a person approve the handoff after its gates pass. A refusal sends the work back to the agent. Asked in the terminal, over `run --bridge`, or by `serve`; with no one to ask (piped stdin), the handoff goes through. |
 
 **How handoffs work.** Every agent in a `steps` flow gets the `handoff` tool. Its `route_keyword` argument only accepts the routes of the agent's current step, so a model can't name a route that doesn't exist. Before the handoff goes through, fuseraft runs the edge's gates; if one fails, the agent gets a message naming what's missing and runs again.
 
-**Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel branches.
+**Every flow must reach `end`.** A flow with no edge to `end` is rejected, because the run could only stop at `limits.maxTurns`. Every agent an edge points to must have its own entry under `steps`, except parallel and fan-out branches.
 
-**Parallel branches**
+#### Parallel branches
 
 ```yaml
 Lead:
   - to: [Backend, Frontend]
     join: Integrator
-    merge: { strategy: union }
+    merge: { strategy: Union }
 ```
 
-`Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs.
+`Backend` and `Frontend` run at the same time, each with its own snapshot of the history, and then `Integrator` runs with their merged results.
 
-### Patterns
-
-| Pattern | Fields | Behaviour |
-|---------|--------|-----------|
-| `magentic` | `model`, `instructions`, `maxRoundCount` (20), `maxStallCount` (3), `maxResetCount` (2), `enablePlanReview` | A manager model plans, picks who works each round, and replans when progress stalls. |
-| `mapreduce` | `splitter`, `mapper`, `reducer`, `itemsJsonPath`, `maxConcurrency`, `maxSplitterRetries` | A splitter produces a JSON list of work items, a mapper runs on each in parallel, a reducer combines the results. |
-| `scattergather` | `participants`, `synthesizer`, `maxConcurrency` | Every participant gets the same task in parallel; a synthesizer combines their answers. |
-| `adversarial` | `stages` (`generator`, `critic`, `label`), `rounds` (3), `passKeyword` | Each stage pairs a generator with a critic that sees only the artifact under review. |
+#### Fan-out
 
 ```yaml
-flow:
-  pattern: magentic
-  model: reasoning
-  maxRoundCount: 20
+artifacts:
+  plan: { path: .fuseraft/artifacts/plan.json, shape: { items: [string] } }
+# ...
+Splitter:
+  - to: Mapper
+    each: plan.items
+    join: Reducer
 ```
 
-Patterns end on their own; `limits` still applies. In `magentic`, every agent sees the conversation, because the manager's loop depends on it. See [Strategies](strategies.md) for each pattern in depth.
+`Mapper` runs once per item of the list in `plan.items`, up to `maxConcurrency` at a time, and then `Reducer` runs with every result. The edge checks that the artifact exists, matches its shape and holds a list at `plan.items` before anything runs. A fan-out counts as one turn toward `limits.maxTurns`. See [Flows → Fan-out over a list](strategies.md#fan-out-over-a-list).
+
+#### Merging branches
+
+`merge.strategy` decides what the `join` agent receives. With one branch, it gets that branch's output as is.
+
+| Strategy | What the join agent gets |
+|----------|--------------------------|
+| `Union` (default) | Every branch's output, in order. |
+| `Consensus` | When every branch ends on the same last line, that line marked as agreed, then every output. Otherwise the same as `Union`. |
+| `Vote` | The last line most branches end on, marked as the winner, then every output. On a tie, the same as `Union`. |
+| `Ranked` | The reply of `merge.agent`, which is given every output and picks the best or combines the strongest parts. |
+| `SemanticDiff` | The reply of `merge.agent`, which reconciles the outputs: keeps what they agree on, resolves conflicts and adds what only one branch found. |
+
+`Ranked` and `SemanticDiff` need `agent`, naming an agent declared under `agents`; leaving it out is a load error.
+
+```yaml
+Lead:
+  - to: [ReviewerA, ReviewerB, ReviewerC]
+    join: Editor
+    merge: { strategy: Ranked, agent: Judge }
+```
+
+There are no flow patterns. `magentic`, `adversarial`, `scattergather` and `mapreduce` were removed: each is a steps flow now, described in [Flows → Common shapes](strategies.md#common-shapes), and a team file that names one is rejected with a pointer to its recipe.
 
 ---
 
@@ -401,11 +432,10 @@ requires:
 | `testReport` | a test report artifact | The report exists and has results. Options: `noFailures` (default `true`): no result is `FAIL`. `hasAssertions` (default `true`): every `PASS` names a command that actually ran this run. |
 | `relatedTestsPass` | — | The tests related to the files changed this run pass. Needs `advanced.testSelector`. |
 | `acceptanceCriteriaPassed` | the brief artifact | Every acceptance criterion with `expected_output_contains` was met by a successful command's output this run. |
-| `reviewJudgement` | optionally, the brief artifact | The agent's last message holds a ```` ```json {"review": [...]} ```` block with a PASS/FAIL verdict and evidence per criterion, no FAIL, and a successful shell command this turn if any verdict is PASS. |
-| `anyFileWritten` | — | The agent wrote at least one file this turn. Option: `fallback`, a command pattern that also counts. |
+| `reviewJudgement` | optionally, the brief artifact | The agent's last message holds a ```` ```json {"review": [...]} ```` block with a PASS/FAIL verdict and evidence per criterion, no FAIL, and a successful shell command since the agent took over if any verdict is PASS. |
+| `anyFileWritten` | — | The agent wrote at least one file since it took over (corrections included). Option: `fallback`, a command pattern that also counts. |
 | `noRepeatedShellFailures` | a pattern | The agent's recent runs of matching commands aren't failing over and over. |
-| `sessionContextWritten` | — | The agent wrote a summary with `session_context_write` this turn. |
-| `architecture` | — | The changes follow the project's declared architecture rules. |
+| `sessionContextWritten` | — | The agent wrote a summary with `session_context_write` since it took over. |
 
 All gates on an edge must pass. Unknown check names, unknown options and references to undeclared artifacts are load errors.
 
@@ -459,6 +489,7 @@ security:
 | `denyCredentialFiles` | `true` | Deny SSH keys, `.aws/credentials`, `.netrc`, `.pgpass` and `.git-credentials`. `.env` is always denied. See [Security → Credential files](security.md#credential-files). |
 | `allowPrivateHosts` | `false` | Allow private/loopback hosts. Local development only. |
 | `readFileSizeLimit` | `20000` | Max characters one `read_file` call returns. |
+| `shellContainer` | — | Run every shell command in one podman or docker container for the run, with the workspace mounted and no network. Fields: `image` (default: the project's dev container image, else a general image without language toolchains), `network` (`false`), `runtime` (`podman` or `docker`; default podman if installed). `{}` takes every default. See [Shell in a Container](shell-container.md). |
 
 See [Security](security.md) for full detail.
 
@@ -525,15 +556,17 @@ advanced:
 | `tokenBudget` | `80000` | Token budget for `window` mode. |
 | `includeReasoning` | `true` | Prepend `[REASONING EXCERPTS]` from the run's reasoning events. |
 | `includeSymbolGraph` | `true` | Prepend the symbol dependency graph for files written this run. |
-| `maxCharsPerHistoryMessage` | `8000` | Truncate any single message passed to the summarizer. `0` disables. |
+| `includeExploration` | `true` | Prepend an `[EXPLORATION HISTORY]` block: files read and grepped, and shell search patterns, from the run's tool calls. See [Context Management](context-management.md). |
+| `maxCharsPerHistoryMessage` | `8000` | Truncate any single message passed to the summarizer. `0` disables. Not used when the summary starts from the last agent's cached request (see [Context Management](context-management.md#summarizing-from-the-cached-conversation)). |
 | `antiThrashMinSavingsRatio` | `0.10` | Skip compaction while recent ones saved less than this fraction. `0` disables. |
 | `antiThrashWindow` | `10` | How many recent compactions the anti-thrash guard looks at. |
 | `summaryTemplate` | built-in | Custom summary prompt; see below. |
+| `pinLastRoutingSignal` | `true` | If compaction would drop the most recent `handoff` call and its route hasn't been taken yet, put it back at the start of the kept turns. Only the last one is kept, so with parallel branches earlier ones can still go. |
 
 | Mode | Behaviour |
 |------|-----------|
 | `llm` | An LLM call summarizes the compacted turns. |
-| `lossless` | Rebuilds context from the evidence graph, gate results and the current step; no LLM call. Falls back to `llm` for pattern flows. |
+| `lossless` | Rebuilds context from the evidence graph, gate results and the current step; no LLM call. |
 | `hybrid` | `lossless` reconstruction followed by an LLM summary. |
 | `window` | Drops the oldest message pairs until the estimate fits `tokenBudget`; no summary. |
 | `intent` | Rebuilds a deterministic per-operation log from the intent log; no LLM call. |
@@ -570,7 +603,7 @@ advanced:
 | `warnAt` | `0` | Warn once per agent per cycle at this many cumulative input tokens. |
 | `cutoverAt` | `0` | Compact before the next turn at this many. Needs `compaction`. Must exceed `warnAt`. |
 | `maxSingleTurnInputTokens` | `0` | Compact before the next turn when one turn's input passed this. Needs `compaction`. |
-| `maxToolResultTokens` | `0` | Cap on tool-result tokens per invocation; older results become one-line tombstones. |
+| `maxToolResultTokens` | `0` | Cap on tool-result tokens per invocation; older results become one-line tombstones. An eviction goes down to 60% of the cap, and an evicted result stays evicted, so an agent's next turns keep its cached prefix. |
 | `inTurnToolWindow` | `20` | Most-recent tool results always kept when `maxToolResultTokens` applies. |
 
 Counters reset after each compaction, and the first turn after one is exempt, so the compacted history can't trigger an immediate second compaction. Set `warnTurnTokens` below `cutoverAt`. Events: `context_budget_warn`, `context_budget_cutover`.
@@ -796,6 +829,39 @@ advanced:
 
 ---
 
+## Stability
+
+Team files are written in format **version 1**, which is frozen. Write `version: 1` at the top to say so; a file without it is read as version 1.
+
+**What version 1 guarantees.** A team file that loads in a release keeps loading, and means the same thing, in every later release. That covers:
+
+- every field on this page and its accepted values, in team files and in [agent files](#agent-files)
+- the [gate](#gates) names and their options
+- the built-in tool groups in [Plugins](plugins.md)
+- `sees` values, edge fields, `end`, and merge strategies
+- the `${ENV_VAR}` and `{session_id}` tokens in [Variables & Special Strings](variables.md)
+- the documented defaults of every field outside `advanced`, except that a security fix can make a `security` default stricter
+
+The published [schema](https://raw.githubusercontent.com/fuseraft/fuseraft-cli/main/schema/team.schema.json) always accepts every version 1 file.
+
+**What can still change in version 1:**
+
+- **Additions.** New optional fields, gates, gate options, tool groups, merge strategies and values can be added. A file that uses one needs a fuseraft at least as new as the release that added it; an older fuseraft rejects it as an unknown field.
+- **Wording.** Error and warning messages, the generated [Team protocol](#generated-prompt-text) text and the base system prompt are improved freely.
+- **Fixes.** A run that behaved against this page is a bug, and is fixed.
+
+**`advanced` is provisional.** Its fields keep loading for all of version 1, but their behaviour and defaults can change between releases, and a field can be retired: it then loads with a warning that says it no longer does anything. Nothing under `advanced` is ever ignored without that warning.
+
+**Deprecation.** A field or value can be deprecated. It keeps loading and working for all of version 1, and `fuseraft validate` warns about it and names what to use instead. Only a future format version can remove it.
+
+**Gate names and artifact names.** An artifact can't share the name of a version 1 gate (`testReport`, `filesWritten`, …). A gate added later never conflicts with your artifacts: if you already have an artifact with its name, a bare name in `requires` still means your artifact.
+
+**A future version 2.** If the format ever changes incompatibly, the new format will be opt-in with `version: 2`, and version 1 files will keep loading alongside it. A version 2 file given to an older fuseraft fails with a message naming the version, not with an unknown field.
+
+**Not covered:** CLI flags and output, session and checkpoint files, and the content of `fuseraft init` [templates](templates.md). The team files templates wrote keep loading. The older `Orchestration:` format came before version 1 and is not supported.
+
+---
+
 ## What every run records
 
 These are always on and have fixed locations; there is nothing to configure.
@@ -814,6 +880,6 @@ Each event line looks like:
 { "ts": "2026-10-01T12:00:00Z", "session": "a3f92c1d", "agent": "Tester", "turn": 5, "event_type": "turn_end", "payload": { "input_tokens": 1200, "output_tokens": 340 } }
 ```
 
-Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `magentic_plan`, `magentic_replan`, `magentic_complete`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
+Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
 
 `context_assembly` reports how each agent's context was built: `context_strategy` is `artifact_spec` for `handoff` agents and `shared_history_fallback` for agents that see the conversation, and `empty_sources` lists declared sources that resolved to nothing, such as an artifact nobody wrote.

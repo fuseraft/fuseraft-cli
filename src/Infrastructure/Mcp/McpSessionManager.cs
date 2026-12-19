@@ -37,6 +37,10 @@ public sealed class McpSessionManager : IAsyncDisposable
 
     /// <summary>How many of a server's latest stderr lines are kept.</summary>
     public const int KeptStderrLines = 200;
+
+    // Past the SDK's own initialization timeout, which ends every connect that isn't deadlocked.
+    private static readonly TimeSpan StdioConnectGrace = TimeSpan.FromSeconds(10);
+
     private readonly ILoggerFactory? _loggerFactory;
     private readonly ILogger<McpSessionManager>? _logger;
 
@@ -250,8 +254,26 @@ public sealed class McpSessionManager : IAsyncDisposable
                     : null,
                 WorkingDirectory = server.WorkingDirectory
             };
-            var transport = new StdioClientTransport(options, _loggerFactory);
-            return await McpClient.CreateAsync(transport, new McpClientOptions(), _loggerFactory, ct);
+            var transport     = new StdioClientTransport(options, _loggerFactory);
+            var clientOptions = new McpClientOptions();
+            // A server that exits as it starts can deadlock the SDK's first write to its stdin: .NET's
+            // SafePipeHandle.CreatePipeSocket waits on itself when the pipe is closed during that write,
+            // synchronously, before any await. Run on the thread pool, the connect can't freeze the caller,
+            // so cancellation and this bound still end it; the deadlocked thread itself can't be recovered.
+            var connect = Task.Run(() => McpClient.CreateAsync(transport, clientOptions, _loggerFactory, ct), CancellationToken.None);
+            try
+            {
+                return await connect.WaitAsync(clientOptions.InitializationTimeout + StdioConnectGrace, ct);
+            }
+            catch (Exception ex) when (ex is TimeoutException or OperationCanceledException && !connect.IsCompleted)
+            {
+                _ = connect.ContinueWith(t => t.Result.DisposeAsync().AsTask(), CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+                if (ex is TimeoutException)
+                    throw new TimeoutException(
+                        $"MCP server '{server.Name}' didn't finish starting within {(clientOptions.InitializationTimeout + StdioConnectGrace).TotalSeconds:0} s.", ex);
+                throw;
+            }
         }
     }
 

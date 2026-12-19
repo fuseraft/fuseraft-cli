@@ -8,7 +8,6 @@ using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
 using fuseraft.Orchestration.Strategies;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli;
 
@@ -36,6 +35,8 @@ internal sealed class CompactionCoordinator(
     // MaxSingleTurnInputTokens is NOT suppressed: a single-turn explosion must always compact.
     private bool _justCompacted;
 
+    private const int MinMessagesToCompact = 2;
+
     public void SetPendingReason(string reason) => _pendingCompactionReason = reason;
 
     // Returns true when the pre-turn context-size estimate already exceeds MaxSingleTurnInputTokens.
@@ -43,6 +44,7 @@ internal sealed class CompactionCoordinator(
     public bool NeedsPreTurnCompaction(SessionCheckpoint checkpoint, ContextBudgetConfig? contextBudget) =>
         !_justCompacted
         && compactor is not null
+        && checkpoint.Messages.Count >= MinMessagesToCompact
         && contextBudget?.MaxSingleTurnInputTokens > 0
         && checkpoint.Messages.Sum(m => TokenEstimator.EstimateTokens(m.Content?.Length ?? 0, dense: true))
             > contextBudget.MaxSingleTurnInputTokens;
@@ -56,6 +58,10 @@ internal sealed class CompactionCoordinator(
         bool statusActive)
     {
         var agentName = msg.AgentName ?? AgentNames.Unknown;
+
+        // With one message there is nothing to compact, and a compaction would still restart the run.
+        if (checkpoint.Messages.Count < MinMessagesToCompact)
+            return false;
 
         // SingleTurnLimit: never suppressed by _justCompacted — a per-turn explosion must
         // always compact even on the turn immediately after a previous compaction.
@@ -182,9 +188,6 @@ internal sealed class CompactionCoordinator(
         if (orchestrator is AgentOrchestrator ao && checkpoint.StateMachineState is { } smState)
             ao.SetResumeSnapshot(smState);
 
-        if (orchestrator is MagenticOrchestrator magentic && checkpoint.MagenticState is { } magState)
-            magentic.SetResumeState(magState);
-
         AnsiConsole.MarkupLine("[dim]History compacted — continuing session.[/]");
         return (checkpoint, ShouldBreak: false, ShouldContinue: true, ErrorMessage: null);
     }
@@ -220,7 +223,7 @@ internal sealed class CompactionCoordinator(
             lastConsumedHandoffOrdinal = smStrategy.LastConsumedHandoffOrdinal;
         }
 
-        if (orchestrator is not MagenticOrchestrator && eventEmitter is not null)
+        if (eventEmitter is not null)
             _ = eventEmitter.EmitAsync(EventTypes.CompactionResumeCandidate,
                 payload: new
                 {
@@ -265,7 +268,7 @@ internal sealed class CompactionCoordinator(
             return checkpoint;
         }
 
-        if (checkpoint.Messages.Count < 2)
+        if (checkpoint.Messages.Count < MinMessagesToCompact)
         {
             AnsiConsole.MarkupLine("[yellow]  Compaction skipped: fewer than 2 messages in history — nothing to compact.[/]");
             return checkpoint;
@@ -273,7 +276,9 @@ internal sealed class CompactionCoordinator(
 
         var (summary, retained) = await compactor.CompactAsync(
             task, checkpoint.Messages, cancellationToken, snapshotter,
-            preferDeterministic: _pendingCompactionReason == CompactionReason.ContextExceeded);
+            preferDeterministic: _pendingCompactionReason == CompactionReason.ContextExceeded,
+            lastRequest: adaptiveTrimTracker?.WarmLastRequest());
+        adaptiveTrimTracker?.LastRequests.Clear();
 
         if (modifiedFilesNote.Length > 0)
             summary = summary with { Content = summary.Content + modifiedFilesNote };

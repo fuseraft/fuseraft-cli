@@ -1,3 +1,4 @@
+using System.Drawing;
 using Terminal.Gui.Drawing;
 using Terminal.Gui.Input;
 using Terminal.Gui.Text;
@@ -18,6 +19,7 @@ sealed class TranscriptView(Transcript transcript) : View
     bool _follow = true;
     int _reported;
     int? _shown; // the line ShowLine last scrolled to, until the view is scrolled some other way
+    int? _hovered; // the line under the mouse, when clicking it opens something
 
     /// <summary>Raised when <see cref="Below"/> changes: on a scroll, or when output arrives or goes while scrolled up.</summary>
     public Action? Scrolled { get; set; }
@@ -70,6 +72,12 @@ sealed class TranscriptView(Transcript transcript) : View
     /// <summary>Raised when the user scrolls with the mouse.</summary>
     public Action? Wheeled { get; set; }
 
+    /// <summary>
+    /// What clicking a transcript line does, or null where a click does nothing. A line a click opens is underlined while
+    /// the mouse is over it. Set <see cref="View.MousePositionTracking"/> too, or the view never hears where the mouse is.
+    /// </summary>
+    public Func<List<Span>, Action?>? Opener { get; set; }
+
     /// <summary>Rows below the bottom of the view, when the user has scrolled up.</summary>
     public int Below => _follow ? 0 : Math.Max(0, _rows.Count - _top - Viewport.Height);
 
@@ -105,31 +113,89 @@ sealed class TranscriptView(Transcript transcript) : View
 
     protected override bool OnMouseEvent(Mouse mouse)
     {
-        if (mouse.Flags.HasFlag(MouseFlags.WheeledUp))
-            ScrollBy(-3);
-        else if (mouse.Flags.HasFlag(MouseFlags.WheeledDown))
-            ScrollBy(3);
-        else
-            return false;
-        Wheeled?.Invoke();
-        return true;
+        if (mouse.Flags.HasFlag(MouseFlags.WheeledUp) || mouse.Flags.HasFlag(MouseFlags.WheeledDown))
+        {
+            ScrollBy(mouse.Flags.HasFlag(MouseFlags.WheeledUp) ? -3 : 3);
+            Wheeled?.Invoke();
+            // What's under the mouse moved, though the mouse didn't.
+            Hover(mouse.Position);
+            return true;
+        }
+        if (mouse.Flags.HasFlag(MouseFlags.LeftButtonClicked) && OpenerAt(mouse.Position) is { } open)
+        {
+            open();
+            return true;
+        }
+        if (mouse.Flags.HasFlag(MouseFlags.PositionReport))
+        {
+            Hover(mouse.Position);
+            return true;
+        }
+        return false;
     }
+
+    protected override void OnMouseLeave() => Hover(null);
+
+    /// <summary>The transcript line underlined under the mouse, if any.</summary>
+    internal int? Hovered => _hovered;
+
+    void Hover(Point? position)
+    {
+        var line = OpenerAt(position) is null ? null : LineAt(position);
+        if (line == _hovered)
+            return;
+        _hovered = line;
+        SetNeedsDraw();
+    }
+
+    Action? OpenerAt(Point? position) =>
+        Opener is { } opener && LineAt(position) is { } line && transcript.LineAt(line) is { } spans ? opener(spans) : null;
+
+    // The transcript line drawn at <paramref name="position"/>, or null below the last.
+    int? LineAt(Point? position)
+    {
+        if (position is not { } at)
+            return null;
+        Sync();
+        var row = Top() + at.Y;
+        if (at.Y < 0 || row >= _rows.Count)
+            return null;
+        var found = _starts.BinarySearch(row);
+        return found >= 0 ? found : ~found - 1;
+    }
+
+    // Following, or the transcript shrank (a hidden diff) under where the user had scrolled to.
+    int Top()
+    {
+        var last = Math.Max(0, _rows.Count - Viewport.Height);
+        return _follow ? last : Math.Min(_top, last);
+    }
+
+    // The rows the line under the mouse is drawn on, when a click opens it.
+    (int From, int To) HoveredRows() => _hovered is int h && h < _starts.Count
+        ? (_starts[h], h + 1 < _starts.Count ? _starts[h + 1] : _rows.Count)
+        : (0, 0);
 
     protected override bool OnDrawingContent(DrawContext? context)
     {
         Sync();
         var height = Viewport.Height;
         var plain = Styled.Plain;
-        // Following, or the transcript shrank (a hidden diff) under where the user had scrolled to.
-        _top = _follow ? Math.Max(0, _rows.Count - height) : Math.Min(_top, Math.Max(0, _rows.Count - height));
+        _top = Top();
+        var (hoverFrom, hoverTo) = HoveredRows();
         for (var i = 0; i < height; i++)
         {
             Move(0, i);
             var used = 0;
             var row = _top + i < _rows.Count ? _rows[_top + i] : [];
+            var hovered = _top + i >= hoverFrom && _top + i < hoverTo;
+            var started = false; // underlined from the first character that isn't indent, so the line reads as one link
             foreach (var (text, style, marked) in Marked(row, _highlight))
             {
                 var attribute = Styled.Of(style, plain);
+                started |= text.Trim().Length > 0;
+                if (hovered && started)
+                    attribute = attribute with { Style = attribute.Style | TextStyle.Underline };
                 SetAttribute(marked ? Styled.Marked(attribute) : attribute);
                 AddStr(text);
                 used += text.GetColumns();
@@ -181,6 +247,7 @@ sealed class TranscriptView(Transcript transcript) : View
             _removals = transcript.Removals;
             _rows.Clear();
             _starts.Clear();
+            _hovered = null;
         }
         var (version, from, lines) = transcript.Since(_starts.Count);
         _version = version;

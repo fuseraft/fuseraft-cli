@@ -445,6 +445,61 @@ public sealed class HttpPluginTests : IDisposable
         return new HttpPlugin(_client, allowedHosts, profiles);
     }
 
+    // -----------------------------------------------------------------------
+    // http_get — an HTML page comes back as text
+    // -----------------------------------------------------------------------
+
+    private const string HtmlPage =
+        "<html><head><title>Issue 12</title><script>tracker()</script></head>" +
+        "<body><nav>menu</nav><main><h1>Crash on start</h1><p>It crashes.</p></main></body></html>";
+
+    [Fact]
+    public async Task Get_AnHtmlPage_ReturnsItsText_WithTheUrlAndTitle()
+    {
+        _handler.MediaType = "text/html";
+        _handler.ResponseBody = HtmlPage;
+
+        var result = await MakePlugin(allowedHosts: [TestHost]).GetAsync($"https://{TestHost}/issues/12");
+
+        Assert.StartsWith($"[HTTP 200 OK] https://{TestHost}/issues/12 (HTML page", result);
+        Assert.Contains("Title: Issue 12", result);
+        Assert.Contains("# Crash on start", result);
+        Assert.Contains("It crashes.", result);
+        Assert.DoesNotContain("tracker()", result);
+        Assert.DoesNotContain("menu", result);
+    }
+
+    [Fact]
+    public async Task Get_RawTrue_ReturnsTheMarkup()
+    {
+        _handler.MediaType = "text/html";
+        _handler.ResponseBody = HtmlPage;
+
+        var result = await MakePlugin(allowedHosts: [TestHost]).GetAsync($"https://{TestHost}/issues/12", raw: true);
+
+        Assert.Equal(HtmlPage, result);
+    }
+
+    [Fact]
+    public async Task Get_ALongPage_IsCut_AndSaysHowMuch()
+    {
+        _handler.MediaType = "text/html";
+        _handler.ResponseBody = "<main><p>" + new string('x', HttpPlugin.MaxPageChars + 500) + "</p></main>";
+
+        var result = await MakePlugin(allowedHosts: [TestHost]).GetAsync($"https://{TestHost}/big");
+
+        Assert.Contains($"[page cut at {HttpPlugin.MaxPageChars:N0} of {HttpPlugin.MaxPageChars + 500:N0} characters]", result);
+    }
+
+    [Fact]
+    public async Task Get_Json_IsUnchanged()
+    {
+        _handler.MediaType = "application/json";
+        _handler.ResponseBody = "{\"html\":\"<p>x</p>\"}";
+
+        Assert.Equal("{\"html\":\"<p>x</p>\"}", await MakePlugin(allowedHosts: [TestHost]).GetAsync($"https://{TestHost}/x"));
+    }
+
     /// <summary>
     /// Intercepts every outgoing <see cref="HttpRequestMessage"/> and returns a canned
     /// 200 OK response. No actual network traffic is generated.
@@ -454,6 +509,7 @@ public sealed class HttpPluginTests : IDisposable
         public HttpRequestMessage? LastRequest { get; private set; }
         public string ResponseBody   { get; set; } = "fake body";
         public HttpStatusCode Status { get; set; } = HttpStatusCode.OK;
+        public string MediaType      { get; set; } = "text/plain";
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
@@ -461,7 +517,7 @@ public sealed class HttpPluginTests : IDisposable
             LastRequest = request;
             return Task.FromResult(new HttpResponseMessage(Status)
             {
-                Content = new StringContent(ResponseBody),
+                Content = new StringContent(ResponseBody, System.Text.Encoding.UTF8, MediaType),
             });
         }
     }

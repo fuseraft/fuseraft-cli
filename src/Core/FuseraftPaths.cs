@@ -35,13 +35,38 @@ public static class FuseraftPaths
         }
     }
 
-    public static string GlobalConfig     => Path.Combine(GlobalRoot, "config");
+    public static string GlobalConfig     => Path.Combine(GlobalRoot, "settings.json");
+    /// <summary>The global config's name before it became <c>settings.json</c>; <see cref="MigrateGlobalConfig"/> renames it.</summary>
+    public static string LegacyGlobalConfig => Path.Combine(GlobalRoot, "config");
+
+    /// <summary>
+    /// The global config to read: <see cref="GlobalConfig"/>, after renaming a leftover <see cref="LegacyGlobalConfig"/>
+    /// to it. When both exist, <c>settings.json</c> wins and <c>config</c> is left alone. If the rename fails (a read-only
+    /// home, say), the old file is read where it is.
+    /// </summary>
+    public static string MigrateGlobalConfig()
+    {
+        var current = GlobalConfig;
+        var legacy  = LegacyGlobalConfig;
+        if (File.Exists(current) || !File.Exists(legacy)) return current;
+        try
+        {
+            File.Move(legacy, current);
+            return current;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Another process may have renamed it first.
+            return File.Exists(current) ? current : legacy;
+        }
+    }
     public static string GlobalKeyFile    => Path.Combine(GlobalRoot, ".key");
     public static string GlobalSessions     => Path.Combine(GlobalRoot, "sessions");
     public static string GlobalReplSessions => Path.Combine(GlobalRoot, "repl-sessions");
     public static string GlobalCrashDumps => Path.Combine(GlobalRoot, "crashdump");
     public static string GlobalScratchpad => Path.Combine(GlobalRoot, "scratchpad");
     public static string GlobalSkills      => Path.Combine(GlobalRoot, "skills");
+    public static string GlobalTemplates   => Path.Combine(GlobalRoot, "templates");
 
     // Roots of the ephemeral/generated global subtrees — used by `fuseraft nuke` to enumerate
     // and clear everything that is reproducible at runtime. Config, the key file, schedule
@@ -140,13 +165,11 @@ public static class FuseraftPaths
     public const string LocalState                = "~/.fuseraft/state/{project_slug}";
     public const string LocalChanges              = "~/.fuseraft/state/{project_slug}/changes.json";
     public const string LocalEvidence             = "~/.fuseraft/state/{project_slug}/evidence.json";
-    public const string LocalProvenance           = "~/.fuseraft/state/{project_slug}/provenance.json";
     public const string LocalFileVersions         = "~/.fuseraft/state/{project_slug}/file_versions.json";
-    public const string LocalKnowledgeFindings    = "~/.fuseraft/state/{project_slug}/knowledge_findings.json";
-    public const string LocalProvenanceArchive    = "~/.fuseraft/state/{project_slug}/provenance.archive.json";
-    public const string LocalRepositoryGraph      = "~/.fuseraft/state/{project_slug}/repository.graph";
     public const string LocalExecutionState       = "~/.fuseraft/state/{project_slug}/execution-state.json";
     public const string LocalInvestigationLog     = "~/.fuseraft/state/{project_slug}/investigation-log.json";
+    public const string LocalFileSummaries        = "~/.fuseraft/state/{project_slug}/summaries";
+    public const string LocalCodeReplSessions     = "~/.fuseraft/state/{project_slug}/code-repl-sessions.json";
 
     // `fuseraft serve` — one daemon per project. The pidfile is project_slug-templated like
     // everything else under state/; the socket is NOT (see DaemonSocketPath below).
@@ -252,6 +275,10 @@ public static class FuseraftPaths
     /// project subdirectory under <c>~/.fuseraft/logs/sessions/</c>.
     /// Example: <c>/home/scs/github/fuseraft/brewer</c> → <c>home-scs-github-fuseraft-brewer</c>
     /// </summary>
+    /// <summary>The save_file_summary cache for the project at <paramref name="projectRoot"/>: keyed by absolute path, so never in the project.</summary>
+    public static string FileSummariesDir(string projectRoot) =>
+        ExpandProjectPaths(LocalFileSummaries, ProjectSlug(Path.GetFullPath(projectRoot)));
+
     public static string ProjectSlug(string absolutePath)
     {
         var path = absolutePath;
@@ -321,17 +348,11 @@ public static class FuseraftPaths
     // docs/ — agent-written markdown documents (research, reports, drafts, notes)
     public const string LocalDocs = ".fuseraft/docs";
 
-    // knowledge/ — durable cross-session knowledge (ADRs, repository memory, objectives)
-    // knowledge/repository/ (agent-managed hashes) is global; the rest are user-authored and local.
-    public const string LocalKnowledge          = ".fuseraft/knowledge";
-    public const string LocalDecisions          = ".fuseraft/knowledge/decisions";
-    public const string LocalDecisionsArchive   = ".fuseraft/knowledge/decisions/archive";
-    public const string LocalRepositoryMemory   = "~/.fuseraft/knowledge/{project_slug}/repository";
-    public const string LocalObjectives         = ".fuseraft/knowledge/objectives";
-    public const string LocalLifecycleConfig    = ".fuseraft/knowledge/lifecycle.yaml";
+    // templates/ — project `fuseraft init` templates, shared with the repo; they shadow user and built-in ones.
+    public const string LocalTemplates = ".fuseraft/templates";
 
-    // Architecture drift detection — user-authored layer manifest.
-    public const string LocalArchitectureManifest = ".fuseraft/architecture.yaml";
+    // knowledge/objectives/ — long-horizon objectives, user-authored and local.
+    public const string LocalObjectives         = ".fuseraft/knowledge/objectives";
 
     // checkpoints/ — session checkpoint files written when Checkpoint.Mode is set
     public const string LocalCheckpoints = ".fuseraft/checkpoints";
@@ -481,25 +502,23 @@ public static class FuseraftPaths
 
         (string Path, string Line)[] projectFiles =
         [
+            (".fuseraft/config",              "  .fuseraft/config/               — team files (fuseraft run)"),
+            (".fuseraft/skills",              "  .fuseraft/skills/               — this project's skills"),
+            (".fuseraft/bots",                "  .fuseraft/bots/                 — this project's bots"),
+            (".fuseraft/evals",               "  .fuseraft/evals/                — eval suites (fuseraft eval)"),
             (".fuseraft/docs",                "  .fuseraft/docs/                 — write all markdown notes, reports, and drafts here"),
             (".fuseraft/tests",               "  .fuseraft/tests/                — write all test scripts and test support files here"),
             (".fuseraft/tests/fixtures",      "  .fuseraft/tests/fixtures/       — seed data, stubs, and fixture files"),
             (".fuseraft/context",             "  .fuseraft/context/              — injected reference documents (see .fuseraft/context/index.json)"),
-            (".fuseraft/summaries",           "  .fuseraft/summaries/            — compaction summaries"),
-            (".fuseraft/knowledge/decisions", "  .fuseraft/knowledge/decisions/  — architecture decision records (use decision_search / decision_read)"),
         ];
         var shown = onlyExistingProjectFiles
             ? projectFiles.Where(f => Directory.Exists(Path.Combine(Directory.GetCurrentDirectory(), f.Path))).ToArray()
             : projectFiles;
-        var graph     = ExpandP(LocalRepositoryGraph);
-        var showGraph = !onlyExistingProjectFiles || File.Exists(ExpandPath(graph));
-        if (shown.Length > 0 || showGraph)
+        if (shown.Length > 0)
         {
             sb.AppendLine("## User-authored project files — tracked by git (in .fuseraft/)");
             foreach (var (_, line) in shown)
                 sb.AppendLine(line);
-            if (showGraph)
-                sb.AppendLine($"  {graph,-70} — repository semantic graph (use graph_search / graph_refs / graph_dependents)");
         }
         return sb.ToString().TrimEnd();
     }

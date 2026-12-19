@@ -22,7 +22,7 @@ security:
 
 | Plugin | Functions / Argument | Check type |
 |--------|----------------------|-----------|
-| `FileSystem` | `read_file`, `write_file`, `delete_file`, `list_files`, `grep_file`, `get_file_info`, `get_file_summary` — `path` / `directory` | Hard deny if resolved path is outside sandbox |
+| `FileSystem` | `read_file`, `write_file`, `delete_file`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `get_file_summary` — `path` / `directory` | Hard deny if resolved path is outside sandbox |
 | `FileSystem` | `patch_file`, `create_directory`, `delete_directory`, `set_permissions`, `copy_file`, `move_file` | Hard deny if resolved path is outside sandbox (always enforced, regardless of whether `fileSystemPermissions` globs are configured) |
 | `Shell` | `shell_run`, `shell_run_script` — `workingDirectory` | Hard deny if resolved path is outside sandbox |
 | `Shell` | `shell_run`, `shell_run_script` — `command` / `script` | Best-effort scan for absolute paths escaping sandbox |
@@ -74,7 +74,7 @@ The agent sees these as tool errors and can respond accordingly (typically by st
 
 The REPL sandbox above confines every `FileSystem`/`Shell`/`Git`/`Search` call to a single root by default — the launch directory. `--include <dir>` (repeatable) adds more allowed roots for the same session, so an agent can work across more than one project tree at once: `fuseraft repl --include ../shared-lib --include ../other-service`. The included roots are shown in the startup banner (`Included:`) and listed for the model in its system prompt, since tools scope one directory per call and don't search across roots automatically.
 
-A path outside every allowed root isn't only a hard deny in this case — `read_file`, `write_file`, `patch_file`, `grep_file`, `delete_file`, `get_file_info`, `get_file_summary`, `save_file_summary`, `set_permissions`, `create_directory`, `delete_directory`, `copy_file`, and `move_file` also offer a HITL prompt to grant it on the spot:
+A path outside every allowed root isn't only a hard deny in this case — `read_file`, `write_file`, `patch_file`, `grep_file`, `delete_file`, `get_file_info`, `inspect_file`, `get_file_summary`, `save_file_summary`, `set_permissions`, `create_directory`, `delete_directory`, `copy_file`, and `move_file` also offer a HITL prompt to grant it on the spot:
 
 ```
 ⏸ FileSystem action requested:
@@ -121,7 +121,7 @@ For every filesystem function call, the three lists are checked in this order:
 
 | Category | Functions | Notes |
 |----------|-----------|-------|
-| Content-read (Read glob applies) | `read_file`, `grep_file`, `get_file_summary` | Returns file content |
+| Content-read (Read glob applies) | `read_file`, `grep_file`, `get_file_summary`, `inspect_file` | Returns file content |
 | Metadata (Deny glob only, exempt from Read) | `list_files`, `list_directory`, `get_file_info` | Returns names / timestamps only, not content — use `deny` to restrict these |
 | Write ops (Write glob + envelope apply) | `write_file`, `patch_file`, `delete_file`, `create_directory`, `delete_directory`, `set_permissions` | |
 | Mixed read+write (Copy/Move) | `copy_file`, `move_file` | Read glob checked on `source`; Write glob and envelope checked on `destination` |
@@ -140,6 +140,11 @@ For every filesystem function call, the three lists are checked in this order:
 [DENIED] 'infra/prod/deploy.sh': Path is blocked by a configured FileSystem deny rule.
 [DENIED] 'src/auth/token.go': Path is outside the configured FileSystem write permissions.
 ```
+
+A refused write to one of the [artifact writers'](plugins.md#artifact) files, such as `brief.json`, says whose file it is instead, so the agent doesn't take it as the sandbox blocking the task:
+
+- **An agent that has the writer** is told to use its tool, for example `write_file_brief`.
+- **Any other agent** is told the file isn't its to write, and either that it exists and can be read with `read_file`, or that it doesn't exist yet and the agent that writes it should be asked in a handoff.
 
 ### REPL support and the default secrets deny list
 
@@ -170,6 +175,12 @@ security:
   denyCredentialFiles: false
 ```
 
+That applies to `fuseraft run` with that team file. In `fuseraft repl` (and VS Code, fuseraft-web and bots), a project file can't turn the protection off by itself, since it can come with a clone: a team file's `denyCredentialFiles: false` is ignored there, with a warning. Set it in the project's settings instead, which waits for your approval (see [Project settings](repl.md#project-settings)):
+
+```bash
+fuseraft settings set --project security.denyCredentialFiles false
+```
+
 ### A deny rule is never a prompt
 
 Leaving the sandbox is a boundary a human can choose to widen (the REPL offers a y/N prompt to grant a directory for the session). A **deny rule is not a boundary**: it is an explicit "never", and no prompt is ever offered for it — the agent simply gets `[DENIED] … matches a FileSystem deny rule`. The same holds for a protected file *outside* the sandbox, and for a protected file inside a directory you have already granted. Approving one prompt cannot read, overwrite, copy, move, or delete a `.env` or a credentials file.
@@ -189,7 +200,9 @@ diff --git a/backend/.env b/backend/.env
 
 The header stays, so the agent can see that the file changed, and every other file in the same diff is shown as usual. In `git log -p` output the next commit's header is never swallowed with the file above it. `git_show <ref>:<path>` of a protected path is denied outright, and so is `git_show` of a bare blob hash, since a hash carries no path to check — `git show HEAD:<path>` is the supported way to show a file. Paths are resolved against the repository top-level (`HEAD:./x` against the working directory), quoted non-ASCII paths and paths with spaces are handled, and an ambiguous header is read every plausible way, so the failure mode is hiding an ordinary file, never showing a protected one. `git_status` lists protected files by *name*, which is not content, and is unchanged.
 
-The ref arguments of `git_show` and `git_log` accept display options from an allowlist only. Without that, `git_show` with `HEAD --output=leak.txt` made git write the *unfiltered* patch to a file — deny-ruled files included, at any path the agent named — which `read_file` could then open. Such an option is refused with `[DENIED] git option '--output=…' is not accepted here`.
+`git_blame` prints a file's lines, so it gets `read_file`'s checks before git runs: a path outside the sandbox or matching a deny rule is refused.
+
+The ref arguments of `git_show` and `git_log` accept display options from an allowlist only. `git_diff`'s `range` and `git_blame`'s `ref` accept no options at all, and `paths` always reach git after `--`. Without that, `git_show` with `HEAD --output=leak.txt` made git write the *unfiltered* patch to a file — deny-ruled files included, at any path the agent named — which `read_file` could then open. Such an option is refused with `[DENIED] git option '--output=…' is not accepted here`.
 
 ### Shell, Probe, and every other tool
 
@@ -515,7 +528,39 @@ Detection is automatic — no configuration required.
 
 ## API key storage
 
-When you configure the REPL via the first-run wizard or `/provider setup`, the API key is stored in the OS-native credential store — never in `~/.fuseraft/config` on disk.
+When you configure the REPL via the first-run wizard or `/provider setup`, the API key is stored in the OS-native credential store — never in `~/.fuseraft/settings.json` on disk.
+
+| Platform | Store | Mechanism |
+|----------|-------|-----------|
+| Linux | Secret Service (GNOME Keyring, KWallet) | `secret-tool` CLI (libsecret), which must be installed; service=`fuseraft-cli`, account=`provider:<origin>` |
+| macOS | Keychain | `security` CLI; service=`fuseraft-cli`, account=`provider:<origin>` |
+| Windows | Credential Manager | Win32 `CredRead`/`CredWrite` via P/Invoke; target=`fuseraft-cli/provider:<origin>`. Works in Git Bash and any other shell. |
+
+`<origin>` is the server's `scheme://host:port`: a key for xAI is saved as `provider:https://api.x.ai:443`. OAuth tokens for MCP servers are kept in the same store, under `mcp-oauth-…` accounts.
+
+**No plaintext fallback.** fuseraft never writes API keys to disk in plaintext, on any platform, under any circumstances. If no OS keychain is reachable (e.g. Linux without `secret-tool` installed or without a running keyring), key storage fails with a message saying why and the key is kept in memory for the current process only — you'll need to re-enter it next session, or set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) so you don't have to. On startup, fuseraft also deletes (and, where possible, migrates into the keychain) any leftover `~/.fuseraft/.key` file written by fuseraft versions older than this policy.
+
+`~/.fuseraft/settings.json`'s `provider` section stores only the model ID, provider URL, and provider type — no secrets. Its other sections (sampling, REPL, and telemetry defaults; MCP server connection details; skill-curation settings) are likewise plain, non-secret settings. If you open the file you will see:
+
+```json
+{
+  "provider": {
+    "modelId": "claude-sonnet-4-6",
+    "endpoint": "https://api.anthropic.com",
+    "type": "anthropic"
+  }
+}
+```
+
+(Other sections are omitted here for brevity — see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings) for the full shape, or run `fuseraft settings show`.)
+
+**Migration from older configs.** Configs written before keychain support was added may contain a plain-text `apiKey` field, and versions predating the no-plaintext policy may have left a `~/.fuseraft/.key` file on disk. On the first run after upgrading, fuseraft detects both, attempts to move the value into the OS keychain, and removes the plaintext copies either way — even if no keychain is available to migrate into. No manual action is needed. Separately, a config written before this file was sectioned (a flat object, without the `provider`/`sampling`/etc. structure above) is rewritten into the new shape the same way, on the same first run — see [`fuseraft settings` — Migrating from the old flat config](cli-reference.md#migrating-from-the-old-flat-config).
+
+**Using an environment variable instead.** Setting a provider env var (e.g. `ANTHROPIC_API_KEY`) always works as a fallback. The env var is used when no `~/.fuseraft/settings.json` exists or when the keychain has no entry for `fuseraft-cli`.
+
+**VS Code extension.** The extension keeps no copy of the key. Its setup wizard saves the key with `fuseraft keychain --set`, into the same OS keychain entry for that server that the CLI uses, so the extension and your terminal share one key. The chat panel runs the CLI with `--vscode`, which reads the key from the keychain like any other run. If `FUSERAFT_API_KEY` is set in the environment VS Code was started from, `--vscode` uses that instead, for whichever server the run talks to. If the keychain can't be reached (on Linux, usually because `secret-tool` isn't installed or no keyring is running), the wizard says it couldn't save and nothing is written to disk.
+
+**Relocating `~/.fuseraft` (`FUSERAFT_HOME`).** Setting `FUSERAFT_HOME` moves the entire global root — config, sessions, logs, scratchpad, skills, memory — to the given directory (see [Getting Started — Relocating `~/.fuseraft`](getting-started.md#relocating-fuseraft)). This never includes the API key: OS keychains are local to the machine they run on and do not follow a redirected `FUSERAFT_HOME` to a network share, and fuseraft will not write the key to the share as a plaintext file instead (see "No plaintext fallback" above). On a machine with no reachable keychain, set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) rather than relying on persisted key storage.
 
 **Each key belongs to one server.** The key is saved under the origin (`scheme://host:port`) of the endpoint it was entered for, and fuseraft only sends it there. Pointing the config, `--endpoint`, or `/model` at another server doesn't take the key along: that server gets the key saved for it, or none. A key saved by an older fuseraft, before keys were scoped, is moved on first use to the endpoint configured at that moment, which is where it was already being sent. The exceptions are a key a host injects for one run (`FUSERAFT_API_KEY` with `--vscode`) and `memory.endpoint` / `subagent.endpoint`, which reuse the main key by design (see [Configuration](configuration.md)). An injected key stays on the host's server: `/model` keeps that connection rather than moving to another provider.
 
@@ -557,36 +602,6 @@ The scan skips dependency directories (`node_modules`, `bin`, `obj`, `.git`, `ve
 :::note[Limitations]
 This is exact-value masking. It stops accidental exposure, not a model that deliberately re-encodes a secret (`echo $KEY | base64`). It only knows about variables in the process environment and the files above, and it applies to tool output — not to the `!<command>` REPL escape, which is yours, not the agent's. For the adversarial case use the filesystem sandbox and HITL approval.
 :::
-
-| Platform | Store | Mechanism |
-|----------|-------|-----------|
-| Linux | GNOME Keyring | `secret-tool` CLI (libsecret); service=`fuseraft-cli`, account=`default` |
-| macOS | Keychain | `security` CLI; service=`fuseraft-cli`, account=`default` |
-| Windows | Credential Manager | Win32 `CredRead`/`CredWrite` via P/Invoke; target=`fuseraft-cli/default`. Works in Git Bash and any other shell. |
-
-**No plaintext fallback.** fuseraft never writes API keys to disk in plaintext, on any platform, under any circumstances. If no OS keychain is reachable (e.g. Linux without a running secret service), key storage fails with a clear message and the key is kept in memory for the current process only — you'll need to re-enter it next session, or set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) so you don't have to. On startup, fuseraft also deletes (and, where possible, migrates into the keychain) any leftover `~/.fuseraft/.key` file written by fuseraft versions older than this policy.
-
-`~/.fuseraft/config`'s `provider` section stores only the model ID, provider URL, and provider type — no secrets. Its other sections (sampling, REPL, and telemetry defaults; MCP server connection details; skill-curation settings) are likewise plain, non-secret settings. If you open the file you will see:
-
-```json
-{
-  "provider": {
-    "modelId": "claude-sonnet-4-6",
-    "endpoint": "https://api.anthropic.com",
-    "type": "anthropic"
-  }
-}
-```
-
-(Other sections are omitted here for brevity — see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings) for the full shape, or run `fuseraft settings show`.)
-
-**Migration from older configs.** Configs written before keychain support was added may contain a plain-text `apiKey` field, and versions predating the no-plaintext policy may have left a `~/.fuseraft/.key` file on disk. On the first run after upgrading, fuseraft detects both, attempts to move the value into the OS keychain, and removes the plaintext copies either way — even if no keychain is available to migrate into. No manual action is needed. Separately, a config written before this file was sectioned (a flat object, without the `provider`/`sampling`/etc. structure above) is rewritten into the new shape the same way, on the same first run — see [`fuseraft settings` — Migrating from the old flat config](cli-reference.md#migrating-from-the-old-flat-config).
-
-**Using an environment variable instead.** Setting a provider env var (e.g. `ANTHROPIC_API_KEY`) always works as a fallback. The env var is used when no `~/.fuseraft/config` exists or when the keychain has no entry for `fuseraft-cli`.
-
-**VS Code extension.** When the fuseraft VS Code extension invokes the CLI it always passes `--vscode`. In this mode the CLI reads the API key from the `FUSERAFT_API_KEY` environment variable rather than the OS keychain. The extension stores the key in VS Code's built-in `SecretStorage` (backed by the OS credential store) and injects it into every terminal it opens. No manual configuration is needed — set your key once via **fuseraft: Configure fuseraft** and it is available to all commands run through the extension.
-
-**Relocating `~/.fuseraft` (`FUSERAFT_HOME`).** Setting `FUSERAFT_HOME` moves the entire global root — config, sessions, logs, scratchpad, skills, memory — to the given directory (see [Getting Started — Relocating `~/.fuseraft`](getting-started.md#relocating-fuseraft)). This never includes the API key: OS keychains are local to the machine they run on and do not follow a redirected `FUSERAFT_HOME` to a network share, and fuseraft will not write the key to the share as a plaintext file instead (see "No plaintext fallback" above). On a machine with no reachable keychain, set a provider environment variable (e.g. `ANTHROPIC_API_KEY`) rather than relying on persisted key storage.
 
 ---
 

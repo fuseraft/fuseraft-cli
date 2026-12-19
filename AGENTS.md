@@ -21,7 +21,7 @@ All tests must pass before committing. There are no integration tests that requi
 
 ```
 src/
-  Cli/              Commands/, DevUI/, Tui/ (full-screen REPL), OrchestratorBuilder.cs, SessionRunner.cs
+  Cli/              Commands/, Tui/ (full-screen REPL), OrchestratorBuilder.cs, SessionRunner.cs
   Core/             Interfaces/, Models/, Exceptions/
   Infrastructure/   AgentFactory.cs, ChatClientFactory.cs, Plugins/, ...
   Orchestration/    Orchestrators, the state machine, validators, contracts, compaction
@@ -54,8 +54,8 @@ A turn ends only after the agent produces a final text response. This definition
 | Interface | What it does | Implementations |
 |-----------|-------------|-----------------|
 | `IAgentSelector` | Picks the next agent each turn of a Steps flow, and ends the run at `end` | `StateMachineSelectionStrategy` |
-| `IRoutingValidator` | History-based gate checks, run through `ContractEngine` as `Validator` predicates | `AnyFileWrittenValidator`, `RequireReviewJudgementValidator`, `RequireAcceptanceCriteriaPassedValidator`, `ConsecutiveShellFailValidator`, `RequireSessionContextWriteValidator`, `ArchitectureValidator` |
-| `IOrchestrator` | Drives the agent loop | `AgentOrchestrator` (Steps flows), `MagenticOrchestrator`, `AdversarialOrchestrator`, `MapReduceOrchestrator`, `ScatterGatherOrchestrator` (patterns) |
+| `IRoutingValidator` | History-based gate checks, run through `ContractEngine` as `Validator` predicates | `AnyFileWrittenValidator`, `RequireReviewJudgementValidator`, `RequireAcceptanceCriteriaPassedValidator`, `ConsecutiveShellFailValidator`, `RequireSessionContextWriteValidator` |
+| `IOrchestrator` | Drives the agent loop | `AgentOrchestrator` |
 | `ISessionStore` | Saves/loads checkpoints | `JsonSessionStore`, `InMemorySessionStore` |
 
 ---
@@ -115,6 +115,8 @@ Tombstones now include the evicted tool's name, a key argument label, and up to 
 [tool result — evicted: read_file(src/Foo.cs). Preview: "using System;…". Re-read with targeted ranges if needed.]
 ```
 
+`AgentOrchestrator` passes each agent's `ToolResultEvictions`, so an evicted result keeps its tombstone on later turns and an eviction goes down to a low-water mark; the manifest is returned only on a call that evicted something new.
+
 `ToolResultWindowTrimmer.Apply` is still the zero-manifest entry point used by callers that don't need the manifest. Both delegate to the private `ApplyCore`.
 
 ---
@@ -131,6 +133,10 @@ Compaction may replace old messages with a summary, but must preserve:
 - turn-boundary markers (`[fuseraft: A → B]`)
 - last-speaker identity (`AuthorName`)
 - all routing signals that could still be active
+
+**Each agent's requests are append-only between trims.** A provider caches a request's prefix, so a request an agent sends, on the same turn or a later one, must start with the agent's previous request: same system prompt, tools, `tool_choice` and earlier messages. In a turn, `CacheStableRequestView` keeps that. Across turns, `TurnContextAnchors` keeps what a `conversation`/`fork` agent was sent after the conversation (context sources, directive, manifest) where it was sent, and `ToolResultEvictions` keeps tombstones stable. A compaction summary, in a run or the REPL, starts from the last request when it holds the conversation and its cache is warm (`LastRequests`, `AdaptiveTrimTracker.WarmLastRequest`, `ConversationCompactor.CachedPrefixFor`, `ReplCommands.CachedSummaryRequest`); clear `LastRequests` whenever history is replaced. A per-turn message inserted before older content, or one that vanishes on the next turn, breaks the cache for everything after it; `AgentOrchestratorTests.EachAgentRequest_ExtendsItsPreviousOne_AndNamesTheSession` checks this on the wire.
+
+The session runner compacts after a turn and before that turn's handoff is checked, then restarts the run from the checkpoint, whose turns replay as text. `AgentOrchestrator` keeps the last turn's tool calls and shortened results (`EvidenceOf`) and replays them for that turn, so the resumed gate check sees what the agent did. A compaction with nothing to compact doesn't restart the run.
 
 **Never strip or re-order messages in physical history outside of compaction.** Doing so breaks routing, stale-signal detection, and turn-boundary markers.
 
@@ -151,23 +157,33 @@ The canonical style is already established in `StateMachineSelectionStrategy.Bui
 
 ## Configuration schema
 
-Users write **team files**: a top-level `team:` key, then `models`, `artifacts`, `agents` (a map keyed by name), `flow` (`start` + `steps`, or a `pattern`), `limits`, `security`, `mcpServers` and `advanced`. Keys are camelCase in everything we ship (examples, templates, docs, `migrate` output); the loader matches them case-insensitively and rejects a field written twice in different cases. Gate names are camelCase too (`filesWritten`), so an artifact can't share a gate's name. The format is documented in `docs/configuration.md`.
+Users write **team files**: an optional `version: 1`, a top-level `team:` key, then `models`, `artifacts`, `agents` (a map keyed by name), `flow` (`start` + `steps`), `limits`, `security`, `mcpServers` and `advanced`. Keys are camelCase in everything we ship (examples, templates, docs); the loader matches them case-insensitively and rejects a field written twice in different cases. Gate names are camelCase too (`filesWritten`), so an artifact can't share a version 1 gate's name. The format is documented in `docs/configuration.md`.
 
 - `src/Core/Models/Team/TeamConfig.cs` — the user-facing records.
-- `src/Cli/Team/TeamConfigLoader.cs` — strict loading: unknown fields are errors; markdown agent files (`Reviewer: agents/reviewer.md`); old `Orchestration:` files and `agentFile:` agents are rejected with a pointer to `fuseraft migrate`.
+- `src/Cli/Team/TeamConfigLoader.cs` — strict loading: unknown fields are errors; markdown agent files (`Reviewer: agents/reviewer.md`); old `Orchestration:` files and `agentFile:` agents are rejected.
 - `src/Cli/Team/TeamSchema.cs` — the JSON Schema (`fuseraft schema`). Regenerate `schema/team.schema.json` with `fuseraft schema -o schema/team.schema.json` when a team record changes; `TeamSchemaTests` fails until you do.
 - `src/Cli/Team/TeamCompiler.cs` — compiles a team into the runtime `OrchestrationConfig`. `steps` always compile to the state machine; every edge's `requires:` becomes one contract; an edge to `end` targets an agentless terminal state that ends the run.
 - `src/Cli/Team/TeamChecks.cs` — the gate vocabulary. Each check compiles to contract predicates; history-based checks compile to a `Validator` predicate that runs the routing validator through `ContractEngine`.
 - `src/Cli/Team/TeamPrompt.cs` — the generated "Team protocol" section (artifacts, routes, gates) appended to each agent's instructions.
-- `src/Cli/Team/LegacyConfigConverter.cs` — `fuseraft migrate`: old `Orchestration:` files to team files. `AgentFileMigrator.cs` does the same for `agentFile:` agents.
 
-Team files are declarative only: don't add includes, overlays, inheritance, variables or expressions (see `docs/design.md#4-configuration`). Reuse is a markdown agent file or a global setting in `~/.fuseraft/config`.
+Team files are declarative only: don't add includes, overlays, inheritance, variables or expressions (see `docs/design.md#4-configuration`). Reuse is a markdown agent file or a global setting in `~/.fuseraft/settings.json`.
 
 `OrchestrationConfig` and its records are now an internal compile target. Every user-visible fact (a path, a route, an end condition) must have exactly one home in the team file; don't add a team field that duplicates one, and don't add a field that is ignored in some mode — make it a load error instead.
 
-When adding a gate check, add it to `TeamChecks` (name, options, compiled predicates, the sentence agents are told), to the table in `docs/configuration.md#gates`, and to `docs/validators.md`.
+**Team format version 1 is frozen** (`docs/configuration.md#stability`). A team file that loads today must load, and mean the same thing, in every later release:
 
-`config/examples/` contains runnable examples and `fuseraft init` templates live in `src/Cli/Commands/InitTemplates*.cs`. `InitTemplatesTests` compiles every example and every template, and checks that no agent's instructions name a route it doesn't have. Keep them passing when the schema changes.
+- Only add. Never remove or rename a field, gate, gate option, tool group, `sees` value, edge field or merge strategy; never make a field required; never narrow a type, enum or limit. `TeamFormatV1Tests` checks the build against the frozen copies in `tests/FuseraftCli.Tests/TeamFormat/v1/`. Never edit those files: if that test fails, the change breaks version 1.
+- Don't change the documented default of a field outside `advanced`, except to make a `security` default stricter for a security fix.
+- `advanced` is provisional: its fields' behaviour can change, but each field keeps loading. To retire one, make it load with a warning that says it does nothing; never ignore it silently.
+- To deprecate anything else, keep it working and report a warning through `TeamLint` (shown by `fuseraft validate`) naming the replacement. Removal waits for a format version 2.
+- A new gate is not added to `TeamChecks.ReservedV1`: artifacts named like it keep working.
+- Mark each addition in the docs with the release that added it (`Added in v1.47.0`), so a team knows which fuseraft it needs.
+
+When adding a gate check, add it to `TeamChecks` (name, options, compiled predicates, the sentence agents are told, and `Guidance` if it parses a format the agent writes), to the table in `docs/configuration.md#gates`, and to `docs/validators.md`.
+
+`config/examples/` contains runnable examples. Built-in `fuseraft init` templates are plain files in `templates/<name>/` (`template.yaml` + `team.yaml`), embedded in the binary; the engine is `src/Cli/Templates/` (`TemplateLoader`, `TemplateCatalog`, `TemplateRenderer`, `TemplateScaffolder`). Template variables are `{{name}}` and are filled once by `init`; runtime tokens are `{session_id}`-style. Every placeholder and special string is documented in `docs/variables.md`: add a new one there. `BuiltinTemplatesTests` compiles every example and every template, runs the template check on each, and uses `TeamLint` to check that no agent's instructions name a route it doesn't have. Keep them passing when the schema changes.
+
+Don't put tool-use or gate-format rules in a template: tool rules shared by the REPL and orchestration live in `AgentGuidance` (added per plugin by `SystemPromptBuilder.BuildPluginGuidanceBlock`), and a gate that parses what an agent writes carries its format as `CompiledCheck.Guidance`, which `TeamPrompt` prints under "What the checks need".
 
 When adding a new `FailureAction` or `FailureType` value, update:
 - `FailureHandlingConfig.cs` (enum + default config + `GetConfig` switch)
@@ -202,11 +218,10 @@ When adding a new `FailureAction` or `FailureType` value, update:
 
 | Question | Where to look |
 |----------|--------------|
-| How is the next agent selected? | `Steps` flows run on `src/Orchestration/Strategies/StateMachineSelectionStrategy.cs`; patterns on their own orchestrators (see `docs/strategies.md`) |
+| How is the next agent selected? | `src/Orchestration/Strategies/StateMachineSelectionStrategy.cs` (see `docs/strategies.md`) |
 | How is a team file loaded and compiled? | `src/Cli/Team/` (`TeamConfigLoader`, `TeamCompiler`, `TeamChecks`, `TeamPrompt`) |
-| How does map-reduce work? | `src/Orchestration/MapReduceOrchestrator.cs`, `src/Core/Models/Orchestration/MapReduceConfig.cs` |
-| How does scatter-gather work? | `src/Orchestration/ScatterGatherOrchestrator.cs`, `src/Core/Models/Orchestration/ScatterGatherConfig.cs` |
-| How does adversarial orchestration work? | `src/Orchestration/AdversarialOrchestrator.cs` |
+| How do `fuseraft init` templates work? | `templates/` (built-ins), `src/Cli/Templates/`, `docs/templates.md`, `docs/variables.md` |
+| How do parallel and fan-out (`each`) edges run? | `StateMachineSelectionStrategy.TrySelectParallelAsync`, the parallel branch in `AgentOrchestrator`, `OrchestratorHelpers.PendingBranchResults` |
 | Which flow to use, and how each one behaves in depth | `docs/strategies.md` |
 | How do validators work? | `src/Orchestration/Validation/`, full list and config keys in `docs/validators.md` |
 | How are contracts evaluated? | `src/Orchestration/Contracts/ContractEngine.cs` |

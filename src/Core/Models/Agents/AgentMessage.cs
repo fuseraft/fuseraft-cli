@@ -65,4 +65,11 @@ public record AgentMessage
     /// Null when no tools were called or the orchestrator does not capture tool calls.
     /// </summary>
     public IReadOnlyList<ToolCallRecord>? ToolCalls { get; init; }
+
+    /// <summary>On a fan-out branch's reply, its item's 1-based position; null otherwise.</summary>
+    public int? FanOutItem { get; init; }
+
+    /// <summary>Whether this message counts toward <c>limits.maxTurns</c>: an agent turn, with a whole fan-out counting once.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CountsAsTurn => Role == MessageRole.Assistant && FanOutItem is null or 1;
 }

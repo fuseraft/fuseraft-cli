@@ -1,3 +1,4 @@
+using fuseraft.Infrastructure.Plugins;
 using fuseraft.Cli;
 using fuseraft.Core.Models;
 using fuseraft.Core.Models.Agents;
@@ -64,5 +65,39 @@ public sealed class SystemPromptBuilderTests
 
     [Fact]
     public void BuildPluginGuidanceBlock_NullWithoutGuidedPlugins() =>
-        Assert.Null(SystemPromptBuilder.BuildPluginGuidanceBlock(["FileSystem", "Shell"]));
+        Assert.Null(SystemPromptBuilder.BuildPluginGuidanceBlock(["Shell", "Http"]));
+
+    // The REPL and every orchestrated agent read files by the same rule, so no team file has to repeat it.
+    [Fact]
+    public void BuildPluginGuidanceBlock_FileSystemGetsTheReplReadingRule()
+    {
+        var block = SystemPromptBuilder.BuildPluginGuidanceBlock(["FileSystem"])!;
+        Assert.Contains(AgentGuidance.ReadingFiles(hasSymbolSearch: false), block);
+        Assert.Contains("take patch_file's oldText from that read", block);
+        Assert.DoesNotContain("search_symbol", block);
+    }
+
+    [Fact]
+    public void BuildPluginGuidanceBlock_NamesSearchSymbolOnlyWithSearch() =>
+        Assert.Contains("grep_file or search_symbol", SystemPromptBuilder.BuildPluginGuidanceBlock(["FileSystem", "Search"])!);
+
+    [Fact]
+    public async Task BuildSystemPrompt_ReadOnlyAgentIsNotToldToPatch()
+    {
+        var config = new OrchestrationConfig
+        {
+            Agents =
+            [
+                new AgentConfig { Name = "Reader", Instructions = "Read.", Plugins = ["FileSystem"],
+                    Capabilities = new() { ["FileSystem"] = ["read"] } },
+            ],
+        };
+
+        var built = await SystemPromptBuilder.BuildSystemPrompt(
+            config, "orchestration.yaml", "s1", null, NullLoggerFactory.Instance, CancellationToken.None);
+
+        var reader = built.Agents.Single().Instructions;
+        Assert.Contains("read those in one call", reader, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("patch_file", reader);
+    }
 }

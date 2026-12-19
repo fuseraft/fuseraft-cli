@@ -148,9 +148,14 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
 
         ValidateAgents(config, settings, issues);
 
-        var selType = config.Selection.Type.ToLowerInvariant();
-        if (selType == OrchestratorTypes.Magentic)
-            ValidateMagenticSelection(config, issues);
+        foreach (var warning in fuseraft.Cli.Team.TeamLint.MissingRoutes(config))
+            issues.Add(("warning", warning));
+
+        var unrendered = fuseraft.Cli.Templates.TemplateRenderer.NamesUsed(rawContent);
+        if (unrendered.Count > 0)
+            issues.Add(("warning",
+                $"{string.Join(", ", unrendered.Select(n => $"{{{{{n}}}}}"))} look like template variables that were never filled in. " +
+                "A template's team file is a starting point for fuseraft init: run `fuseraft init --template <folder>` to fill them in."));
 
         ValidateCompactionConfig(config, issues);
 
@@ -487,32 +492,6 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
         OllamaPrefixes.Any(p => modelId.StartsWith(p, StringComparison.OrdinalIgnoreCase))
         || (modelId.Contains(':') && !modelId.Contains("://"));
 
-    private static void ValidateMagenticSelection(
-        OrchestrationConfig config,
-        List<(string Level, string Message)> issues)
-    {
-        var mag = config.Selection.Magentic;
-
-        if (mag?.Model is null) return;
-
-        var resolved = ResolveModelAlias(mag.Model, config.Models);
-
-        if (string.IsNullOrWhiteSpace(resolved.Endpoint)
-            && !HasKnownProviderPrefix(resolved.ModelId)
-            && !IsOllamaModel(resolved.ModelId))
-            issues.Add(("error",
-                $"flow.model: endpoint is empty and '{resolved.ModelId}' does not match " +
-                "a known provider prefix. Set endpoint explicitly or use a model ID that starts with a " +
-                "recognised prefix (grok-, gpt-, claude-, gemini-, etc.)."));
-
-        if (string.IsNullOrWhiteSpace(resolved.ApiKeyEnvVar) && !IsOllamaModel(resolved.ModelId))
-            issues.Add(("warning", "flow.model: no apiKeyEnvVar set."));
-        else if (!string.IsNullOrWhiteSpace(resolved.ApiKeyEnvVar)
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(resolved.ApiKeyEnvVar)))
-            issues.Add(("warning",
-                $"flow.model: env var '{resolved.ApiKeyEnvVar}' is not set in this shell."));
-    }
-
     private static async Task CheckConnectivityAsync(
         OrchestrationConfig config,
         List<(string Level, string Message)> issues)
@@ -532,12 +511,6 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
             catch { /* unresolvable — already flagged by static checks */ }
         }
 
-
-        if (config.Selection.Magentic?.Model is { ModelId.Length: > 0 } magModel)
-        {
-            try { candidates.Add(("flow.model", factory.Resolve(magModel))); }
-            catch (Exception) { /* unresolvable — already flagged by static checks */ }
-        }
 
         if (config.Compaction?.Model is { ModelId.Length: > 0 } compModel)
         {

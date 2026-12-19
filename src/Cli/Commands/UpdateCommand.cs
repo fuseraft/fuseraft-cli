@@ -22,6 +22,57 @@ public sealed class UpdateCommand : AsyncCommand<UpdateSettings>
     private const string Repo      = "fuseraft/fuseraft-cli";
     private const string ApiUrl    = $"https://api.github.com/repos/{Repo}/releases/latest";
     private const string UserAgent = "fuseraft-cli";
+    private static readonly TimeSpan ApiTimeout   = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>Downloads <paramref name="url"/>, failing only when no data arrives for <paramref name="stallTimeout"/>.</summary>
+    internal static async Task<byte[]> DownloadAsync(
+        HttpClient http, string url, TimeSpan stallTimeout, Action<long, long?>? progress, CancellationToken ct)
+    {
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        stall.CancelAfter(stallTimeout);
+        try
+        {
+            using var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, stall.Token);
+            response.EnsureSuccessStatusCode();
+            var total = response.Content.Headers.ContentLength;
+            await using var body = await response.Content.ReadAsStreamAsync(stall.Token);
+            using var buffer = total is > 0 and <= int.MaxValue ? new MemoryStream((int)total.Value) : new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = await body.ReadAsync(chunk, stall.Token)) > 0)
+            {
+                stall.CancelAfter(stallTimeout);
+                buffer.Write(chunk, 0, read);
+                progress?.Invoke(buffer.Length, total);
+            }
+            return buffer.ToArray();
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException($"no data arrived for {stallTimeout.TotalSeconds:0} seconds. Check your connection and try again.");
+        }
+    }
+
+    // Appends 25% 50% 75% (or each 10 MB when the size is unknown) to the "Downloading…" line: nothing is redrawn,
+    // so a line the terminal wrapped can't come out garbled.
+    internal sealed class DownloadProgressLine(Action<string>? write = null)
+    {
+        private const long UnsizedStep = 10 * 1024 * 1024;
+        private readonly Action<string> _write = write ?? (text => AnsiConsole.Markup($" [dim]{text}[/]"));
+        private long _next = -1;
+
+        public void Report(long received, long? total)
+        {
+            var step = total is > 0 ? Math.Max(1, total.Value / 4) : UnsizedStep;
+            if (_next < 0) _next = step;
+            while (received >= _next && (total is not > 0 || _next < total))
+            {
+                _write(total is > 0 ? $"{_next * 100 / total.Value}%" : $"{_next / (1024 * 1024)} MB");
+                _next += step;
+            }
+        }
+    }
 
     public override async Task<int> ExecuteAsync(
         CommandContext context, UpdateSettings settings, CancellationToken cancellationToken)
@@ -34,11 +85,15 @@ public sealed class UpdateCommand : AsyncCommand<UpdateSettings>
         AnsiConsole.Markup("[dim]Checking github.com/" + Repo + " for updates…[/]");
 
         string releaseJson;
-        using var http = new HttpClient();
+        // No overall deadline: the release archive is 50-90 MB, and HttpClient's default 100 s ended slow downloads
+        // that were still arriving. Each request bounds itself instead.
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
         try
         {
-            releaseJson = await http.GetStringAsync(ApiUrl, cancellationToken);
+            using var apiCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            apiCts.CancelAfter(ApiTimeout);
+            releaseJson = await http.GetStringAsync(ApiUrl, apiCts.Token);
             AnsiConsole.MarkupLine(" [green]done[/]");
         }
         catch (Exception ex)
@@ -104,7 +159,8 @@ public sealed class UpdateCommand : AsyncCommand<UpdateSettings>
         byte[] archiveBytes;
         try
         {
-            archiveBytes = await http.GetByteArrayAsync(downloadUrl, cancellationToken);
+            var progress = new DownloadProgressLine();
+            archiveBytes = await DownloadAsync(http, downloadUrl, StallTimeout, progress.Report, cancellationToken);
             AnsiConsole.MarkupLine(" [green]done[/]");
         }
         catch (Exception ex)

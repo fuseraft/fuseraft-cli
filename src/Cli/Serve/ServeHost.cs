@@ -496,7 +496,7 @@ public sealed class ServeHost(
         var runner = new SessionRunner(
             built.Orchestrator, built.Compactor, sessionStore, approvalService,
             built.EventEmitter, telemetry, modelIdByAgent,
-            devUI: null, configPath: configPath,
+            configPath: configPath,
             maxIterations: built.Config.MaxTurns,
             contextBudget: built.Config.ContextBudget,
             quiet: true);
@@ -587,7 +587,7 @@ public sealed class ServeHost(
                 _autoDispatchFailures[failureKey] = _autoDispatchFailures.GetValueOrDefault(failureKey) + 1;
         }
 
-        // Post-task skill curation and repository memory extraction — mirrors RunCommand's own
+        // Post-task skill curation — mirrors RunCommand's own
         // post-session steps exactly (best-effort, never fails the task). Without this, a
         // project with SkillCuration.Enabled: true gets skills curated after every `fuseraft
         // run` session but silently none after a `fuseraft serve`-dispatched task, with nothing
@@ -618,12 +618,6 @@ public sealed class ServeHost(
             {
                 _logger.LogWarning(ex, "Skill curation failed for session {SessionId}", request.SessionId);
             }
-        }
-
-        if (built.RepositoryMemoryExtractor is not null && result.Succeeded)
-        {
-            try { await built.RepositoryMemoryExtractor.ExtractAsync(sessionId: request.SessionId, CancellationToken.None); }
-            catch (Exception ex) { _logger.LogWarning(ex, "Repository memory extraction failed for session {SessionId}", request.SessionId); }
         }
 
         record.Done.TrySetResult(true);

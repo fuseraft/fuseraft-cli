@@ -5,8 +5,11 @@ using Repl = fuseraft.Cli.Commands.Repl;
 
 namespace fuseraft.Cli.Tui;
 
-/// <summary>A tool's whole result, an approval's whole diff, or the model's thinking, for the output viewer (Ctrl+O).</summary>
-internal sealed record ToolOutput(string Title, string Text, bool Diff);
+/// <summary>
+/// A tool's whole result, an approval's whole diff, or the model's thinking, for the output viewer (Ctrl+O); with the
+/// transcript line that stands for it, if there is one, which a click opens it from.
+/// </summary>
+internal sealed record ToolOutput(string Title, string Text, bool Diff, List<Span>? Line = null);
 
 /// <summary>
 /// Draws a turn's events in the transcript: the model's Markdown styled as it streams (the open part of the message
@@ -151,7 +154,7 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
                 shown = "(no output)";
             // The arguments too, so what the call was asked to do can be read beside what it answered.
             var text = string.IsNullOrEmpty(arguments) ? shown : $"Arguments\n{Indent(arguments)}\n\nResult\n{Indent(shown)}";
-            Keep(new ToolOutput(ok ? title : title + " (failed)", text, Diff: false));
+            Keep(new ToolOutput(ok ? title : title + " (failed)", text, Diff: false, call?.Line));
             if (!ok)
                 Line(Paint(T.Error, (agent is null ? "    " : "      ") + FirstLine(McpToolResult.Display(result))));
         }
@@ -174,6 +177,16 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
             _outputs.Add(output);
             if (_outputs.Count > KeptOutputs)
                 _outputs.RemoveAt(0);
+        }
+    }
+
+    /// <summary>Which kept output <paramref name="line"/> stands for, or null when it stands for none still kept.</summary>
+    public int? OutputOf(List<Span> line)
+    {
+        lock (_outputs)
+        {
+            var at = _outputs.FindLastIndex(output => ReferenceEquals(output.Line, line));
+            return at < 0 ? null : at;
         }
     }
 
@@ -233,8 +246,8 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
         if (thought.Length == 0)
             return;
         var words = thought.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
-        Line(Paint(T.Muted, $"  ∴ thought · {words:N0} word{(words == 1 ? "" : "s")} · Ctrl+O"));
-        Keep(new ToolOutput("thinking", thought, Diff: false));
+        var line = Line(Paint(T.Muted, $"  ∴ thought · {words:N0} word{(words == 1 ? "" : "s")} · Ctrl+O"));
+        Keep(new ToolOutput("thinking", thought, Diff: false, line));
     }
 
     // While it streams, the thinking's latest rows, dimmed under a ∴.

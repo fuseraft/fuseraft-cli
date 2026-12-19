@@ -18,7 +18,7 @@ fuseraft
 
 **[Documentation](https://fuseraft.ai/fuseraft-cli/)** · [Getting started](https://fuseraft.ai/fuseraft-cli/getting-started/) · [Releases](https://github.com/fuseraft/fuseraft-cli/releases)
 
-<img src="docs/.assets/fuseraft-demo.gif" alt="fuseraft fixing a failing test: it reads the code, asks to run the tests, shows the diff for approval, and confirms both tests pass">
+<img src="docs/.assets/fuseraft-demo.gif" alt="fuseraft fixing a failing test: it searches and reads the code, shows the fix as a diff for approval, asks to run the tests, and confirms both tests pass">
 
 ## Why fuseraft
 
@@ -68,22 +68,37 @@ More in the [REPL guide](https://fuseraft.ai/fuseraft-cli/repl/).
 `fuseraft run` drives a team of agents defined in YAML. Each one has its own model, instructions and tools, and gates block a handoff until the evidence exists: a brief on disk, the files the agent said it wrote, a passing test run.
 
 ```bash
-fuseraft init --template pipeline    # Planner → Developer → Tester → Reviewer
+fuseraft init --template swe         # Planner → Developer → Tester → Reviewer, gated on evidence
 fuseraft run -c .fuseraft/config/orchestration.yaml "Add JWT auth to the API"
 fuseraft run --resume                # continue the last unfinished session
 ```
 
 ```mermaid
 flowchart LR
-    Planner -->|"brief written"| Developer
-    Developer -->|"files written · tests pass"| Tester
+    Preflight --> Planner
+    Planner -->|"brief written"| PlannerCritic
+    PlannerCritic -->|"brief approved"| Developer
+    PlannerCritic -.->|"brief rejected"| Planner
+    Developer -->|"files written · verify passes"| Tester
     Tester -->|"test report"| Reviewer
-    Reviewer -->|"REVISION REQUIRED"| Developer
-    Tester -->|"BUGS FOUND"| Developer
-    Reviewer -->|"APPROVED"| Done(["✓ Done"])
+    Tester -.->|"a test fails"| Developer
+    Reviewer -.->|"needs fixing"| Developer
+    Reviewer -->|"approved"| Done(["✓ Done"])
 ```
 
-Teams can run in sequence, as a state machine or graph with parallel branches, under an LLM manager (Magentic), as generator-and-critic pairs, or as map-reduce and scatter-gather fan-outs. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points (`solo`, `swe`, `debate`, …).
+Teams run as a flow of gated steps: in sequence, with loops and parallel branches, under a manager agent that hands out the work, or as generator-and-critic pairs. Work over a list of items fans out, one agent per item, and joins. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points: `solo`, `brownfield`, `research`, `debate` and `manager`.
+
+### Build and share your own templates
+
+A template is a folder with a team file in it, and with `{{model}}` and any variables you declare filled in when someone runs `fuseraft init`. Commit it to `.fuseraft/templates/` and everyone working in the repo sees it in the wizard, or share it as a git repo:
+
+```bash
+fuseraft templates validate ./review-team        # check that it renders and loads
+fuseraft templates add ./review-team             # install it for yourself
+fuseraft init --template review-team --var ticket=SHOP-12
+```
+
+See [Templates](https://fuseraft.ai/fuseraft-cli/templates/) for the format, and [Variables & Special Strings](https://fuseraft.ai/fuseraft-cli/variables/) for every placeholder fuseraft understands.
 
 Start with [Configuration](https://fuseraft.ai/fuseraft-cli/configuration/), [Flows](https://fuseraft.ai/fuseraft-cli/strategies/) and [Gates](https://fuseraft.ai/fuseraft-cli/validators/).
 
@@ -101,9 +116,12 @@ See [Serve (daemon mode)](https://fuseraft.ai/fuseraft-cli/serve/).
 ## Beyond the terminal
 
 - **[fuseraft for VS Code](https://github.com/fuseraft/fuseraft-vscode)** puts the same chat in a panel beside your editor, with native diff tabs for approvals.
+- **Zed, JetBrains IDEs and other ACP editors** run fuseraft chats through `fuseraft acp`, with approvals as permission prompts and edits as diffs. See [Editors (ACP)](https://fuseraft.ai/fuseraft-cli/acp/).
 - **[fuseraft-web](https://fuseraft.ai/fuseraft-web/)** runs fuseraft in the browser for a team: an account per person, shared approvals, and daemons on other machines.
 
-Both drive the CLI through its versioned [wire protocol](https://fuseraft.ai/fuseraft-cli/protocol/), which you can use from your own scripts too (see [Scripting](https://fuseraft.ai/fuseraft-cli/scripting/)).
+<img src="docs/src/assets/zed-approval.png" alt="fuseraft in Zed's agent panel, asking to apply a patch to receipts.py, with the diff and Allow, Always allow and Deny buttons">
+
+All three drive the CLI through its versioned [wire protocol](https://fuseraft.ai/fuseraft-cli/protocol/), which you can use from your own scripts too (see [Scripting](https://fuseraft.ai/fuseraft-cli/scripting/)).
 
 ## Building from source
 

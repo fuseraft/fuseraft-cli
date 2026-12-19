@@ -6,16 +6,6 @@ namespace fuseraft.Core.Models.Agents;
 public record AgentConfig
 {
     /// <summary>
-    /// Path to an external YAML file containing the base agent definition.
-    /// Relative paths are resolved against the directory that contains the
-    /// orchestration config file. Inline fields that differ from their default
-    /// values override the file; fields left at their defaults are inherited.
-    /// This lets commonly-reused agents (Archaeologist, Reviewer, etc.) live in
-    /// versioned stand-alone files and be referenced from many orchestration configs.
-    /// </summary>
-    public string? AgentFile { get; init; }
-
-    /// <summary>
     /// Unique name used to identify this agent within the group chat.
     /// </summary>
     public string Name { get; init; } = string.Empty;
@@ -105,8 +95,7 @@ public record AgentConfig
     /// <see cref="AgentIsolation.Fresh"/>: the agent never reads <c>SharedHistory</c> — its
     /// context is built from the synthesized handoff <see cref="AgentDirective"/> plus whatever
     /// <see cref="Context"/> sources it declares. Set <see cref="AgentIsolation.Shared"/> for
-    /// orchestration styles that need shared visibility to coordinate (e.g. Magentic's
-    /// manager/ledger loop), or <see cref="AgentIsolation.Fork"/> for meta-agents (Verifier,
+    /// agents that need the whole discussion, or <see cref="AgentIsolation.Fork"/> for meta-agents (Verifier,
     /// RecoveryAgent) that need the full transcript plus an explicit directive.
     /// </summary>
     public AgentIsolation Isolation { get; init; } = AgentIsolation.Fresh;
@@ -213,11 +202,10 @@ public record AgentConfig
     public int MaxInTurnToolPairs { get; init; } = 0;
 
     /// <summary>
-    /// Controls how much knowledge retrieval the context assembly pipeline performs
-    /// for this agent. Retrieval is always on by default; <c>None</c> is the only
-    /// way to disable it for latency-sensitive agents.
+    /// MCP tools past this many are deferred: their schemas aren't sent until the agent loads them with
+    /// <c>find_tools</c>. Tools the agent's instructions name start out loaded. Null uses the default (20); 0 never defers.
     /// </summary>
-    public KnowledgeWeight KnowledgeWeight { get; init; } = KnowledgeWeight.Default;
+    public int? DeferTools { get; init; }
 
     /// <summary>
     /// Optional model override for the subagent spawned by the <c>Subagent</c> plugin.

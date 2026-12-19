@@ -1,0 +1,50 @@
+## Playwright MCP example: a single browser-automation agent backed by the Playwright MCP server.
+## Prerequisites:
+##   1. Install the correct Chromium build for the MCP server's playwright-core version:
+##        node $(npx --yes @playwright/mcp@latest node -e "process.exit(0)" 2>/dev/null; \
+##               find ~/.npm/_npx -name "cli.js" -path "*/playwright-core/*" | head -1) install chromium
+##      Or more simply, find the cli.js path and run: node <path> install chromium
+##   2. Ensure XAI_API_KEY is set in your environment.
+## Run:      fuseraft run --config config/examples/orchestration.yaml "Navigate to https://example.com and take a screenshot"
+## Validate: fuseraft validate config/examples/orchestration.yaml
+
+version: 1
+team: PlaywrightExample
+description: "Single-agent setup that drives a browser via the Playwright MCP server. The agent can navigate pages, click elements, fill forms, and capture screenshots."
+
+agents:
+  BrowserAgent:
+    role: Automates browser interactions using Playwright tools.
+    model:
+      modelId: grok-4.3
+      endpoint: https://api.x.ai/v1
+      apiKeyEnvVar: XAI_API_KEY
+      maxTokens: 4096
+    tools: [playwright]
+    sees: conversation
+    instructions: |
+      You are a browser automation agent with access to Playwright tools.
+
+      Use the playwright MCP tools to complete the requested task:
+      - Navigate to URLs with browser_navigate
+      - Click elements with browser_click
+      - Fill forms with browser_fill
+      - Take screenshots with browser_screenshot
+      - Read page content with browser_snapshot
+
+      Be concise. Report what you did and what you observed.
+
+flow:
+  start: BrowserAgent
+  steps:
+    BrowserAgent:
+      - to: end
+        when: the work is complete
+
+limits:
+  maxTurns: 10
+
+mcpServers:
+  - name: playwright
+    command: npx
+    args: ["@playwright/mcp@latest", "--browser", chromium]

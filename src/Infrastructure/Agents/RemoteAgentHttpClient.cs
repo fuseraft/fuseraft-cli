@@ -36,6 +36,39 @@ internal static class RemoteAgentHttpClient
     /// </summary>
     public static Uri CardBaseUri(string url) => new(url.TrimEnd('/') + "/");
 
+    /// <summary>The hosts the agent card may send turns to: the url's own host and the configured allowedHosts.</summary>
+    public static IReadOnlyList<string> CardHosts(RemoteAgentConfig config) =>
+        [new Uri(config.Url).DnsSafeHost, .. config.AllowedHosts];
+
+    /// <summary>Whether the card may name http addresses: only when the url is itself http, so an https agent can't be downgraded.</summary>
+    public static bool CardMayUseHttp(RemoteAgentConfig config) =>
+        new Uri(config.Url).Scheme == Uri.UriSchemeHttp;
+
+    /// <summary>Whether an allowedHosts entry is a host name or IP address with an optional port, and nothing else.</summary>
+    public static bool IsHostEntry(string entry)
+    {
+        if (string.IsNullOrWhiteSpace(entry) || entry != entry.Trim())
+            return false;
+        if (Uri.CheckHostName(entry) != UriHostNameType.Unknown)
+            return true;
+        return !entry.Contains('@') && !entry.Contains('/') && !entry.Contains('\\')
+            && Uri.TryCreate($"https://{entry}/", UriKind.Absolute, out var uri)
+            && uri.AbsolutePath == "/" && uri.Query.Length == 0 && uri.Fragment.Length == 0
+            && Uri.CheckHostName(uri.DnsSafeHost) != UriHostNameType.Unknown
+            && uri.Port > 0 && entry.EndsWith($":{uri.Port}", StringComparison.Ordinal);
+    }
+
+    /// <summary>A startup error for an agent card none of whose addresses are allowed.</summary>
+    public static string DescribeCardHostsRejected(string agentName, RemoteAgentConfig config, IEnumerable<string?> addresses)
+    {
+        var cardUrl = new Uri(CardBaseUri(config.Url), ".well-known/agent-card.json").ToString();
+        var listed  = string.Join(", ", addresses.Select(a => a ?? "(none)"));
+        var scheme  = CardMayUseHttp(config) ? "http or https" : "https";
+        return $"Agent '{agentName}': the A2A agent card at {cardUrl} sends turns to {listed}, which isn't allowed. " +
+               $"A card may name only {string.Join(", ", CardHosts(config))} over {scheme}. " +
+               "If that server really hosts this agent, add its host to remoteAgent.allowedHosts.";
+    }
+
     /// <summary>
     /// A startup error for a card fetch that failed. The A2A SDK reports every HTTP failure as
     /// "HTTP request failed"; the status or connection error is on the inner exception.

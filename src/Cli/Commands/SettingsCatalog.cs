@@ -51,12 +51,25 @@ public static class SettingsCatalog
         new("repl.contextBudget", SettingKind.Integer, "Working context budget in tokens. Leave empty to use the model's input limit as its provider reports it, or an estimate from its name.", c => Int(c.Repl.ContextBudget), Min: 1),
         new("repl.theme", SettingKind.Text, "Full-screen terminal REPL color theme: default, bright, light, mono, rust, or a file in ~/.fuseraft/themes.", c => c.Repl.Theme, "default"),
         new("repl.dock",  SettingKind.Choice, "Where the full-screen terminal REPL puts the prompt.", c => c.Repl.Dock, "bottom", Choices: ["bottom", "top"]),
+        new("repl.margin", SettingKind.Integer, "Blank columns the full-screen terminal REPL leaves at each side of the conversation and prompt. 0 uses the full width.",
+            c => Int(c.Repl.Margin), "2", 0, Max: fuseraft.Cli.Tui.ReplTui.MaxMargin),
         new("repl.bell",  SettingKind.Bool, "Ring the terminal bell when a turn ends or a question waits while you're away.", c => Bool(c.Repl.Bell), "true"),
         new("repl.autoTitle", SettingKind.Bool, "Name each chat from its first exchange, using memory.model if set.", c => Bool(c.Repl.AutoTitle), "true"),
+        new("repl.approvalPolicy", SettingKind.Text, "With approvals on, a rule in plain words (\"read-only is fine, and writes under ./out\"), or smart for a built-in one: a small model lets through the calls it allows and asks for the rest. Empty or off: every call asks.",
+            c => c.Repl.ApprovalPolicy, "off"),
+        new("repl.deferTools", SettingKind.Integer, "MCP tools past this many are deferred: the model loads the ones it needs with find_tools instead of getting every schema in every request. 0 never defers.",
+            c => Int(c.Repl.DeferTools), Int(fuseraft.Infrastructure.Tools.DeferredTools.DefaultThreshold), 0, 10_000),
         new("repl.noBanner",  SettingKind.Bool, "Start the terminal REPL without its banner.", c => Bool(c.Repl.NoBanner), "false"),
         new("repl.verbose",   SettingKind.Bool, "Show debug-level log output.", c => Bool(c.Repl.Verbose), "false"),
         new("repl.safeMode",  SettingKind.Bool, "Start every chat in /safe-mode.", c => Bool(c.Repl.SafeModeDefault), "false"),
         new("repl.yolo",      SettingKind.Bool, "Start every chat as if --yolo were passed: no approval prompts and no sandbox.", c => Bool(c.Repl.Yolo), "false"),
+        new("repl.sandbox",   SettingKind.Choice, "Where shell commands run: path (here, confined to the launch folder) or container (in a podman or docker container with the folder mounted).",
+            c => c.Repl.Sandbox, "path", Choices: ["path", "container"]),
+        new("repl.sandboxImage", SettingKind.Text, "Image for the shell container. Empty uses the image in the project's .devcontainer/devcontainer.json, or a general image without language toolchains.",
+            c => c.Repl.SandboxImage),
+        new("repl.sandboxNetwork", SettingKind.Bool, "Give the shell container a network, for package installs.", c => Bool(c.Repl.SandboxNetwork), "false"),
+        new("repl.sandboxRuntime", SettingKind.Choice, "Container runtime for the shell container. Empty uses podman when it's installed, else docker.",
+            c => c.Repl.SandboxRuntime, Choices: ["podman", "docker"]),
         new("repl.autoCompact", SettingKind.Bool, "Compact the conversation automatically at the threshold, instead of only warning.", c => Bool(c.Repl.AutoCompact), "true"),
         new("repl.resumeReplayTurns", SettingKind.Integer, "Recent turns re-displayed when a chat is resumed. 0 turns this off.",
             c => Int(c.Repl.ResumeReplayTurns), "3", 0) { Clearable = false },
@@ -90,6 +103,9 @@ public static class SettingsCatalog
         new("skillCuration.enabled", SettingKind.Bool, "After a successful orchestration session, save reusable procedures from it as skills.", c => Bool(c.SkillCuration?.Enabled), "false"),
         new("files.trackedFiles", SettingKind.Integer, "Recently read or written files checked for changes around each tool call. Lower it on a slow network share; 0 turns change tracking off.",
             c => Int(c.Files?.TrackedFiles), Int(FilesConfig.DefaultTrackedFiles), 0, FilesConfig.MaxTrackedFiles),
+        new("context.policy", SettingKind.Choice,
+            "adaptive scales limits to the model's window, trims by use and when the cache is cold, and tunes itself as the chat goes; fixed keeps the old constant limits.",
+            c => c.Context?.Policy, ContextConfig.Adaptive, Choices: [ContextConfig.Adaptive, ContextConfig.Fixed]),
         new("skills.searchDepth", SettingKind.Integer, "Directory levels scanned inside each skill for resources and scripts.",
             c => Int(c.Skills?.SearchDepth), Int(SkillsConfig.DefaultSearchDepth), 1, SkillsConfig.MaxSearchDepth),
 
@@ -111,8 +127,32 @@ public static class SettingsCatalog
         new("subagent.delegateTimeoutMinutes", SettingKind.Integer, "Time limit for /delegate, in minutes.", c => Int(c.Subagent?.DelegateTimeoutMinutes), "15", 1, SubagentConfig.MaxTimeoutMinutes),
     ];
 
-    public static SettingInfo? Find(string key) =>
-        All.FirstOrDefault(s => s.Key.Equals(key.Trim(), StringComparison.OrdinalIgnoreCase));
+    /// <summary>The prefix of a header sent with requests to <c>provider.endpoint</c>: <c>provider.headers.x-litellm-tags</c>.</summary>
+    public const string HeaderPrefix = "provider.headers.";
+
+    public static SettingInfo? Find(string key)
+    {
+        key = key.Trim();
+        if (HeaderName(key) is { } name)
+            return Header(name);
+        return All.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The header a <c>provider.headers.&lt;name&gt;</c> key names, or null for any other key.</summary>
+    public static string? HeaderName(string key) =>
+        key.StartsWith(HeaderPrefix, StringComparison.OrdinalIgnoreCase) && key.Length > HeaderPrefix.Length
+            ? key[HeaderPrefix.Length..]
+            : null;
+
+    /// <summary>The setting for one header: any name, so it's not in <see cref="All"/>.</summary>
+    public static SettingInfo Header(string name) =>
+        new(HeaderPrefix + name, SettingKind.Text,
+            $"The {name} header, sent with every request to provider.endpoint. ${{VAR}} reads an environment variable. \"\" removes it.",
+            c => c.Headers.GetValueOrDefault(name));
+
+    /// <summary>Every setting with the headers <paramref name="config"/> sets, for listing.</summary>
+    public static IEnumerable<SettingInfo> AllFor(UserConfig config) =>
+        All.Concat(config.Headers.Keys.Order(StringComparer.OrdinalIgnoreCase).Select(Header));
 
     static string? Blank(string? v) => string.IsNullOrEmpty(v) ? null : v;
     static string? Int(int? v) => v?.ToString(CultureInfo.InvariantCulture);

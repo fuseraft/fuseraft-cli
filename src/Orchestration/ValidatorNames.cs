@@ -10,7 +10,6 @@ public static class ValidatorNames
     public const string RequireReviewJudgement         = "RequireReviewJudgement";
     public const string RequireAcceptanceCriteriaPassed = "RequireAcceptanceCriteriaPassed";
     public const string BlockOnConsecutiveFail         = "BlockOnConsecutiveFail";
-    public const string ArchitectureValidator          = "ArchitectureValidator";
     public const string RequireSessionContextWrite     = "RequireSessionContextWrite";
 
     // Synthetic name emitted into ValidatorStuckException / event logs

@@ -68,6 +68,11 @@ public static class TeamSchema
                     Ref("agent")),
             },
         };
+        props["version"] = new JsonObject
+        {
+            ["enum"] = new JsonArray(TeamConfigLoader.FormatVersion),
+            ["description"] = "The team file format. Optional: a file without it is read as version 1.",
+        };
         props["flow"]     = Flow();
         props["advanced"] = Subset(Export<OrchestrationConfig>(), TeamCompiler.AdvancedTopLevel,
             "Opt-in layers (compaction, verifier, telemetry, ...).");
@@ -122,20 +127,7 @@ public static class TeamSchema
             ["additionalProperties"] = false,
         };
 
-        var flows = new JsonArray(steps);
-        foreach (var (name, schema) in new (string, JsonObject)[]
-        {
-            ("magentic",      Export<MagenticManagerConfig>()),
-            ("adversarial",   Export<AdversarialConfig>()),
-            ("mapreduce",     Export<MapReduceConfig>()),
-            ("scattergather", Export<ScatterGatherConfig>()),
-        })
-        {
-            ((JsonObject)schema["properties"]!)["pattern"] = new JsonObject { ["const"] = name };
-            schema["required"] = new JsonArray("pattern");
-            flows.Add(schema);
-        }
-        return new JsonObject { ["description"] = "Either start + steps, or a pattern with its fields.", ["anyOf"] = flows };
+        return steps;
     }
 
     private static JsonObject Edge()
@@ -166,6 +158,8 @@ public static class TeamSchema
             ["merge"]       = Export<MergeConfig>(),
             ["maxRevisits"] = new JsonObject { ["type"] = "integer" },
             ["approve"]     = new JsonObject { ["type"] = "boolean", ["description"] = "Ask a person before the handoff takes effect." },
+            ["each"]        = new JsonObject { ["type"] = "string", ["description"] = "Run the to agent once per item of this list, in parallel: an artifact, or artifact.field." },
+            ["maxConcurrency"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["description"] = "With each: most items running at once (default 4; 0 is unlimited)." },
         };
         foreach (var field in TeamCompiler.EdgeFields)
             if (props[field] is null) throw new InvalidOperationException($"TeamSchema: edge field '{field}' has no schema.");

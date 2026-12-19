@@ -47,5 +47,4 @@ public sealed class NonInteractiveHumanApprovalService : IHumanApprovalService
 
     public Task<string?> PromptPostSessionAsync() => Task.FromResult<string?>(null);
 
-    public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
 }

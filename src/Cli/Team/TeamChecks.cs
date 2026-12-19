@@ -5,8 +5,11 @@ using fuseraft.Orchestration;
 
 namespace fuseraft.Cli.Team;
 
-/// <summary>A compiled gate: the predicates the engine runs and the sentence the agent is told.</summary>
-internal sealed record CompiledCheck(List<ContractPredicate> Predicates, string Description);
+/// <summary>
+/// A compiled gate: the predicates the engine runs, the sentence the agent is told, and, for a gate that
+/// parses what the agent writes, the exact format it needs.
+/// </summary>
+internal sealed record CompiledCheck(List<ContractPredicate> Predicates, string Description, string? Guidance = null);
 
 /// <summary>The built-in checks a <c>Requires:</c> list accepts, and how each compiles to engine predicates.</summary>
 internal static class TeamChecks
@@ -22,10 +25,23 @@ internal static class TeamChecks
         ["anyFileWritten"]           = ["fallback"],
         ["reviewJudgement"]          = [],
         ["acceptanceCriteriaPassed"] = [],
-        ["architecture"]             = [],
         ["sessionContextWritten"]    = [],
         ["noRepeatedShellFailures"]  = [],
     };
+
+    // Format version 1 reserves these, so an artifact can't take one. A check added later never invalidates a file:
+    // an artifact that already has its name keeps it, and a bare name in requires: still means the artifact.
+    private static readonly HashSet<string> ReservedV1 = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "fileExists", "filesWritten", "checklistComplete", "commandSucceeded", "testReport", "relatedTestsPass",
+        "anyFileWritten", "reviewJudgement", "acceptanceCriteriaPassed", "sessionContextWritten", "noRepeatedShellFailures",
+    };
+
+    /// <summary>True when an artifact can't be called <paramref name="name"/>: it is a check name team format 1 reserves.</summary>
+    public static bool IsReserved(string name) => ReservedV1.Contains(name);
+
+    /// <summary>The options <paramref name="check"/> takes.</summary>
+    public static IReadOnlyList<string> OptionsOf(string check) => Options[check];
 
     /// <summary>Names of every built-in check, for error messages and docs.</summary>
     public static IEnumerable<string> Names => Options.Keys;
@@ -132,24 +148,26 @@ internal static class TeamChecks
                 var hasAssertions = OptBool("hasAssertions", true);
                 return new([new() { Type = PredicateType(check), Path = artifact.Path, NoFailures = noFailures, HasAssertions = hasAssertions }],
                     $"`{artName}` exists" + (noFailures ? ", reports no failures" : "") +
-                    (hasAssertions ? ", and every PASS cites a command you actually ran" : ""));
+                    (hasAssertions ? ", and every PASS cites a command you actually ran" : ""),
+                    hasAssertions ? TestReportGuidance(artName) : null);
             }
             case "relatedTestsPass":
                 state.NeedsTestSelector(at);
                 return new([new() { Type = PredicateType(check) }], "the tests related to the files you changed pass");
             case "anyFileWritten":
-                return Validator(ValidatorNames.RequireWriteFile, Opt("fallback"), "you wrote at least one file this turn");
+                return Validator(ValidatorNames.RequireWriteFile, Opt("fallback"), "you wrote at least one file since you took over");
             case "reviewJudgement":
                 if (Text() is { } reviewArt) NoteBriefArtifact(reviewArt, team, at, state, check);
-                return Validator(ValidatorNames.RequireReviewJudgement, null, "your review states a verdict backed by evidence");
+                return Validator(ValidatorNames.RequireReviewJudgement, null, "your review states a verdict backed by evidence") with
+                {
+                    Guidance = ReviewJudgementGuidance,
+                };
             case "acceptanceCriteriaPassed":
             {
                 var art = Required(Text(), check, "the brief's artifact name", at);
                 NoteBriefArtifact(art, team, at, state, check);
                 return Validator(ValidatorNames.RequireAcceptanceCriteriaPassed, null, $"every acceptance criterion in `{art}` has passed");
             }
-            case "architecture":
-                return Validator(ValidatorNames.ArchitectureValidator, null, "the change respects the project's architecture rules");
             case "sessionContextWritten":
                 return Validator(ValidatorNames.RequireSessionContextWrite, null, "you wrote a session context summary with session_context_write");
             case "noRepeatedShellFailures":
@@ -157,6 +175,25 @@ internal static class TeamChecks
         }
         throw new TeamConfigException($"{at}: unknown check '{check}'.");
     }
+
+    // RequireReviewJudgementValidator parses this mechanically; looser wording let models drift from the
+    // shape and fail the same gate on every retry.
+    private const string ReviewJudgementGuidance =
+        "Your review verdict: before you hand off, end your reply with a fenced ```json block (not prose) shaped " +
+        "`{\"review\": [{\"criterion\": \"...\", \"verdict\": \"PASS\", \"evidence\": \"...\"}]}`. " +
+        "Give one entry per acceptance criterion in the brief; fewer entries than criteria fails the check. " +
+        "Each entry needs the criterion, a verdict of exactly PASS or FAIL, and evidence naming what you ran or inspected. " +
+        "If you hand off without writing that reply text, pass the same JSON as handoff's `report` argument; a review " +
+        "written only in your reasoning can't be checked. " +
+        "Any PASS needs a shell_run that succeeded since you took over. " +
+        "If any criterion is FAIL, don't approve: take the route that sends the work back.";
+
+    // The engine matches each claimed command against the commands that really ran; a Tester that ran one
+    // command for the whole suite but wrote a narrower per-test command on each row tripped it on every row.
+    private static string TestReportGuidance(string artName) =>
+        $"Commands in `{artName}`: each result's command must be the exact shell command you ran for it, copied verbatim. " +
+        "If one command covered several results (a whole test file or folder), repeat that same command on each of them. " +
+        "A narrower command you never ran, such as one with a single test's selector added, counts as fabricated and fails the check.";
 
     private static CompiledCheck Validator(string name, string? pattern, string description) =>
         new([new() { Type = "Validator", Validator = name, Pattern = pattern }], description);

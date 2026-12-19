@@ -2,9 +2,12 @@ using System.Text.Json;
 
 namespace fuseraft.Core.Models.Team;
 
-/// <summary>Root of a v2 team file: agents, the artifacts they exchange, and the flow between them.</summary>
+/// <summary>Root of a team file: agents, the artifacts they exchange, and the flow between them.</summary>
 public sealed record TeamConfig
 {
+    /// <summary>The team file format the file is written in; only 1 exists, and a file without it is read as 1.</summary>
+    public int? Version { get; init; }
+
     /// <summary>Team name, shown in session output.</summary>
     public string Team { get; init; } = string.Empty;
 
@@ -20,7 +23,7 @@ public sealed record TeamConfig
     /// <summary>Agents keyed by name: an inline map, or the path of a markdown agent file.</summary>
     public Dictionary<string, TeamAgentConfig> Agents { get; init; } = [];
 
-    /// <summary>Either <c>Start</c> + <c>Steps</c>, or a <c>Pattern</c> with its fields.</summary>
+    /// <summary><c>Start</c> + <c>Steps</c>: a state machine of agents and gated edges.</summary>
     public JsonElement Flow { get; init; }
 
     /// <summary>Hard caps on a run.</summary>
@@ -46,7 +49,7 @@ public sealed record ArtifactConfig
     public JsonElement? Shape { get; init; }
 }
 
-/// <summary>One agent in a v2 team file.</summary>
+/// <summary>One agent in a team file.</summary>
 public sealed record TeamAgentConfig
 {
     /// <summary>One-line description of what the agent does.</summary>

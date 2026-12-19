@@ -5,6 +5,7 @@ using Microsoft.Extensions.FileSystemGlobbing;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using fuseraft.Core;
+using fuseraft.Infrastructure.Tools;
 
 namespace fuseraft.Infrastructure.Plugins;
 
@@ -165,35 +166,44 @@ public sealed class SearchPlugin
             return PluginResult.Error($"Invalid regex pattern: {ex.Message}");
         }
 
+        var scanLimit = ToolOutputSpill.ScanLimit(maxResults);
         var sb = new StringBuilder();
+        var full = scanLimit > maxResults ? new StringBuilder() : null;
         int totalMatches = 0;
         int filesWithMatches = 0;
         int skippedFiles = 0;
 
         foreach (var file in targets)
         {
-            if (totalMatches >= maxResults) break;
+            if (totalMatches >= scanLimit) break;
 
             if (!TryReadLines(file, out var lines)) { skippedFiles++; continue; }  // skip unreadable/binary files
 
-            var fileMatches = new List<string>();
+            var fileMatches = new List<(string Text, bool Shown)>();
 
-            for (int i = 0; i < lines.Length && totalMatches < maxResults; i++)
+            for (int i = 0; i < lines.Length && totalMatches < scanLimit; i++)
             {
                 var excerpts = Excerpts(lines[i], regex);
                 if (excerpts.Count == 0) continue;
 
                 foreach (var excerpt in excerpts)
-                    fileMatches.Add($"  L{i + 1}: {excerpt}");
+                    fileMatches.Add(($"  L{i + 1}: {excerpt}", totalMatches < maxResults));
                 totalMatches++;
             }
 
-            if (fileMatches.Count > 0)
+            if (fileMatches.Count == 0) continue;
+            if (fileMatches[0].Shown)
             {
                 filesWithMatches++;
                 sb.AppendLine(file);
+                foreach (var match in fileMatches.Where(m => m.Shown))
+                    sb.AppendLine(match.Text);
+            }
+            if (full is not null)
+            {
+                full.AppendLine(file);
                 foreach (var match in fileMatches)
-                    sb.AppendLine(match);
+                    full.AppendLine(match.Text);
             }
         }
 
@@ -203,9 +213,9 @@ public sealed class SearchPlugin
             return PluginResult.Info($"No matches found for '{query}' under {resolved}{noMatchNote}.{ScopeNote}");
         }
 
-        var header = $"[RESULTS] {totalMatches} match(es) in {filesWithMatches} file(s)";
-        if (totalMatches >= maxResults)
-            header += " (limit reached — increase maxResults to see more)";
+        var header = $"[RESULTS] {Math.Min(totalMatches, maxResults)} match(es) in {filesWithMatches} file(s)";
+        header += ToolOutputSpill.LimitNote("search_content", $"query={query} directory={directory} filePattern={filePattern}",
+            totalMatches, maxResults, scanLimit, () => $"[RESULTS] {totalMatches} match(es) for '{query}' under {resolved}\n\n" + full!.ToString().TrimEnd());
         if (skippedFiles > 0)
             header += $" ({skippedFiles} unreadable file(s) skipped)";
 
@@ -256,24 +266,29 @@ public sealed class SearchPlugin
             ? "*"
             : $"*{(extension.StartsWith('.') ? extension : '.' + extension)}";
 
+        var scanLimit = ToolOutputSpill.ScanLimit(maxResults);
         var sb = new StringBuilder();
+        var full = scanLimit > maxResults ? new StringBuilder() : null;
         int totalMatches = 0;
         int skippedFiles = 0;
 
         foreach (var file in EnumerateTargets(resolved, filePattern) ?? [])
         {
-            if (totalMatches >= maxResults) break;
+            if (totalMatches >= scanLimit) break;
 
             if (!TryReadLines(file, out var lines)) { skippedFiles++; continue; }
 
-            for (int i = 0; i < lines.Length && totalMatches < maxResults; i++)
+            for (int i = 0; i < lines.Length && totalMatches < scanLimit; i++)
             {
                 var line = lines[i];
                 if (!callSiteRegex.IsMatch(line)) continue;
                 if (defRegex?.IsMatch(line) == true) continue;
 
                 foreach (var excerpt in Excerpts(line, callSiteRegex))
-                    sb.AppendLine($"{file}:L{i + 1}  {excerpt}");
+                {
+                    if (totalMatches < maxResults) sb.AppendLine($"{file}:L{i + 1}  {excerpt}");
+                    full?.AppendLine($"{file}:L{i + 1}  {excerpt}");
+                }
                 totalMatches++;
             }
         }
@@ -284,9 +299,9 @@ public sealed class SearchPlugin
             return PluginResult.Info($"No call sites found for '{symbol}' under {resolved}{note}.{ScopeNote}");
         }
 
-        var header = $"[RESULTS] {totalMatches} call site(s) found for '{symbol}'";
-        if (totalMatches >= maxResults)
-            header += " (limit reached — increase maxResults to see more)";
+        var header = $"[RESULTS] {Math.Min(totalMatches, maxResults)} call site(s) found for '{symbol}'";
+        header += ToolOutputSpill.LimitNote("search_callers", $"symbol={symbol} directory={directory}",
+            totalMatches, maxResults, scanLimit, () => $"[RESULTS] {totalMatches} call site(s) of '{symbol}' under {resolved}:\n\n" + full!.ToString().TrimEnd());
         if (skippedFiles > 0)
             header += $" ({skippedFiles} unreadable file(s) skipped)";
 
@@ -328,23 +343,28 @@ public sealed class SearchPlugin
             ? "*"
             : $"*{(extension.StartsWith('.') ? extension : '.' + extension)}";
 
+        var scanLimit = ToolOutputSpill.ScanLimit(maxResults);
         var sb = new StringBuilder();
+        var full = scanLimit > maxResults ? new StringBuilder() : null;
         int totalMatches = 0;
         int skippedFiles = 0;
 
         foreach (var file in EnumerateTargets(resolved, filePattern) ?? [])
         {
-            if (totalMatches >= maxResults) break;
+            if (totalMatches >= scanLimit) break;
 
             if (!TryReadLines(file, out var lines)) { skippedFiles++; continue; }
 
-            for (int i = 0; i < lines.Length && totalMatches < maxResults; i++)
+            for (int i = 0; i < lines.Length && totalMatches < scanLimit; i++)
             {
                 var excerpts = Excerpts(lines[i], regex);
                 if (excerpts.Count == 0) continue;
 
                 foreach (var excerpt in excerpts)
-                    sb.AppendLine($"{file}:L{i + 1}  {excerpt}");
+                {
+                    if (totalMatches < maxResults) sb.AppendLine($"{file}:L{i + 1}  {excerpt}");
+                    full?.AppendLine($"{file}:L{i + 1}  {excerpt}");
+                }
                 totalMatches++;
             }
         }
@@ -355,7 +375,9 @@ public sealed class SearchPlugin
             return PluginResult.Info($"No definition found for '{symbol}' under {resolved}{noMatchNote}.{ScopeNote}");
         }
 
-        var header = $"[RESULTS] {totalMatches} definition(s) found for '{symbol}'";
+        var header = $"[RESULTS] {Math.Min(totalMatches, maxResults)} definition(s) found for '{symbol}'";
+        header += ToolOutputSpill.LimitNote("search_symbol", $"symbol={symbol} directory={directory}",
+            totalMatches, maxResults, scanLimit, () => $"[RESULTS] {totalMatches} definition(s) of '{symbol}' under {resolved}:\n\n" + full!.ToString().TrimEnd());
         if (skippedFiles > 0)
             header += $" ({skippedFiles} unreadable file(s) skipped)";
 

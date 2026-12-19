@@ -33,13 +33,13 @@ public sealed class ReplForkTodoPersistenceTests : IDisposable
         if (Directory.Exists(_tempHome)) Directory.Delete(_tempHome, recursive: true);
     }
 
-    private static ReplSessionContext NewContext() => new(
+    private ReplSessionContext NewContext() => new(
         cwd: "/tmp", sessionId: "source-session", startedAt: DateTime.UtcNow,
         modelId: "test-model", modelConfig: new() { ModelId = "test-model" },
         userCfg: null, client: new StubChatClient(), factory: new ChatClientFactory(),
         keyStore: new UnavailableKeyStore(),
-        emitter: new EventEmitter(Path.Combine(Path.GetTempPath(), $"fuseraft-test-events-{Guid.NewGuid():N}.jsonl")),
-        eventsPath: "unused", memoryStore: MemoryStore.CreateForTest(Path.Combine(Path.GetTempPath(), $"fuseraft-test-mem-{Guid.NewGuid():N}")),
+        emitter: new EventEmitter(Path.Combine(_tempHome, $"events-{Guid.NewGuid():N}.jsonl")),
+        eventsPath: "unused", memoryStore: MemoryStore.CreateForTest(Path.Combine(_tempHome, $"mem-{Guid.NewGuid():N}")),
         toolsByCategory: [], systemPrompt: "test system prompt", pendingSave: false,
         adaptiveTrimTracker: new());
 

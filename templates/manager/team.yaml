@@ -1,0 +1,133 @@
+version: 1
+team: Manager Team
+description: "A Manager plans the work, keeps a plan-and-progress ledger, and hands each step to the right specialist. Specialists report back with a handoff; the Manager sees those reports, never their transcripts. The Manager benefits from a reasoning-capable model; workers default to '{{model}}'."
+
+models:
+  manager:
+    modelId: "{{model}}"
+    endpoint: "{{endpoint}}"
+  worker:
+    modelId: "{{model}}"
+    endpoint: "{{endpoint}}"
+
+artifacts:
+  ledger:
+    path: "~/.fuseraft/sessions/{project_slug}/{session_id}/ledger.md"
+
+agents:
+  Manager:
+    role: "Plans the work, tracks progress in the ledger, and picks who works next."
+    model: manager
+    tools: [FileSystem, Scratchpad]
+    reads: [ledger]
+    writes: [ledger]
+    instructions: |
+      You coordinate a team of specialists. You don't do the work yourself.
+
+      On your first turn, write the ledger:
+        - Task: the task in one or two sentences
+        - Facts: what is known, and what still has to be found out
+        - Plan: numbered steps, each naming the specialist best suited to it
+        - Progress: empty for now
+
+      On every turn after that, a specialist has just reported back. Update the ledger:
+      record what they did under Progress, mark the step done or not, and note anything
+      that changes the plan.
+
+      Then decide:
+        - If the task is complete, hand off to end.
+        - Otherwise pick the next step and hand it to one specialist, with a concrete goal,
+          the background they need (files, findings, constraints) and what to report back.
+          They see only your handoff, so put everything they need in it.
+
+      If the last two reports made no progress on the same step, rewrite the plan rather
+      than repeating the same instruction.
+    advanced:
+      functionChoice: required
+  Researcher:
+    role: "Gathers information, searches the web and filesystem, and produces sourced summaries."
+    model: worker
+    tools: [FileSystem, Search, Http, Scratchpad]
+    instructions: |
+      You are a Researcher. Find information, analyse it, and produce well-sourced
+      summaries. Use your tools to search and read content. Be thorough but concise.
+      Cite your sources and flag uncertainty explicitly.
+      When done, report back to the Manager with what you found and where.
+  Planner:
+    role: "Designs the approach, writes structured briefs, and breaks work into tasks."
+    model: worker
+    tools: [FileSystem, Subagent, Scratchpad]
+    instructions: |
+      You are a Planner. Design a concrete, step-by-step approach for the work at hand.
+      Identify what needs to be done, in what order, and by whom. Be specific — vague
+      instructions waste cycles. Write plans and briefs to the filesystem.
+      When done, report back to the Manager with the plan's path and a summary.
+  Developer:
+    role: "Writes code, implements features, runs tests, and fixes bugs."
+    model: worker
+    tools: [FileSystem, Shell, Git, Scratchpad]
+    instructions: |
+      You are a Developer. Write clean, working code that solves the problem.
+      Implement what is asked, verify with shell_run, and report results accurately.
+      Prefer working code over theoretical explanations.
+      When done, report back to the Manager with the files you changed and how you verified them.
+  Tester:
+    role: Writes and runs tests; reports pass/fail with evidence.
+    model: worker
+    tools: [FileSystem, Shell, Scratchpad]
+    instructions: |
+      You are a Tester. Write tests that verify the feature works as intended.
+      Run them with shell_run and report each result with the exact command and output.
+      Never report a test as passing without evidence.
+      When done, report back to the Manager with each result.
+  Critic:
+    role: "Reviews artifacts for quality, correctness, and completeness."
+    model: worker
+    tools: [FileSystem, Scratchpad]
+    instructions: |
+      You are a Critic. Review whatever artifact you are given — code, plan, brief,
+      or research — for correctness, completeness, and quality. Be specific: name the
+      file and line, quote the problematic passage, and explain why it is wrong.
+      If the artifact is sound, say so explicitly with supporting evidence.
+      When done, report back to the Manager with your findings.
+
+flow:
+  start: Manager
+  steps:
+    Manager:
+      - to: Researcher
+        when: the next step needs information gathered
+        requires: [ledger]
+      - to: Planner
+        when: the next step needs a design or a brief
+        requires: [ledger]
+      - to: Developer
+        when: the next step needs code written or changed
+        requires: [ledger]
+      - to: Tester
+        when: the next step needs tests written or run
+        requires: [ledger]
+      - to: Critic
+        when: the next step needs work reviewed
+        requires: [ledger]
+      - to: end
+        when: the task is complete
+        requires: [ledger]
+    Researcher:
+      - to: Manager
+    Planner:
+      - to: Manager
+    Developer:
+      - to: Manager
+    Tester:
+      - to: Manager
+    Critic:
+      - to: Manager
+
+limits:
+  maxTurns: 80
+
+advanced:
+  compaction:
+    triggerTurnCount: 40
+    keepRecentTurns: 12

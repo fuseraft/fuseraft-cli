@@ -1,3 +1,4 @@
+using fuseraft.Core.Interfaces;
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.Extensions.AI;
@@ -280,6 +281,13 @@ public sealed class ReplStdinPump
     /// </summary>
     internal async Task<bool> ReadApprovalResponseAsync(Action? ask = null) => await TryReadApprovalResponseAsync(ask) ?? false;
 
+    /// <summary>
+    /// Like <see cref="ReadApprovalResponseAsync"/>, but also reads the optional <c>answer</c>
+    /// (<c>"always"</c> or <c>"never"</c>) a client sends when the request offered one. Denied on anything else.
+    /// </summary>
+    internal async Task<ApprovalAnswer> ReadApprovalAnswerAsync(Action? ask = null) =>
+        await ReadAnswerAsync("approval_response", ask, CancellationToken.None) is { } line ? ExtractApprovalAnswer(line) : ApprovalAnswer.No;
+
     /// <summary>Like <see cref="ReadApprovalResponseAsync"/>, but null when stdin closed before an answer arrived.</summary>
     internal async Task<bool?> TryReadApprovalResponseAsync(Action? ask = null) =>
         await ReadAnswerAsync("approval_response", ask, CancellationToken.None) is { } line ? ExtractApproval(line) : null;
@@ -306,6 +314,29 @@ public sealed class ReplStdinPump
         }
         catch { }
         return null;
+    }
+
+    /// <summary>
+    /// The answer in an <c>approval_response</c>: <c>approved</c> decides yes or no, and <c>answer</c> may widen it to
+    /// always (with <c>approved:true</c>) or never (with <c>approved:false</c>). An <c>answer</c> that contradicts
+    /// <c>approved</c> is ignored, and a malformed line is a no.
+    /// </summary>
+    internal static ApprovalAnswer ExtractApprovalAnswer(string line)
+    {
+        var approved = ExtractApproval(line);
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            if (doc.RootElement.TryGetProperty("answer", out var answerEl) && answerEl.ValueKind == JsonValueKind.String)
+                return (answerEl.GetString(), approved) switch
+                {
+                    ("always", true) => ApprovalAnswer.Always,
+                    ("never", false) => ApprovalAnswer.Never,
+                    _ => approved ? ApprovalAnswer.Yes : ApprovalAnswer.No,
+                };
+        }
+        catch { }
+        return approved ? ApprovalAnswer.Yes : ApprovalAnswer.No;
     }
 
     internal static bool ExtractApproval(string line)

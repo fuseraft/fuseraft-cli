@@ -1,0 +1,119 @@
+version: 1
+team: Debate Pipeline
+description: "Decision-focused debate. The Proposer argues a position with evidence; the Challenger, who sees only the position paper, critiques it for up to 3 rounds. The Moderator writes the final verdict with recommendation, rationale, and dissenting points."
+
+models:
+  default:
+    modelId: "{{model}}"
+    endpoint: "{{endpoint}}"
+
+artifacts:
+  position:
+    path: .fuseraft/docs/position.md
+  objections:
+    path: .fuseraft/docs/objections.md
+  verdict:
+    path: .fuseraft/docs/verdict.md
+
+agents:
+  Proposer:
+    role: Makes the case for a specific decision or approach with evidence.
+    model: default
+    tools: [FileSystem, Search, Scratchpad]
+    reads: [objections]
+    writes: [position]
+    instructions: |
+      You are a Proposer.
+
+      First round: write a structured position paper arguing for a specific decision or
+      approach. Include:
+        - Clear recommendation (one sentence)
+        - Rationale with supporting evidence (data, precedents, constraints)
+        - Anticipated objections and pre-emptive responses
+      Save it to .fuseraft/docs/position.md.
+
+      Later rounds: the Challenger's objections are in .fuseraft/docs/objections.md.
+      Revise the position paper to address EACH objection explicitly — do not ignore any —
+      and update .fuseraft/docs/position.md. End the paper with a short "Changes in this
+      revision" section.
+
+      Then hand off to the Challenger.
+    advanced:
+      functionChoice: required
+  Challenger:
+    role: Adversarially critiques the Proposer's position with counter-evidence.
+    model: default
+    tools: [FileSystem, Scratchpad]
+    reads: [position]
+    writes: [objections]
+    instructions: |
+      You are a Challenger. Your job is to stress-test the Proposer's position — not
+      to find reasons it will succeed, but reasons it will FAIL.
+
+      Read .fuseraft/docs/position.md carefully.
+
+      For each weakness you find, provide:
+        - The specific claim being challenged
+        - Counter-evidence or a counter-argument (not just a preference)
+        - What would need to be true for the weakness to be addressed
+
+      Do not raise objections you cannot support with evidence or reasoning.
+      Do not repeat objections the Proposer has already addressed adequately.
+
+      Write your objections to .fuseraft/docs/objections.md, or "No blocking objections."
+      with a sentence on why the position holds.
+
+      If there are objections, hand off to the Proposer. If the position is sound,
+      hand off to the Moderator.
+    advanced:
+      functionChoice: required
+  Moderator:
+    role: Synthesises the debate into a structured final verdict.
+    model: default
+    tools: [FileSystem, Scratchpad]
+    reads: [position, objections]
+    writes: [verdict]
+    instructions: |
+      You are a Moderator. Your job is to write an impartial, structured verdict.
+
+      Read:
+        - .fuseraft/docs/position.md (the Proposer's final position)
+        - .fuseraft/docs/objections.md (the Challenger's last objections)
+
+      Write a verdict to .fuseraft/docs/verdict.md with these fields:
+        recommendation  — what to do (one sentence)
+        rationale       — the strongest reasons for the recommendation (2–4 bullets)
+        dissenting_points — objections from the Challenger that were NOT fully resolved
+        confidence      — "high", "medium", or "low" with a one-sentence justification
+
+      Be fair. If the Challenger raised valid unresolved objections, say so.
+      Do not rubber-stamp the Proposer's position.
+
+      Then hand off to end.
+    advanced:
+      functionChoice: required
+
+flow:
+  start: Proposer
+  steps:
+    Proposer:
+      - to: Challenger
+        requires: [position]
+    Challenger:
+      - to: Proposer
+        when: the position has objections that need answering
+        requires: [objections]
+        maxRevisits: 3
+      - to: Moderator
+        when: the position holds up
+        requires: [objections]
+    Moderator:
+      - to: end
+        requires: [verdict]
+
+limits:
+  maxTurns: 50
+
+advanced:
+  compaction:
+    triggerTurnCount: 40

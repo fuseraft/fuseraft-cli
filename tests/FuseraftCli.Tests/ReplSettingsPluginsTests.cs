@@ -12,24 +12,13 @@ public sealed class ReplSettingsPluginsTests
 
     // ── null / empty ─────────────────────────────────────────────────────────
 
-    [Fact]
-    public void EnabledPlugins_NullPlugins_ReturnsEmptySet()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void EnabledPlugins_NullOrBlank_ReturnsEmptySet(string? plugins)
     {
-        var set = With(null).EnabledPlugins;
-        Assert.Empty(set);
-    }
-
-    [Fact]
-    public void EnabledPlugins_EmptyString_ReturnsEmptySet()
-    {
-        var set = With("").EnabledPlugins;
-        Assert.Empty(set);
-    }
-
-    [Fact]
-    public void EnabledPlugins_WhitespaceOnly_ReturnsEmptySet()
-    {
-        var set = With("   ").EnabledPlugins;
+        var set = With(plugins).EnabledPlugins;
         Assert.Empty(set);
     }
 

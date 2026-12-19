@@ -76,27 +76,20 @@ public interface IHumanApprovalService
     Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent);
 
     /// <summary>
-    /// <see cref="PromptShellCommandAsync(string)"/>, also offering "always" for what <paramref name="alwaysLabel"/>
-    /// describes ("commands using npm") when it isn't null. Services with no way to offer it answer yes or no.
+    /// <see cref="PromptShellCommandAsync(string)"/>, also offering what <paramref name="offer"/> holds: "always" or
+    /// "never" for a kind of action ("commands using npm"), and why a policy asks. Services with no way to offer
+    /// them answer yes or no.
     /// </summary>
-    async Task<ApprovalAnswer> PromptShellCommandAsync(string command, string? alwaysLabel) =>
+    async Task<ApprovalAnswer> PromptShellCommandAsync(string command, ApprovalOffer offer) =>
         await PromptShellCommandAsync(command) ? ApprovalAnswer.Yes : ApprovalAnswer.No;
 
-    /// <summary><see cref="PromptToolActionAsync(string, string, string)"/>, also offering "always" when <paramref name="alwaysLabel"/> isn't null.</summary>
-    async Task<ApprovalAnswer> PromptToolActionAsync(string plugin, string action, string detail, string? alwaysLabel) =>
+    /// <summary><see cref="PromptToolActionAsync(string, string, string)"/>, also offering what <paramref name="offer"/> holds.</summary>
+    async Task<ApprovalAnswer> PromptToolActionAsync(string plugin, string action, string detail, ApprovalOffer offer) =>
         await PromptToolActionAsync(plugin, action, detail) ? ApprovalAnswer.Yes : ApprovalAnswer.No;
 
-    /// <summary><see cref="PromptFileWriteAsync(string, string, string, string)"/>, also offering "always" when <paramref name="alwaysLabel"/> isn't null.</summary>
-    async Task<ApprovalAnswer> PromptFileWriteAsync(string action, string path, string oldContent, string newContent, string? alwaysLabel) =>
+    /// <summary><see cref="PromptFileWriteAsync(string, string, string, string)"/>, also offering what <paramref name="offer"/> holds.</summary>
+    async Task<ApprovalAnswer> PromptFileWriteAsync(string action, string path, string oldContent, string newContent, ApprovalOffer offer) =>
         await PromptFileWriteAsync(action, path, oldContent, newContent) ? ApprovalAnswer.Yes : ApprovalAnswer.No;
-
-    /// <summary>
-    /// Prompts the human operator to review a Magentic manager-generated plan.
-    /// Called when <c>Selection.Magentic.EnablePlanReview</c> is true.
-    /// Returns null to approve the plan as-is, or a non-empty string as revision feedback
-    /// which is fed back to the manager for replanning.
-    /// </summary>
-    Task<string?> PromptPlanReviewAsync(string planText);
 
     /// <summary>False where no one can answer a question (piped stdin, the webview, serve), so the ask_user tool isn't offered.</summary>
     bool CanAskQuestions => false;
@@ -110,5 +103,18 @@ public interface IHumanApprovalService
         Task.FromResult<string?>(null);
 }
 
-/// <summary>How an approval was answered: no, yes this once, or yes from now on for what the prompt's "always" covers.</summary>
-public enum ApprovalAnswer { No, Yes, Always }
+/// <summary>
+/// How an approval was answered: no, yes this once, yes from now on for what the prompt's "always" covers, or no from
+/// now on for what its "never" covers.
+/// </summary>
+public enum ApprovalAnswer { No, Yes, Always, Never }
+
+/// <summary>
+/// What an approval prompt offers besides yes and no. <paramref name="Always"/> and <paramref name="Never"/> describe
+/// what each answer would cover ("commands using npm"), null when that answer isn't offered. <paramref name="Reason"/>
+/// is why an approval policy asked, null when no policy is set.
+/// </summary>
+public sealed record ApprovalOffer(string? Always = null, string? Never = null, string? Reason = null)
+{
+    public static readonly ApprovalOffer None = new();
+}

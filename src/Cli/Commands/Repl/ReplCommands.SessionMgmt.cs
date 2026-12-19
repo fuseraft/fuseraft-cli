@@ -59,7 +59,8 @@ internal static partial class ReplCommands
             todoItems:       ctx.Todo?.Snapshot() is { Count: > 0 } todoItems ? [.. todoItems] : null,
             goal:            ctx.LastGoal?.ToSaved(),
             title:           ctx.Title,
-            autoTitle:       ctx.AutoTitle);
+            autoTitle:       ctx.AutoTitle,
+            profile:         ctx.Profile);
 
         try
         {
@@ -234,6 +235,11 @@ internal static partial class ReplCommands
             AnsiConsole.MarkupLine("[dim]Run /sessions to list available sessions.[/]");
             return CommandResult.Continue;
         }
+        if (snapshot.Bot is { } owner && owner != ctx.Bot)
+        {
+            AnsiConsole.MarkupLine($"[yellow]That's the bot {Markup.Escape(owner)}'s conversation. Talk to it with fuseraft bot chat {Markup.Escape(owner)}.[/]");
+            return CommandResult.Continue;
+        }
 
         // The sandbox, approvals and project instructions were rooted at this REPL's directory at
         // startup and can't move now, so a session from another directory would have its own
@@ -256,7 +262,7 @@ internal static partial class ReplCommands
         // Switch model when the target session used a different one.
         if (!snapshot.ModelId.Equals(ctx.ModelId, StringComparison.OrdinalIgnoreCase))
         {
-            var activeTools = ctx.GetActiveTools();
+            var activeTools = ctx.GetRequestTools();
             var hasTools  = activeTools.Count > 0;
             var newConfig = await ReplFactory.SwitchModelConfigAsync(ctx.Factory, ctx.KeyStore, ctx.ModelConfig, snapshot.ModelId, reasoningEffort: null);
             try
@@ -286,13 +292,16 @@ internal static partial class ReplCommands
 
         // Restore history; keep the current system prompt so memories and AGENTS.md
         // stay fresh (same approach as --resume at startup).
+        await ctx.UpdateSkillCatalogAsync(cancellationToken);
         var restored   = snapshot.RestoreHistory();
         var currentSys = ctx.History.FirstOrDefault(m => m.Role == ChatRole.System);
         if (restored.Count > 0 && restored[0].Role == ChatRole.System && currentSys is not null)
             restored[0] = currentSys;
         ctx.History.Clear();
         FileLedger.Shared.Clear();
+        ctx.AdaptiveTrimTracker.ResetContext();
         ctx.History.AddRange(restored);
+        ctx.RestoreLoadedTools();
 
         ctx.TurnIndex              = snapshot.TurnIndex;
         ctx.PrevTurnTokenEstimate  = 0;
@@ -375,7 +384,7 @@ internal static partial class ReplCommands
 
     private static async Task CmdSessionsAsync(bool jsonMode, CancellationToken cancellationToken)
     {
-        var sessions = await ReplSessionSnapshot.ListAsync(cancellationToken);
+        var sessions = (await ReplSessionSnapshot.ListAsync(cancellationToken)).Where(s => s.Bot is null).ToList();
         if (sessions.Count == 0)
         {
             AnsiConsole.MarkupLine("[dim]No saved sessions found.[/]");

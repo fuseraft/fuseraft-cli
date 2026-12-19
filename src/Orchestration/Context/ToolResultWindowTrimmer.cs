@@ -57,11 +57,21 @@ public static class ToolResultWindowTrimmer
     /// it lists active tool results and superseded (evicted) ones so the model knows
     /// which reads are still available and which must be re-issued with targeted ranges.
     /// </summary>
+    /// <param name="pins">Results the person pinned, which are never evicted.</param>
+    /// <param name="byUse">Evict by use (see <see cref="fuseraft.Infrastructure.Context.ContextUse.CutOrder"/>) rather than oldest first.</param>
+    /// <param name="evictions">
+    /// One agent's evictions across its turns: what an earlier turn evicted stays evicted with the same tombstone, and an
+    /// eviction goes down to a low-water mark, so the agent's request prefix changes only when a new batch is evicted.
+    /// The manifest is returned only for a call that evicted something new.
+    /// </param>
     public static (IList<ChatMessage> Messages, string? Manifest) ApplyWithManifest(
         IList<ChatMessage> context,
-        ContextBudgetConfig budget)
+        ContextBudgetConfig budget,
+        fuseraft.Infrastructure.Context.ContextPins? pins = null,
+        bool byUse = false,
+        ToolResultEvictions? evictions = null)
     {
-        var (trimmed, callLabels, evicted) = ApplyCore(context, budget);
+        var (trimmed, callLabels, evicted) = ApplyCore(context, budget, pins, byUse, evictions);
         if (!evicted) return (trimmed, null);
 
         var activeCount = 0;
@@ -107,11 +117,12 @@ public static class ToolResultWindowTrimmer
         return (trimmed, sb.ToString().TrimEnd());
     }
 
-    // Returns (trimmed list, callLabels map, evicted flag).
-    // When evicted is false, trimmed is the same reference as context and callLabels holds
-    // the map built during the scan (useful to ApplyWithManifest without a second pass).
+    // Returns (trimmed list, callLabels map, evicted flag). The flag is true only when this call evicted something new;
+    // the list can still carry earlier evictions' tombstones when it's false.
     private static (IList<ChatMessage> Trimmed, Dictionary<string, string> CallLabels, bool Evicted)
-        ApplyCore(IList<ChatMessage> context, ContextBudgetConfig budget)
+        ApplyCore(IList<ChatMessage> context, ContextBudgetConfig budget,
+            fuseraft.Infrastructure.Context.ContextPins? pins = null, bool byUse = false,
+            ToolResultEvictions? evictions = null)
     {
         if (budget.MaxToolResultTokens <= 0) return (context, [], false);
 
@@ -119,6 +130,7 @@ public static class ToolResultWindowTrimmer
         var resultMessages = new List<(int MsgIdx, int EstTokens)>();
         int totalEstTokens = 0;
         var callLabels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var hasEarlierEviction = false;
 
         for (int i = 0; i < context.Count; i++)
         {
@@ -128,41 +140,68 @@ public static class ToolResultWindowTrimmer
                 if (call.CallId is not null)
                     callLabels[call.CallId] = FormatCallLabel(call);
 
-            int resultChars = msg.Contents
-                .OfType<FunctionResultContent>()
-                .Sum(fr => fr.Result?.ToString()?.Length ?? 0);
+            int resultChars = 0;
+            var allEvicted = true;
+            foreach (var fr in msg.Contents.OfType<FunctionResultContent>())
+            {
+                if (evictions?.TryGet(fr.CallId, out var stone) == true)
+                {
+                    resultChars += stone.Length;
+                    hasEarlierEviction = true;
+                }
+                else
+                {
+                    resultChars += fr.Result?.ToString()?.Length ?? 0;
+                    allEvicted = false;
+                }
+            }
             if (resultChars > 0)
             {
                 int est = resultChars / CharsPerToken;
-                resultMessages.Add((i, est));
+                if (!allEvicted) resultMessages.Add((i, est));
                 totalEstTokens += est;
             }
         }
 
-        // Fast path — nothing to trim.
-        if (totalEstTokens <= budget.MaxToolResultTokens) return (context, callLabels, false);
-
-        // Evict only as many oldest results as needed to get back under budget.
-        // Always keep at least the last InTurnToolWindow results verbatim.
-        int retainCount = Math.Max(0, budget.InTurnToolWindow);
-        int protectedStart = Math.Max(0, resultMessages.Count - retainCount);
-
         var evictIndices = new HashSet<int>();
-        int runningTokens = totalEstTokens;
-        for (int i = 0; i < protectedStart && runningTokens > budget.MaxToolResultTokens; i++)
+        if (totalEstTokens > budget.MaxToolResultTokens)
         {
-            evictIndices.Add(resultMessages[i].MsgIdx);
-            runningTokens -= resultMessages[i].EstTokens;
+            // Evict only as many oldest results as needed to get back under budget (with evictions to remember them,
+            // down to the low-water mark, so the next turns grow without evicting again).
+            // Always keep at least the last InTurnToolWindow results verbatim.
+            var target = evictions is null
+                ? budget.MaxToolResultTokens
+                : (int)(budget.MaxToolResultTokens * ToolResultEvictions.LowWaterRatio);
+            int retainCount = Math.Max(0, budget.InTurnToolWindow);
+            int protectedStart = Math.Max(0, resultMessages.Count - retainCount);
+
+            var order = Enumerable.Range(0, protectedStart).ToList();
+            if (pins is not null || byUse)
+            {
+                var byIndex = Enumerable.Range(0, protectedStart).ToDictionary(i => resultMessages[i].MsgIdx);
+                order = [.. fuseraft.Infrastructure.Context.ContextUse
+                    .CutOrder(context, [.. byIndex.Keys], pins, byUse)
+                    .Select(msgIdx => byIndex[msgIdx])];
+            }
+
+            int runningTokens = totalEstTokens;
+            foreach (var i in order)
+            {
+                if (runningTokens <= target) break;
+                evictIndices.Add(resultMessages[i].MsgIdx);
+                runningTokens -= resultMessages[i].EstTokens;
+            }
         }
 
-        if (evictIndices.Count == 0) return (context, callLabels, false);
+        if (evictIndices.Count == 0 && !hasEarlierEviction) return (context, callLabels, false);
 
         // Pass 2: build trimmed list with enriched tombstones.
         var trimmed = new List<ChatMessage>(context.Count);
         int previewedResults = 0;
         foreach (var msg in context)
         {
-            if (evictIndices.Contains(trimmed.Count))
+            var evictNow = evictIndices.Contains(trimmed.Count);
+            if (evictNow || (hasEarlierEviction && msg.Contents.OfType<FunctionResultContent>().Any(fr => evictions!.TryGet(fr.CallId, out _))))
             {
                 // Replace tool result content with tombstones; keep function-call
                 // content intact so the model can still see what was requested.
@@ -172,6 +211,17 @@ public static class ToolResultWindowTrimmer
                     if (item is FunctionResultContent fr)
                     {
                         var callId = fr.CallId ?? "unknown";
+                        if (evictions?.TryGet(fr.CallId, out var earlier) == true)
+                        {
+                            tombstoned.Add(new FunctionResultContent(callId, earlier));
+                            continue;
+                        }
+                        if (!evictNow)
+                        {
+                            tombstoned.Add(item);
+                            continue;
+                        }
+
                         var label = callLabels.GetValueOrDefault(callId, callId);
                         var content = fr.Result?.ToString() ?? "";
                         var excerpt = previewedResults < PreviewToolLimit
@@ -183,6 +233,7 @@ public static class ToolResultWindowTrimmer
                             : $"{TombstonePrefix}: {label}. Preview: \"{excerpt}\". Re-read with targeted ranges if needed.]";
 
                         tombstoned.Add(new FunctionResultContent(callId, tombstone));
+                        evictions?.Remember(fr.CallId, tombstone);
                         previewedResults++;
                     }
                     else
@@ -198,7 +249,7 @@ public static class ToolResultWindowTrimmer
             }
         }
 
-        return (trimmed, callLabels, true);
+        return (trimmed, callLabels, evictIndices.Count > 0);
     }
 
     private static string BuildPreview(string content)
@@ -225,5 +276,25 @@ public static class ToolResultWindowTrimmer
         var first = call.Arguments.Values.FirstOrDefault()?.ToString() ?? "";
         return string.IsNullOrEmpty(first) ? name
             : $"{name}({(first.Length > 50 ? first[..50] + "…" : first)})";
+    }
+}
+
+/// <summary>The tool results one agent's earlier turns evicted, and the tombstone each was sent as.</summary>
+public sealed class ToolResultEvictions
+{
+    /// <summary>How far below the budget an eviction goes, as with the in-turn request view.</summary>
+    internal const double LowWaterRatio = fuseraft.Infrastructure.Agents.CacheStableRequestView.DefaultLowWaterRatio;
+
+    private readonly Dictionary<string, string> _tombstones = new(StringComparer.Ordinal);
+
+    internal bool TryGet(string? callId, out string tombstone)
+    {
+        tombstone = string.Empty;
+        return callId is not null && _tombstones.TryGetValue(callId, out tombstone!);
+    }
+
+    internal void Remember(string? callId, string tombstone)
+    {
+        if (callId is not null) _tombstones[callId] = tombstone;
     }
 }

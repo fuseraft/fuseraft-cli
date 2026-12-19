@@ -30,7 +30,6 @@ public sealed class AskPluginTests
         public Task<bool> PromptShellCommandAsync(string command) => Task.FromResult(false);
         public Task<bool> PromptToolActionAsync(string plugin, string action, string detail) => Task.FromResult(false);
         public Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent) => Task.FromResult(false);
-        public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
     }
 
     [Fact]

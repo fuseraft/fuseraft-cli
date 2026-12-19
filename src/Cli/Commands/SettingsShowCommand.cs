@@ -19,7 +19,7 @@ public sealed class SettingsShowSettings : CommandSettings
 }
 
 /// <summary>
-/// Pretty-prints the global <c>~/.fuseraft/config</c> file (provider, sampling, REPL, memory, subagent,
+/// Pretty-prints the global <c>~/.fuseraft/settings.json</c> file (provider, sampling, REPL, memory, subagent,
 /// telemetry, skill, and MCP server sections) — the global counterpart to <see cref="ShowConfigCommand"/>,
 /// which renders a project's <c>orchestration.yaml</c> instead.
 /// </summary>
@@ -31,7 +31,7 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         if (settings.Json)
         {
             var current = config ?? new UserConfig();
-            return WireProtocol.WriteList(SettingsCatalog.All.Select(s => WireSetting.From(s, current)));
+            return WireProtocol.WriteList(SettingsCatalog.AllFor(current).Select(s => WireSetting.From(s, current)));
         }
         if (config is null)
         {
@@ -83,7 +83,8 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("provider.streamIdleTimeoutSeconds", Tuned(config.StreamIdleTimeoutSeconds, TransportOptions.DefaultStreamIdleTimeoutSeconds, v => $"{v}s"));
         Row("provider.maxRetries",               Tuned(config.MaxRetries,               TransportOptions.DefaultMaxRetries,               v => v.ToString()));
         Row("provider.ollamaContextLength",      config.OllamaContextLength?.ToString() ?? Dim("(from the model, up to 32768)"));
-
+        foreach (var (name, value) in config.Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase))
+            Row(SettingsCatalog.HeaderPrefix + name, Markup.Escape(value));
         Section("Sampling");
         Row("sampling.temperature",     config.Sampling.Temperature?.ToString("0.00") ?? Dim("(provider default)"));
         Row("sampling.topP",            config.Sampling.TopP?.ToString("0.00")        ?? Dim("(provider default)"));
@@ -96,13 +97,25 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         Row("repl.contextBudget",  repl.ContextBudget?.ToString() ?? Dim("(heuristic)"));
         Row("repl.theme",          repl.Theme is null ? Dim("default") : Markup.Escape(repl.Theme));
         Row("repl.dock",           repl.Dock is null ? Default("bottom") : Markup.Escape(repl.Dock));
+        Row("repl.margin",         repl.Margin is { } margin ? margin.ToString() : Default("2"));
         Row("repl.bell",           OnOff(repl.Bell ?? true));
         Row("repl.autoTitle",      OnOff(repl.AutoTitle ?? true));
         Row("repl.noBanner",       OnOff(repl.NoBanner));
         Row("repl.verbose",        OnOff(repl.Verbose));
         Row("repl.safeMode",       OnOff(repl.SafeModeDefault));
         Row("repl.yolo",           repl.Yolo ? "[yellow]on[/] [dim](no HITL, no sandbox)[/]" : OnOff(false));
+        Row("repl.sandbox",        repl.Sandbox is null ? Default("path") : Markup.Escape(repl.Sandbox));
+        Row("repl.sandboxImage",   repl.SandboxImage is null ? Dim("(dev container image, or a general one)") : Markup.Escape(repl.SandboxImage));
+        Row("repl.sandboxNetwork", OnOff(repl.SandboxNetwork ?? false));
+        Row("repl.sandboxRuntime", repl.SandboxRuntime is null ? Dim("(podman, else docker)") : Markup.Escape(repl.SandboxRuntime));
         Row("repl.hitlAutoApproveReadOnly", OnOff(repl.HitlAutoApproveReadOnly));
+        Row("repl.approvalPolicy", repl.ApprovalPolicy is { } policy ? Markup.Escape(policy) : OnOff(false));
+        Row("repl.deferTools", repl.DeferTools switch
+        {
+            null => Dim($"(default: past {fuseraft.Infrastructure.Tools.DeferredTools.DefaultThreshold} MCP tools)"),
+            0    => OnOff(false),
+            var n => $"past {n} MCP tools",
+        });
         Row("repl.autoCompact",    OnOff(repl.AutoCompact));
         Row("repl.autoCompactThreshold",       Tuned(repl.AutoCompactThreshold,       limits.AutoCompactThreshold,       v => v.ToString("0.00")));
         Row("repl.compactPreserveTailRatio",   Tuned(repl.CompactPreserveTailRatio,   limits.PreserveTailRatio,          v => v.ToString("0.00")));
@@ -156,6 +169,9 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
             ? $"{tracked} files" + (config.Files?.TrackedFiles is null ? Dim(" (default)") : "")
             : OnOff(false));
 
+        Section("Context");
+        Row("context.policy", (config.Context?.Policy ?? ContextConfig.Adaptive) + (config.Context?.Policy is null ? Dim(" (default)") : ""));
+
         Section("Skills");
         Row("skills.searchDepth",    Tuned(config.Skills?.SearchDepth, SkillsConfig.DefaultSearchDepth, v => v.ToString()));
         Row("skillCuration.enabled", OnOff(sc?.Enabled == true));
@@ -169,6 +185,24 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
 
         AnsiConsole.Write(new Rule($"[bold]Global config[/] [dim]{Markup.Escape(UserConfigStore.ConfigPath)}[/]").LeftJustified());
         AnsiConsole.WriteLine();
+        var project = ProjectSettings.Session(Directory.GetCurrentDirectory());
+        if (!project.File.IsEmpty || project.Warnings.Count > 0)
+        {
+            Section($"This project ({ProjectSettings.FileName})");
+            var mark = project.Approved ? "" : " [dim](not approved: fuseraft settings trust)[/]";
+            foreach (var line in project.File.ApprovalLines())
+            {
+                var at = line.IndexOf(" = ", StringComparison.Ordinal);
+                Row(line[..at], Markup.Escape(line[(at + 3)..]) + mark);
+            }
+            foreach (var line in project.File.RestrictionLines())
+            {
+                var at = line.IndexOf(" = ", StringComparison.Ordinal);
+                Row(line[..at], Markup.Escape(line[(at + 3)..]));
+            }
+            foreach (var warning in project.Warnings.Where(w => !w.Contains("settings trust")))
+                Row("problem", $"[yellow]{Markup.Escape(warning)}[/]");
+        }
         AnsiConsole.Write(table);
         AnsiConsole.WriteLine();
         AnsiConsole.MarkupLine("[dim]Change a value with[/] fuseraft settings set <key> <value>[dim]; pass \"\" to reset it. Run[/] fuseraft settings set [dim]alone to list every key.[/]");

@@ -80,4 +80,9 @@ public record SecurityConfig
     /// legitimately includes managing those files; <c>.env</c> stays denied either way.
     /// </summary>
     public bool DenyCredentialFiles { get; init; } = true;
+
+    /// <summary>
+    /// Runs the <c>Shell</c> plugin's commands inside a container instead of on this machine. Null runs them here.
+    /// </summary>
+    public ShellContainerConfig? ShellContainer { get; init; }
 }

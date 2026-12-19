@@ -33,6 +33,10 @@ public sealed class UserConfig
     [JsonPropertyName("ollamaContextLength")]
     public int? OllamaContextLength { get; set; }
 
+    /// <summary>Headers sent with every request to the endpoint above, such as a gateway's <c>x-litellm-tags</c>. Values may use <c>${VAR}</c>.</summary>
+    [JsonPropertyName("headers")]
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     [JsonPropertyName("skillCuration")]
     public SkillCurationConfig? SkillCuration { get; set; }
 
@@ -43,6 +47,10 @@ public sealed class UserConfig
     /// <summary>File tracking settings (how many files are checked for changes).</summary>
     [JsonPropertyName("files")]
     public FilesConfig? Files { get; set; }
+
+    /// <summary>Context management settings (adaptive or fixed limits).</summary>
+    [JsonPropertyName("context")]
+    public ContextConfig? Context { get; set; }
 
     /// <summary>Model override for the REPL's end-of-session memory-extraction call.</summary>
     [JsonPropertyName("memory")]

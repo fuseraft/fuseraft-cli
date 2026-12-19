@@ -30,6 +30,16 @@ public sealed class ReplSessionSnapshotTests
     }
 
     [Fact]
+    public void Profile_SurvivesASaveRoundTrip_AndIsNullForCoding()
+    {
+        var work = ReplSessionSnapshot.Capture("s", "m", "/tmp", 0, SampleHistory, DateTime.UtcNow, profile: "work");
+        var coding = ReplSessionSnapshot.Capture("s", "m", "/tmp", 0, SampleHistory, DateTime.UtcNow);
+
+        Assert.Equal("work", JsonSerializer.Deserialize<ReplSessionSnapshot>(JsonSerializer.Serialize(work))!.Profile);
+        Assert.Null(coding.Profile);
+    }
+
+    [Fact]
     public void Capture_WithoutTodoItems_TodoItemsIsNull()
     {
         var snap = ReplSessionSnapshot.Capture(

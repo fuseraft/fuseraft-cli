@@ -57,8 +57,9 @@ public sealed class CodeExecutionPlugin
     // Sentinel used to separate accumulated (suppressed) output from new output.
     private const string Separator = "___FUSERAFT_REPL_SEP___";
 
-    // Session file written to the working directory so all agents share it.
-    private const string SessionFile = ".fuseraft-repl-sessions.json";
+    // Shared by every agent in the project; runtime state, so kept out of the project folder.
+    private static string SessionFile =>
+        FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalCodeReplSessions, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()));
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
     private static readonly SemaphoreSlim _sessionLock = new(1, 1);
@@ -378,12 +379,13 @@ public sealed class CodeExecutionPlugin
 
     private static async Task<Dictionary<string, ReplSession>> LoadSessionsAsync()
     {
-        if (!File.Exists(SessionFile))
+        var path = SessionFile;
+        if (!File.Exists(path))
             return new Dictionary<string, ReplSession>();
 
         try
         {
-            var json = await File.ReadAllTextAsync(SessionFile);
+            var json = await File.ReadAllTextAsync(path);
             return JsonSerializer.Deserialize<Dictionary<string, ReplSession>>(json, JsonOptions)
                    ?? new Dictionary<string, ReplSession>();
         }
@@ -396,7 +398,9 @@ public sealed class CodeExecutionPlugin
     private static async Task SaveSessionsAsync(Dictionary<string, ReplSession> sessions)
     {
         var json = JsonSerializer.Serialize(sessions, JsonOptions);
-        await File.WriteAllTextAsync(SessionFile, json);
+        var path = SessionFile;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, json);
     }
 
     // Helpers

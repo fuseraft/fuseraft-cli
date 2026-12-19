@@ -8,6 +8,7 @@
 ## Run:      fuseraft run --config config/examples/orchestration.yaml "Navigate to https://example.com and take a screenshot"
 ## Validate: fuseraft validate config/examples/orchestration.yaml
 
+version: 1
 team: PlaywrightExample
 description: "Single-agent setup that drives a browser via the Playwright MCP server. The agent can navigate pages, click elements, fill forms, and capture screenshots."
 

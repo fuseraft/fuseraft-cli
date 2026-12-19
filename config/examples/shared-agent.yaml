@@ -3,6 +3,7 @@
 ## Run:      fuseraft run --config config/examples/shared-agent.yaml "Your task"
 ## Validate: fuseraft validate config/examples/shared-agent.yaml
 
+version: 1
 team: DevWithSharedReviewer
 description: Developer implements, a shared reviewer approves or sends it back.
 

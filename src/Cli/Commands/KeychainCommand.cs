@@ -21,7 +21,7 @@ public sealed class KeychainSettings : CommandSettings
     public bool Delete { get; set; }
 
     [CommandOption("--endpoint <URL>")]
-    [Description("The provider endpoint the key is for. Defaults to the one in ~/.fuseraft/config.")]
+    [Description("The provider endpoint the key is for. Defaults to the one in ~/.fuseraft/settings.json.")]
     public string? Endpoint { get; set; }
 
     public override ValidationResult Validate() =>

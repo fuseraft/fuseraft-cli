@@ -49,7 +49,7 @@ internal sealed class FileSystemManagementOps
             .ToList();
         _includedRoots    = includedRoots ?? IncludedRootsState.Empty;
         var baseDir       = _sandboxRoot ?? Directory.GetCurrentDirectory();
-        _summaryDir       = Path.Combine(baseDir, ".fuseraft", "summaries");
+        _summaryDir       = FuseraftPaths.FileSummariesDir(baseDir);
         _sessionCache     = sessionCache;
         _versionStore     = versionStore;
         _readThisTurn     = owner.ReadThisTurnState;
@@ -330,6 +330,32 @@ internal sealed class FileSystemManagementOps
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    [Description("Look at a file read_file can't open as text, judged by its contents. An image (PNG, JPEG, GIF, WebP, or an " +
+                 "iPhone's HEIC when the machine can convert it) is attached for you to see, with its size in pixels; this needs " +
+                 "a model that accepts images. A document (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, CSV) gives its " +
+                 "text; a scanned PDF's pages are attached as pictures to read. An email (.eml, Outlook .msg) gives its headers, " +
+                 "body and attachments' text, with photos attached. An archive (zip, tar, tar.gz) lists its entries, and anything " +
+                 "else gives its type, size and SHA-256. Read-only.")]
+    public async Task<string> InspectFileAsync(
+        [Description("File path.")] string path,
+        [Description("For a PDF: the pages to show as pictures, like \"3\" or \"2-5\" (at most 4). Leave it out to see the scanned pages.")] string? pages = null)
+    {
+        var denial = FileSystemSandbox.ResolveSafe(path, _sandboxRoot, _exemptedPrefixes, _includedRoots.Snapshot(), out var resolved, _denyMatcher);
+        denial = await _includedRoots.DenyOrEscalateAsync(denial, resolved, "inspect_file", _approveAction);
+        if (denial is not null) return denial;
+        if (Directory.Exists(resolved)) return PluginResult.Error($"{resolved} is a directory. Use list_files.");
+        if (!File.Exists(resolved)) return PluginResult.Error($"Path not found: {resolved}");
+
+        try
+        {
+            return FileInspector.Inspect(resolved, pages).Text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return PluginResult.Error($"Couldn't read {resolved}: {ex.Message}");
+        }
     }
 
     // Pairs the UTC timestamp with local time so neither direction needs manual arithmetic

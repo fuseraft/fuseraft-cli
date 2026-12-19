@@ -42,7 +42,7 @@ public class ValidateConfigCommandTests : IDisposable
 
     private string Yaml(string content)
     {
-        var path = Path.ChangeExtension(Path.GetTempFileName(), ".yaml");
+        var path = Path.Combine(Path.GetTempPath(), $"fuseraft-validate-test-{Guid.NewGuid():N}.yaml");
         File.WriteAllText(path, content);
         _tempFiles.Add(path);
         return path;
@@ -50,7 +50,7 @@ public class ValidateConfigCommandTests : IDisposable
 
     private string Json(string content)
     {
-        var path = Path.ChangeExtension(Path.GetTempFileName(), ".json");
+        var path = Path.Combine(Path.GetTempPath(), $"fuseraft-validate-test-{Guid.NewGuid():N}.json");
         File.WriteAllText(path, content);
         _tempFiles.Add(path);
         return path;
@@ -141,7 +141,7 @@ public class ValidateConfigCommandTests : IDisposable
     [Fact]
     public async Task YmlExtension_Accepted()
     {
-        var path = Path.ChangeExtension(Path.GetTempFileName(), ".yml");
+        var path = Path.Combine(Path.GetTempPath(), $"fuseraft-validate-test-{Guid.NewGuid():N}.yml");
         File.WriteAllText(path, Team());
         _tempFiles.Add(path);
 
@@ -155,7 +155,7 @@ public class ValidateConfigCommandTests : IDisposable
         var (exit, issues, _) = await Validate(Yaml("Orchestration:\n  Name: old\n"));
 
         Assert.Equal(1, exit);
-        HasError(issues, "fuseraft migrate");
+        HasError(issues, "no longer supported");
     }
 
     [Fact]
@@ -315,12 +315,12 @@ public class ValidateConfigCommandTests : IDisposable
         else Assert.DoesNotContain(issues, i => i.Message.Contains("NotARealPlugin"));
     }
 
-    // ── Patterns ───────────────────────────────────────────────────────────
+    // ── Patterns (removed) and fan-out ─────────────────────────────────────
 
-    private static string Pattern(string flow, string agents = "S, M, R") => $$"""
+    private static string Flow(string flow, string agents = "S, M, R") => $$"""
         Team: P
-        Models:
-          manager: { ModelId: gpt-4o }
+        Artifacts:
+          plan: { Path: plan.json }
         Agents:
         {{string.Join("\n", agents.Split(", ").Select(a => $"  {a}: {{ Instructions: ok, Model: {{ ModelId: gpt-4o }} }}"))}}
         Flow:
@@ -328,97 +328,30 @@ public class ValidateConfigCommandTests : IDisposable
         """;
 
     [Fact]
-    public async Task Magentic_Valid_Returns0()
+    public async Task EachEdge_Valid_Returns0()
     {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: magentic\nModel: manager", "A, B")));
-
-        Assert.Equal(0, exit);
-        NoErrors(issues);
-    }
-
-    [Theory]
-    [InlineData("MaxRoundCount: 0", "maxRoundCount must be at least 1")]
-    [InlineData("MaxStallCount: 0", "maxStallCount must be at least 1")]
-    [InlineData("MaxResetCount: -1", "maxResetCount must be >= 0")]
-    public async Task Magentic_BadLimits_Error(string field, string message)
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern($"Pattern: magentic\nModel: manager\n{field}", "A")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, message);
-    }
-
-    [Fact]
-    public async Task Magentic_WithoutModel_Errors()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: magentic", "A")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "magentic");
-    }
-
-    [Fact]
-    public async Task Magentic_HandoffSees_Errors()
-    {
-        var yaml = Pattern("Pattern: magentic\nModel: manager", "A").Replace("Instructions: ok,", "Instructions: ok, Sees: handoff,");
-        var (exit, issues, _) = await Validate(Yaml(yaml));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "needs every agent to see the conversation");
-    }
-
-    [Fact]
-    public async Task MapReduce_Valid_Returns0()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R")));
+        var (exit, issues, _) = await Validate(Yaml(Flow("Start: S\nSteps:\n  S: [{ To: M, Each: plan.items, Join: R }]\n  R: [{ To: end }]")));
 
         Assert.Equal(0, exit);
         NoErrors(issues);
     }
 
     [Fact]
-    public async Task MapReduce_UnknownAgent_Errors()
+    public async Task MapReducePattern_PointsToEach()
     {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: Ghost\nMapper: M\nReducer: R")));
+        var (exit, issues, _) = await Validate(Yaml(Flow("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R")));
 
         Assert.Equal(1, exit);
-        HasError(issues, "splitter 'Ghost' isn't declared");
-    }
-
-    [Fact]
-    public async Task MapReduce_MaxSplitterRetriesZero_Errors()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: mapreduce\nSplitter: S\nMapper: M\nReducer: R\nMaxSplitterRetries: 0")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "maxSplitterRetries must be at least 1");
-    }
-
-    [Fact]
-    public async Task ScatterGather_Valid_Returns0()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: scattergather\nParticipants: [S, M]\nSynthesizer: R")));
-
-        Assert.Equal(0, exit);
-        NoErrors(issues);
-    }
-
-    [Fact]
-    public async Task ScatterGather_NoParticipants_Errors()
-    {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: scattergather\nParticipants: []\nSynthesizer: R")));
-
-        Assert.Equal(1, exit);
-        HasError(issues, "participants needs at least one agent");
+        HasError(issues, "an edge with each");
     }
 
     [Fact]
     public async Task UnknownPattern_Errors()
     {
-        var (exit, issues, _) = await Validate(Yaml(Pattern("Pattern: keyword")));
+        var (exit, issues, _) = await Validate(Yaml(Flow("Pattern: keyword")));
 
         Assert.Equal(1, exit);
-        HasError(issues, "'keyword' isn't a pattern");
+        HasError(issues, "there are no patterns");
     }
 
     // ── Advanced layers ────────────────────────────────────────────────────

@@ -10,7 +10,7 @@ internal static class UninstallPlan
 
     // The entries a fuseraft home is made of; a directory holding none of them isn't one.
     private static readonly string[] HomeMarkers =
-        ["config", "repl-sessions", "sessions", "logs", "state", "skills", "memory", "schedule", "knowledge", "crashdump", "run"];
+        ["settings.json", "config", "repl-sessions", "sessions", "logs", "state", "skills", "memory", "schedule", "knowledge", "crashdump", "run"];
 
     /// <summary>Whether this is root acting for another user through sudo, whose own data and keys a purge would miss.</summary>
     internal static bool UnderSudo(string userName, string? sudoUser) =>
@@ -88,6 +88,24 @@ internal static class UninstallPlan
         return names.Any(n => HomeMarkers.Contains(n, StringComparer.OrdinalIgnoreCase))
             ? null
             : $"{root} doesn't look like a fuseraft home (no config, sessions or logs in it).";
+    }
+
+    private static readonly string[] ProjectOnlyEntries =
+        ["config", "bots", "docs", "checkpoints", "tests", "context", "evals", "artifacts", "data", Path.Combine("knowledge", "objectives"), "changes.json", ".fuseraftignore"];
+
+    /// <summary>
+    /// The project files in <paramref name="globalRoot"/> when it is also the home folder's own <c>.fuseraft/</c>: what
+    /// running fuseraft in the home folder wrote there (a team file, bots, docs, objectives, ...). Elsewhere these would be
+    /// kept as a project's files; a purge removes them with the rest, so it names them first.
+    /// </summary>
+    internal static IReadOnlyList<string> HomeProjectEntries(string globalRoot, string profile)
+    {
+        var cmp = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!string.Equals(Path.GetFullPath(globalRoot).TrimEnd(Path.DirectorySeparatorChar),
+                Path.GetFullPath(Path.Combine(profile, ".fuseraft")).TrimEnd(Path.DirectorySeparatorChar), cmp))
+            return [];
+        return [.. ProjectOnlyEntries.Where(e => Directory.Exists(Path.Combine(globalRoot, e)) || File.Exists(Path.Combine(globalRoot, e)))
+            .Select(e => e.Replace(Path.DirectorySeparatorChar, '/'))];
     }
 
     /// <summary>

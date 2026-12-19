@@ -26,10 +26,14 @@ public sealed class SettingsSetSettings : CommandSettings
     [CommandOption("--json")]
     [Description("Print the updated setting, or the error, as one JSON object on stdout (see docs/protocol.md).")]
     public bool Json { get; set; }
+
+    [CommandOption("--project")]
+    [Description("Set it in this project's .fuseraft/settings.json instead of the global config: provider.headers.<name>, provider.modelId, repl.safeMode, repl.sandbox, repl.disabledTools, repl.maxTurnInputTokens, repl.approvalPolicy, repl.plugins, subagent.model, memory.model, security.fileSystemDeny, security.shellDeny or security.denyCredentialFiles. Settings that cost money or loosen a protection wait until you approve the file (fuseraft settings trust).")]
+    public bool Project { get; set; }
 }
 
 /// <summary>
-/// Sets one field of the global <c>~/.fuseraft/config</c> file by dotted key. Creates the file
+/// Sets one field of the global <c>~/.fuseraft/settings.json</c> file by dotted key. Creates the file
 /// (with everything else left at its default) if it doesn't exist yet — a non-interactive
 /// alternative to the REPL's <c>/provider setup</c> wizard, useful for scripting/CI.
 /// </summary>
@@ -46,6 +50,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
 
         var key   = settings.Key.Trim();
         var value = settings.Value ?? string.Empty;
+
+        if (settings.Project) return SetProjectSetting(Directory.GetCurrentDirectory(), key, value, settings.Json);
 
         var (existing, _) = UserConfigStore.Load();
         var config = existing ?? new UserConfig();
@@ -69,11 +75,110 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         return 0;
     }
 
+    // A project's file is committed and can come with a clone, so it takes only the keys ProjectSettings allows, literally.
+    internal static int SetProjectSetting(string cwd, string key, string value, bool json)
+    {
+        int Fail(string error)
+        {
+            if (json) return WireProtocol.WriteError(error);
+            AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(error)}");
+            return 1;
+        }
+        if (ProjectSettings.IsGlobalFile(cwd))
+            return Fail($"{ProjectSettings.FileName} here is your global settings file. Run without --project, or from the project's directory.");
+        var (before, problems) = ProjectSettings.Load(cwd);
+        if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ProjectSettings.FileName)))
+            return Fail($"{problems[0]} Fix the file first.");
+
+        var clear = string.IsNullOrEmpty(value);
+        ProjectSettings after;
+        string kind;
+        if (SettingsCatalog.HeaderName(key) is { } name)
+        {
+            if (!clear && ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
+            var headers = new Dictionary<string, string>(before.Headers, StringComparer.OrdinalIgnoreCase);
+            if (clear) headers.Remove(name); else headers[name] = value;
+            (after, kind) = (before with { Headers = headers }, "text");
+        }
+        else switch (key.ToLowerInvariant())
+        {
+            case "provider.modelid":
+                if (!clear && ProjectSettings.CheckModel(value) is { } modelError) return Fail(modelError);
+                (after, kind) = (before with { ModelId = clear ? null : value.Trim() }, "text");
+                break;
+            case "repl.safemode":
+                if (!clear && !bool.TryParse(value, out _)) return Fail("repl.safeMode takes true or false.");
+                (after, kind) = (before with { SafeMode = !clear && bool.Parse(value) }, "bool");
+                break;
+            case "repl.sandbox":
+                if (!clear && value is not ("container" or "path")) return Fail("A project's repl.sandbox can only be container (or path, to remove it).");
+                (after, kind) = (before with { Sandbox = value == "container" ? "container" : null }, "choice");
+                break;
+            case "repl.disabledtools":
+                (after, kind) = (before with { DisabledTools = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
+                break;
+            case "subagent.model":
+            case "memory.model":
+                if (!clear && ProjectSettings.CheckModel(value, key) is { } sideModelError) return Fail(sideModelError);
+                (after, kind) = (key.StartsWith("subagent", StringComparison.OrdinalIgnoreCase)
+                    ? before with { SubagentModel = clear ? null : value.Trim() }
+                    : before with { MemoryModel = clear ? null : value.Trim() }, "text");
+                break;
+            case "repl.maxturninputtokens":
+                if (!clear && (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cap) || cap <= 0))
+                    return Fail("repl.maxTurnInputTokens must be a positive whole number.");
+                (after, kind) = (before with { MaxTurnInputTokens = clear ? null : int.Parse(value, CultureInfo.InvariantCulture) }, "integer");
+                break;
+            case "repl.approvalpolicy":
+                if (!clear && (value.Length > 2000 || value.Any(c => char.IsControl(c) && c != '\n')))
+                    return Fail("repl.approvalPolicy is longer than 2000 characters, or has a control character in it.");
+                (after, kind) = (before with { ApprovalPolicy = clear ? null : value.Trim() }, "text");
+                break;
+            case "repl.plugins":
+                (after, kind) = (before with { Plugins = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
+                break;
+            case "security.filesystemdeny":
+            case "security.shelldeny":
+                List<string> patterns = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
+                (after, kind) = (key.Equals("security.shellDeny", StringComparison.OrdinalIgnoreCase)
+                    ? before with { ShellDeny = patterns }
+                    : before with { FileSystemDeny = patterns }, "list");
+                break;
+            case "security.denycredentialfiles":
+                if (!clear && !bool.TryParse(value, out _)) return Fail("security.denyCredentialFiles takes true or false.");
+                (after, kind) = (before with { DenyCredentialFiles = clear || bool.Parse(value) }, "bool");
+                break;
+            default:
+                return Fail($"--project sets only {ProjectSettings.Keys} ({SettingsCatalog.HeaderPrefix}<name> for a header).");
+        }
+
+        // Your own edit to a file you'd approved (or that needed none) stays approved; one you hadn't still needs you to look.
+        var yours = !before.NeedsApproval || ProjectApprovals.IsApproved(before);
+        after.Save(cwd);
+        if (yours && after.NeedsApproval) ProjectApprovals.Approve(cwd, after);
+
+        if (json)
+            return WireProtocol.WriteItem(new WireSetting(key, kind, "A setting for this project only.",
+                clear ? null : value, null, null, null, null, true));
+        var shown = clear ? "[dim](removed)[/]" : Markup.Escape(value);
+        AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(key)} = {shown}  [dim](saved to {Markup.Escape(ProjectSettings.FileName)})[/]");
+        if (!yours && after.NeedsApproval)
+            AnsiConsole.MarkupLine("[yellow]![/] This project's settings aren't approved, so the ones that need approval aren't used. Review them with [bold]fuseraft settings trust[/].");
+        return 0;
+    }
+
     /// <summary>Sets <paramref name="key"/> on <paramref name="config"/>; the error to show, or null once it's set.</summary>
     internal static string? Apply(UserConfig config, string key, string value)
     {
         if (SettingsCatalog.Find(key) is not { } info)
             return $"Unknown setting key: {key}";
+        if (SettingsCatalog.HeaderName(key) is { } header)
+        {
+            if (string.IsNullOrEmpty(value)) return Assign(() => config.Headers.Remove(header));
+            return ModelHeaders.Check(header, value, allowVariables: true) ?? Assign(() => config.Headers[header] = value);
+        }
         if (CheckTyped(info, value) is { } typeError)
             return typeError;
 
@@ -99,11 +204,23 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 ? Assign(() => config.Repl.Dock = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
                 : "repl.dock must be top or bottom.",
             "repl.bell"                => AssignBool(v => config.Repl.Bell = v, value),
+            "repl.margin"              => AssignIntRange(v => config.Repl.Margin = v, value, 0, fuseraft.Cli.Tui.ReplTui.MaxMargin),
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
+            "repl.approvalpolicy"      => Assign(() => config.Repl.ApprovalPolicy =
+                string.IsNullOrWhiteSpace(value) || value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? null : value.Trim()),
+            "repl.defertools"          => AssignIntRange(v => config.Repl.DeferTools = v, value, 0, 10_000),
             "repl.nobanner"            => AssignBool(v => config.Repl.NoBanner = v, value),
             "repl.verbose"             => AssignBool(v => config.Repl.Verbose = v, value),
             "repl.safemode"            => AssignBool(v => config.Repl.SafeModeDefault = v, value),
             "repl.yolo"                => AssignBool(v => config.Repl.Yolo = v, value),
+            "repl.sandbox"             => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "path" or "container"
+                ? Assign(() => config.Repl.Sandbox = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
+                : "repl.sandbox must be path or container.",
+            "repl.sandboximage"        => Assign(() => config.Repl.SandboxImage = string.IsNullOrWhiteSpace(value) ? null : value.Trim()),
+            "repl.sandboxnetwork"      => AssignBool(v => config.Repl.SandboxNetwork = v, value),
+            "repl.sandboxruntime"      => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "podman" or "docker"
+                ? Assign(() => config.Repl.SandboxRuntime = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
+                : "repl.sandboxRuntime must be podman or docker.",
             "repl.autocompact"         => AssignBool(v => config.Repl.AutoCompact = v, value),
             "repl.resumereplayturns"   => AssignNonNegativeInt(v => config.Repl.ResumeReplayTurns = v, value),
             "repl.hitlautoapprovereadonly" => AssignBool(v => config.Repl.HitlAutoApproveReadOnly = v, value),
@@ -130,6 +247,9 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 : Assign(() => config.Telemetry = config.Telemetry with { ServiceName = string.IsNullOrWhiteSpace(value) ? null : value }),
 
             "skillcuration.enabled"    => AssignBool(v => config.SkillCuration = (config.SkillCuration ?? new SkillCurationConfig()) with { Enabled = v }, value),
+            "context.policy"           => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is ContextConfig.Adaptive or ContextConfig.Fixed
+                ? Assign(() => config.Context = string.IsNullOrWhiteSpace(value) ? null : (config.Context ?? new ContextConfig()) with { Policy = value.Trim().ToLowerInvariant() })
+                : "context.policy must be adaptive or fixed.",
             "files.trackedfiles"       => AssignIntRange(v => config.Files = (config.Files ?? new FilesConfig()) with { TrackedFiles = v }, value, 0, FilesConfig.MaxTrackedFiles),
             "skills.searchdepth"       => AssignIntRange(v => config.Skills = (config.Skills ?? new SkillsConfig()) with { SearchDepth = v }, value, 1, SkillsConfig.MaxSearchDepth),
 
@@ -271,7 +391,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
     private static void PrintValidKeys()
     {
         AnsiConsole.MarkupLine("[dim]Valid keys:[/]");
-        foreach (var info in SettingsCatalog.All)
+        foreach (var info in SettingsCatalog.All.Append(SettingsCatalog.Header("<name>")))
         {
             var hints = new List<string>();
             if (info.Kind == SettingKind.Bool) hints.Add("true/false");

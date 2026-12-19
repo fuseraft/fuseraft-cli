@@ -40,6 +40,7 @@ internal static class ElisionMarkers
     internal static readonly Regex PlaceholderTail = new(
         @"(\[ELIDED — [\d,]+ chars, NOT the real value\. Do not reuse this placeholder as content; re-read the file or regenerate the value if you need it again\.\]" +
         @"|\[RESULT ELIDED — not the real output, do not reuse this as data\. Re-run the tool if you need this result again\.\]" +
+        @"|\[RESULT DROPPED by the user from context — not the real output, do not reuse this as data\. Re-run the tool if you need it again\.\]" +
         @"|\[\.\.\.[\d,]+ chars elided — file was written or patched later this session; call read_file again if current content is needed\])\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 }

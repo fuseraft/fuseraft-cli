@@ -5,6 +5,7 @@
 ## Run:      fuseraft run --config config/examples/dev-team-structured.yaml
 ## Validate: fuseraft validate config/examples/dev-team-structured.yaml
 
+version: 1
 team: SoftwareDevelopmentTeamStructured
 description: "Four-agent pipeline (Planner → Developer → Tester → Reviewer) with evidence-gated handoffs, failure handling, and self-verification. The Reviewer emits a structured JSON verdict block before handing off."
 

@@ -30,18 +30,12 @@ public sealed class MemoryExtractorTests
         Assert.Equal("user",       result[0].Type);
     }
 
-    [Fact]
-    public void Parse_EmptyArray_ReturnsEmptyList()
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("  [ ]  ")]
+    public void Parse_EmptyArray_ReturnsEmptyList(string json)
     {
-        var result = MemoryExtractor.Parse("[]");
-        Assert.NotNull(result);
-        Assert.Empty(result!);
-    }
-
-    [Fact]
-    public void Parse_EmptyArrayWithWhitespace_ReturnsEmptyList()
-    {
-        var result = MemoryExtractor.Parse("  [ ]  ");
+        var result = MemoryExtractor.Parse(json);
         Assert.NotNull(result);
         Assert.Empty(result!);
     }

@@ -55,7 +55,7 @@ public record ModelConfig
 
     /// <summary>
     /// Literal API key value. When set, takes precedence over <see cref="ApiKeyEnvVar"/>.
-    /// Used by the REPL when the user has configured a key in ~/.fuseraft/config.
+    /// Used by the REPL when the user has configured a key in ~/.fuseraft/settings.json.
     /// </summary>
     public string ApiKey { get; init; } = string.Empty;
 
@@ -117,6 +117,12 @@ public record ModelConfig
     /// Omit for models that do not support the <c>reasoning</c> parameter.
     /// </summary>
     public string? ReasoningEffort { get; init; }
+
+    /// <summary>
+    /// Headers sent with this model's requests, only to its own endpoint, such as a gateway's <c>x-litellm-tags</c>.
+    /// Values may use <c>${VAR}</c>, read when the model's client is made.
+    /// </summary>
+    public Dictionary<string, string>? Headers { get; init; }
 
     /// <summary>
     /// Ordered list of fallover models to try when this model fails with a classifiable error.

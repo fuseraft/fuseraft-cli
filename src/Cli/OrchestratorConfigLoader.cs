@@ -77,7 +77,7 @@ public static class OrchestratorConfigLoader
             };
         }
 
-        // Fill in Endpoint and ApiKeyEnvVar from ~/.fuseraft/config for any agent
+        // Fill in Endpoint and ApiKeyEnvVar from ~/.fuseraft/settings.json for any agent
         // model that doesn't declare them explicitly.
         config = ApplyGlobalDefaults(config);
 
@@ -109,7 +109,7 @@ public static class OrchestratorConfigLoader
         return Team.TeamConfigLoader.LoadAndCompile(configPath);
     }
 
-    // Fills in ModelId, Endpoint, and ApiKeyEnvVar from ~/.fuseraft/config on any model
+    // Fills in ModelId, Endpoint, and ApiKeyEnvVar from ~/.fuseraft/settings.json on any model
     // config that doesn't set them explicitly. This lets the global config act as a
     // default provider so agent files work without repeating connection details.
     // Per-agent explicit values always win; only empty fields are filled.
@@ -152,14 +152,7 @@ public static class OrchestratorConfigLoader
 
         var models = config.Models.ToDictionary(kv => kv.Key, kv => Fill(kv.Value));
 
-        var sel = config.Selection with
-        {
-            Magentic = config.Selection.Magentic is not null
-                ? config.Selection.Magentic with { Model = config.Selection.Magentic.Model is not null ? Fill(config.Selection.Magentic.Model) : null }
-                : null,
-        };
-
-        return config with { Agents = agents, Models = models, Selection = sel, Telemetry = telemetry };
+        return config with { Agents = agents, Models = models, Telemetry = telemetry };
     }
 
     // Injects an OS keychain key as a literal ApiKey on every model config that has neither
@@ -174,14 +167,13 @@ public static class OrchestratorConfigLoader
 
         var all = config.Agents.Select(a => a.Model)
             .Concat(config.Models.Values)
-            .Append(config.Selection.Magentic?.Model)
             .OfType<ModelConfig>()
             .Where(NeedsKey)
             .ToList();
         if (all.Count == 0) return config;
 
         // In VS Code mode prefer FUSERAFT_API_KEY (injected by the extension from
-        // ~/.fuseraft/config) but fall back to the OS keychain so that runs stay
+        // ~/.fuseraft/settings.json) but fall back to the OS keychain so that runs stay
         // functional after a legacy-key migration has removed the plaintext apiKey
         // field from the config (which causes the extension to stop injecting the
         // env var). The host chose where this run goes, so its key isn't scoped.
@@ -216,163 +208,11 @@ public static class OrchestratorConfigLoader
 
         var agents = config.Agents.Select(a => a with { Model = fill(a.Model) }).ToList();
         var models  = config.Models.ToDictionary(kv => kv.Key, kv => fill(kv.Value));
-        var sel     = config.Selection with
-        {
-            Magentic = config.Selection.Magentic is not null
-                ? config.Selection.Magentic with { Model = config.Selection.Magentic.Model is not null ? fill(config.Selection.Magentic.Model) : null }
-                : null,
-        };
-
-        return config with { Agents = agents, Models = models, Selection = sel };
+        return config with { Agents = agents, Models = models };
     }
 
     private static string OriginOf(ModelConfig m) =>
         ProviderKeys.Origin(ChatClientFactory.EndpointFor(m.ModelId, m.Provider, m.Endpoint));
-
-    // Separates binding from loading so both BuildAsync and LoadConfig get the same
-    // helpful error message when a field type doesn't match the schema.
-    /// <summary>Binds a pre-v2 <c>Orchestration:</c> file; used only by <c>fuseraft migrate</c>.</summary>
-    internal static (OrchestrationConfig Config, Team.LegacyParts Legacy) LoadLegacyConfig(string configPath)
-    {
-        if (!File.Exists(configPath))
-            throw new FileNotFoundException($"Config file not found: {configPath}");
-
-        var configuration = YamlConfigLoader.IsYamlPath(configPath)
-            ? YamlConfigLoader.LoadAsConfiguration(configPath)
-            : new ConfigurationBuilder()
-                .AddJsonFile(Path.GetFullPath(configPath), optional: false)
-                .Build();
-
-        var root = configuration.GetSection("Orchestration");
-        var selection = root.GetSection("Selection").Get<Team.LegacySelection>() ?? new();
-        if (selection.Graph is { } graph)
-            selection = selection with { Graph = graph with { HasSubGraphs = root.GetSection("Selection:Graph:SubGraphs").Exists() } };
-
-        var dependencies = new Dictionary<string, (List<string>, List<string>)>(StringComparer.Ordinal);
-        foreach (var agent in root.GetSection("Agents").GetChildren())
-        {
-            var produces = agent.GetSection("Produces").Get<List<string>>() ?? [];
-            var requires = agent.GetSection("Requires").Get<List<string>>() ?? [];
-            if ((produces.Count > 0 || requires.Count > 0) && agent["Name"] is { } name)
-                dependencies[name] = (produces, requires);
-        }
-
-        var legacy = new Team.LegacyParts
-        {
-            Selection             = selection,
-            Termination           = root.GetSection("Termination").Get<Team.LegacyTermination>(),
-            TestAssertionPatterns = root.GetSection("Validation:TestAssertionPatterns").Get<List<string>>(),
-            AgentDependencies     = dependencies,
-        };
-        return (BindConfig(configPath, configuration), legacy);
-    }
-
-    private static OrchestrationConfig BindConfig(string configPath, IConfiguration configuration)
-    {
-        OrchestrationConfig? config;
-        try
-        {
-            config = configuration.GetSection("Orchestration").Get<OrchestrationConfig>();
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException($"Failed to bind '{configPath}': {ex.Message} Check that all field types match the expected schema.", ex);
-        }
-
-        config = config
-            ?? throw new InvalidOperationException($"File '{configPath}' is missing the top-level 'Orchestration' key.");
-
-        var configDir = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? ".";
-        return ResolveAgentFiles(config, configDir);
-    }
-
-    // Resolves AgentFile references in the Agents list. For each agent that declares
-    // AgentFile, the referenced YAML is loaded as the base AgentConfig and the inline
-    // fields are merged on top (inline wins for non-default values).
-    private static OrchestrationConfig ResolveAgentFiles(OrchestrationConfig config, string configDir)
-    {
-        if (config.Agents.All(a => a.AgentFile is null)) return config;
-
-        var resolved = config.Agents.Select(agent =>
-        {
-            if (agent.AgentFile is null) return agent;
-
-            var filePath = Path.IsPathRooted(agent.AgentFile)
-                ? agent.AgentFile
-                : Path.GetFullPath(Path.Combine(configDir, agent.AgentFile));
-
-            if (!File.Exists(filePath))
-                throw new FileNotFoundException(
-                    $"AgentFile not found: '{filePath}'" +
-                    (string.IsNullOrEmpty(agent.Name) ? "" : $" (agent '{agent.Name}')"));
-
-            var baseAgent = LoadAgentFile(filePath);
-            return MergeAgentConfig(baseAgent, agent);
-        }).ToList();
-
-        return config with { Agents = resolved };
-    }
-
-    // Loads an agent definition from a YAML file. Supports both bare format (whole
-    // file is the AgentConfig object) and wrapped format (top-level "Agent:" key).
-    private static AgentConfig LoadAgentFile(string path)
-    {
-        string yaml;
-        try { yaml = File.ReadAllText(path); }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException($"Cannot read agent file '{path}': {ex.Message}", ex);
-        }
-
-        string json;
-        try { json = YamlConfigLoader.ConvertYamlToJson(yaml); }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException($"Agent file '{path}' has invalid YAML: {ex.Message}", ex);
-        }
-
-        try
-        {
-            using var doc  = JsonDocument.Parse(json);
-            var root       = doc.RootElement;
-            // Unwrap "Agent:" top-level key if present.
-            var agentEl    = root.TryGetProperty("Agent", out var wrapped) ? wrapped : root;
-            return JsonSerializer.Deserialize<AgentConfig>(agentEl.GetRawText(), OrchestratorBuilder.BrownfieldJsonOpts)
-                ?? throw new InvalidOperationException($"Agent file '{path}' deserialized to null.");
-        }
-        catch (Exception ex) when (ex is not InvalidOperationException)
-        {
-            throw new InvalidOperationException($"Failed to parse agent file '{path}': {ex.Message}", ex);
-        }
-    }
-
-    // Merges an inline AgentConfig on top of a base loaded from AgentFile.
-    // Inline wins when its value differs from the C# default for that field type
-    // (non-empty string, non-empty collection, non-null, non-zero numeric, true bool).
-    // This lets a shared agent file define defaults while individual configs override only
-    // what differs (e.g. a different Model or an extra Plugin).
-    private static AgentConfig MergeAgentConfig(AgentConfig baseConfig, AgentConfig inline) =>
-        baseConfig with
-        {
-            AgentFile              = null,  // resolved — no file reference on the merged result
-            Name                   = !string.IsNullOrEmpty(inline.Name)                 ? inline.Name                   : baseConfig.Name,
-            Instructions           = !string.IsNullOrEmpty(inline.Instructions)         ? inline.Instructions           : baseConfig.Instructions,
-            Description            = inline.Description                                 ?? baseConfig.Description,
-            Model                  = !string.IsNullOrEmpty(inline.Model?.ModelId)       ? inline.Model                  : baseConfig.Model,
-            Plugins                = inline.Plugins.Count > 0                           ? inline.Plugins                : baseConfig.Plugins,
-            FunctionChoice         = inline.FunctionChoice != "auto"                    ? inline.FunctionChoice         : baseConfig.FunctionChoice,
-            TrustScore             = inline.TrustScore     != 0.7                       ? inline.TrustScore             : baseConfig.TrustScore,
-            ContextWindow          = inline.ContextWindow                               ?? baseConfig.ContextWindow,
-            Capabilities           = inline.Capabilities.Count > 0                      ? inline.Capabilities           : baseConfig.Capabilities,
-            MaxToolCallsPerTurn    = inline.MaxToolCallsPerTurn    != 0                 ? inline.MaxToolCallsPerTurn    : baseConfig.MaxToolCallsPerTurn,
-            MaxInTurnContextTokens = inline.MaxInTurnContextTokens != 0                 ? inline.MaxInTurnContextTokens : baseConfig.MaxInTurnContextTokens,
-            MaxInTurnToolPairs     = inline.MaxInTurnToolPairs     != 0                 ? inline.MaxInTurnToolPairs     : baseConfig.MaxInTurnToolPairs,
-            SubagentModel          = inline.SubagentModel                               ?? baseConfig.SubagentModel,
-            SubagentPlugins        = inline.SubagentPlugins                             ?? baseConfig.SubagentPlugins,
-            RemoteAgent            = inline.RemoteAgent                                 ?? baseConfig.RemoteAgent,
-            SkipExecutionState     = inline.SkipExecutionState || baseConfig.SkipExecutionState,
-            Context                = inline.Context is { Count: > 0 }                  ? inline.Context                : baseConfig.Context,
-        };
 
     /// <summary>
     /// Expands <c>${ENV_VAR}</c> tokens in the security and API profile sections of the config.

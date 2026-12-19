@@ -18,7 +18,10 @@ internal static class ReplFactory
     /// <param name="connection">This session's <c>--provider</c>/<c>--endpoint</c>, which win over the config's.</param>
     internal static ModelConfig BuildModelConfig(string modelId, UserConfig? userCfg, string? reasoningEffort = null,
         ConnectionOverride? connection = null) =>
-        new()
+        // The config names xAI's own API, which can't serve --model claude-…: that model goes to its own vendor, with its own key.
+        connection is null && userCfg is not null && MovesVendor(userCfg, modelId)
+            ? new() { ModelId = modelId, ReasoningEffort = reasoningEffort }
+            : new()
         {
             ModelId         = modelId,
             // Overriding one of the pair drops the config's other half, which belonged to a different connection:
@@ -33,18 +36,29 @@ internal static class ReplFactory
         };
 
     /// <summary>
+    /// Whether <paramref name="modelId"/> belongs to another vendor than the vendor API <paramref name="userCfg"/> names. A key a host
+    /// injected stays on the host's server, so its session never moves.
+    /// </summary>
+    internal static bool MovesVendor(UserConfig userCfg, string modelId) =>
+        !(userCfg.ApiKey.Length > 0 && string.IsNullOrEmpty(userCfg.ApiKeyOrigin))
+        && ChatClientFactory.OtherVendorEndpoint(ChatClientFactory.EndpointFor(userCfg.ModelId, userCfg.Provider, userCfg.Endpoint), modelId) is not null;
+
+    /// <summary>
     /// The config for moving a session to <paramref name="modelId"/> (<c>/model</c>, <c>/switch</c>). A session whose connection was
     /// named stays on it with its key: an endpoint or provider set in the config or by a host (--endpoint, --provider), or a key a
     /// host injected without saying whose server it's for. That's the server /models lists, and a gateway lists other vendors'
-    /// models too. Only a session whose connection came from its model's name moves to the new model's provider, with that
-    /// provider's own key (its keychain entry or variable), never the current one.
+    /// models too. A session moves to the new model's provider, with that provider's own key (its keychain entry or variable),
+    /// never the current one, when its connection came from its model's name, or when it names a vendor's own API (api.x.ai)
+    /// and the new model is another vendor's, which that API can't serve.
     /// </summary>
     internal static async Task<ModelConfig> SwitchModelConfigAsync(ChatClientFactory factory, IApiKeyStore? keyStore,
         ModelConfig current, string modelId, string? reasoningEffort)
     {
         var next = current with { ModelId = modelId, ReasoningEffort = reasoningEffort };
-        var named = !string.IsNullOrEmpty(current.Endpoint) || !string.IsNullOrEmpty(current.Provider)
-                    || (!string.IsNullOrEmpty(current.ApiKey) && string.IsNullOrEmpty(current.ApiKeyOrigin));
+        var injected = !string.IsNullOrEmpty(current.ApiKey) && string.IsNullOrEmpty(current.ApiKeyOrigin);
+        var named = !string.IsNullOrEmpty(current.Endpoint) || !string.IsNullOrEmpty(current.Provider) || injected;
+        if (named && !injected && ChatClientFactory.OtherVendorEndpoint(factory.EndpointOf(current), modelId) is not null)
+            named = false;
         if (named)
             return string.IsNullOrEmpty(current.Endpoint) ? next with { Endpoint = factory.EndpointOf(current) } : next;
 
@@ -114,6 +128,22 @@ internal static class ReplFactory
         }
     }
 
+    /// <summary>
+    /// A client for a cheap side call (naming a chat, judging a call against the approval policy): on the
+    /// <c>memory.model</c> override when the user set one, otherwise the chat's own model.
+    /// </summary>
+    internal static IChatClient CreateSideCallClient(ReplSessionContext ctx) => ctx.Factory.Create(MemoryModel(ctx));
+
+    /// <summary>The model for side calls and saving memories: the project's <c>memory.model</c>, the user's, or the chat's.</summary>
+    internal static ModelConfig MemoryModel(ReplSessionContext ctx)
+    {
+        var mem   = ctx.UserCfg?.Memory;
+        var model = ctx.ProjectMemoryModel ?? mem?.Model;
+        return string.IsNullOrEmpty(model)
+            ? ctx.ModelConfig
+            : ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, model, mem?.Provider, mem?.Endpoint, mem?.ApiKeyEnvVar);
+    }
+
     // addFunctionInvocation controls whether the FunctionInvokingChatClient middleware is
     // attached. The actual tool list is supplied via ChatOptions at call time — this flag
     // only decides whether the invocation loop exists at all.
@@ -150,6 +180,8 @@ internal static class ReplFactory
                 Name = ReplAgentName,
                 Model = resolved,
                 MaxToolCallsPerTurn = maxIterations,
+                // The REPL's one agent sees the whole conversation, so its requests can start a compaction summary.
+                Isolation = AgentIsolation.Shared,
             };
 
             // Routes through the same context-trim/adaptive-retry middleware AgentFactory wraps
@@ -321,7 +353,7 @@ internal static class ReplFactory
         return (ApplyWizardResult(currentCfg, modelId, endpoint, provider), apiKey, selectedFromList);
     }
 
-    /// <summary>Applies the wizard's provider/model choice to the current config; the result is saved over <c>~/.fuseraft/config</c>, so every other section must survive.</summary>
+    /// <summary>Applies the wizard's provider/model choice to the current config; the result is saved over <c>~/.fuseraft/settings.json</c>, so every other section must survive.</summary>
     // The API-key env var is reset because it named the previous provider's key.
     internal static UserConfig ApplyWizardResult(UserConfig? current, string modelId, string endpoint, string provider)
     {

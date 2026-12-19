@@ -95,7 +95,8 @@ public sealed class IncludedRootsState
             if (_roots.Any(r => normalized.StartsWith(
                     r.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, Comparison)))
                 return false;
-            _roots.Add(root);
+            // Kept as typed, a tab-completed "dir/" would show its slash in the banner and the system prompt.
+            _roots.Add(Path.TrimEndingDirectorySeparator(root));
             return true;
         }
     }

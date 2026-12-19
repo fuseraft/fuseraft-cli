@@ -77,7 +77,7 @@ public sealed class SettingsSetHitlAutoApproveTests : IDisposable
     {
         await SetAsync("repl.hitlAutoApproveReadOnly", "true");
 
-        var json = await File.ReadAllTextAsync(Path.Combine(_tempHome, "config"));
+        var json = await File.ReadAllTextAsync(Path.Combine(_tempHome, "settings.json"));
 
         Assert.Contains("\"hitlAutoApproveReadOnly\": true", json.Replace("\r", ""));
     }

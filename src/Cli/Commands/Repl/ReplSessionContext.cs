@@ -6,6 +6,7 @@ using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.KeyStore;
 using fuseraft.Infrastructure.Mcp;
 using fuseraft.Infrastructure.Plugins;
+using fuseraft.Infrastructure.Tools;
 using fuseraft.Orchestration;
 
 namespace fuseraft.Cli.Commands.Repl;
@@ -75,6 +76,21 @@ internal sealed class ReplSessionContext
     // Mirrors CompactionCoordinator's role in `fuseraft run`.
     public readonly AdaptiveTrimTracker AdaptiveTrimTracker;
     public IReadOnlyList<AgentSkill>    Skills       { get; set; } = [];
+
+    /// <summary>The chat's skills, found again when a skill folder changes; null with tools off.</summary>
+    public ReplSkillLibrary? SkillLibrary { get; set; }
+
+    /// <summary>The skill catalog the system prompt holds, so a new chat can swap it for the current one.</summary>
+    public string? SkillsCatalogInPrompt { get; set; }
+
+    /// <summary>The bot this chat runs as, whose tool list a skill tool added mid-chat must respect.</summary>
+    public ReplBotMode? BotMode { get; set; }
+
+    /// <summary>Skill curation of a chat /clear ended, which exit waits for.</summary>
+    public Task? CurationTask { get; set; }
+
+    /// <summary>The session's logger factory, for work a command starts (curation after /clear).</summary>
+    public Microsoft.Extensions.Logging.ILoggerFactory LoggerFactory { get; init; } = Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance;
     public TodoPlugin?                  Todo         { get; set; }
     // Todo.Version when the current user request began (see ReplTurn.ExecuteAsync): the todo
     // nudge only fires for a list the model wrote while working on this request.
@@ -91,6 +107,12 @@ internal sealed class ReplSessionContext
 
     // --yolo (or repl.yolo): the session runs unattended, so a turn that hits a limit stops rather than asking.
     public bool Yolo { get; set; }
+
+    /// <summary>The container shell commands run in, or null when they run on this machine.</summary>
+    public fuseraft.Infrastructure.Plugins.ContainerShell? ShellContainer { get; init; }
+
+    /// <summary>The folders beyond the launch folder the tools may use (<c>--include</c> and approved grants).</summary>
+    public Func<IReadOnlyList<string>> IncludedRoots { get; init; } = () => [];
 
     // The session's --provider/--endpoint, kept across /model and resume; null uses the config's.
     public ConnectionOverride? Connection { get; set; }
@@ -141,7 +163,7 @@ internal sealed class ReplSessionContext
     {
         get => _stepClient ??= ReplFactory.BuildClient(
                    ModelConfig, Factory, ToolsByCategory.Count > 0,
-                   AdaptiveTrimTracker, Emitter, ReplTurn.StepIterationLimit, GetActiveTools());
+                   AdaptiveTrimTracker, Emitter, ReplTurn.StepIterationLimit, GetRequestTools());
         set => _stepClient = value;
     }
 
@@ -151,6 +173,15 @@ internal sealed class ReplSessionContext
     public readonly HashSet<string> DisabledTools = new(StringComparer.OrdinalIgnoreCase);
     // Optional plugins --plugins turned on for this run: /tools reset keeps them on, as the chat started with them.
     public IReadOnlySet<string> FlagPlugins { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    // The project's repl.disabledTools: chats here start with them off, /tools reset keeps them off, /tools save leaves them out.
+    public IReadOnlyList<string> ProjectDisabledTools { get; init; } = [];
+    // The project's approved repl.plugins: on like --plugins, but /tools save leaves them out.
+    public IReadOnlyList<string> ProjectPlugins { get; init; } = [];
+    // The project's repl.maxTurnInputTokens, which only lowers the user's cap, and its approved memory.model.
+    public int? ProjectMaxTurnInputTokens { get; init; }
+    public string? ProjectMemoryModel { get; init; }
+    // The project's approved mcpServers, for /mcp to say where one came from and to reconnect it.
+    public IReadOnlyList<McpServerConfig> ProjectMcpServers { get; init; } = [];
     public ChatOptions? ChatOptions;
 
     // Per-plugin capability restrictions set via /tools restrict, using the same
@@ -225,6 +256,9 @@ internal sealed class ReplSessionContext
 
     /// <summary>Lines each pending file write adds and removes, by full path, from its approval check; for the full-screen REPL's ✎ lines.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<string, (int Added, int Removed)> FileWriteStats { get; init; } = new(StringComparer.Ordinal);
+
+    /// <summary>Each pending file write's before and after text, by full path; kept only for a bridge client that asked for diffs.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, (string Old, string New)> FileWriteDiffs { get; init; } = new(StringComparer.Ordinal);
     public HashSet<string>? PreSafeDisabled;
 
     // HITL (human-in-the-loop) mode — when on, every shell command, FileSystem write/delete,
@@ -290,6 +324,10 @@ internal sealed class ReplSessionContext
     public volatile bool TitleUnsaved;
     // Generated from the first exchange (see ReplAutoTitle); shown when Title is null.
     public string? AutoTitle;
+    // Set by repl --bot: the bot whose session this is (ReplSessionSnapshot.Bot).
+    public string? Bot;
+    // Set by repl --profile, or kept from the resumed chat: null for coding, "work" for work (ReplProfile).
+    public string? Profile { get; init; }
     public bool    AutoTitleStarted;
     // Bumped by /clear and /switch, so a title still being generated for the old conversation is dropped.
     public volatile int AutoTitleGeneration;
@@ -330,7 +368,7 @@ internal sealed class ReplSessionContext
     public readonly List<ITurnResettable> TurnResettables = [];
 
     /// <summary>Tunable thresholds from the global config's <c>repl</c> section; re-read after <c>/provider setup</c> swaps <see cref="UserCfg"/>.</summary>
-    internal ReplLimits Limits => ReplLimits.From(UserCfg?.Repl);
+    internal ReplLimits Limits => ReplLimits.From(UserCfg?.Repl).CappedAt(ProjectMaxTurnInputTokens);
 
     public ReplSessionContext(
         string cwd, string sessionId, DateTime startedAt, string modelId, ModelConfig modelConfig,
@@ -348,6 +386,11 @@ internal sealed class ReplSessionContext
         SessionId       = sessionId;
         StartedAt       = startedAt;
         UserCfg         = userCfg;
+        DeferredTools   = new DeferredTools(finder => new ToolResultLoggingFilter(finder, emitter))
+        {
+            Threshold = userCfg?.Repl?.DeferTools ?? DeferredTools.DefaultThreshold,
+        };
+        DeferredTools.OnLoaded = () => ChatOptions = BuildChatOptions();
         Temperature     = userCfg?.Sampling?.Temperature;
         TopP            = userCfg?.Sampling?.TopP;
         Seed            = userCfg?.Sampling?.Seed;
@@ -382,11 +425,38 @@ internal sealed class ReplSessionContext
         RecoveryHint = null;
     }
 
-    public List<AIFunction> GetActiveTools() => McpToolNames.Disambiguate([.. ToolsByCategory
-        .Where(kv => !DisabledCategories.Contains(kv.Key))
-        .SelectMany(kv => kv.Value
-            .Where(f => !DisabledTools.Contains(f.Name) && IsToolAllowed(f.Name) && PassesSafeMode(kv.Key, f))
-            .Select(f => (McpServerOf(kv.Key), f)))]);
+    /// <summary>Every tool the model may use now, whether or not its schema is sent (see <see cref="GetRequestTools"/>).</summary>
+    public List<AIFunction> GetActiveTools() => [.. GetActiveToolsWithServer().Select(t => t.Tool)];
+
+    /// <summary>The tools a request sends: the active ones, less the MCP tools <see cref="DeferredTools"/> holds back.</summary>
+    public List<AIFunction> GetRequestTools() => DeferredTools.Select(GetActiveToolsWithServer());
+
+    /// <summary>Holds back MCP tool schemas past <c>repl.deferTools</c> until the model loads them with find_tools.</summary>
+    public DeferredTools DeferredTools { get; }
+
+    /// <summary>
+    /// Starts a restored conversation with the deferred tools it already called loaded, so their calls in its history
+    /// still name tools the request sends.
+    /// </summary>
+    public void RestoreLoadedTools()
+    {
+        DeferredTools.Reset();
+        DeferredTools.MarkLoaded(History.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Select(c => c.Name));
+        ChatOptions = BuildChatOptions();
+    }
+
+    private List<(AIFunction Tool, string? Server)> GetActiveToolsWithServer()
+    {
+        var tools = ToolsByCategory
+            .Where(kv => !DisabledCategories.Contains(kv.Key))
+            .SelectMany(kv => kv.Value
+                .Where(f => !DisabledTools.Contains(f.Name) && IsToolAllowed(f.Name) && PassesSafeMode(kv.Key, f))
+                .Select(f => (Server: McpServerOf(kv.Key), Tool: f)))
+            .ToList();
+        // Disambiguate keeps one tool per input, in order.
+        var named = McpToolNames.Disambiguate([.. tools.Select(t => (t.Server, t.Tool))]);
+        return [.. named.Select((tool, i) => (tool, tools[i].Server))];
+    }
 
     // An MCP server's tools sit under "mcp:<server>"; every other category is built in.
     private static string? McpServerOf(string category) =>
@@ -439,7 +509,7 @@ internal sealed class ReplSessionContext
 
     public ChatOptions? BuildChatOptions()
     {
-        var active = GetActiveTools();
+        var active = GetRequestTools();
         var hasTools = active.Count > 0;
         var hasMax   = MaxOutputTokens > 0;
         var hasTemp  = Temperature is not null;
@@ -455,7 +525,54 @@ internal sealed class ReplSessionContext
         return opts;
     }
 
+    /// <summary>Scans the skill folders again if one changed, and brings the chat up to date. True when one changed.</summary>
+    public async Task<bool> RefreshSkillsAsync(CancellationToken cancellationToken, bool force = false)
+    {
+        if (SkillLibrary is not { } library) return false;
+        bool changed;
+        try { changed = await library.RefreshAsync(cancellationToken, force); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+        SyncSkills();
+        return changed;
+    }
+
+    /// <summary>
+    /// Takes the library's latest scan, which a skill tool may have made mid-turn: the skill list, the $ completions,
+    /// and the skill tools, added once the first skill appears in a chat that started with none.
+    /// </summary>
+    public void SyncSkills()
+    {
+        if (SkillLibrary is not { } library) return;
+        Skills = library.Skills;
+        LineReader.SetSkillSlugs([.. library.Skills.Select(s => s.Frontmatter.Name)]);
+        if (library.Tools.Count == 0 || ToolsByCategory.ContainsKey("Skills")) return;
+        ToolsByCategory["Skills"] = [.. library.Tools];
+        BotMode?.ApplyTools(ToolsByCategory, DisabledCategories, DisabledTools);
+        ChatOptions = BuildChatOptions();
+    }
+
+    /// <summary>
+    /// Puts the current skill catalog in the system prompt, for a chat starting afresh (/clear, /switch), whose
+    /// request prefix is new anyway. The model then knows every skill without a change note.
+    /// </summary>
+    public async Task UpdateSkillCatalogAsync(CancellationToken cancellationToken)
+    {
+        if (SkillLibrary is not { } library) return;
+        await RefreshSkillsAsync(cancellationToken);
+        var catalog = library.Catalog;
+        var index   = History.FindIndex(m => m.Role == ChatRole.System);
+        if (catalog != SkillsCatalogInPrompt && index >= 0 && History[index].Text is { } text)
+        {
+            var updated = SkillsCatalogInPrompt is { } old && text.Contains("\n\n" + old, StringComparison.Ordinal)
+                ? text.Replace("\n\n" + old, catalog is null ? string.Empty : "\n\n" + catalog, StringComparison.Ordinal)
+                : catalog is null ? text : text + "\n\n" + catalog;
+            History[index] = new ChatMessage(ChatRole.System, updated);
+            SkillsCatalogInPrompt = catalog;
+        }
+        library.MarkModelTold();
+    }
+
     public int EstimateTokens() =>
         History.Sum(m => TokenEstimator.EstimateTokens(m.Contents.Sum(AgentContextCompactionFilters.EstimateContentChars))) +
-        GetActiveTools().Sum(t => TokenEstimator.EstimateTokens(t.JsonSchema.GetRawText().Length));
+        GetRequestTools().Sum(t => TokenEstimator.EstimateTokens(t.JsonSchema.GetRawText().Length));
 }

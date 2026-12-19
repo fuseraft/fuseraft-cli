@@ -1,5 +1,6 @@
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Core.Interfaces;
+using Microsoft.Extensions.AI;
 
 namespace fuseraft.Cli;
 
@@ -33,31 +34,52 @@ public sealed class JsonBridgeHumanApprovalService(ReplStdinPump stdinPump, bool
             () => ReplJsonBridge.Emit(new { type = "question", question, options, allowOther }));
     }
 
-    public async Task<bool> PromptShellCommandAsync(string command)
-    {
-        return await stdinPump.ReadApprovalResponseAsync(
-            () => ReplJsonBridge.Emit(new { type = "approval_request", kind = "shell_command", command }));
-    }
+    public Task<bool> PromptShellCommandAsync(string command) => AskShellAsync(command);
 
-    public async Task<bool> PromptToolActionAsync(string plugin, string action, string detail)
-    {
-        return await stdinPump.ReadApprovalResponseAsync(
-            () => ReplJsonBridge.Emit(new { type = "approval_request", kind = "tool_action", plugin, action, detail }));
-    }
+    public Task<bool> PromptToolActionAsync(string plugin, string action, string detail) => AskToolAsync(plugin, action, detail);
 
-    public async Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent)
-    {
-        return await stdinPump.ReadApprovalResponseAsync(() => ReplJsonBridge.Emit(new
+    public Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent) =>
+        AskFileWriteAsync(action, path, oldContent, newContent);
+
+    // A client offers "always" and "never" only when the request carries their labels, and answers them with
+    // approval_response's "answer"; the approval policy's reason rides along as "reason".
+    public Task<ApprovalAnswer> PromptShellCommandAsync(string command, ApprovalOffer offer) =>
+        stdinPump.ReadApprovalAnswerAsync(() => ReplJsonBridge.Emit(new
         {
-            type = "approval_request",
-            kind = "file_write",
-            plugin = "FileSystem",
-            action,
-            path,
-            oldContent,
-            newContent,
+            type = "approval_request", kind = "shell_command", command, callId = CurrentCallId(),
+            reason = offer.Reason, always = offer.Always, never = offer.Never,
         }));
-    }
+
+    public Task<ApprovalAnswer> PromptToolActionAsync(string plugin, string action, string detail, ApprovalOffer offer) =>
+        stdinPump.ReadApprovalAnswerAsync(() => ReplJsonBridge.Emit(new
+        {
+            type = "approval_request", kind = "tool_action", plugin, action, detail, callId = CurrentCallId(),
+            reason = offer.Reason, always = offer.Always, never = offer.Never,
+        }));
+
+    public Task<ApprovalAnswer> PromptFileWriteAsync(string action, string path, string oldContent, string newContent, ApprovalOffer offer) =>
+        stdinPump.ReadApprovalAnswerAsync(() => ReplJsonBridge.Emit(new
+        {
+            type = "approval_request", kind = "file_write", plugin = "FileSystem", action, path, oldContent, newContent,
+            callId = CurrentCallId(), reason = offer.Reason, always = offer.Always, never = offer.Never,
+        }));
+
+    // The tool call being approved, so a client can tie the prompt to the tool_call event it already showed.
+    private static string? CurrentCallId() => FunctionInvokingChatClient.CurrentContext?.CallContent.CallId;
+
+    private Task<bool> AskShellAsync(string command) =>
+        stdinPump.ReadApprovalResponseAsync(
+            () => ReplJsonBridge.Emit(new { type = "approval_request", kind = "shell_command", command }));
+
+    private Task<bool> AskToolAsync(string plugin, string action, string detail) =>
+        stdinPump.ReadApprovalResponseAsync(
+            () => ReplJsonBridge.Emit(new { type = "approval_request", kind = "tool_action", plugin, action, detail }));
+
+    private Task<bool> AskFileWriteAsync(string action, string path, string oldContent, string newContent) =>
+        stdinPump.ReadApprovalResponseAsync(() => ReplJsonBridge.Emit(new
+        {
+            type = "approval_request", kind = "file_write", plugin = "FileSystem", action, path, oldContent, newContent,
+        }));
 
     // The REPL's /hitl mode only gates Shell/FileSystem/Git/Http mutating calls (see
     // ShellPlugin's approveCommand hook and FileSystemPlugin/GitPlugin/HttpPlugin's
@@ -85,5 +107,4 @@ public sealed class JsonBridgeHumanApprovalService(ReplStdinPump stdinPump, bool
 
     public Task<string?> PromptPostSessionAsync() => Task.FromResult<string?>(null);
 
-    public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
 }

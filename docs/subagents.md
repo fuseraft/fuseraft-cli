@@ -97,3 +97,7 @@ Every run emits `subagent_start` / `subagent_tool_call` / `subagent_end` events 
 ## Scope
 
 User-defined agents are a REPL feature. `fuseraft run` orchestration configs keep their own `Subagent` plugin (see [Plugins](plugins.md)); they do not read these files.
+
+---
+
+For an agent that keeps working on its own, woken by schedules, CI failures, new issues or other agents, see [Bots & Crews](bots.md).

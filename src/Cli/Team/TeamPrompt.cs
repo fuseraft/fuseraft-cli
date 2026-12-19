@@ -14,7 +14,7 @@ internal static class TeamPrompt
     public static string Build(
         TeamAgentConfig agent,
         TeamConfig team,
-        IReadOnlyList<(HandoffRoute Route, List<string> Gates)>? routes)
+        IReadOnlyList<(HandoffRoute Route, List<CompiledCheck> Gates)>? routes)
     {
         var artifacts = agent.Writes.Select(a => (Name: a, Writes: true))
             .Concat(agent.Reads.Where(a => !agent.Writes.Contains(a)).Select(a => (Name: a, Writes: false)))
@@ -52,13 +52,21 @@ internal static class TeamPrompt
             {
                 sb.Append($"- `{route.Name}`: {route.Description}");
                 if (gates.Count > 0)
-                    sb.Append(" fuseraft checks first that ").Append(string.Join("; ", gates)).Append('.');
+                    sb.Append(" fuseraft checks first that ").Append(string.Join("; ", gates.Select(g => g.Description))).Append('.');
                 sb.Append('\n');
             }
             sb.Append("If a check fails, you'll get a message naming what's missing; fix it and hand off again.");
             sb.Append(agent.RemoteAgent is null
                 ? " Fill in `goal`, `background` and `constraints` so the next agent can work without this conversation.\n"
                 : "\n");
+
+            var guidance = routes.SelectMany(r => r.Gates).Select(g => g.Guidance).OfType<string>().Distinct().ToList();
+            if (guidance.Count > 0)
+            {
+                sb.Append("\n### What the checks need\n");
+                foreach (var g in guidance)
+                    sb.Append("- ").Append(g).Append('\n');
+            }
         }
 
         return sb.ToString();

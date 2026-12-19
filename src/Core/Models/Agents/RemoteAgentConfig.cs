@@ -27,4 +27,11 @@ public record RemoteAgentConfig
     /// Defaults to 120 s to accommodate long-running remote agent turns.
     /// </summary>
     public int TimeoutSeconds { get; init; } = 120;
+
+    /// <summary>
+    /// Other hosts the agent card may send turns to, each a host name or IP address with an optional
+    /// port. The card may always name <see cref="Url"/>'s own host; <see cref="Headers"/> still go only
+    /// to <see cref="Url"/>'s origin.
+    /// </summary>
+    public List<string> AllowedHosts { get; init; } = [];
 }

@@ -27,6 +27,7 @@ Read, write, and navigate the local filesystem.
 | `save_file_summary` | `path`, `summary` | Persist a structural summary of a file so future agents can retrieve it cheaply via `get_file_summary`. |
 | `list_files` | `directory`, `pattern` (default `"*"`), `maxResults` (default 100, clamped to 500) | List files recursively matching a glob pattern. Reports when the cap truncated results — in a large or multi-repo directory the matches beyond the cap may be concentrated in whichever subtree was walked first, so narrow with `directory`/`pattern` rather than only raising `maxResults`. |
 | `get_file_info` | `path` | Returns metadata: type (file/directory), size, created/modified timestamps, Unix permissions (on Unix systems), and — for files — the write-version counter (`NOT_TRACKED` if the file exists but was never written through `write_file`). Cheaper than `read_file`, and doubles as an existence check: a "Path not found" result means the path doesn't exist. |
+| `inspect_file` | `path`, `pages` (optional) | Look at a file `read_file` can't open as text, judged by its contents rather than its extension. An image (PNG, JPEG, GIF, WebP, up to 5 MB) is described with its size in pixels and shown to the model in a message after the tool result; this needs a model that accepts images, and only the 4 most recent images stay attached. Any document `document_extract_text` reads gives its text (first 20,000 characters). A zip, tar or tar.gz lists its entries (first 200), and anything else gives its type, size and SHA-256. Read-only; `read_file` points here when it meets a binary file.<br>Added in v1.50.0: a scanned PDF's pages (pictures with no text) are shown as images for the model to read: the scanned pages by default, or the ones `pages` names (`"3"`, `"2-5"`, at most 4 a call). An email shows its photos and the pages of a scanned PDF attached to it. An iPhone's HEIC photo is converted to JPEG with a converter the machine already has (macOS's `sips`, libheif's `heif-dec` or `heif-convert`, or ImageMagick), which runs on a copy; with none, the model is told to ask for a JPEG. |
 | `write_file` | `path`, `content`, `raw` (default false), `baseVersion` (default 0) | Create or overwrite a file. Creates parent directories automatically. Unless `raw` is true, common model artifacts are repaired (code fences around `.json`, literal `\n` in single-line content, typographic quotes/dashes in source files). When `baseVersion > 0`, the write is rejected with `VERSION_MISMATCH` if the current stored version differs — use `get_file_info` first to read the version and detect concurrent writes. |
 | `patch_file` | `path`, `oldText`, `newText` | Replace an exact block of text in a file. CRLF and LF line endings match each other. If `oldText` isn't found, the error names the line, column and first differing character (for example an em dash where `oldText` has `-`, a curly quote, or a trailing space). |
 | `delete_file` | `path` | Delete a file if it exists. |
@@ -88,22 +89,24 @@ Read and write a Git repository.
 | Function | Parameters | Description |
 |----------|-----------|-------------|
 | `git_status` | `repoPath` (default `"."`) | Show working-tree status: staged, unstaged, and untracked files. |
-| `git_diff` | `repoPath`, `staged` (default false), `maxLines` (default 200) | Show a unified diff. Pass `staged: true` for the index diff. |
-| `git_log` | `repoPath`, `count` (default 10), `ref` (optional) | Show recent commit history with hashes, authors, and messages. |
+| `git_diff` | `repoPath`, `staged` (default false), `maxLines` (default 200), `paths`, `range` | Show a unified diff. Pass `staged: true` for the index diff, `paths` (space-separated) to limit it to some files or directories, and `range` to compare commits (`main..HEAD`, `HEAD~3`, `abc123 def456`). |
+| `git_log` | `repoPath`, `count` (default 10), `ref` (optional), `paths` | Show recent commit history with hashes, authors, and messages. `paths` keeps only the commits that touched those files or directories. |
 | `git_show` | `commitRef`, `repoPath`, `maxLines` (default 300) | Show the content and diff of a specific commit. `<ref>:<path>` shows one file's contents at that ref. |
+| `git_blame` | `path`, `startLine`, `endLine`, `ref`, `repoPath`, `maxLines` (default 300) | Show the commit, author and date that last changed each line, for the whole file or a line range, as of the working tree or `ref`. The path gets `read_file`'s checks: a file outside the sandbox or matching a deny rule is refused. |
+| `git_branch_list` | `repoPath`, `includeRemotes` (default false) | List branches. |
+| `git_stash_list` | `repoPath` | List all stashed changesets. |
 
 **Protected files.** A diff is file content, so the Git read tools honour the same [FileSystem deny rules](security.md#a-deny-rule-is-never-a-prompt) as `read_file`: in `git_diff`, `git_show`, and any patch `git_log` is asked to print, the body of a protected file's section (a tracked `.env`, an SSH key, a [credentials file](security.md#credential-files), a configured `deny` glob) is replaced by `[content hidden: '<path>' matches a FileSystem deny rule]` — the `diff --git` header stays, so the agent still sees *that* it changed. `git_show <ref>:<path>` of a protected path is denied, and so is `git_show` of a bare blob hash, which has no path to check (use `<ref>:<path>` instead). See [Security — Git output](security.md#git-output).
 
-**Options in `commitRef` / `ref`.** `git_show`'s `commitRef` and `git_log`'s `ref` take a commit, ref, or path plus display options — `--stat`, `-p`, `--name-only`, `--oneline`, `-U<n>`, `--pretty=…`, `--author=…`, `--since=…`, and similar. Any other option is refused with `[DENIED] git option '…' is not accepted here`: `--output=<file>` would otherwise make git write the unfiltered patch to a file of the agent's choosing, outside the sandbox if it liked, and `--ext-diff` runs a program. Each word reaches git as its own argument, and words after `--` are always pathspecs.
-| `git_branch_list` | `repoPath`, `includeRemotes` (default false) | List branches. |
-| `git_stash_list` | `repoPath` | List all stashed changesets. |
+**Options in `commitRef` / `ref`.** `git_show`'s `commitRef` and `git_log`'s `ref` take a commit, ref, or path plus display options — `--stat`, `-p`, `--name-only`, `--oneline`, `-U<n>`, `--pretty=…`, `--author=…`, `--since=…`, and similar. Any other option is refused with `[DENIED] git option '…' is not accepted here`: `--output=<file>` would otherwise make git write the unfiltered patch to a file of the agent's choosing, outside the sandbox if it liked, and `--ext-diff` runs a program. Each word reaches git as its own argument, and words after `--` are always pathspecs. `git_diff`'s `range` and `git_blame`'s `ref` take commits only, no options, and `paths` always reach git after `--`.
 | `git_is_inside_work_tree` | `repoPath` (optional) | Returns `"true"` if the path is inside a git working tree, `"false"` otherwise (exit codes 128 or 129 map to `"false"`). Use this to guard git operations when the sandbox may not be a git repository. |
+| `git_is_repo_root` | `repoPath` (optional) | Returns `"true"` only if the path is the top of its own git repository. A folder inside a work tree can belong to an unrelated parent repo (say, a home directory tracked for dotfiles), so check this before committing. |
 
 **Write operations**
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `git_add` | `paths`, `repoPath` | Stage files. Pass `"."` to stage everything. |
+| `git_add` | `paths`, `repoPath` | Stage files: space-separated paths, or `"."` for everything. A path with spaces is staged whole when it exists, or can be put in double quotes. Every argument is a path, never an option. |
 | `git_commit` | `message`, `repoPath`, `stageAll` (default false) | Commit staged changes. |
 | `git_checkout` | `target`, `repoPath`, `createBranch` (default false) | Switch to a branch or restore files. |
 | `git_create_branch` | `branchName`, `repoPath` | Create a new branch from HEAD. |
@@ -127,7 +130,7 @@ Make HTTP requests to external APIs.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `http_get` | `url`, `headers` (JSON, optional), `timeoutSeconds` (default 30), `profile` (optional) | GET request. Returns response body as text. |
+| `http_get` | `url`, `headers` (JSON, optional), `timeoutSeconds` (default 30), `profile` (optional), `raw` (default false) | GET request. Returns the response body as text. An HTML page comes back as its readable text instead of its markup: a first line with the status and the final URL after redirects, the page's title, then its headings, paragraphs, lists and code (from `<main>` or `<article>` when the page has one, without scripts, styles, menus or footers), cut at 20,000 characters. Pass `raw: true` for the markup. |
 | `http_post` | `url`, `body`, `contentType` (default `"application/json"`), `headers`, `timeoutSeconds`, `profile` | POST request with body. |
 | `http_put` | `url`, `body`, `contentType` (default `"application/json"`), `headers`, `timeoutSeconds`, `profile` | PUT request. |
 | `http_patch` | `url`, `body`, `contentType` (default `"application/json"`), `headers`, `timeoutSeconds`, `profile` | PATCH request. Useful for partial updates (e.g. closing a ticket). |
@@ -330,7 +333,7 @@ Each entry shows the agent name, turn index, timestamp, files written/deleted, c
 
 Durable investigation memory: records hypotheses, rejected paths, and confirmed root causes so future agents never re-run the same dead-end investigation. All writes go to `~/.fuseraft/state/{project_slug}/investigation-log.json`. The log survives compaction and is injected into every agent's context via the `investigation_log` context source.
 
-**Availability:** Available to any team agent that lists it. Used by the `pipeline`, `brownfield`, and `audit` init templates.
+**Availability:** Available to any team agent that lists it. Used by the `brownfield` init template.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
@@ -354,40 +357,19 @@ Root cause found:        investigation_identify_root_cause("SessionReadCache doe
 
 ## Session
 
-Gives REPL agents first-class access to their own session metadata, saved-session history, diagnostic log files, and context management. Always available in the REPL when tools are enabled; not applicable to `fuseraft run` orchestrations.
+REPL-only tools for the agent's own session: its context budget, and its session metadata and diagnostic logs. Not applicable to `fuseraft run` orchestrations.
 
-| Function | Parameters | Description |
-|----------|-----------|-------------|
-| `repl_session_current` | — | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
-| `repl_session_list` | — | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
-| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
-| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
-| `compact_context` | `focus` (optional) | Compact the conversation history into a concise handoff summary and replace it immediately. Pass an optional one-line focus hint (e.g. `"fix build error in SharePointClient.cs"`) to steer the summary. Call this when `get_context_status` shows the budget mostly used or the agent is repeatedly hitting budget errors. |
-| `get_context_status` | — | Return the current context budget: `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and `turn`. Call before a multi-file investigation or whenever you want to check how much headroom remains. |
+The chat model gets only `repl_session_get_context_status`. The four diagnostic tools can read another session's full event log, so they're kept out of the default set and given only to `/assist`'s diagnose loop. The plugin also defines `repl_session_compact_context`, but no agent is given it: fuseraft compacts between turns on its own, and `/compact` does it on demand.
+
+| Function | Parameters | Who gets it | Description |
+|----------|-----------|-------------|-------------|
+| `repl_session_get_context_status` | — | the chat model | Return the current context budget: `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and `turn`. Call before a multi-file investigation or whenever you want to check how much headroom remains. |
+| `repl_session_current` | — | `/assist` | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
+| `repl_session_list` | — | `/assist` | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
+| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | `/assist` | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
+| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | `/assist` | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
 
 **Session context in system prompt:** The current session ID, start time, snapshot path, and event log path are injected into the system prompt automatically — the agent always knows its session without needing to call a tool first.
-
-**Typical usage:**
-
-```
-# Find my session ID and log locations
-repl_session_current()
-
-# Compare this session with past ones
-repl_session_list()
-
-# Debug what happened in the last 20 events
-repl_session_read_event_log(maxLines=20)
-
-# Check for provider errors
-repl_session_read_log(logName="provider_errors")
-
-# Check how full the context window is before a large investigation
-get_context_status()
-
-# Free up context when nearing the 80k ceiling
-compact_context(focus="finish fixing the auth middleware")
-```
 
 ---
 
@@ -455,7 +437,7 @@ When `handoff` is called, fuseraft ends the agent's tool loop immediately, so th
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `handoff` | `route_keyword`, `goal`, `background`, `constraints` | Finish the turn on one of this step's routes. `goal`, `background` and `constraints` become the next agent's directive, which is all an agent with `sees: handoff` gets besides its artifacts. |
+| `handoff` | `route_keyword`, `goal`, `background`, `constraints`, `report` | Finish the turn on one of this step's routes. `goal`, `background` and `constraints` become the next agent's directive, which is all an agent with `sees: handoff` gets besides its artifacts. `report` carries a block a gate reads from the reply, such as the `reviewJudgement` JSON, for an agent that hands off without writing reply text. |
 
 ---
 
@@ -465,7 +447,7 @@ Exposes two lightweight subagent tools that keep the caller's context window cle
 
 Both tools share the same tool set, timeout (8 minutes), and cancellation behaviour — the parent agent's cancellation token is linked so interrupts propagate immediately. The subagent's current working directory is automatically injected into its system prompt so it never wastes a tool call discovering it.
 
-**Default tool set (read-only):** `read_file`, `list_files`, `grep_file`, `get_file_summary`, `get_file_info`, `search_content`, `search_symbol`, `shell_run`, `shell_get_env`, `shell_which`, `git_status`, `git_diff`, `git_log`, `git_show`, `git_branch_list`, `git_stash_list`. The subagent is instructed never to implement, edit, delete, commit, or push anything.
+**Default tool set (read-only):** `read_file`, `list_files`, `grep_file`, `get_file_summary`, `get_file_info`, `inspect_file`, `search_content`, `search_symbol`, `shell_run`, `shell_get_env`, `shell_which`, `git_status`, `git_diff`, `git_log`, `git_show`, `git_branch_list`, `git_stash_list`. The subagent is instructed never to implement, edit, delete, commit, or push anything.
 
 ```yaml
 tools: [Subagent]
@@ -559,39 +541,24 @@ Read rich document formats as plain text. All operations are read-only. Sandbox 
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `document_extract_text` | `path` | Extract full plain text from a PDF, DOCX, PPTX, or XLSX file. Returns a format/size header followed by the extracted text. |
+| `document_extract_text` | `path` | Extract full plain text from a PDF, DOCX, PPTX, or XLSX file. Returns a format/size header followed by the extracted text. Added in v1.50.0: OpenDocument (`.odt`, `.ods`, `.odp`); email, `.eml` and Outlook `.msg`, with headers, body (plain, HTML or Outlook's compressed RTF) and each attachment's text, nested emails included; RTF; HTML pages as readable text; and CSV/TSV, which gives the row and column counts and the first 100 rows (quoted fields and line breaks kept, the delimiter `,` `;` tab or `\|` guessed, Windows-1252 read when the file isn't UTF-8). A PDF says which pages are scans with no text, for `inspect_file` to show. Old binary Office formats (`.doc`, `.xls`, `.ppt`) aren't read. |
 | `document_get_info` | `path` | Return format metadata (page/sheet count, file size, extracted character count) without returning the full text. Cheaper than `extract_text` for planning. |
 | `document_list_sheets` | `path` | List sheet names in an Excel file (`.xlsx` only). |
-| `document_get_sheet` | `path`, `sheetName`, `maxRows` (default 0 = all) | Extract one sheet from an Excel file as a pipe-delimited text table. |
+| `document_get_sheet` | `path`, `sheetName`, `maxRows` (default 0 = all), `startRow` (default 1) | Extract one sheet from an Excel file as a pipe-delimited text table. Added in v1.50.0: also reads CSV and TSV files; `startRow` pages through a large sheet or file; an empty `sheetName` means the first sheet; the header says which rows of how many it shows. |
 
 **Supported formats:** `.pdf`, `.docx`, `.pptx`, `.xlsx`
 
 **Context store integration:** When you run `fuseraft context add` on a supported document, the text is automatically extracted and stored as a `.txt` file at import time. Agents can then access it via `read_file` without needing the `Document` plugin. Use `Document` when you need on-demand extraction inside a session (e.g. processing documents found during a task, or working with individual Excel sheets).
 
----
+### Writing documents (chat only)
 
-## Decision
-
-Architecture Decision Registry (ADR) — record, search, and supersede architecture decisions across sessions. Each decision gets a stable ID (`ADR-NNNN`) and tracks title, context, rationale, alternatives, consequences, and tags.
+In `fuseraft repl`, the `Documents` tool group (on in `--profile work`, else `--plugins Documents`) adds three writers to the readers above. They're built with OpenXml, so nothing has to be installed, and each write is approved like `write_file`, the approval showing the document's text before and after. They aren't in a team file's tool groups. Added in v1.50.0.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `decision_search` | `query` (default `""`), `status` (optional), `tag` (optional) | Search ADRs by keyword across title, context, decision text, and tags. Filter by status (`Proposed`, `Accepted`, `Deprecated`, `Superseded`) or tag. Leave `query` empty to list all. |
-| `decision_read` | `id` | Fetch a single ADR by ID (e.g. `ADR-0042`). Returns full detail including alternatives, consequences, and governed files. |
-| `decision_create` | `title`, `context`, `decision`, `alternatives` (optional), `consequences` (optional), `tags` (optional), `supersedes` (optional), `governs` (optional) | Record a new architecture decision. `alternatives` and `consequences` are comma-separated lists. `supersedes` is a comma-separated list of ADR IDs; those records are automatically marked Superseded. `governs` is a comma-separated list of file paths or symbol IDs the decision applies to. |
-| `decision_supersede` | `id`, `newId` | Mark an existing ADR as Superseded. `newId` is the replacement ADR (recorded for traceability). |
-
----
-
-## Graph
-
-Read the repository semantic graph — nodes (files, packages/namespaces, types, methods, interfaces, ADRs) and edges (references, inheritance, implementation, dependencies), covering C#, Go, and Python source. The graph is populated automatically by the `search_symbol` and `search_callers` tools and by `decision_create`.
-
-| Function | Parameters | Description |
-|----------|-----------|-------------|
-| `graph_search` | `query` (default `""`), `kind` (optional), `file` (optional) | Find graph nodes by name, kind, or file path. `kind` accepts `File`, `Namespace`, `Package`, `Type`, `Interface`, `Method`, `Property`, `Field`, or `Adr`. Returns up to 50 results. |
-| `graph_refs` | `symbolId` | Find all nodes that reference, implement, or inherit from the given symbol ID (e.g. `type:fuseraft.Core.Models.AdrEntry`). Returns inbound `references`, `implements`, and `inherits` edges. |
-| `graph_dependents` | `symbolId`, `depth` (default 3) | Transitively walk inbound `depends_on`, `references`, `implements`, and `inherits` edges up to `depth` hops (max 10). Shows every node that directly or indirectly depends on the target. |
+| `write_docx` | `path`, `markdown` | A Word document from Markdown: headings, paragraphs, **bold**, *italic*, `code`, web and mail links, bullet and numbered lists (two spaces nest), quotes, tables, code blocks, rules and images; a new line inside a paragraph is a line break. `![alt text](charts/sales.png "Caption")` on its own line is centered with its caption below; inside a sentence it sits in the text. Size one with `{width=50%}`, `{width=3in}` or `{width=8cm}` right after it; without one it keeps its own size, at most the page's width and 4.5 inches tall. Reading the file back names each picture as `[image: alt text]`. Images are PNG, JPEG, GIF or BMP files (up to 25 MB) in the workspace, found from the working folder or the document's folder, checked against the sandbox and deny rules like any read, and scaled to fit the page; a web address isn't fetched. Images added in v1.50.0. |
+| `write_xlsx` | `path`, `sheets` (`[{name, rows, header?, formats?}]`) | A workbook. Cells are JSON values: strings such as `"$1,234.50"`, `"12%"`, `"1,200"` and `"2026-03-31"` become currency, percentages, numbers and dates, `"=SUM(B2:B9)"` is a formula, and a leading zero stays text. `formats` sets each column's number format: `currency` (or `currency:€`, `currency:£`), `percent`, `number`, `integer`, `date`, `text` (kept exactly as typed) or `general`. The first row is a bold, frozen header unless `header` is false, and a printed sheet fits one page wide. `document_get_sheet` shows a formula the file hasn't calculated as `=SUM(B2:B9)`. |
+| `write_pptx` | `path`, `slides` (`[{title, bullets?, subtitle?, image?, caption?}]`) | A 16:9 deck; two leading spaces nest a bullet. A slide with an `image` shows it beside the bullets, or large under the title when there are none, with its `caption` below. Without bullets or an image, a slide is a title slide. Images are found and checked like `write_docx`'s, fit their space without being enlarged, and read back as `[image: caption]`. Images added in v1.50.0. |
 
 ---
 
@@ -622,7 +589,7 @@ Shared writable context summary for the current orchestration session. Agents wr
 
 ## Artifact
 
-Fixed-target-path artifact writers for recon and planning-style agents (e.g. the `brownfield` template's Archaeologist, `greenfield`'s Preflight, `audit`'s Auditor and Prioritizer, `devops`'s OpsPlanner, `research`'s Researcher and Critic). Each registered name below is the same underlying class bound at construction to exactly one file path, one required format, and one uniquely-named write tool — there is no path parameter, so a call can never be redirected at the project's own source files the way `write_file`/`patch_file` can. Pair with `capabilities: { FileSystem: [read] }` so the agent can examine the sandbox but can only persist findings through its one write tool.
+Fixed-target-path artifact writers for recon and planning-style agents (e.g. the `swe` template's Preflight, Planner and PlannerCritic, the `brownfield` template's Archaeologist and Planner, and the `research` template's Researcher and Critic). Each registered name below is the same underlying class bound at construction to exactly one file path, one required format, and one uniquely-named write tool — there is no path parameter, so a call can never be redirected at the project's own source files the way `write_file`/`patch_file` can. Pair with `capabilities: { FileSystem: [read] }` so the agent can examine the sandbox but can only persist findings through its one write tool.
 
 Every instance validates `content` against its required format before writing (`json` parses with `System.Text.json`, `yaml` with YamlDotNet, `md` has no required structure), and creates parent directories automatically.
 
@@ -640,6 +607,8 @@ Every instance validates `content` against its required format before writing (`
 | `ResearchReview` | `write_file_research_review` | json | `.fuseraft/docs/research-review.json` (sandbox-relative) |
 
 Each write tool takes `content` (full file content) and `format` (must be exactly `md`, `json`, or `yaml` — and must match the instance's required format above).
+
+When `write_file` or `patch_file` on one of these paths is refused by `security.fileSystemPermissions`, the error names the artifact's writer tool and says whether the file exists — see [Denial response](security.md#denial-response).
 
 ```yaml
 agents:

@@ -51,13 +51,37 @@ public sealed class ReplFactoryModelSwitchTests : IDisposable
     }
 
     [Fact]
-    public async Task NamedProvider_StaysOnItsServer()
+    public async Task NamedVendorApi_MovesToTheNewVendor_WithoutTheOldKey()
     {
+        // Anthropic's own API serves no gpt-4o: staying there could only fail.
         var anthropic = new ModelConfig { ModelId = "claude-sonnet-4-6", Provider = "anthropic", ApiKey = "sk-ant", ApiKeyOrigin = "https://api.anthropic.com" };
 
-        var next = await SwitchAsync(anthropic, "gpt-4o");
+        var next = _factory.Resolve(await SwitchAsync(anthropic, "gpt-4o"));
+
+        Assert.Equal("https://api.openai.com/v1", next.Endpoint);
+        Assert.NotEqual("sk-ant", next.ApiKey);
+    }
+
+    [Fact]
+    public async Task ConfiguredXaiEndpoint_MovesAClaudeModelToAnthropic_WithItsSavedKey()
+    {
+        // The setup wizard's config: provider and endpoint both named. /model claude-… used to send the Claude model to xAI (404).
+        await ProviderKeys.StoreAsync(_keys, "https://api.anthropic.com", "sk-ant-saved");
+        var xai = new ModelConfig { ModelId = "grok-4.7", Provider = "openai", Endpoint = "https://api.x.ai/v1", ApiKey = "xai-key", ApiKeyOrigin = "https://api.x.ai:443" };
+
+        var next = _factory.Resolve(await SwitchAsync(xai, "claude-sonnet-5-5"));
 
         Assert.Equal(("anthropic", "https://api.anthropic.com"), (next.Provider, next.Endpoint));
+        Assert.Equal("sk-ant-saved", next.ApiKey);
+    }
+
+    [Fact]
+    public async Task ConfiguredXaiEndpoint_KeepsAnotherGrokModel_AndAModelItDoesntRecognize()
+    {
+        var xai = new ModelConfig { ModelId = "grok-4.7", Provider = "openai", Endpoint = "https://api.x.ai/v1", ApiKey = "xai-key", ApiKeyOrigin = "https://api.x.ai:443" };
+
+        Assert.Equal(("https://api.x.ai/v1", "xai-key"), (await SwitchAsync(xai, "grok-4.6")) is var a ? (a.Endpoint, a.ApiKey) : default);
+        Assert.Equal(("https://api.x.ai/v1", "xai-key"), (await SwitchAsync(xai, "my-fine-tune")) is var b ? (b.Endpoint, b.ApiKey) : default);
     }
 
     [Fact]

@@ -27,6 +27,37 @@ public sealed class ReplFactoryConnectionTests
     }
 
     [Fact]
+    public void AnotherVendorsModel_LeavesTheConfigsVendorApi_AndItsKey()
+    {
+        var xai = new UserConfig { ModelId = "grok-4.7", Provider = "openai", Endpoint = "https://api.x.ai/v1", ApiKey = "xai-key", ApiKeyOrigin = "https://api.x.ai:443" };
+
+        var c = ReplFactory.BuildModelConfig("claude-sonnet-5-5", xai);
+
+        Assert.True(ReplFactory.MovesVendor(xai, "claude-sonnet-5-5"));
+        Assert.Equal((string.Empty, string.Empty, string.Empty), (c.Endpoint, c.Provider, c.ApiKey));
+        using var factory = new ChatClientFactory();
+        Assert.Equal("https://api.anthropic.com", factory.Resolve(c).Endpoint);
+    }
+
+    [Fact]
+    public void AHostInjectedKey_KeepsTheConfigsConnection()
+    {
+        // FUSERAFT_API_KEY with no origin: the host chose the server, so --model doesn't move it.
+        var c = ReplFactory.BuildModelConfig("claude-sonnet-5-5", Config);
+
+        Assert.False(ReplFactory.MovesVendor(Config, "claude-sonnet-5-5"));
+        Assert.Equal(("https://api.x.ai/v1", "sk-config"), (c.Endpoint, c.ApiKey));
+    }
+
+    [Fact]
+    public void AGatewayKeepsAnyModel()
+    {
+        var gateway = new UserConfig { ModelId = "grok-4.7", Provider = "openai", Endpoint = "https://llm.example/v1", ApiKey = "gw", ApiKeyOrigin = "https://llm.example:443" };
+
+        Assert.Equal("https://llm.example/v1", ReplFactory.BuildModelConfig("claude-sonnet-5-5", gateway).Endpoint);
+    }
+
+    [Fact]
     public void BothFlags_ReplaceTheConfigsConnection_ButKeepItsKey()
     {
         var c = ReplFactory.BuildModelConfig("llama3.1:8b", Config,

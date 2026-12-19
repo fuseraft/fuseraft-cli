@@ -14,11 +14,9 @@ namespace fuseraft.Core.Interfaces;
 ///
 /// <para>Pipeline stages (in order):</para>
 /// <list type="number">
+///   <item>Intent analysis — extract keywords and symbols from the task, to rank memory.</item>
 ///   <item>System prompt — agent instructions augmented with relevance-ranked memory.</item>
-///   <item>Intent analysis — extract keywords and symbols from the task description.</item>
-///   <item>Knowledge retrieval — always-on query of the knowledge layer and repository memory.</item>
-///   <item>Graph expansion — one-hop neighbour traversal for <c>KnowledgeWeight.High</c> agents.</item>
-///   <item>Context budgeting — rank artifacts by confidence and trim to token limits.</item>
+///   <item>History — the agent's view of the conversation, by its isolation.</item>
 ///   <item>Prompt construction — assemble the final <see cref="AssembledContext.Messages"/> list.</item>
 /// </list>
 /// </summary>

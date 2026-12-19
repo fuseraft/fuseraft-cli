@@ -33,15 +33,9 @@ public sealed class PluginCapabilityMapTests
     [InlineData("move_file")]
     [InlineData("set_permissions")]
     [InlineData("save_file_summary")]
-    public void FileSystemWriteTool_Denied_WhenOnlyReadGranted(string tool)
-    {
-        Assert.False(PluginCapabilityMap.IsAllowed(tool, ["read"]));
-    }
-
-    [Theory]
     [InlineData("delete_file")]
     [InlineData("delete_directory")]
-    public void FileSystemDeleteTool_Denied_WhenOnlyReadGranted(string tool)
+    public void FileSystemWriteOrDeleteTool_Denied_WhenOnlyReadGranted(string tool)
     {
         Assert.False(PluginCapabilityMap.IsAllowed(tool, ["read"]));
     }

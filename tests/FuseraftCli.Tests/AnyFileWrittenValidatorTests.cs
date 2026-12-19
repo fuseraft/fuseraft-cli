@@ -13,6 +13,8 @@ public sealed class AnyFileWrittenValidatorTests
 
     private static ChatMessage UserMsg() => new(ChatRole.User, "task");
 
+    private static ChatMessage Boundary() => new(ChatRole.User, "[fuseraft: Planner → Developer]");
+
     /// <summary>
     /// Returns a paired (assistant call msg, tool result msg) for a generic function invocation.
     /// Both messages are needed so the validator can look up the function name via CallId.
@@ -59,13 +61,13 @@ public sealed class AnyFileWrittenValidatorTests
     [Fact]
     public async Task WriteFileBeforeTurnBoundary_Fails()
     {
-        // write_file occurred before the most recent user message — not this turn.
+        // write_file occurred before the agent took over — not this visit.
         var (prevCall, prevRes) = ToolMsg("write_file", "c1");
         var (curCall,  curRes)  = ToolMsg("read_file",  "c2");
         var history = new List<ChatMessage>
         {
-            prevCall, prevRes,  // previous turn
-            UserMsg(),          // turn boundary
+            prevCall, prevRes,  // previous agent's turn
+            Boundary(),         // transition
             curCall,  curRes    // current turn — no write_file
         };
 
@@ -75,6 +77,25 @@ public sealed class AnyFileWrittenValidatorTests
     }
 
     // Passing cases
+
+    // A correction re-invokes the agent; the file it wrote before the rejected handoff is still written.
+    [Fact]
+    public async Task WriteFileBeforeACorrection_Passes()
+    {
+        var (prevCall, prevRes) = ToolMsg("write_file", "c1");
+        var (curCall,  curRes)  = ToolMsg("read_file",  "c2");
+        var history = new List<ChatMessage>
+        {
+            Boundary(),
+            prevCall, prevRes,
+            new(ChatRole.User, "Handoff blocked: write the brief first."),
+            curCall,  curRes,
+        };
+
+        var result = await _validator.ValidateAsync(history);
+
+        Assert.True(result.IsValid);
+    }
 
     [Fact]
     public async Task WriteFilePresent_Passes()
@@ -116,7 +137,7 @@ public sealed class AnyFileWrittenValidatorTests
         var history = new List<ChatMessage>
         {
             prevCall, prevRes,          // previous turn
-            UserMsg(),                  // boundary
+            Boundary(),                 // transition
             cur1Call, cur1Res,          // current turn
             cur2Call, cur2Res           // current turn — this one counts
         };
@@ -214,8 +235,8 @@ public sealed class AnyFileWrittenValidatorTests
         var history = new List<ChatMessage>
         {
             AssistantShellCall("go mod tidy", "call-0"),
-            DepShellResult("call-0"),   // previous turn
-            UserMsg(),                  // boundary
+            DepShellResult("call-0"),   // previous agent's turn
+            Boundary(),                 // transition
             readCall, readRes           // current turn — no write_file or dep shell
         };
 

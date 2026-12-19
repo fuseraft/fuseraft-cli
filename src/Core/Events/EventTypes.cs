@@ -28,10 +28,6 @@ public static class EventTypes
     public const string BackEdgeEscalation   = "back_edge_escalation";
     public const string ReplanBlocked        = "replan_blocked";
 
-    // ── Pattern phases (map-reduce, scatter-gather) ───────────────────────
-    public const string PhaseStart           = "phase_start";
-    public const string PhaseEnd             = "phase_end";
-
     // ── Parallel execution ───────────────────────────────────────────────────
     public const string ParallelStart        = "parallel_start";
     public const string ParallelMerge        = "parallel_merge";
@@ -53,6 +49,8 @@ public static class EventTypes
     public const string HitlApproved         = "hitl_approved";
     public const string HitlRejected         = "hitl_rejected";
     public const string HitlResolved         = "hitl_resolved";
+    /// <summary>The REPL's approval policy judged a call to need no approval, so it ran without asking.</summary>
+    public const string ApprovalPolicyAllowed = "approval_policy_allowed";
     public const string CircuitBreakerOpen   = "circuit_breaker_open";
     public const string RecoveryActivated    = "recovery_activated";
     public const string RetryScheduled       = "retry_scheduled";
@@ -70,6 +68,10 @@ public static class EventTypes
     public const string ContextWindowWarn       = "context_window_warn";
     public const string ContextExceededRecovery = "context_exceeded_recovery";
     public const string ContextWarning          = "context_warning";
+    /// <summary>What keeping and cutting context cost in the turn that ended, and in the session so far (see ContextMeter).</summary>
+    public const string ContextEfficiency       = "context_efficiency";
+    /// <summary>The adaptive context policy moved a limit at the end of a turn, and why.</summary>
+    public const string ContextPolicy           = "context_policy";
     /// <summary>A model's input limit, learned from its provider's metadata, which the REPL's context budget follows.</summary>
     public const string ModelLimit              = "model_limit";
 
@@ -92,17 +94,6 @@ public static class EventTypes
     public const string SubagentEnd      = "subagent_end";
     public const string SubagentToolCall = "subagent_tool_call";
 
-    // ── Magentic orchestrator ────────────────────────────────────────────────
-    public const string MagenticPlan     = "magentic_plan";
-    public const string MagenticComplete = "magentic_complete";
-    public const string MagenticReplan   = "magentic_replan";
-
-    // ── Adversarial orchestrator ─────────────────────────────────────────────
-    public const string AdversarialStageStart   = "adversarial_stage_start";
-    public const string AdversarialStagePass    = "adversarial_stage_pass";
-    public const string AdversarialStageTimeout = "adversarial_stage_timeout";
-    public const string AdversarialComplete     = "adversarial_complete";
-
     // ── Model invocation ─────────────────────────────────────────────────────
     public const string ModelCall     = "model_call";
     public const string ModelResponse = "model_response";
@@ -116,11 +107,6 @@ public static class EventTypes
     // ── Selection strategy ───────────────────────────────────────────────────
     public const string SelectionEvaluated = "selection_evaluated";
     public const string SelectionFallback  = "selection_fallback";
-
-    // ── Knowledge retrieval ──────────────────────────────────────────────────
-    public const string KnowledgeLookup = "knowledge_lookup";
-    public const string KnowledgeHit    = "knowledge_hit";
-    public const string KnowledgeMiss   = "knowledge_miss";
 
     // ── Artifact lifecycle ───────────────────────────────────────────────────
     public const string ArtifactCreated = "artifact_created";

@@ -38,6 +38,7 @@ export default defineConfig({
 						{ label: 'Getting Started', link: '/getting-started/' },
 						{ label: 'REPL', link: '/repl/' },
 						{ label: 'Serve (Daemon Mode)', link: '/serve/' },
+						{ label: 'Editors (ACP)', link: '/acp/' },
 						{ label: 'Writing Tasks', link: '/writing-tasks/' },
 						{ label: 'Examples', link: '/examples/' },
 					],
@@ -55,12 +56,14 @@ export default defineConfig({
 					label: 'Agent teams',
 					items: [
 						{ label: 'Configuration', link: '/configuration/' },
+						{ label: 'Templates', link: '/templates/' },
 						{ label: 'Models & Providers', link: '/models/' },
 						{ label: 'Flows', link: '/strategies/' },
 						{ label: 'Gates', link: '/validators/' },
 						{ label: 'Harness Engineering', link: '/harness-engineering/' },
 						{ label: 'Spec-Driven Development', link: '/spec-driven/' },
 						{ label: 'Subagents', link: '/subagents/' },
+						{ label: 'Bots & Crews', link: '/bots/' },
 					],
 				},
 				{
@@ -78,13 +81,13 @@ export default defineConfig({
 						{ label: 'Sessions', link: '/sessions/' },
 						{ label: 'Context Management', link: '/context-management/' },
 						{ label: 'Context Store', link: '/context-store/' },
-						{ label: 'Knowledge Layer', link: '/knowledge/' },
 					],
 				},
 				{
 					label: 'Safety & quality',
 					items: [
 						{ label: 'Security & Sandbox', link: '/security/' },
+						{ label: 'Shell in a Container', link: '/shell-container/' },
 						{ label: 'Governance', link: '/governance/' },
 						{ label: 'Evals', link: '/evals/' },
 					],
@@ -93,6 +96,7 @@ export default defineConfig({
 					label: 'Reference',
 					items: [
 						{ label: 'CLI Reference', link: '/cli-reference/' },
+						{ label: 'Variables & Special Strings', link: '/variables/' },
 						{ label: 'Scripting & Automation', link: '/scripting/' },
 						{ label: 'Design', link: '/design/' },
 					],

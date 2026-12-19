@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentGovernance;
 using AgentGovernance.Audit;
 using Microsoft.Agents.AI;
@@ -51,6 +52,10 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
 
     // Tracks consecutive transition failures keyed by "{state}::{transitionTo}".
     private (string Key, int Count, string LastError)? _transitionFailure;
+
+    // The back-edges already refused once for the current failure. Asking again takes it: a Reviewer whose
+    // approval failed a gate and who judged the work not ready was otherwise held until maxTurns.
+    private readonly HashSet<string> _replanRefused = new(StringComparer.OrdinalIgnoreCase);
 
     // Tracks consecutive turns in the current state without any matching signal.
     // Stored in strategy state (not history) so it survives compaction cycles.
@@ -114,6 +119,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
 
     /// <summary>Returns the name of the state the machine is currently in.</summary>
     public string CurrentState => _currentState;
+
+    /// <summary>The agent whose route to <c>end</c> finished the run; null until one does.</summary>
+    public string? FinishedBy { get; private set; }
 
     /// <summary>
     /// Overrides the current state. Used after compaction to restore the machine to the
@@ -231,7 +239,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 if (transition.AllContracts.Count == 0
                     && _visitedStates.Contains(transition.To)
                     && _transitionFailure is { } blockedFailure
-                    && blockedFailure.Key.StartsWith(_currentState + "::", StringComparison.OrdinalIgnoreCase))
+                    && blockedFailure.Key.StartsWith(_currentState + "::", StringComparison.OrdinalIgnoreCase)
+                    && _replanRefused.Add($"{blockedFailure.Key}→{transition.To}"))
                 {
                     var blockedTo = blockedFailure.Key[(_currentState.Length + 2)..];
 
@@ -240,7 +249,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                             $"REPLAN BLOCKED — '{_currentState}' → '{blockedTo}' has {blockedFailure.Count} consecutive " +
                             $"contract failure(s). Fix the contract first; routing back to '{transition.To}' is not allowed " +
                             $"until the forward path is clear.\n\n" +
-                            blockedFailure.LastError));
+                            blockedFailure.LastError +
+                            $"\n\nIf the work itself must change before '{blockedTo}' can pass, route to '{transition.To}' again and it will be taken."));
 
                     if (_eventEmitter is not null)
                         _ = _eventEmitter.EmitAsync(EventTypes.ReplanBlocked,
@@ -345,7 +355,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                             _currentState, targetState, newVisits, transition.MaxRevisits, escalationAttempt, transition.MaxEscalations);
 
                         string objections = string.Empty;
-                        if (transition.ReviewArtifactPath is { Length: > 0 } artifactPath
+                        if (transition.ReviewArtifactPath is { Length: > 0 } reviewPath
+                            && FuseraftPaths.ExpandSessionId(reviewPath, _sessionId) is var artifactPath
                             && File.Exists(artifactPath))
                         {
                             try { objections = await File.ReadAllTextAsync(artifactPath, cancellationToken); }
@@ -370,6 +381,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 }
 
                 // Clear failure trackers on successful transition.
+                _replanRefused.Clear();
+                var resolvedFailure = _transitionFailure is { } tf && tf.Key == $"{_currentState}::{transition.To}" ? tf : (ValueTuple<string, int, string>?)null;
                 _transitionFailure = null;
                 _noSignalFailure   = null;
 
@@ -379,6 +392,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     _logger.LogDebug("[StateMachine] Transition '{From}' → '{To}' reached the end of the flow",
                         _currentState, targetState);
                     _visitedStates.Add(_currentState);
+                    FinishedBy    = state.Agent;
                     _currentState = targetState;
                     return null;
                 }
@@ -389,6 +403,13 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 {
                     _history.Add(new ChatMessage(ChatRole.User,
                         $"[fuseraft: {state.Agent} → {nextState.Agent}]"));
+
+                    // An agent that sees the conversation read the earlier gate failure as its own job: one
+                    // run's Developer tried to write the Planner's missing brief, after the Planner had.
+                    if (resolvedFailure is not null)
+                        _history.Add(new ChatMessage(ChatRole.User,
+                            $"[fuseraft: resolved] The gate failure on {state.Agent}'s handoff above is fixed: " +
+                            $"its checks now pass. {nextState.Agent}, it is not yours to act on."));
                 }
 
                 _logger.LogDebug(
@@ -547,8 +568,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     return null;
                 }
 
-                // Resolve branch agents.
-                var branches = new List<(AIAgent Agent, string StateName)>();
+                // Resolve branch agents; a fan-out edge runs its one target once per list item.
+                var items = transition.Each is { } each ? await ReadFanOutItemsAsync(each, cancellationToken) : null;
+                var branches = new List<ParallelBranch>();
                 foreach (var targetName in transition.Targets)
                 {
                     if (!_machine.States.TryGetValue(targetName, out var targetState))
@@ -559,7 +581,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                         ?? throw new InvalidOperationException(
                             $"[StateMachine] Agent '{targetState.Agent}' not found for parallel state '{targetName}'.");
 
-                    branches.Add((branchAgent, targetName));
+                    if (items is null) branches.Add(new(branchAgent, targetName));
+                    else branches.AddRange(items.Select(item => new ParallelBranch(branchAgent, targetName, item)));
                 }
 
                 var joinState = transition.To;
@@ -570,7 +593,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 // Inject boundary marker and advance state before returning the batch.
                 if (_history is not null)
                 {
-                    var branchList = string.Join(", ", transition.Targets);
+                    var branchList = items is null
+                        ? string.Join(", ", transition.Targets)
+                        : $"{transition.Targets[0]} × {items.Count}";
                     _history.Add(new ChatMessage(ChatRole.User,
                         $"[fuseraft: {state.Agent} → parallel({branchList}) → {joinState}]"));
                 }
@@ -586,11 +611,28 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 if (toolSignal is not null)
                     _lastConsumedHandoffOrdinal = CountHandoffOrdinal(history, i);
 
-                return new ParallelAgentBatch(branches, transition.Merge ?? new MergeConfig(), joinState);
+                return new ParallelAgentBatch(branches, transition.Merge ?? new MergeConfig(), joinState,
+                    transition.Each?.MaxConcurrency ?? 0, transition.Each?.Source);
             }
         }
 
         return null;
+    }
+
+    // The edge's gates already checked the list exists, so a failure here is a race with the file changing.
+    private async Task<List<string>> ReadFanOutItemsAsync(FanOutConfig each, CancellationToken ct)
+    {
+        var path = FuseraftPaths.ExpandSessionId(each.Path, _sessionId);
+        using var doc = JsonDocument.Parse(ContractEngine.TryUnwrapDoubleSerializedJson(await File.ReadAllTextAsync(path, ct)));
+        var list = doc.RootElement;
+        foreach (var part in each.Field?.Split('.') ?? [])
+            if (list.ValueKind != JsonValueKind.Object || !list.TryGetProperty(part, out list))
+                throw new InvalidOperationException($"[StateMachine] '{each.Source}' has no list at '{part}' in {path}.");
+        if (list.ValueKind != JsonValueKind.Array)
+            throw new InvalidOperationException($"[StateMachine] '{each.Source}' in {path} is not a list.");
+        return list.EnumerateArray()
+            .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText())
+            .ToList();
     }
 
     // Handles a transition contract failure: classifies it, emits events, injects

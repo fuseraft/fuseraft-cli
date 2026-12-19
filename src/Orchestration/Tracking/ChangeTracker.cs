@@ -38,7 +38,6 @@ public sealed class ChangeTracker
     private readonly EventEmitter? _eventEmitter;
     private readonly EvidenceStore? _evidenceStore;
     private readonly IntentLog? _intentLog;
-    private readonly RepositoryGraphBuilder? _graphBuilder;
     private readonly ILogger<ChangeTracker>? _logger;
     private readonly StateProjector? _stateProjector;
     private readonly ConcurrentQueue<InvocationRecord> _pending = new();
@@ -86,7 +85,7 @@ public sealed class ChangeTracker
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
-    public ChangeTracker(string logPath, EventEmitter? eventEmitter = null, EvidenceStore? evidenceStore = null, IntentLog? intentLog = null, ILogger<ChangeTracker>? logger = null, RepositoryGraphBuilder? graphBuilder = null, StateProjector? stateProjector = null, FileLedger? ledger = null)
+    public ChangeTracker(string logPath, EventEmitter? eventEmitter = null, EvidenceStore? evidenceStore = null, IntentLog? intentLog = null, ILogger<ChangeTracker>? logger = null, StateProjector? stateProjector = null, FileLedger? ledger = null)
     {
         _store          = new JsonFileStore<ChangeLog>(logPath, JsonOpts, logger, nameof(ChangeTracker));
         _ledger         = ledger;
@@ -94,7 +93,6 @@ public sealed class ChangeTracker
         _eventEmitter   = eventEmitter;
         _evidenceStore  = evidenceStore;
         _intentLog      = intentLog;
-        _graphBuilder   = graphBuilder;
         _logger         = logger;
         _stateProjector = stateProjector;
     }
@@ -420,29 +418,6 @@ public sealed class ChangeTracker
         }
 
         await _evidenceStore!.RecordAsync(nodes, edges, ct);
-
-        // Incrementally rebuild repository graph nodes for every written .cs file so that
-        // graph_search and adr_governs traversal reflect the latest source structure.
-        if (_graphBuilder is not null)
-        {
-            var writtenPaths = records
-                .Where(r =>
-                    (FunctionNameMatches(r.Name, "write_file") || FunctionNameMatches(r.Name, "patch_file") ||
-                     FunctionNameMatches(r.Name, "copy_file")  || FunctionNameMatches(r.Name, "move_file"))
-                    && r.Succeeded)
-                .Select(r => OrchestratorHelpers.GetArg(r.Args, "destination") ?? OrchestratorHelpers.GetArg(r.Args, "path"))
-                .OfType<string>()
-                .Where(p => p.EndsWith(".cs", StringComparison.OrdinalIgnoreCase));
-
-            foreach (var path in writtenPaths)
-            {
-                var abs = Path.GetFullPath(path);
-                _ = _graphBuilder.RebuildFileAsync(abs, CancellationToken.None); // fire-and-forget
-                if (_eventEmitter is not null)
-                    _ = _eventEmitter.EmitAsync(EventTypes.ArtifactUpdated, agent: agentName, turn: turnIndex,
-                        payload: new { path = abs, kind = "repository_graph" });
-            }
-        }
     }
 
     // Parses search_symbol output to extract SymbolDefinition nodes for the evidence graph.

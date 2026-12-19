@@ -117,6 +117,7 @@ public sealed class SettingsSetTuningTests : IDisposable
         Assert.Equal(0, await SetAsync("repl.maxStreamRetries", "4"));
         Assert.Equal(0, await SetAsync("repl.maxTurnInputTokens", "500000"));
         Assert.Equal(0, await SetAsync("repl.maxTodoNudges", "0"));
+        Assert.Equal(0, await SetAsync("repl.deferTools", "0"));
 
         var repl = Saved().Repl;
         Assert.Equal(0.6, repl.AutoCompactThreshold);
@@ -127,6 +128,7 @@ public sealed class SettingsSetTuningTests : IDisposable
         Assert.Equal(4, repl.MaxStreamRetries);
         Assert.Equal(500_000, repl.MaxTurnInputTokens);
         Assert.Equal(0, repl.MaxTodoNudges);
+        Assert.Equal(0, repl.DeferTools);
     }
 
     [Theory]
@@ -146,6 +148,8 @@ public sealed class SettingsSetTuningTests : IDisposable
     [InlineData("repl.maxTurnInputTokens", "99999")]
     [InlineData("repl.maxTodoNudges", "-1")]
     [InlineData("repl.maxTodoNudges", "11")]
+    [InlineData("repl.deferTools", "-1")]
+    [InlineData("repl.deferTools", "many")]
     [InlineData("repl.maxTurnInputTokens", "100000001")]
     public async Task ReplThresholdOutOfRange_IsRejectedAndNothingIsSaved(string key, string value)
     {
@@ -280,5 +284,16 @@ public sealed class SettingsSetTuningTests : IDisposable
         var written = doc.RootElement.GetProperty("subagent").EnumerateObject().Select(p => p.Name).ToList();
 
         Assert.Equal(["Endpoint"], written);
+    }
+
+    [Fact]
+    public void Repl_margin_takes_0_to_8_and_clears_back_to_the_default()
+    {
+        var config = new UserConfig();
+        Assert.Null(SettingsSetCommand.Apply(config, "repl.margin", "4"));
+        Assert.Equal(4, config.Repl.Margin);
+        Assert.Contains("from 0 to 8", SettingsSetCommand.Apply(config, "repl.margin", "9"));
+        Assert.Null(SettingsSetCommand.Apply(config, "repl.margin", ""));
+        Assert.Null(config.Repl.Margin);
     }
 }

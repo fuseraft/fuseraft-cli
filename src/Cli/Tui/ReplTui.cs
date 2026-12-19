@@ -64,7 +64,7 @@ internal sealed partial class ReplTui : IReplScreen
     readonly bool _bell;
     Dock _dock;
     ReplStatus? _shown;
-    int _redrawQueued;
+    readonly RedrawRequest _redraw;
 
     static bool Colored => Environment.GetEnvironmentVariable("NO_COLOR") is null;
 
@@ -76,7 +76,15 @@ internal sealed partial class ReplTui : IReplScreen
 
     public Func<string, bool>? Interject { private get; set; }
 
-    public int Width => Math.Max(20, _app.Screen.Width - 1);
+    public int Width => Math.Max(20, _app.Screen.Width - 1 - 2 * Margin);
+
+    internal const int MaxMargin = 8, DefaultMargin = 2;
+    readonly int _margin;
+
+    /// <summary>The blank columns at each side, dropped when the terminal is too narrow to spare them.</summary>
+    int Margin => MarginFor(_app.Screen.Width, _margin);
+
+    internal static int MarginFor(int screenWidth, int margin) => screenWidth - 2 * margin >= 60 ? margin : 0;
 
     /// <summary>The session's skills, for $name completion.</summary>
     public Func<IReadOnlyList<string>>? Skills { set => _completion.Skills = value; }
@@ -88,6 +96,7 @@ internal sealed partial class ReplTui : IReplScreen
     {
         _app = app;
         _bell = settings.Bell ?? true;
+        _margin = Math.Clamp(settings.Margin ?? DefaultMargin, 0, MaxMargin);
         _renderer = new TuiRenderer(_transcript, () => Width);
         _console = AnsiConsole.Create(new AnsiConsoleSettings
         {
@@ -100,7 +109,16 @@ internal sealed partial class ReplTui : IReplScreen
         _console.Profile.Capabilities.Unicode = true;
 
         _top = new Runnable { Width = Dim.Fill(), Height = Dim.Fill() };
-        _view = new TranscriptView(_transcript) { X = 0, Y = 0, Width = Dim.Fill() };
+        _view = new TranscriptView(_transcript)
+        {
+            X = 0,
+            Y = 0,
+            Width = Dim.Fill(),
+            MousePositionTracking = true,
+            // A tool's line or the thinking's opens its output, however far back, so nobody has to catch it with Ctrl+O.
+            Opener = line => _renderer.OutputOf(line) is int output ? () => ShowOutput(output) : null,
+        };
+        _redraw = new RedrawRequest(_app.Invoke, _view.SetNeedsDraw);
         _outputView = new TranscriptView(_outputText) { X = 0, Y = 0, Width = Dim.Fill(), Visible = false };
         _rule = new RuleView { X = 0, Width = Dim.Fill(), Height = 1 };
         _caret = new Label { X = 0, Text = "›", Width = 2, Height = 1 };
@@ -134,7 +152,7 @@ internal sealed partial class ReplTui : IReplScreen
             _suggest.Show(_prompt.Suggestions, _prompt.Selected);
             Layout();
         };
-        _transcript.Changed += Redraw;
+        _transcript.Changed += _redraw.Request;
         _outputText.Changed += () => Ui(_outputView.SetNeedsDraw);
         _app.Keyboard.KeyDown += OnKey;
         _app.Paste += (_, e) =>
@@ -177,6 +195,7 @@ internal sealed partial class ReplTui : IReplScreen
         using (var app = Application.Create())
         {
             app.Init();
+            using var onTerminate = TerminalRestore.OnTerminate();
             tui = new ReplTui(app, colors, settings);
             AnsiConsole.Console = tui._console;
             Console.SetError(tui._transcript);
@@ -570,9 +589,24 @@ internal sealed partial class ReplTui : IReplScreen
     // The prompt's area grows with the draft (or the panel), and the transcript gets what's left.
     void Layout()
     {
-        if (_prompt.Viewport.Y > 0 && _prompt.Rows(_app.Screen.Width - 2) <= MaxPromptRows)
+        // The margin is the conversation's; the prompt and status line sit flush with the rule, which runs edge to edge.
+        var margin = Margin;
+        foreach (var view in new View[] { _view, _outputView })
+        {
+            view.X = margin;
+            view.Width = Dim.Fill(margin);
+        }
+        foreach (var view in new View[] { _caret, _suggest, _queue, _panel, _status })
+        {
+            view.X = 0;
+            if (view != _caret) view.Width = Dim.Fill();
+        }
+        _prompt.X = 2;
+        _prompt.Width = Dim.Fill();
+        var promptWidth = _app.Screen.Width - 2;
+        if (_prompt.Viewport.Y > 0 && _prompt.Rows(promptWidth) <= MaxPromptRows)
             _prompt.Viewport = _prompt.Viewport with { Y = 0 };
-        var rows = _panel.Visible ? _panel.Needed() : Math.Clamp(_prompt.Rows(_app.Screen.Width - 2), 1, MaxPromptRows);
+        var rows = _panel.Visible ? _panel.Needed() : Math.Clamp(_prompt.Rows(promptWidth), 1, MaxPromptRows);
         var suggested = _panel.Visible ? 0 : Math.Min(_prompt.Suggestions.Count, PromptCompletion.MaxShown);
         var frame = Arrange(_dock, _app.Screen.Height, rows, suggested, _queue.Rows);
         _queue.Visible = _queue.Rows > 0;
@@ -605,16 +639,6 @@ internal sealed partial class ReplTui : IReplScreen
         return dock == Tui.Dock.Top
             ? new(rows + 2 + suggested + queued, transcript, rows + 2 + suggested, rows + 2, rows + 1, 1, 0)
             : new(0, transcript, transcript, transcript + queued, transcript + queued + suggested, transcript + queued + suggested + 1, height - 1);
-    }
-
-    void Redraw()
-    {
-        if (Interlocked.Exchange(ref _redrawQueued, 1) == 0)
-            _app.Invoke(() =>
-            {
-                _redrawQueued = 0;
-                _view.SetNeedsDraw();
-            });
     }
 
     void Ui(Action action) => _app.Invoke(action);

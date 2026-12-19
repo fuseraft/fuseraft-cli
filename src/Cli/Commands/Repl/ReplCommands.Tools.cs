@@ -5,6 +5,7 @@ using fuseraft.Infrastructure;
 using fuseraft.Core.Models.Config;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Infrastructure.Storage;
+using fuseraft.Infrastructure.Tools;
 
 namespace fuseraft.Cli.Commands.Repl;
 
@@ -30,6 +31,7 @@ internal static partial class ReplCommands
         if (string.IsNullOrEmpty(arg))
         {
             var activeCnt = ctx.GetActiveTools().Count;
+            var deferred  = ctx.DeferredTools.Unloaded.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             AnsiConsole.MarkupLine(
                 $"[dim]{activeCnt} tools active " +
                 $"({ctx.ToolsByCategory.Count - ctx.DisabledCategories.Count}/{ctx.ToolsByCategory.Count} categories):[/]");
@@ -47,8 +49,17 @@ internal static partial class ReplCommands
                             ? $"  [dim]    · {Markup.Escape(t.Name)} (disabled)[/]"
                             : blocked
                             ? $"  [dim]    ·[/] {Markup.Escape(t.Name)} [dim](restricted)[/]"
+                            : deferred.Contains(t.Name)
+                            ? $"  [dim]    ·[/] {Markup.Escape(t.Name)} [dim](deferred)[/]"
                             : $"  [dim]    ·[/] {Markup.Escape(t.Name)}");
                     }
+            }
+            if (deferred.Count > 0)
+            {
+                AnsiConsole.WriteLine();
+                AnsiConsole.MarkupLine(
+                    $"[dim]{deferred.Count} MCP tools are deferred: their schemas aren't sent until the model loads them with " +
+                    $"{DeferredTools.FinderName} (repl.deferTools is {ctx.DeferredTools.Threshold}).[/]");
             }
             if (ctx.CapabilityRestrictions.Count > 0)
             {
@@ -340,7 +351,29 @@ internal static partial class ReplCommands
         if (string.IsNullOrEmpty(arg))
         {
             AnsiConsole.MarkupLine(HitlStatusMarkup(ctx));
-            AnsiConsole.MarkupLine("[dim]Run[/] [bold]/hitl on[/][dim],[/] [bold]/hitl auto[/] [dim]or[/] [bold]/hitl off[/][dim].[/]");
+            if (PolicyStatusMarkup(ctx) is { } policyStatus) AnsiConsole.MarkupLine(policyStatus);
+            AnsiConsole.MarkupLine("[dim]Run[/] [bold]/hitl on[/][dim],[/] [bold]/hitl auto[/][dim],[/] [bold]/hitl smart[/][dim],[/] [bold]/hitl policy <rule>[/] [dim]or[/] [bold]/hitl off[/][dim].[/]");
+            return CommandResult.Continue;
+        }
+
+        var (verb, rest) = SplitVerb(arg);
+        if (verb is "smart" or "policy")
+        {
+            if (ctx.Approvals?.Policy is not { } policy)
+            {
+                AnsiConsole.MarkupLine("[yellow]This session has no approvals to set a policy for.[/]");
+                return CommandResult.Continue;
+            }
+            if (verb == "policy" && rest.Length == 0)
+            {
+                AnsiConsole.MarkupLine(PolicyStatusMarkup(ctx) ?? "[dim]No approval policy: every call HITL covers asks.[/]");
+                AnsiConsole.MarkupLine("[dim]Set one with[/] [bold]/hitl policy <rule>[/][dim], e.g.[/] /hitl policy read-only is fine, and writes under ./out[dim];[/] [bold]/hitl smart[/] [dim]uses a built-in one;[/] [bold]/hitl policy off[/] [dim]removes it.[/]");
+                return CommandResult.Continue;
+            }
+            policy.Setting = verb == "smart" ? ReplApprovalPolicy.SmartName : rest;
+            if (policy.Active) ctx.HitlMode = true;
+            AnsiConsole.MarkupLine(PolicyStatusMarkup(ctx) ?? "[dim]Approval policy off: every call HITL covers asks again.[/]");
+            await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = $"/hitl {verb}", policy = policy.Setting });
             return CommandResult.Continue;
         }
 
@@ -368,10 +401,18 @@ internal static partial class ReplCommands
             AnsiConsole.MarkupLine("[dim]Usage: /hitl      — show current status[/]");
             AnsiConsole.MarkupLine("[dim]       /hitl on   — require y/N approval before each shell command, FileSystem write/delete, Git write, or write-ish Http call[/]");
             AnsiConsole.MarkupLine("[dim]       /hitl auto — like on, but provably read-only shell commands (ls, git status, grep, …) run without asking[/]");
-            AnsiConsole.MarkupLine("[dim]       /hitl off  — run those calls without approval[/]");
+            AnsiConsole.MarkupLine("[dim]       /hitl smart — like on, but a small model lets through calls a built-in rule finds safe, and asks for the rest[/]");
+            AnsiConsole.MarkupLine("[dim]       /hitl policy <rule> — the same with your own rule in plain words; /hitl policy off removes it[/]");
+            AnsiConsole.MarkupLine("[dim]       /hitl off  — run those calls without approval (\"never\" answers still block)[/]");
         }
         return CommandResult.Continue;
     }
+
+    private static string? PolicyStatusMarkup(ReplSessionContext ctx) =>
+        ctx.Approvals?.Policy?.Setting is not { } setting ? null
+        : setting.Equals(ReplApprovalPolicy.SmartName, StringComparison.OrdinalIgnoreCase)
+            ? "[dim]Approval policy:[/] [green]smart[/]  [dim](a small model lets through calls that only read, build, test or edit the project, and asks for the rest)[/]"
+            : $"[dim]Approval policy:[/] [green]{Markup.Escape(setting)}[/]  [dim](a small model lets through calls this allows, and asks for the rest)[/]";
 
     private static string HitlStatusMarkup(ReplSessionContext ctx) =>
         !ctx.HitlMode
@@ -651,5 +692,36 @@ internal static partial class ReplCommands
         }
 
         await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/events stats" });
+    }
+
+    private static void CmdSandbox(ReplSessionContext ctx)
+    {
+        var included = ctx.IncludedRoots();
+        AnsiConsole.MarkupLine(ctx.Yolo
+            ? "[yellow]Files:[/]  [dim]not confined (--yolo).[/]"
+            : $"[bold]Files:[/]  [dim]confined to[/] {Markup.Escape(ctx.Cwd)}" +
+              (included.Count > 0 ? $" [dim]and[/] {Markup.Escape(string.Join(", ", included))}" : string.Empty));
+
+        if (ctx.ShellContainer is not { } container)
+        {
+            AnsiConsole.MarkupLine(ctx.Yolo
+                ? "[yellow]Shell:[/]  [dim]runs on this machine, not confined.[/]"
+                : "[bold]Shell:[/]  [dim]runs on this machine, in those folders. A command can still reach anything you can;[/] [bold]--sandbox container[/] [dim]runs commands in a container instead.[/]");
+            return;
+        }
+
+        var status = container.Status switch
+        {
+            ContainerShellStatus.Running  => $"[green]running[/] [dim]({Markup.Escape(container.Runtime ?? "")} container {Markup.Escape(container.Name ?? "")})[/]",
+            ContainerShellStatus.Starting => "[yellow]starting[/]",
+            ContainerShellStatus.Failed   => $"[red]couldn't start:[/] {Markup.Escape(container.Error ?? "")}",
+            _                             => $"[dim]{container.Status.ToString().ToLowerInvariant()}[/]",
+        };
+        AnsiConsole.MarkupLine($"[bold]Shell:[/]  [dim]runs in a container,[/] {status}");
+        AnsiConsole.MarkupLine($"  [dim]Image:[/]   {Markup.Escape(container.Image)} [dim]({Markup.Escape(container.ImageReason)})[/]");
+        if (container.GeneralImage)
+            AnsiConsole.MarkupLine($"           [yellow]No language toolchains:[/] [dim]{Markup.Escape(ContainerShell.ChooseImageHint)}.[/]");
+        AnsiConsole.MarkupLine($"  [dim]Network:[/] {(container.Network ? "on" : "off")}");
+        AnsiConsole.MarkupLine($"  [dim]Mounted:[/] {Markup.Escape(string.Join(", ", new[] { ctx.Cwd }.Concat(included)))} [dim]at the same paths; anything else is the container's own.[/]");
     }
 }

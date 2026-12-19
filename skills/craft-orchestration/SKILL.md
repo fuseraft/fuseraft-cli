@@ -19,7 +19,7 @@ Use this skill when the user asks to:
 - Design a new agent workflow for a project
 - Convert a described workflow into a runnable config
 
-Do **not** use this skill to modify an existing team file; edit it directly. If the user has a file starting with `Orchestration:`, that's the old format: run `fuseraft migrate <file>` first.
+Do **not** use this skill to modify an existing team file; edit it directly. If the user has a file starting with `Orchestration:`, that's an old format that no longer loads: use it only as a description of the team to rebuild.
 
 ## Workflow
 
@@ -33,7 +33,7 @@ Ask these questions. If the user already described the workflow, extract the ans
 - Where can the work loop back? (Tester → Developer when a test fails, Reviewer → Planner when the plan is wrong.)
 - Where does the run finish? Every flow needs an edge to `end`.
 - Can any step fan out to agents that work in parallel and are then joined?
-- Is this really a fixed flow? If a manager model should decide who works each round, use `pattern: magentic`; for the same work over many items, `mapreduce`; for several independent opinions, `scattergather`.
+- Is this really a fixed flow? If an agent should decide who works each round, use a manager with an edge to each worker and each worker's edge back; for several independent opinions, a parallel edge with a `join`; for drafts that must survive a critic, a critic that routes back with `maxRevisits`. For the same work over many items, an edge with `each` over a list artifact and a `join`.
 
 **Model**
 - Which provider and model? One model for all agents, or different ones per agent (a fast model for cheap steps, a reasoning model for review)?
@@ -89,5 +89,5 @@ Fix every error before finishing. Errors name the exact field: an unknown field,
 
 ## References
 
-- `references/schema-cheatsheet.md` — every field, the gate checks, patterns, tools and provider settings
+- `references/schema-cheatsheet.md` — every field, the gate checks, common shapes, tools and provider settings
 - `config/examples/` in the fuseraft-cli repo — complete, tested team files

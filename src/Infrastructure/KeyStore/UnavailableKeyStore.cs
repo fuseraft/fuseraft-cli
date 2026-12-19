@@ -11,7 +11,7 @@ public sealed class KeyStoreUnavailableException(string message) : Exception(mes
 // Returned when no native OS keychain is reachable (e.g. Linux without a running secret
 // service, or any platform where the native store threw). fuseraft does not store API keys
 // in plaintext on disk under any circumstances, so this store refuses to persist anything.
-internal sealed class UnavailableKeyStore : IApiKeyStore
+internal sealed class UnavailableKeyStore(string? reason = null) : IApiKeyStore
 {
     public string StoreName => "no OS keychain available";
 
@@ -20,7 +20,7 @@ internal sealed class UnavailableKeyStore : IApiKeyStore
     public Task<string?> RetrieveAsync(string account = "default") => Task.FromResult<string?>(null);
 
     public Task StoreAsync(string apiKey, string account = "default") =>
-        throw new KeyStoreUnavailableException(
+        throw new KeyStoreUnavailableException((reason is null ? "" : reason + " ") +
             "No OS keychain is available on this system, and fuseraft does not store API keys " +
             "in plaintext on disk. Set your provider's API key via an environment variable " +
             "instead (e.g. ANTHROPIC_API_KEY) — see docs/security.md#api-key-storage.");

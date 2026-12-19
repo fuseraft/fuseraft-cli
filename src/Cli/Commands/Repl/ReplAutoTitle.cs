@@ -22,7 +22,7 @@ internal static class ReplAutoTitle
 
         ctx.AutoTitleStarted = true;
         var generation = ctx.AutoTitleGeneration;
-        var client = createClient?.Invoke() ?? CreateClient(ctx);
+        var client = createClient?.Invoke() ?? ReplFactory.CreateSideCallClient(ctx);
         return Task.Run(async () =>
         {
             try
@@ -34,15 +34,6 @@ internal static class ReplAutoTitle
             catch { /* the chat keeps its first message as its label */ }
             finally { (client as IDisposable)?.Dispose(); }
         });
-    }
-
-    // The memory.model override is the user's choice for cheap side calls; otherwise the chat's own model.
-    private static IChatClient CreateClient(ReplSessionContext ctx)
-    {
-        var modelCfg = ctx.UserCfg?.Memory is { Model: { Length: > 0 } mm } mem
-            ? ReplFactory.ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, mm, mem.Provider, mem.Endpoint, mem.ApiKeyEnvVar)
-            : ctx.ModelConfig;
-        return ctx.Factory.Create(modelCfg);
     }
 
     /// <summary>The first user message and the first reply after it with text, each cut to a short excerpt; null until both exist.</summary>

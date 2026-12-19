@@ -113,6 +113,19 @@ internal static class OrchestratorHelpers
         return val?.ToString();
     }
 
+    /// <summary>The <c>report</c> argument of a handoff call in <paramref name="msg"/>, if any.</summary>
+    // Reasoning models often write their verdict only in reasoning and reply with a bare tool call;
+    // the argument gives text-reading checks something to read either way.
+    internal static string? HandoffReport(ChatMessage msg)
+    {
+        foreach (var fc in msg.Contents.OfType<FunctionCallContent>())
+            if (string.Equals(fc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase)
+                && GetHandoffArg(fc.Arguments, HandoffPlugin.ReportArgumentName) is { } report
+                && !string.IsNullOrWhiteSpace(report))
+                return report;
+        return null;
+    }
+
     // Builds an AgentDirective from a handoff() FunctionCallContent's optional structured
     // arguments (goal/background/constraints). Returns null when the call omitted `goal` —
     // callers fall back to legacy marker-message behavior in that case.
@@ -133,6 +146,64 @@ internal static class OrchestratorHelpers
                 ? []
                 : constraints.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         };
+    }
+
+    /// <summary>The branch results a join agent is waiting on: the merge after the last parallel marker naming it, until another agent works.</summary>
+    internal static IReadOnlyList<ChatMessage> PendingBranchResults(string agentName, IList<ChatMessage> history)
+    {
+        for (int i = history.Count - 1; i >= 0; i--)
+        {
+            var msg = history[i];
+            if (msg.Role == ChatRole.Assistant && !string.Equals(msg.AuthorName, agentName, StringComparison.OrdinalIgnoreCase))
+                return [];
+            if (msg.Role != ChatRole.User || ParallelJoinOf(msg.Text) is not { } join) continue;
+            if (!string.Equals(join, agentName, StringComparison.OrdinalIgnoreCase)) return [];
+
+            var results = new List<ChatMessage>();
+            for (int j = i + 1; j < history.Count && history[j].Role == ChatRole.User; j++)
+            {
+                var text = history[j].Text ?? "";
+                if (text.StartsWith("[fuseraft: ", StringComparison.Ordinal) && !text.StartsWith("[fuseraft: parallel merge", StringComparison.Ordinal))
+                    break;
+                results.Add(history[j]);
+            }
+            return results;
+        }
+        return [];
+    }
+
+    /// <summary>True for a "[fuseraft: A → B]"-style transition marker; corrections and other injected messages are not.</summary>
+    internal static bool IsTransitionMarker(ChatMessage msg) =>
+        msg.Role == ChatRole.User
+        && msg.Text is { } text
+        && text.StartsWith("[fuseraft: ", StringComparison.Ordinal)
+        && text.EndsWith(']');
+
+    /// <summary>
+    /// Index of the first message of the current agent's visit: just after the last transition marker
+    /// or another agent's reply. Corrections don't end a visit, so evidence from the agent's earlier
+    /// tries at the same handoff still counts.
+    /// </summary>
+    internal static int CurrentVisitStart(IList<ChatMessage> history)
+    {
+        string? agent = null;
+        for (int i = history.Count - 1; i >= 0; i--)
+        {
+            var msg = history[i];
+            if (IsTransitionMarker(msg)) return i + 1;
+            if (msg.Role != ChatRole.Assistant || string.IsNullOrEmpty(msg.AuthorName)) continue;
+            agent ??= msg.AuthorName;
+            if (!string.Equals(agent, msg.AuthorName, StringComparison.OrdinalIgnoreCase)) return i + 1;
+        }
+        return 0;
+    }
+
+    // The join agent named by a "[fuseraft: A → parallel(B, C) → J]" marker, or null for any other text.
+    private static string? ParallelJoinOf(string? text)
+    {
+        if (text is null || !text.StartsWith("[fuseraft: ", StringComparison.Ordinal) || !text.EndsWith(']')) return null;
+        var at = text.LastIndexOf(") → ", StringComparison.Ordinal);
+        return at > 0 && text.Contains(" → parallel(", StringComparison.Ordinal) ? text[(at + 4)..^1] : null;
     }
 
     // Scans the tail of history for the most recent handoff() call and extracts its directive,

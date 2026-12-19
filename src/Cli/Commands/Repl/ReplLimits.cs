@@ -32,6 +32,10 @@ internal sealed record ReplLimits
     /// <summary>The user's repl.contextBudget, or null for the model family's estimate (see ModelContextWindow).</summary>
     internal int?   ContextBudget           { get; init; }
 
+    /// <summary>These limits with the turn's input-token cap lowered to <paramref name="cap"/>, never raised.</summary>
+    internal ReplLimits CappedAt(int? cap) =>
+        cap is { } c && c < MaxTurnInputTokens ? this with { MaxTurnInputTokens = c } : this;
+
     internal static ReplLimits From(ReplDefaultsConfig? cfg)
     {
         if (cfg is null) return Default;

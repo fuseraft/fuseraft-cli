@@ -18,7 +18,7 @@ The fuseraft icon in the activity bar opens three views.
 - **Right-click** for **Rename Chat**, **Export to Markdown…**, and **Delete Chat**. The export saves your messages and each reply with the tools it used, and leaves out the system prompt, tool output, and code the panel attached.
 - **The title bar** has **+** (New Chat) and refresh. Its **…** menu has **Update CLI** and **Configure fuseraft**.
 
-**Memory** shows what the agent has remembered from your chats, grouped by type. Click an entry to open it; right-click to delete one or all of them. See [Knowledge Layer](knowledge.md).
+**Memory** shows what the agent has remembered from your chats, grouped by type. Click an entry to open it; right-click to delete one or all of them. See [Context Management](context-management.md#layer-2-persistent-memory-pipeline-injected).
 
 **Skills** lists reusable instructions the agent can load when it needs them. Click one to open its `SKILL.md`; **+** adds one and right-click removes it. See [Skills](skills.md).
 

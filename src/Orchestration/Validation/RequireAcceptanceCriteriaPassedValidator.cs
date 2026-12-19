@@ -1,3 +1,4 @@
+using fuseraft.Orchestration.Contracts;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -63,7 +64,7 @@ public sealed class RequireAcceptanceCriteriaPassedValidator(
         try
         {
             var json = await File.ReadAllTextAsync(briefPath, cancellationToken);
-            root = JsonNode.Parse(json);
+            root = JsonNode.Parse(AgentJson.Repair(json));
         }
         catch (Exception ex)
         {

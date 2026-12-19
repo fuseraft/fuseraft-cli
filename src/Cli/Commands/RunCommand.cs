@@ -8,7 +8,6 @@ using Microsoft.Extensions.Logging;
 using Spectre.Console;
 using Spectre.Console.Cli;
 using fuseraft.Cli.Commands.Repl;
-using fuseraft.Cli.DevUI;
 using fuseraft.Cli.Display;
 using fuseraft.Cli.Protocol;
 using fuseraft.Cli.Telemetry;
@@ -18,7 +17,6 @@ using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli.Commands;
 
@@ -64,10 +62,6 @@ public sealed class RunSettings : CommandSettings
     [Description("CI mode: exit 2 if any acceptance criterion in test-report.json is FAIL after the session completes.")]
     public bool Ci { get; set; }
 
-    [CommandOption("--devui")]
-    [Description("Start a local web server for real-time session visualization (prints URL on startup).")]
-    public bool DevUI { get; set; }
-
     [CommandOption("--work-dir")]
     [Description("Set the working directory for this session. Falls back to the sandbox path in the config, or the current directory if neither is set.")]
     public string? WorkDir { get; set; }
@@ -81,7 +75,7 @@ public sealed class RunSettings : CommandSettings
     public string? SpecFile { get; set; }
 
     [CommandOption("--no-replan")]
-    [Description("Disable replanning: strip any state-machine transitions whose signal contains 'REPLAN' so the session cannot route back to the planning phase mid-run.")]
+    [Description("Disable replanning: drop every route back to the flow's start step, so the run never returns to it.")]
     public bool NoReplan { get; set; }
 
     [CommandOption("--snapshot")]
@@ -263,7 +257,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             return 1;
         }
 
-        var (orchestrator, config, mcpManager, compactor, changeTracker, eventEmitter, governanceKernel, skillCurator, repoMemoryExtractor, chatClientFactory, sessionMetrics, adaptiveTrimTracker, _) = built;
+        var (orchestrator, config, mcpManager, compactor, changeTracker, eventEmitter, governanceKernel, skillCurator, chatClientFactory, sessionMetrics, adaptiveTrimTracker, _) = built;
 
         // The config can also request JSON mode (Output.Json: true) for orchestrations that are
         // always invoked by scripts. Apply the same stderr redirect if the CLI flag didn't
@@ -615,22 +609,10 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
                 ReplJsonBridge.Emit(new { type = "token_budget_warning", agent, inputTokens, warnThreshold });
         }
 
-        // DevUI — start before the main loop so the browser can connect early.
-        DevUIServer? devUI = null;
-        if (settings.DevUI)
-        {
-            devUI = new DevUIServer();
-            await devUI.StartAsync();
-            AnsiConsole.MarkupLine($"[dim]DevUI → [link]http://localhost:{devUI.Port}[/][/]");
-        }
-        await using var _devUI = devUI;
-
-        devUI?.BroadcastSessionStart(checkpoint.SessionId, task, config.Name);
-
         // Run the session
         var runner = new SessionRunner(
             orchestrator, compactor, activeStore, approvalService,
-            eventEmitter, telemetry, modelIdByAgent, devUI, configPath,
+            eventEmitter, telemetry, modelIdByAgent, configPath,
             maxIterations: config.MaxTurns,
             contextBudget: config.ContextBudget,
             contextWindowRecorder: ctxRecorder,
@@ -656,7 +638,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         if (!isNewSession && result.Succeeded && eventEmitter is not null)
             _ = eventEmitter.EmitAsync(EventTypes.ResumeCompleted,
                 payload: new { session = checkpoint.SessionId });
-        devUI?.BroadcastSessionEnd(result.Succeeded, result.ErrorMessage);
 
         // Mark complete on success (distinct from per-turn saves above).
         if (result.Succeeded)
@@ -699,24 +680,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             catch (Exception ex)
             {
                 AnsiConsole.MarkupLine($"[dim yellow]Skill curation failed:[/] {Markup.Escape(ex.Message)}");
-            }
-        }
-
-        // Post-session repository memory extraction (best-effort — never fails the run).
-        if (repoMemoryExtractor is not null && result.Succeeded)
-        {
-            try
-            {
-                var candidates = await repoMemoryExtractor.ExtractAsync(
-                    sessionId: checkpoint.SessionId, CancellationToken.None);
-                if (candidates.Count > 0)
-                    AnsiConsole.MarkupLine(
-                        $"[dim]Repository memory: {candidates.Count} new candidate(s) extracted. " +
-                        $"Run [bold]fuseraft memory review[/] to approve.[/]");
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[dim yellow]Repository memory extraction failed:[/] {Markup.Escape(ex.Message)}");
             }
         }
 
@@ -1003,7 +966,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         return globalStore;
     }
 
-    /// <summary>Points the orchestrator at where <paramref name="checkpoint"/> left off: its agent, workflow state and Magentic round.</summary>
+    /// <summary>Points the orchestrator at where <paramref name="checkpoint"/> left off: its agent and workflow state.</summary>
     internal static void ApplyResumeState(IOrchestrator orchestrator, SessionCheckpoint checkpoint)
     {
         // If the checkpoint carries an explicit resume executor hint (written before a prior
@@ -1017,11 +980,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             orchestrator.SetResumeStateName(checkpoint.CurrentStateName);
         if (orchestrator is AgentOrchestrator agentOrch && checkpoint.StateMachineState is { } smState)
             agentOrch.SetResumeSnapshot(smState);
-
-        // Restore Magentic loop-counter state so the orchestrator resumes at the correct
-        // round without replaying the planning phase.
-        if (orchestrator is MagenticOrchestrator magentic && checkpoint.MagenticState is { } magState)
-            magentic.SetResumeState(magState);
     }
 
     private static async Task<SessionCheckpoint?> ResolveCheckpointAsync(

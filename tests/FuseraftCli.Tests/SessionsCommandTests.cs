@@ -4,7 +4,9 @@ using fuseraft.Cli.Commands;
 using fuseraft.Cli.Protocol;
 using fuseraft.Core.Models.Agents;
 using fuseraft.Core.Models.Session;
+using fuseraft.Core;
 using fuseraft.Infrastructure.Memory;
+using Microsoft.Extensions.AI;
 
 namespace FuseraftCli.Tests;
 
@@ -73,5 +75,82 @@ public sealed class SessionsCommandTests : IDisposable
     {
         Assert.Equal(1, await RunAsync(new SessionsSettings { Delete = "abcd1234", Json = true }));
         Assert.Contains("applies only to listing", _out.ToString());
+    }
+
+    // A REPL chat saved under a throwaway FUSERAFT_HOME, for --export to read; the home is put back afterwards.
+    private async Task<T> WithReplChatAsync<T>(Func<Task<T>> run)
+    {
+        var original = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, Path.Combine(_dir, "home"));
+        try
+        {
+            await ReplSessionSnapshot.SaveAsync(ReplSessionSnapshot.Capture(
+                "c0ffee01", "test-model", "/work", turnIndex: 1,
+                [new ChatMessage(ChatRole.System, "PROMPT"), new ChatMessage(ChatRole.User, "hi"),
+                 new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("c1", "shell_run", new Dictionary<string, object?> { ["command"] = "ls" })]),
+                 new ChatMessage(ChatRole.Tool, [new FunctionResultContent("c1", "a.txt")]),
+                 new ChatMessage(ChatRole.Assistant, "One file.")], DateTime.UtcNow));
+            return await run();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, original);
+        }
+    }
+
+    [Fact]
+    public async Task Export_writes_the_chat_as_Markdown_with_its_tool_calls()
+    {
+        var file = Path.Combine(_dir, "out", "chat.md");
+
+        var exit = await WithReplChatAsync(() => RunAsync(new SessionsSettings { Export = "c0ffee01", Output = file }));
+
+        Assert.Equal(0, exit);
+        var md = File.ReadAllText(file);
+        Assert.Contains("- **Session:** c0ffee01", md);
+        Assert.Contains("**↳ shell_run** · ✓", md);
+        Assert.Contains("command: ls", md);
+        Assert.Contains("One file.", md);
+        Assert.DoesNotContain("PROMPT", md);
+    }
+
+    [Theory]
+    [InlineData("deadbeef")]
+    [InlineData("../../escape")]
+    [InlineData("")]
+    public async Task Export_of_a_chat_that_is_not_there_fails_and_writes_nothing(string id)
+    {
+        var file = Path.Combine(_dir, "none.md");
+
+        var exit = await WithReplChatAsync(() => RunAsync(new SessionsSettings { Export = id, Output = file }));
+
+        Assert.Equal(1, exit);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task Output_without_export_and_export_with_listing_options_are_refused()
+    {
+        Assert.Equal(1, await RunAsync(new SessionsSettings { Output = "x.md" }));
+        Assert.Equal(1, await RunAsync(new SessionsSettings { Export = "c0ffee01", Json = true }));
+        Assert.Equal(1, await RunAsync(new SessionsSettings { Export = "c0ffee01", Delete = "all" }));
+    }
+
+    [Fact]
+    public async Task Export_will_not_read_a_chat_from_outside_the_sessions_directory()
+    {
+        var file = Path.Combine(_dir, "escaped.md");
+
+        var exit = await WithReplChatAsync(async () =>
+        {
+            // A real chat file one level up, and the directory an ID starting "/.." would pass through to reach it.
+            var sessions = FuseraftPaths.GlobalReplSessions;
+            File.Copy(Path.Combine(sessions, "repl-c0ffee01.json"), Path.Combine(sessions, "..", "outside.json"));
+            Directory.CreateDirectory(Path.Combine(sessions, "repl-"));
+            return await RunAsync(new SessionsSettings { Export = "/../../outside", Output = file });
+        });
+
+        Assert.Equal(1, exit);
+        Assert.False(File.Exists(file));
     }
 }

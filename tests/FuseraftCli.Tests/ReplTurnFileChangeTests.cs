@@ -43,6 +43,9 @@ public sealed class ReplTurnFileChangeTests : IDisposable
     [InlineData("delete_directory", "path",        'D')]
     [InlineData("copy_file",        "destination", 'A')]
     [InlineData("move_file",        "destination", 'M')]
+    [InlineData("write_docx",       "path",        'A')]
+    [InlineData("write_xlsx",       "path",        'A')]
+    [InlineData("write_pptx",       "path",        'A')]
     public void DescribeFileChange_ClassifiesTheMutatingTools(string tool, string argName, char sigil)
     {
         var d = ReplTurn.DescribeFileChange(tool, Args(argName, "out/x.txt"), _home);

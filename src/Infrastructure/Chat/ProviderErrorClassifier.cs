@@ -91,7 +91,7 @@ public static class ProviderErrorClassifier
     }
 
     // Extracts an HTTP status code from exception types that carry one.
-    private static int? TryGetStatus(Exception e)
+    internal static int? TryGetStatus(Exception e)
     {
         if (e is ClientResultException cre) return cre.Status;
         if (e is HttpRequestException httpEx && httpEx.StatusCode.HasValue)

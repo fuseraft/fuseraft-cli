@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using fuseraft.Infrastructure.Plugins;
 
 namespace FuseraftCli.Tests;
@@ -9,8 +10,11 @@ namespace FuseraftCli.Tests;
 /// constructor) so the two share the same per-turn state, mirroring how they're paired in
 /// production via <c>PluginRegistry.RegisterAdditional</c>.
 /// </summary>
+[Collection("FuseraftHomeEnv")] // save_file_summary writes under FUSERAFT_HOME
 public sealed class FileSystemManagementOpsTests : IDisposable
 {
+    private readonly string? _originalHome = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+    private readonly string _home;
     private readonly string _dir;
     private readonly FileSystemPlugin _plugin;
     private readonly FileSystemManagementOps _ops;
@@ -19,11 +23,18 @@ public sealed class FileSystemManagementOpsTests : IDisposable
     {
         _dir    = Path.Combine(Path.GetTempPath(), "fuseraft_fsmo_tests_" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(_dir);
+        _home   = Path.Combine(Path.GetTempPath(), "fuseraft_fsmo_home_" + Guid.NewGuid().ToString("N")[..8]);
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _home);
         _plugin = new FileSystemPlugin(sandboxRoot: _dir);
         _ops    = new FileSystemManagementOps(_plugin, sandboxRoot: _dir);
     }
 
-    public void Dispose() => Directory.Delete(_dir, recursive: true);
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _originalHome);
+        Directory.Delete(_dir, recursive: true);
+        if (Directory.Exists(_home)) Directory.Delete(_home, recursive: true);
+    }
 
     private string TempPath(string filename) => Path.Combine(_dir, filename);
 
@@ -333,6 +344,9 @@ public sealed class FileSystemManagementOpsTests : IDisposable
         var result = await _ops.GetFileSummaryAsync(TempPath("sum.py"));
         Assert.Contains("This file does X.", result);
         Assert.Contains("Cached summary", result, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(Path.Combine(_dir, ".fuseraft")));
+        Assert.True(Directory.Exists(FuseraftPaths.FileSummariesDir(_dir)));
+        Assert.StartsWith(_home, FuseraftPaths.FileSummariesDir(_dir));
     }
 
     [Fact]

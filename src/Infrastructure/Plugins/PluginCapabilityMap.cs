@@ -49,6 +49,7 @@ internal static class PluginCapabilityMap
         ["grep_file"]                      = ("FileSystem", "read"),
         ["get_file_summary"]               = ("FileSystem", "read"),
         ["get_file_info"]                  = ("FileSystem", "read"),
+        ["inspect_file"]                   = ("FileSystem", "read"),
         ["list_files"]                     = ("FileSystem", "read"),
         ["set_permissions"]                = ("FileSystem", "write"),
         ["write_file"]                     = ("FileSystem", "write"),
@@ -78,6 +79,7 @@ internal static class PluginCapabilityMap
         ["git_diff"]                       = ("Git", "read"),
         ["git_log"]                        = ("Git", "read"),
         ["git_show"]                       = ("Git", "read"),
+        ["git_blame"]                      = ("Git", "read"),
         ["git_branch_list"]                = ("Git", "read"),
         ["git_stash_list"]                 = ("Git", "read"),
         ["git_is_inside_work_tree"]        = ("Git", "read"),
@@ -143,17 +145,6 @@ internal static class PluginCapabilityMap
         ["probe_assert_output"]            = ("Probe", "run"),
         ["probe_compare_outputs"]          = ("Probe", "run"),
         ["probe_run_hypothesis"]           = ("Probe", "run"),
-
-        // Decision (ADR Registry)
-        ["decision_search"]                = ("Decision", "read"),
-        ["decision_read"]                  = ("Decision", "read"),
-        ["decision_create"]                = ("Decision", "write"),
-        ["decision_supersede"]             = ("Decision", "write"),
-
-        // Graph (repository semantic graph — all tools are read-only)
-        ["graph_search"]                   = ("Graph", "read"),
-        ["graph_refs"]                     = ("Graph", "read"),
-        ["graph_dependents"]               = ("Graph", "read"),
 
         // CodeExecution
         ["code_execution_check_docker"]    = ("CodeExecution", "read"),

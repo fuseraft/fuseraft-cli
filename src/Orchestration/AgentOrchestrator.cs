@@ -31,8 +31,7 @@ public sealed class AgentOrchestrator(
     GovernanceKernel? governanceKernel = null,
     fuseraft.Infrastructure.Memory.MemoryManager? memoryManager = null,
     ContextAssembler? contextAssembler = null,
-    fuseraft.Core.Interfaces.IContextAssemblyPipeline? contextPipeline = null,
-    fuseraft.Infrastructure.Repository.RepositoryKnowledgeStore? repositoryKnowledgeStore = null) : IOrchestrator
+    fuseraft.Core.Interfaces.IContextAssemblyPipeline? contextPipeline = null) : IOrchestrator
 {
     // IOrchestrator
 
@@ -124,10 +123,23 @@ public sealed class AgentOrchestrator(
     /// </summary>
     public fuseraft.Core.Interfaces.IContextSnapshotter? CurrentSnapshotter => _activeSession?.Snapshotter;
 
+    // The last turn's tool calls and results, kept because the session runner stops reading after a
+    // turn to compact, before that turn's handoff is checked: the resumed run checks it, and a replayed
+    // AgentMessage has none of the evidence its gates read.
+    private TurnEvidence? _lastTurnEvidence;
+
+    private sealed record TurnEvidence(int TurnIndex, string AgentName, IReadOnlyList<ChatMessage> Messages);
+
     // Guards single hook registration across multiple StreamAsync calls on the same instance.
     // 0 = unregistered, 1 = registered. Written with Interlocked.CompareExchange to prevent
     // double-registration when two concurrent StreamAsync calls race to register.
     private int _hookRegistered;
+
+    /// <inheritdoc/>
+    public bool ReachedEnd { get; private set; }
+
+    /// <inheritdoc/>
+    public string? FinishedBy { get; private set; }
 
     /// <summary>
     /// Stamps the session ID onto routing/termination strategies so governance audit events
@@ -140,6 +152,15 @@ public sealed class AgentOrchestrator(
         contextAssembler?.SetSessionId(sessionId);
         contextPipeline?.SetSessionId(sessionId);
     }
+
+    // Names the session on every request the next agent call makes, its subagents' included, so a gateway keeps the
+    // session on the server that holds its prompt cache (see SessionAffinityHandler). Set per call: an async
+    // iterator's ExecutionContext doesn't carry an AsyncLocal across its yields.
+    private void NameSession() => fuseraft.Infrastructure.Context.RequestSession.Id.Value = _sessionId;
+
+    // Per agent, so each agent's request on its next turn extends the one it sent on this one (see BuildContextAsync).
+    private readonly TurnContextAnchors _turnAnchors = new();
+    private readonly Dictionary<string, ToolResultEvictions> _toolResultEvictions = new(StringComparer.Ordinal);
 
     private TaskModel? _structuredTask;
 
@@ -168,6 +189,12 @@ public sealed class AgentOrchestrator(
     /// </summary>
     public void SetResumeSnapshot(StateMachineCheckpointState? snap) => _resumeSnapshot = snap;
 
+
+    /// <summary>The session's context policy; adaptive mode evicts old tool results by use rather than age.</summary>
+    public fuseraft.Infrastructure.Context.ContextPolicy? ContextPolicy { get; set; }
+
+    /// <summary>Results the person pinned, which are never evicted.</summary>
+    public fuseraft.Infrastructure.Context.ContextPins? ContextPins { get; set; }
 
     /// <summary>
     /// Fires synchronously when an agent is selected but before its <c>RunAsync</c> is called.
@@ -249,6 +276,9 @@ public sealed class AgentOrchestrator(
 
         history.Add(new ChatMessage(ChatRole.User, task));
 
+        if (priorHistory is not { Count: > 0 })
+            _lastTurnEvidence = null;
+
         // Re-inject prior history so agents continue where they left off.
         if (priorHistory?.Count > 0)
         {
@@ -269,8 +299,16 @@ public sealed class AgentOrchestrator(
                     validSignalsForCurrentState.Add(t.Signal!);
             }
 
+            var pending = PendingTurnEvidence(priorHistory);
+
             foreach (var prior in priorHistory)
             {
+                if (pending is not null && ReferenceEquals(prior, pending.Value.Message))
+                {
+                    history.AddRange(pending.Value.Evidence.Messages.Select(CloneMessage));
+                    continue;
+                }
+
                 var role    = prior.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant;
                 var content = ContextWindowFilter.TruncateReplayContent(prior);
 
@@ -322,33 +360,50 @@ public sealed class AgentOrchestrator(
             : 0;
         int cumulativeTokens = priorHistory?
             .Sum(m => m.Usage?.TotalTokens ?? 0) ?? 0;
+        // A fan-out counts as one turn toward MaxTurns however many items it ran.
+        int fanOutExtraTurns = priorHistory?.Count(m => m.Role == MessageRole.Assistant && !m.CountsAsTurn) ?? 0;
+        ReachedEnd = false;
+        FinishedBy = null;
+
+        // The turn cap runs after selection, so a handoff to end on the last allowed turn still finishes the run.
+        bool TurnCapReached()
+        {
+            if (config.MaxTurns is not (> 0 and var maxIter) || turn - fanOutExtraTurns < maxIter) return false;
+            if (eventEmitter is not null)
+            {
+                _ = eventEmitter.EmitAsync(EventTypes.MaxTurnsExceeded,
+                    payload: new { turn, max = maxIter });
+                _ = eventEmitter.EmitAsync(EventTypes.TerminationForced,
+                    payload: new { reason = "max_turns_exceeded", turn, max = maxIter });
+            }
+            return true;
+        }
 
         while (true)
         {
-            // Hard turn cap.
-            if (config.MaxTurns is > 0 and var maxIter && turn >= maxIter)
-            {
-                if (eventEmitter is not null)
-                {
-                    _ = eventEmitter.EmitAsync(EventTypes.MaxTurnsExceeded,
-                        payload: new { turn, max = maxIter });
-                    _ = eventEmitter.EmitAsync(EventTypes.TerminationForced,
-                        payload: new { reason = "max_turns_exceeded", turn, max = maxIter });
-                }
-                break;
-            }
-
             // Parallel fan-out: check before the normal sequential SelectAsync path.
             if (selection is IParallelAgentSelector psel)
             {
                 var batch = await psel.TrySelectParallelAsync(agents, history, cancellationToken);
+                if (batch is not null && TurnCapReached()) break;
                 if (batch is not null)
                 {
                     // Build one run-task per branch, each with an isolated history snapshot.
-                    var branchTasks = batch.Branches.Select(async branch =>
+                    using var gate = batch.MaxConcurrency > 0 ? new SemaphoreSlim(batch.MaxConcurrency) : null;
+                    var sourceDirective = OrchestratorHelpers.FindLastDirective((IReadOnlyList<ChatMessage>)history);
+                    var branchTasks = batch.Branches.Select(async (branch, index) =>
                     {
-                        var (branchAgent, _) = branch;
+                        if (gate is not null) await gate.WaitAsync(cancellationToken);
+                        try
+                        {
+                        var branchAgent = branch.Agent;
                         var snapshot = new List<ChatMessage>(history);
+                        var itemDirective = branch.Item is null ? null
+                            : FanOutDirective(branch.Item, index, batch.Branches.Count, batch.Each, sourceDirective, task);
+                        // handoff and fork agents get the item as their directive; conversation agents read it in the history.
+                        if (itemDirective is not null
+                            && agentConfigs.GetValueOrDefault(branchAgent.Name ?? "")?.Isolation == AgentIsolation.Shared)
+                            snapshot.Add(new ChatMessage(ChatRole.User, itemDirective.Format()));
 
                         AgentStarting?.Invoke(branchAgent.Name ?? "Unknown");
                         agentFactory.OnAgentTurnStarting();
@@ -365,6 +420,7 @@ public sealed class AgentOrchestrator(
                                     SharedHistory = snapshot,
                                     AgentConfig   = agentConfigs.GetValueOrDefault(branchAgent.Name ?? ""),
                                     SessionId     = _sessionId,
+                                    Directive     = itemDirective,
                                 },
                                 cancellationToken);
                             context = bAssembled.Messages;
@@ -393,6 +449,7 @@ public sealed class AgentOrchestrator(
                         AgentResponse response;
                         try
                         {
+                            NameSession();
                             response = governanceKernel?.CircuitBreaker is { } cb
                                 ? await cb.ExecuteAsync(() => branchAgent.RunAsync(context, null, null, cancellationToken))
                                 : await branchAgent.RunAsync(context, null, null, cancellationToken);
@@ -413,13 +470,19 @@ public sealed class AgentOrchestrator(
                                 payload: new { turn });
 
                         return (branchAgent, response);
+                        }
+                        finally { gate?.Release(); }
                     }).ToList();
 
                     var branchResults = await Task.WhenAll(branchTasks);
+                    if (batch.Each is not null)
+                        fanOutExtraTurns += Math.Max(0, branchResults.Length - 1);
 
-                    // Merge branch outputs into the shared history.
+                    // Merge branch outputs into the shared history; fan-out branches are labelled by item.
                     var mergeInputs = branchResults
-                        .Select(r => (r.branchAgent.Name ?? "Unknown", r.response.Text ?? string.Empty))
+                        .Select((r, i) => (
+                            batch.Each is null ? r.branchAgent.Name ?? "Unknown" : $"{r.branchAgent.Name} (item {i + 1} of {branchResults.Length})",
+                            r.response.Text ?? string.Empty))
                         .ToList();
 
                     // Build an agent-runner delegate for Ranked / SemanticDiff strategies.
@@ -439,6 +502,7 @@ public sealed class AgentOrchestrator(
                                     ? [new ChatMessage(ChatRole.System, mInstr), .. ctx]
                                     : ctx;
 
+                                NameSession();
                                 AgentResponse mr = governanceKernel?.CircuitBreaker is { } cb
                                     ? await cb.ExecuteAsync(() => mergeAgent.RunAsync(mContext, null, null, ct))
                                     : await mergeAgent.RunAsync(mContext, null, null, ct);
@@ -460,11 +524,15 @@ public sealed class AgentOrchestrator(
                     foreach (var m in mergedMessages)
                         history.Add(m);
 
-                    // Yield an AgentMessage per branch and accumulate token usage.
+                    // Record every branch before yielding any: the consumer may stop reading after a message
+                    // (to compact), and a later branch's turn_end would then never be emitted.
+                    var branchIndex = 0;
+                    var branchMessages = new List<AgentMessage>();
                     foreach (var (branchAgent, branchResponse) in branchResults)
                     {
                         var branchMsg = new AgentMessage
                         {
+                            FanOutItem = batch.Each is null ? null : ++branchIndex,
                             AgentName = branchAgent.Name ?? AgentNames.Unknown,
                             Content   = branchResponse.Text ?? string.Empty,
                             Role      = "assistant",
@@ -498,8 +566,11 @@ public sealed class AgentOrchestrator(
                             }
                         }
 
-                        yield return branchMsg;
+                        branchMessages.Add(branchMsg);
                     }
+
+                    foreach (var branchMsg in branchMessages)
+                        yield return branchMsg;
 
                     if (config.MaxTotalTokens is { } pLimit && cumulativeTokens > pLimit)
                         throw new BudgetExceededException(cumulativeTokens, pLimit);
@@ -520,8 +591,11 @@ public sealed class AgentOrchestrator(
                 if (eventEmitter is not null)
                     _ = eventEmitter.EmitAsync(EventTypes.TerminationSatisfied,
                         payload: new { turn, reason = "flow_complete" });
+                ReachedEnd = true;
+                FinishedBy = (selection as StateMachineSelectionStrategy)?.FinishedBy;
                 break;
             }
+            if (TurnCapReached()) break;
 
             if (eventEmitter is not null)
                 _ = eventEmitter.EmitAsync(EventTypes.SelectionEvaluated,
@@ -572,6 +646,7 @@ public sealed class AgentOrchestrator(
             AgentResponse response;
             try
             {
+                NameSession();
                 response = governanceKernel?.CircuitBreaker is { } cb
                     ? await cb.ExecuteAsync(() => agent.RunAsync(contextList, null, null, cancellationToken))
                     : await agent.RunAsync(contextList, null, null, cancellationToken);
@@ -621,6 +696,7 @@ public sealed class AgentOrchestrator(
             };
 
             eventEmitter?.SetTurn(agentMessage.TurnIndex);
+            _lastTurnEvidence = new TurnEvidence(agentMessage.TurnIndex, agentMessage.AgentName, EvidenceOf(response.Messages));
 
             cumulativeTokens += agentMessage.Usage?.TotalTokens ?? 0;
 
@@ -636,6 +712,12 @@ public sealed class AgentOrchestrator(
             if (warnThreshold > 0 && agentMessage.Usage?.InputTokens is { } inputToks && inputToks > warnThreshold)
                 TokenBudgetWarning?.Invoke(agentMessage.AgentName, inputToks, warnThreshold);
 
+            // Record the turn (events, change log, memory) before yielding: the consumer may stop
+            // reading after this message to compact, and code after a yield then never runs. A turn
+            // left unrecorded made its commands and writes invisible to the next gate check, and
+            // credited them to whichever agent flushed next.
+            await PostTurnSideEffectsAsync(agentMessage, response, history, cancellationToken);
+
             // Yield before checking the budget so the agent's response is always visible
             // in the transcript even when this turn pushed over the limit — the work was
             // done and the tokens were already consumed regardless.
@@ -643,8 +725,6 @@ public sealed class AgentOrchestrator(
 
             if (config.MaxTotalTokens is { } limit && cumulativeTokens > limit)
                 throw new BudgetExceededException(cumulativeTokens, limit);
-
-            await PostTurnSideEffectsAsync(agentMessage, response, history, cancellationToken);
 
             // Periodic verifier: run the meta-agent every N turns to audit evidence, OR
             // immediately when a ConflictingEvidence / NoProgress correction was injected this
@@ -685,6 +765,14 @@ public sealed class AgentOrchestrator(
     // mid-point calibrated against observed grok/claude session data.
     private const int AvgToolSchemaTokens = 450;
 
+    private static AgentDirective FanOutDirective(
+        string item, int index, int count, string? each, AgentDirective? source, string task) => new()
+    {
+        Goal        = $"Work on item {index + 1} of {count} from {each}:\n{item}",
+        Background  = source?.Format() ?? task,
+        Constraints = ["Handle only this item. The other items are handled separately, and every result goes to the next agent."],
+    };
+
     private static Task EmitContextAssemblyAsync(
         EventEmitter emitter,
         ContextAssemblyMetrics metrics,
@@ -695,11 +783,8 @@ public sealed class AgentOrchestrator(
             turn:  turn,
             payload: new
             {
-                knowledge_retrieved      = metrics.KnowledgeItemsRetrieved,
-                knowledge_included       = metrics.KnowledgeItemsIncluded,
                 memory_loaded            = metrics.MemoryEntriesLoaded,
                 memory_included          = metrics.MemoryEntriesIncluded,
-                artifacts                = metrics.ArtifactsAssembled,
                 context_chars            = metrics.TotalContextChars,
                 system_prompt_chars      = metrics.SystemPromptChars,
                 assembly_ms              = (int)metrics.AssemblyDuration.TotalMilliseconds,
@@ -714,7 +799,6 @@ public sealed class AgentOrchestrator(
                     system_prompt    = metrics.SystemPromptChars,
                     memory           = metrics.MemoryChars,
                     session_context  = metrics.SessionContextChars,
-                    knowledge        = metrics.KnowledgeChars,
                     history          = metrics.HistoryChars,
                     history_breakdown = new
                     {
@@ -864,16 +948,20 @@ public sealed class AgentOrchestrator(
         }
 
         var contextList = context as IList<ChatMessage> ?? context.ToList();
+        var seesConversation = agentCfg?.Isolation is AgentIsolation.Shared or AgentIsolation.Fork;
+        if (seesConversation)
+            contextList = _turnAnchors.Apply(agentName, contextList, history);
         if (config.ContextBudget is { MaxToolResultTokens: > 0 } toolBudget)
         {
-            var (trimmed, manifest) = ToolResultWindowTrimmer.ApplyWithManifest(contextList, toolBudget);
+            if (!_toolResultEvictions.TryGetValue(agentName, out var evictions))
+                _toolResultEvictions[agentName] = evictions = new ToolResultEvictions();
+            var (trimmed, manifest) = ToolResultWindowTrimmer.ApplyWithManifest(contextList, toolBudget,
+                ContextPins, ContextPolicy?.Mode == fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive, evictions);
             if (manifest is not null)
             {
-                var withManifest = new List<ChatMessage>(trimmed)
-                {
-                    new ChatMessage(ChatRole.User, manifest)
-                };
-                return withManifest;
+                var manifestMessage = new ChatMessage(ChatRole.User, manifest);
+                if (seesConversation) _turnAnchors.AddToTail(agentName, manifestMessage);
+                return [.. trimmed, manifestMessage];
             }
             return trimmed;
         }
@@ -881,9 +969,8 @@ public sealed class AgentOrchestrator(
     }
 
     // Runs all post-yield side effects for a completed sequential agent turn:
-    // turn_end and reasoning telemetry, change-tracker flush, memory persistence,
-    // and repository knowledge store observations. Never throws — knowledge/change-tracker
-    // failures are logged and swallowed so session output is never disrupted.
+    // turn_end and reasoning telemetry, change-tracker flush and memory persistence.
+    // Change-tracker failures are logged and swallowed so session output is never disrupted.
     private async Task PostTurnSideEffectsAsync(
         AgentMessage msg,
         AgentResponse response,
@@ -942,31 +1029,6 @@ public sealed class AgentOrchestrator(
 
         if (memoryManager is not null)
             await memoryManager.PostTurnAsync(msg.AgentName, [..history], cancellationToken);
-
-        if (repositoryKnowledgeStore is not null && !string.IsNullOrEmpty(_sessionId))
-        {
-            try
-            {
-                var observations = ObservationExtractor.Extract(
-                    (IReadOnlyList<Microsoft.Extensions.AI.ChatMessage>)response.Messages,
-                    msg.AgentName, msg.TurnIndex);
-                foreach (var obs in observations)
-                {
-                    if (string.IsNullOrWhiteSpace(obs.Entity)) continue;
-                    await repositoryKnowledgeStore.AddAsync(new RepositoryKnowledgeFinding
-                    {
-                        Entity     = obs.Entity!,
-                        Finding    = obs.Finding,
-                        Source     = _sessionId,
-                        Confidence = obs.Confidence,
-                        AgentName  = obs.AgentName,
-                        Kind       = obs.Source is "write_file" or "patch_file" or "delete_file"
-                                     ? "change" : "observation",
-                    }, CancellationToken.None);
-                }
-            }
-            catch { /* best-effort — never disrupt the session */ }
-        }
     }
 
     // Executes a single verifier turn: fires lifecycle hooks, assembles context via BuildContextAsync,
@@ -991,6 +1053,7 @@ public sealed class AgentOrchestrator(
             verifierAgent.Name ?? string.Empty, task, history, verifierAgentCfg,
             agentInstructions, currentTurn, cancellationToken);
 
+        NameSession();
         AgentResponse vResponse = governanceKernel?.CircuitBreaker is { } vcb
             ? await vcb.ExecuteAsync(() => verifierAgent.RunAsync(vContextList, null, null, cancellationToken))
             : await verifierAgent.RunAsync(vContextList, null, null, cancellationToken);
@@ -1000,6 +1063,17 @@ public sealed class AgentOrchestrator(
             if (vMsg.Role == ChatRole.Assistant && string.IsNullOrEmpty(vMsg.AuthorName))
                 vMsg.AuthorName = verifierAgent.Name;
             history.Add(vMsg);
+        }
+
+        // Flush under the verifier's name; left queued, its commands were credited to the next
+        // agent's turn and could satisfy that agent's commandSucceeded gate.
+        if (changeTracker is not null)
+        {
+            try { await changeTracker.FlushTurnAsync(verifierAgent.Name ?? AgentNames.Verifier, currentTurn, CancellationToken.None); }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "ChangeTracker flush failed for verifier turn {Turn}.", currentTurn);
+            }
         }
 
         // When the verifier reports a finding, inject an explicit correction message
@@ -1022,4 +1096,49 @@ public sealed class AgentOrchestrator(
             ToolCalls = ExtractToolCalls(vResponse.Messages, verifierAgent.Name ?? AgentNames.Verifier)
         };
     }
+
+    internal const int EvidenceResultChars = 500;
+
+    // The replayed turn whose evidence this orchestrator still holds, when the resumed history still has it.
+    private (AgentMessage Message, TurnEvidence Evidence)? PendingTurnEvidence(IReadOnlyList<AgentMessage> priorHistory)
+    {
+        if (_lastTurnEvidence is not { } evidence) return null;
+        var match = priorHistory.LastOrDefault(m =>
+            m.Role == MessageRole.Assistant
+            && m.TurnIndex == evidence.TurnIndex
+            && string.Equals(m.AgentName, evidence.AgentName, StringComparison.OrdinalIgnoreCase));
+        return match is null ? null : (match, evidence);
+    }
+
+    // A turn's text, tool calls and shortened tool results: what gates read, without the bulk compaction removes.
+    internal static IReadOnlyList<ChatMessage> EvidenceOf(IEnumerable<ChatMessage> messages)
+    {
+        var kept = new List<ChatMessage>();
+        foreach (var msg in messages)
+        {
+            var contents = new List<AIContent>();
+            foreach (var item in msg.Contents)
+            {
+                switch (item)
+                {
+                    case TextContent { Text: { Length: > 0 } text } when msg.Role == ChatRole.Assistant:
+                        contents.Add(new TextContent(StringHelpers.Truncate(text, ContextWindowFilter.DefaultMaxReplayChars)));
+                        break;
+                    case FunctionCallContent call when msg.Role == ChatRole.Assistant:
+                        contents.Add(new FunctionCallContent(call.CallId, call.Name, call.Arguments));
+                        break;
+                    case FunctionResultContent result when msg.Role == ChatRole.Tool:
+                        contents.Add(new FunctionResultContent(result.CallId,
+                            StringHelpers.Truncate(result.Result?.ToString() ?? string.Empty, EvidenceResultChars)));
+                        break;
+                }
+            }
+            if (contents.Count > 0)
+                kept.Add(new ChatMessage(msg.Role, contents) { AuthorName = msg.AuthorName });
+        }
+        return kept;
+    }
+
+    private static ChatMessage CloneMessage(ChatMessage msg) =>
+        new(msg.Role, [.. msg.Contents]) { AuthorName = msg.AuthorName };
 }

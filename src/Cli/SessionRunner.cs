@@ -2,7 +2,6 @@ using System.Diagnostics;
 using AgentGovernance.Sre;
 using Spectre.Console;
 using fuseraft.Cli.Commands.Repl;
-using fuseraft.Cli.DevUI;
 using fuseraft.Cli.Display;
 using fuseraft.Cli.Telemetry;
 using fuseraft.Core.Exceptions;
@@ -12,7 +11,6 @@ using fuseraft.Infrastructure.Plugins;
 using fuseraft.Core.Models;
 using fuseraft.Orchestration;
 using fuseraft.Orchestration.Strategies;
-using MagenticOrchestrator = fuseraft.Orchestration.MagenticOrchestrator;
 
 namespace fuseraft.Cli;
 
@@ -23,7 +21,8 @@ public sealed record SessionResult(
     bool Succeeded,
     string? ErrorMessage,
     List<AgentMessage> Messages,
-    TimeSpan Elapsed);
+    TimeSpan Elapsed,
+    string? FinishedBy = null);
 
 /// <summary>
 /// Runs the main agent streaming loop for a session, handling HITL mode,
@@ -39,7 +38,6 @@ public sealed class SessionRunner(
     EventEmitter? eventEmitter,
     FuseraftTelemetry? telemetry,
     IReadOnlyDictionary<string, string> modelIdByAgent,
-    DevUIServer? devUI = null,
     string? configPath = null,
     int maxIterations = 0,
     ContextBudgetConfig? contextBudget = null,
@@ -96,15 +94,14 @@ public sealed class SessionRunner(
         bool showTools,
         CancellationToken cancellationToken)
     {
-        if (devUI is not null)
-            orchestrator.AgentStarting += name => devUI.BroadcastAgentStarting(name);
-
+        // One builder can serve many runs (fuseraft serve); each starts its own bookkeeping.
+        adaptiveTrimTracker?.ResetContext();
         var messages     = new List<AgentMessage>(checkpoint.Messages);
         var sessionClock = Stopwatch.StartNew();
         var turnClock    = Stopwatch.StartNew();
         var succeeded    = true;
         string? errorMessage = null;
-        _totalAssistantTurnCount = messages.Count(m => m.Role == MessageRole.Assistant);
+        _totalAssistantTurnCount = messages.Count(m => m.CountsAsTurn);
 
         if (messages.Count > 0 && eventEmitter is not null)
         {
@@ -263,7 +260,7 @@ public sealed class SessionRunner(
 
             // Session-level hard cap. Count only agent (assistant) turns across all StreamAsync
             // invocations. This fires even when compaction resets the internal phase counter.
-            if (maxIterations > 0 && _totalAssistantTurnCount >= maxIterations)
+            if (maxIterations > 0 && _totalAssistantTurnCount >= maxIterations && !orchestrator.ReachedEnd)
             {
                 if (eventEmitter is not null)
                     await eventEmitter.EmitAsync(EventTypes.MaxTurnsExceeded,
@@ -305,7 +302,7 @@ public sealed class SessionRunner(
 
         await FinalizeSessionAsync(succeeded, errorMessage, task, sessionClock.Elapsed, checkpoint);
 
-        return new SessionResult(succeeded, errorMessage, messages, sessionClock.Elapsed);
+        return new SessionResult(succeeded, errorMessage, messages, sessionClock.Elapsed, orchestrator.FinishedBy);
     }
 
     /// <summary>
@@ -667,7 +664,6 @@ public sealed class SessionRunner(
 
             MessageRenderer.RenderMessage(msg, elapsed, showTools);
             try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
-            try { devUI?.BroadcastMessage(msg, elapsed); } catch { }
             try { onMessage?.Invoke(msg, elapsed); } catch { }
             if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken))
             {
@@ -826,7 +822,6 @@ public sealed class SessionRunner(
                 }
 
                 try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
-                try { devUI?.BroadcastMessage(msg, elapsed); } catch { }
                 try { onMessage?.Invoke(msg, elapsed); } catch { }
                 if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken, statusActive: statusUpdate is not null))
                 {
@@ -866,13 +861,14 @@ public sealed class SessionRunner(
         checkpoint.Messages.Add(msg);
         if (msg.Role == MessageRole.Assistant)
         {
-            _totalAssistantTurnCount++;
+            if (msg.CountsAsTurn) _totalAssistantTurnCount++;
             sessionMetrics?.RecordTurn(msg);
+            if (adaptiveTrimTracker is not null)
+                await ContextTurnEnd.RecordAsync(adaptiveTrimTracker, eventEmitter, agent: msg.AgentName, turn: null);
         }
         checkpoint.LastUpdatedAt = DateTime.UtcNow;
         if (postmortemWriter is not null)
             try { await postmortemWriter.RecordTurnAsync(msg); } catch { }
-        if (orchestrator is MagenticOrchestrator mo) checkpoint.MagenticState = mo.CurrentState;
         try
         {
             await sessionStore.SaveAsync(checkpoint, ct);

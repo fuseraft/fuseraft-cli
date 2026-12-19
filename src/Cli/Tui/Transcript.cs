@@ -182,7 +182,7 @@ internal sealed class Transcript : TextWriter
             _live = null;
     }
 
-    /// <summary>Takes every line out, for /clear. Call it through <see cref="Renderer.Clear"/>, so no output is cut in half.</summary>
+    /// <summary>Takes every line out.</summary>
     public void Clear()
     {
         lock (_lines)
@@ -212,35 +212,6 @@ internal sealed class Transcript : TextWriter
     public int Removals { get; private set; }
 
     /// <summary>
-    /// Runs <paramref name="write"/>, which must write whole lines, and returns an action that takes those lines back
-    /// out. Call it through <see cref="Renderer.Section"/>, whose lock keeps other output from landing among them.
-    /// </summary>
-    public Action Section(Action write)
-    {
-        int from;
-        lock (_lines)
-            from = _live ?? _lines.Count - 1;
-        write();
-        HashSet<List<Span>> written;
-        lock (_lines)
-            written = new(_lines[from..(_live ?? _lines.Count - 1)], ReferenceEqualityComparer.Instance);
-        return () =>
-        {
-            lock (_lines)
-            {
-                var live = _live is int l ? _lines[l] : null;
-                if (_lines.RemoveAll(written.Contains) == 0)
-                    return;
-                if (live is not null)
-                    _live = _lines.IndexOf(live);
-                Version++;
-                Removals++;
-            }
-            Changed?.Invoke();
-        };
-    }
-
-    /// <summary>
     /// What a view that has seen <paramref name="seen"/> lines needs to catch up: the first line that may have changed (the
     /// last one it saw, or earlier when the message being streamed was redrawn) and copies of the lines from there on.
     /// </summary>
@@ -252,6 +223,13 @@ internal sealed class Transcript : TextWriter
             _editedFrom = int.MaxValue;
             return (Version, from, Lines(from));
         }
+    }
+
+    /// <summary>Line <paramref name="index"/> itself, not a copy, to tell which line it is; null past the end.</summary>
+    public List<Span>? LineAt(int index)
+    {
+        lock (_lines)
+            return index >= 0 && index < _lines.Count ? _lines[index] : null;
     }
 
     /// <summary>A copy of lines <paramref name="from"/> onward, safe to use while writes continue.</summary>

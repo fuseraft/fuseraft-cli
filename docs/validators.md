@@ -88,7 +88,7 @@ A command run in the background with `shell_run_background` doesn't count; the c
 
 1. The file exists and has at least one result.
 2. With `noFailures` (default `true`): no result has `status: FAIL`.
-3. With `hasAssertions` (default `true`): every `PASS` result names a `command` that actually ran and succeeded this run. A `PASS` with an empty command, or a command that never ran, is rejected as fabricated.
+3. With `hasAssertions` (default `true`): every `PASS` result names a `command` that actually ran this run. Its exit code doesn't matter, because a negative test ("an unknown city exits 1") fails on purpose; the result's `status` says whether the criterion passed. A `PASS` with an empty command, or a command that never ran, is rejected as fabricated. A raw line break the agent pasted into a string (a multi-line command, say) is read as an escaped one rather than failing the parse. The agent is told to copy each command verbatim, and to repeat one command on every result it covered rather than invent a narrower one.
 
 ### Test report format
 
@@ -151,7 +151,7 @@ Plain-string criteria, and objects without `expected_output_contains`, are left 
 
 ## `reviewJudgement`
 
-`reviewJudgement` requires the agent's reply in this turn to hold a structured verdict, typically on a Reviewer's edge to `end`:
+`reviewJudgement` requires the agent's latest reply in its current visit (its text, or the `report` argument of its `handoff` call) to hold a structured verdict, typically on a Reviewer's edge to `end`:
 
 ````
 ```json
@@ -169,20 +169,21 @@ It passes when:
 1. the block exists, and every entry has a criterion, a `PASS` or `FAIL` verdict, and evidence;
 2. no verdict is `FAIL`, because a failing review should go back for revision, not approve;
 3. when the team has a `brief` artifact (or `reviewJudgement: <brief>` names one), there is an entry for every acceptance criterion;
-4. if any verdict is `PASS`, a shell command succeeded in this turn, because reading code alone isn't verification.
+4. if any verdict is `PASS`, a shell command succeeded during the agent's current visit, because reading code alone isn't verification.
 
-The agent must write the block as text in the same reply as its handoff call.
+A **visit** runs from the moment the agent took over to now. Corrections don't end it: when a gate sends the agent back, the commands it already ran and the block it already wrote still count, so a retry that only calls `handoff` again is judged on them.
+
+The agent must write the block as text in the same reply as its handoff call. fuseraft tells the agent this format, and these rules, in its Team protocol, so its own instructions don't need to repeat them.
 
 ---
 
-## `anyFileWritten`, `noRepeatedShellFailures`, `sessionContextWritten`, `architecture`
+## `anyFileWritten`, `noRepeatedShellFailures`, `sessionContextWritten`
 
 | Check | Passes when |
 |-------|-------------|
-| `anyFileWritten` | The agent wrote at least one file (`write_file`, `patch_file`, or a commit) this turn. With `fallback: "npm install\|go mod tidy"`, a successful matching shell command also counts, for fixes that are only a command. Code in a reply is not a file. |
+| `anyFileWritten` | The agent wrote at least one file (`write_file`, `patch_file`, or a commit) during its current visit. With `fallback: "npm install\|go mod tidy"`, a successful matching shell command also counts, for fixes that are only a command. Code in a reply is not a file. |
 | `noRepeatedShellFailures: <pattern>` | Matching commands haven't failed several turns in a row. When they have, the agent is told to stop retrying and hand off for replanning. |
-| `sessionContextWritten` | The agent called `session_context_write` this turn, so the next agent can pick up from its summary. |
-| `architecture` | The changes respect the project's declared architecture rules. |
+| `sessionContextWritten` | The agent called `session_context_write` during its current visit, so the next agent can pick up from its summary. |
 
 ---
 

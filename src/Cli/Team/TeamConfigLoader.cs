@@ -6,9 +6,12 @@ using fuseraft.Core.Models.Team;
 
 namespace fuseraft.Cli.Team;
 
-/// <summary>Reads a v2 team file (YAML or JSON) strictly: unknown fields are errors, never ignored.</summary>
+/// <summary>Reads a team file (YAML or JSON) strictly: unknown fields are errors, never ignored.</summary>
 public static class TeamConfigLoader
 {
+    /// <summary>The team file format this build reads.</summary>
+    public const int FormatVersion = 1;
+
     internal static readonly JsonSerializerOptions StrictOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -36,9 +39,19 @@ public static class TeamConfigLoader
     /// </summary>
     public static IReadOnlyList<string> AgentFilePaths(string path)
     {
-        JsonObject root;
-        try { root = ReadObject(path); }
+        try { return AgentFilePaths(ReadObject(path), path); }
         catch (TeamConfigException) { return []; }
+    }
+
+    /// <summary>As <see cref="AgentFilePaths(string)"/>, for team file text not read from <paramref name="path"/>.</summary>
+    internal static IReadOnlyList<string> AgentFilePaths(string path, string text)
+    {
+        try { return AgentFilePaths(ParseObject(text, path), path); }
+        catch (TeamConfigException) { return []; }
+    }
+
+    private static IReadOnlyList<string> AgentFilePaths(JsonObject root, string path)
+    {
         if (Find(root, "Agents") is not { Value: JsonObject agents }) return [];
 
         var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
@@ -55,11 +68,12 @@ public static class TeamConfigLoader
         var dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
 
         RejectCaseDuplicates(root, "");
+        CheckVersion(root, path);
 
         if (Find(root, "Orchestration") is not null)
             throw new TeamConfigException(
                 $"'{path}' uses the old 'Orchestration:' format, which is no longer supported.\n" +
-                $"Convert it with: fuseraft migrate {path}");
+                "Rewrite it as a team file: see https://fuseraft.ai/fuseraft-cli/configuration/");
 
         if (Find(root, "Team") is null)
             throw new TeamConfigException(
@@ -70,13 +84,30 @@ public static class TeamConfigLoader
             {
                 if (node is JsonObject agent && Find(agent, "AgentFile") is not null)
                     throw new TeamConfigException(
-                        $"agents.{name}.agentFile: agent files are now markdown, referenced as '{name}: agents/{name.ToLowerInvariant()}.md'.\n" +
-                        $"Convert this team with: fuseraft migrate {path}");
+                        $"agents.{name}.agentFile: agent files are now markdown, referenced as '{name}: agents/{name.ToLowerInvariant()}.md'.");
                 if (node is JsonValue value && value.TryGetValue<string>(out var file))
                     agents[name] = ReadAgentMarkdown(Path.GetFullPath(Path.IsPathRooted(file) ? file : Path.Combine(dir, file)), name, pending);
             }
 
         return Deserialize<TeamConfig>(root, path);
+    }
+
+    // Checked before the fields, so a newer file reports its version rather than the first field this build doesn't know.
+    private static void CheckVersion(JsonObject root, string path)
+    {
+        if (Find(root, "Version") is not { } pair) return;
+
+        int? version = pair.Value is JsonValue v
+            ? v.TryGetValue<int>(out var n) ? n
+            : v.TryGetValue<string>(out var text) && int.TryParse(text, out n) ? n : null
+            : null;
+
+        if (version == FormatVersion) return;
+        if (version > FormatVersion)
+            throw new TeamConfigException(
+                $"'{path}' is written in team format version {version}; this fuseraft reads version {FormatVersion}. " +
+                "Run 'fuseraft update' to get a fuseraft that reads it.");
+        throw new TeamConfigException($"version: expected {FormatVersion}, the team file format, or leave it out.");
     }
 
     /// <summary>Deserializes <paramref name="node"/> strictly, turning binding failures into readable errors.</summary>
@@ -205,7 +236,7 @@ public static class TeamConfigLoader
 
     // Fields match case-insensitively, so the same field written twice in different cases would
     // otherwise let one silently win (or crash a case-insensitive lookup). User-named maps are skipped.
-    private static void RejectCaseDuplicates(JsonNode? node, string where, bool namedChildren = false)
+    internal static void RejectCaseDuplicates(JsonNode? node, string where, bool namedChildren = false)
     {
         switch (node)
         {

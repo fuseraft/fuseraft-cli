@@ -18,13 +18,6 @@ public record MergeConfig
     /// Ignored for other strategies.
     /// </summary>
     public string? Agent { get; init; }
-
-    /// <summary>
-    /// Fallback resolution pipeline tried in order when the primary strategy cannot
-    /// reach a decision (e.g. a consensus vote ties). Values must be valid
-    /// <see cref="MergeStrategy"/> names (case-insensitive).
-    /// </summary>
-    public List<string>? ConflictResolution { get; init; }
 }
 
 /// <summary>Strategies for combining parallel branch outputs into a single merged result.</summary>

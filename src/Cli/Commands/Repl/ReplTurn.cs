@@ -2,6 +2,7 @@ using System.ClientModel;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+
 using Microsoft.Extensions.AI;
 using Spectre.Console;
 using fuseraft.Cli.Display;
@@ -567,6 +568,8 @@ internal static class ReplTurn
                 ctx.CarriedInput = string.Join("\n\n", left);
             }
 
+            await ReportSkillChangesAsync(ctx, cancellationToken);
+
             string? raw;
             IReadOnlyList<DataContent> bridgeImages = [];
             var quietCommand = false;
@@ -700,7 +703,10 @@ internal static class ReplTurn
                 var slug  = parts[0][1..]; // strip '$'
                 var args  = parts.Length > 1 ? parts[1] : string.Empty;
 
-                var skill = ctx.Skills.FirstOrDefault(s => string.Equals(s.Frontmatter.Name, slug, StringComparison.OrdinalIgnoreCase));
+                var skill = FindSkill(ctx, slug);
+                // Installed while the prompt was open.
+                if (skill is null && await ctx.RefreshSkillsAsync(cancellationToken))
+                    skill = FindSkill(ctx, slug);
                 if (skill is null)
                 {
                     var available = ctx.Skills.Count > 0
@@ -716,10 +722,13 @@ internal static class ReplTurn
                     continue;
                 }
 
-                var skillContent = await skill.GetContentAsync(cancellationToken);
-                var input = string.IsNullOrEmpty(args) ? skillContent : $"{skillContent}\n\n{args}";
-
-                await ExecuteAsync(ctx, input, isStepRequest: false, capturePlan: false, activeStep: null, cancellationToken);
+                var turn = await BuildSkillTurnAsync(ctx, skill, args, bridgeImages, cancellationToken);
+                var growthFrom = ctx.EstimateTokens();
+                await ExecuteAsync(
+                    ctx, turn.Input,
+                    isStepRequest: false, capturePlan: false, activeStep: null,
+                    cancellationToken, attachments: turn.Attachments, mentioned: turn.Mentioned);
+                ctx.LastTurnGrowth = Math.Max(0, ctx.EstimateTokens() - growthFrom);
                 _ = SaveSnapshotAsync(ctx);
                 continue;
             }
@@ -780,6 +789,22 @@ internal static class ReplTurn
         return joined is null ? withMentions : withMentions + "\n\n" + joined;
     }
 
+    /// <summary>A <c>$skill args</c> turn: the skill's body, then the user's words, with what those words name with @ attached like any message's.</summary>
+    internal static async Task<(string Input, IReadOnlyList<DataContent> Attachments, string? Mentioned)> BuildSkillTurnAsync(
+        ReplSessionContext ctx, Microsoft.Agents.AI.AgentSkill skill, string args, IReadOnlyList<DataContent> bridgeImages, CancellationToken ct)
+    {
+        var content = await skill.GetContentAsync(ct);
+        var input = string.IsNullOrEmpty(args) ? content : $"{content}\n\n{args}";
+
+        // Only the user's words: a skill body can hold @ that isn't a mention, such as git's @{upstream}.
+        var inline = ImageAttachments.ExtractInlineReferences(args, ctx.Cwd);
+        ReplImages.ReportErrors(ctx, inline.Errors);
+        ReplImages.Announce(ctx, inline.Images);
+        IReadOnlyList<DataContent> images = bridgeImages.Count == 0 ? inline.Images : [.. bridgeImages, .. inline.Images];
+        var mentioned = args.Length == 0 ? null : await AttachMentionsAsync(ctx, args, ct);
+        return (input, images, mentioned);
+    }
+
     // The files and directories the message names with @, read through the session's tools, and what was attached.
     internal static Task<string?> AttachMentionsAsync(ReplSessionContext ctx, string text, CancellationToken ct) =>
         ReplMentions.AttachAsync(text, ctx.Cwd, ctx.GetActiveTools(), (what, ok) =>
@@ -803,6 +828,21 @@ internal static class ReplTurn
     };
 
     // The TUI's status line: the model, the turn, how full the context is (and how near auto-compaction), and the modes.
+    private static Microsoft.Agents.AI.AgentSkill? FindSkill(ReplSessionContext ctx, string slug) =>
+        ctx.Skills.FirstOrDefault(s => string.Equals(s.Frontmatter.Name, slug, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Before each prompt and turn: scans the skill folders again if one changed, and tells the user what did.</summary>
+    internal static async Task ReportSkillChangesAsync(ReplSessionContext ctx, CancellationToken cancellationToken)
+    {
+        if (ctx.SkillLibrary is not { } library) return;
+        await ctx.RefreshSkillsAsync(cancellationToken);
+        var changes = library.TakeUserChanges();
+        if (!changes.Any) return;
+        var line = ReplSkillLibrary.UserLine(changes);
+        if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "info", text = line });
+        else AnsiConsole.MarkupLine($"[dim]{Markup.Escape(line)}[/]");
+    }
+
     internal static ReplStatus BuildStatus(ReplSessionContext ctx, IReadOnlyList<string> modeTags)
     {
         var tokens  = ctx.EstimateTokens();
@@ -842,7 +882,9 @@ internal static class ReplTurn
                 goal:            ctx.LastGoal?.ToSaved(),
                 lastExtractedTurnIndex: ctx.LastExtractedTurnIndex >= 0 ? ctx.LastExtractedTurnIndex : null,
                 title:           ctx.Title,
-                autoTitle:       ctx.AutoTitle);
+                autoTitle:       ctx.AutoTitle,
+                bot:             ctx.Bot,
+                profile:         ctx.Profile);
             await ReplSessionSnapshot.SaveAsync(snap);
             ctx.TitleUnsaved = false;
         }
@@ -891,6 +933,9 @@ internal static class ReplTurn
         if (originalInput is null)
             ctx.TodoVersionAtRequestStart = ctx.Todo?.Version ?? 0;
 
+        if (originalInput is null && !isStepRequest && !capturePlan)
+            await CompactWhileColdAsync(ctx, cancellationToken);
+
         ctx.BeginTurn();
         ctx.Emitter.SetTurn(ctx.TurnIndex);
         // Image bytes never go into the event log — only how many were attached.
@@ -907,6 +952,13 @@ internal static class ReplTurn
         // Files the model has seen that changed while it waited (an edit in the user's editor, say), before it answers from its copy.
         if (FileLedger.Shared.Sweep() is { Count: > 0 } changed)
             ctx.History.Add(new ChatMessage(ChatRole.User, FileChangeNotice.Build(changed, during: null)));
+        // Skills installed, edited or removed since the model last heard: at the end, so the cached prefix stays.
+        if (originalInput is null && ctx.SkillLibrary is { } skills)
+        {
+            await ReportSkillChangesAsync(ctx, cancellationToken);
+            if (skills.TakeModelNotice() is { } skillNotice)
+                ctx.History.Add(new ChatMessage(ChatRole.User, skillNotice));
+        }
         if (attachments is { Count: > 0 })
         {
             var dropped = ImageAttachments.StripOlderImages(ctx.History);
@@ -1334,7 +1386,7 @@ internal static class ReplTurn
             }
         }
 
-        var trimmedCount = TrimHistory(ctx.History, ctx.ContextTokenBudget);
+        var trimmedCount = TrimHistory(ctx.History, ctx.ContextTokenBudget, ctx.AdaptiveTrimTracker.Policy.LowWaterRatio);
         if (trimmedCount > 0)
         {
             // The panel has to say so too: a model that lost earlier turns otherwise looks like it forgot them on its own.
@@ -1366,6 +1418,7 @@ internal static class ReplTurn
             is_step           = isStepRequest,
             is_correction     = isCorrectionTurn,
         });
+        await ContextTurnEnd.RecordAsync(ctx.AdaptiveTrimTracker, ctx.Emitter, agent: null, turn: ctx.TurnIndex);
 
         if (ctx.PendingSave && responseText.Length > 0)
         {
@@ -1997,6 +2050,16 @@ internal static class ReplTurn
                     turnUncachedInputTokens += usage.Details.UncachedInputTokens();
                     turnFirstInputTokens ??= usage.Details.PromptTokens() is > 0 and var prompt ? (int)prompt : null;
                     sawUsageThisChunk = true;
+                    // Per model call, so a host can hold a session to a token budget inside one long turn (bot wakes do).
+                    if (bridge)
+                        ReplJsonBridge.Emit(new
+                        {
+                            type              = "usage",
+                            // The whole prompt, cached part included: Anthropic's own input count leaves the cache out.
+                            inputTokens       = usage.Details.PromptTokens(),
+                            outputTokens      = usage.Details.OutputTokenCount ?? 0,
+                            cachedInputTokens = usage.Details.CacheReadTokens(),
+                        });
                 }
                 if (sawUsageThisChunk) usageRounds++;
 
@@ -2041,13 +2104,26 @@ internal static class ReplTurn
                         var name   = callNames.GetValueOrDefault(callId, "tool");
                         var output = result.Exception?.Message ?? McpToolResult.Display(result.Result, indentJson: true);
                         if (screen is not null) screen.ToolFinished(callId, name, ok, output);
-                        else ReplJsonBridge.Emit(new { type = "tool_result", id = callId, name, ok, output = ReplJsonBridge.Cap(output) });
+                        else
+                        {
+                            ReplJsonBridge.Emit(new { type = "tool_result", id = callId, name, ok, output = ReplJsonBridge.Cap(output) });
+                            if (ok && ctx.Todo is not null && name.Equals("todo_write", StringComparison.OrdinalIgnoreCase))
+                                ReplJsonBridge.Emit(ReplJsonBridge.TodoEvent(ctx.Todo.Snapshot()));
+                        }
                         if (ok && pendingFileChanges.TryGetValue(callId, out var change))
                         {
                             var known = ctx.FileWriteStats.TryRemove(Path.GetFullPath(change.Path, ctx.Cwd), out var stats);
                             int? added = known ? stats.Added : null, removed = known ? stats.Removed : null;
                             if (screen is not null) screen.FileChanged(change.Path, added, removed);
-                            else ReplJsonBridge.Emit(new { type = "file_changed", path = change.Path, sigil = change.Sigil.ToString(), added, removed });
+                            else
+                            {
+                                var diff = ctx.FileWriteDiffs.TryRemove(Path.GetFullPath(change.Path, ctx.Cwd), out var texts) ? texts : default((string Old, string New)?);
+                                ReplJsonBridge.Emit(new
+                                {
+                                    type = "file_changed", id = callId, path = change.Path, sigil = change.Sigil.ToString(), added, removed,
+                                    oldText = diff?.Old, newText = diff?.New,
+                                });
+                            }
                         }
                     }
 
@@ -2427,9 +2503,7 @@ internal static class ReplTurn
     {
         var history   = ctx.History.ToList();
         var turnIndex = ctx.TurnIndex;
-        var memoryModelCfg = ctx.UserCfg?.Memory is { Model: { Length: > 0 } mm } mem
-            ? ReplFactory.ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, mm, mem.Provider, mem.Endpoint, mem.ApiKeyEnvVar)
-            : ctx.ModelConfig;
+        var memoryModelCfg = ReplFactory.MemoryModel(ctx);
         var mc = ctx.Factory.Create(memoryModelCfg);
         using var _ = mc as IDisposable;
         var existing             = await ctx.MemoryStore.LoadAllAsync(ctx.Cwd, ct);
@@ -2556,18 +2630,64 @@ internal static class ReplTurn
         return last < 0 ? [] : messages[..(last + 1)];
     }
 
+    // A chat near its compaction threshold whose cache has gone cold (the person was away) is compacted before the new
+    // message: its next request misses the cache anyway, where compacting a turn or two later costs a miss of its own.
+    private static async Task CompactWhileColdAsync(ReplSessionContext ctx, CancellationToken cancellationToken)
+    {
+        if (!(ctx.UserCfg?.Repl?.AutoCompact ?? true) || ctx.ContextTokenBudget <= 0) return;
+        var tokens = Math.Max(ctx.LastActualContextTokens ?? 0, ctx.EstimateTokens());
+        var used = (double)tokens / ctx.ContextTokenBudget;
+        var meter = ctx.AdaptiveTrimTracker.Meter;
+        var ttl = meter.Lifetimes?.TtlFor(ctx.ModelId);
+        // Read before compacting: the summary call is a request of its own and resets the idle clock.
+        var idle = meter.Idle;
+        if (!ctx.AdaptiveTrimTracker.Policy.CompactWhileCold(used, ctx.Limits.AutoCompactThreshold, idle, ttl)) return;
+
+        if (!ctx.JsonMode) AnsiConsole.Markup($"[dim]  ⚡ context is {used:P0} full and the prompt cache has expired — compacting now…[/]");
+        var (compacted, error, beforeTok, afterTok) = await ReplCommands.CompactHistoryAsync(ctx, focus: null, cancellationToken, source: "cold_cache");
+        if (!ctx.JsonMode) ReplConsole.ClearLine(120);
+        await ctx.Emitter.EmitAsync(EventTypes.ContextWarning, turn: ctx.TurnIndex, payload: new
+        {
+            estimated_tokens = tokens,
+            budget           = ctx.ContextTokenBudget,
+            pct              = Math.Round(used, 3),
+            auto_compact     = true,
+            cold_cache       = true,
+            idle_seconds     = (int)(idle?.TotalSeconds ?? 0),
+            cache_ttl_seconds = (int)(ttl ?? ContextPolicy.DefaultCacheTtl).TotalSeconds,
+            compacted,
+            error,
+        });
+        if (!compacted)
+        {
+            if (error is "nothing_to_compact" or "cancelled") return;
+            var why = $"Compaction while the cache was cold didn't run: {ReplCommands.CompactionFailureText(error)}.";
+            if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "warning", text = why });
+            else AnsiConsole.MarkupLine($"[red]  {Markup.Escape(why)}[/]");
+            return;
+        }
+
+        ctx.ContextWarningShown    = false;
+        ctx.TurnIndex              = 0;
+        ctx.LastExtractedTurnIndex = -1;
+        var note = $"Context was {used:P0} full and the prompt cache had expired — compacted ({beforeTok:N0} → {afterTok:N0} tok).";
+        if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "warning", text = note });
+        else AnsiConsole.MarkupLine($"[dim yellow]  ⚡ {Markup.Escape(note)}[/]");
+    }
+
     // Returns the number of ChatMessage entries removed (0 when no trimming was needed).
     // Past the budget it drops turns down to the low-water mark, not just under the budget: dropping only the oldest
     // turn each time rewrote the start of the history on every turn once it was full, and the provider's prompt cache
     // then served nothing past the system prompt.
-    internal static int TrimHistory(List<ChatMessage> history, int contextTokenBudget)
+    internal static int TrimHistory(List<ChatMessage> history, int contextTokenBudget,
+        double lowWaterRatio = CacheStableRequestView.DefaultLowWaterRatio)
     {
         static int EstimateMessage(ChatMessage m) =>
             TokenEstimator.EstimateTokens(m.Contents.Sum(AgentContextCompactionFilters.EstimateContentChars));
 
         var total = history.Sum(EstimateMessage);
         if (total <= contextTokenBudget) return 0;
-        var target = (int)(contextTokenBudget * CacheStableRequestView.DefaultLowWaterRatio);
+        var target = (int)(contextTokenBudget * lowWaterRatio);
 
         int evictAt = history.Count > 0 && history[0].Role == ChatRole.System ? 1 : 0;
         // A compaction summary is all that's left of the turns before it, so the turns after it go first.
@@ -2632,6 +2752,7 @@ internal static class ReplTurn
         "write_file", "patch_file", "create_directory", "delete_file",
         "move_file", "copy_file", "set_permissions", "shell_run",
         "git_commit", "git_add", "git_rebase",
+        "write_docx", "write_xlsx", "write_pptx",
     };
 
     // Matches "I updated", "I've created", "I have fixed", "I just patched", etc.
@@ -2669,7 +2790,7 @@ internal static class ReplTurn
         var n = toolName.Replace("_", "").ToLowerInvariant();
         string? rawPath;
         char sigil;
-        if (n is "writefile" or "patchfile")
+        if (n is "writefile" or "patchfile" or "writedocx" or "writexlsx" or "writepptx")
         {
             rawPath = GetArg(args, "path");
             var abs = rawPath is null ? null
@@ -2711,7 +2832,7 @@ internal static class ReplTurn
     private static readonly string[] ToolFailurePrefixes =
         ["[ERROR]", "[FAIL]", "[DENIED]", "[NOT FOUND]", "[TIMEOUT]", "[EXIT "];
 
-    private static bool IsToolFailure(FunctionResultContent funcResult) =>
+    internal static bool IsToolFailure(FunctionResultContent funcResult) =>
         funcResult.Exception is not null || IsToolFailureText(funcResult.Result?.ToString());
 
     // Shared with ReplToolLoopGuard so its "one failure from the cutoff" notice and this class's

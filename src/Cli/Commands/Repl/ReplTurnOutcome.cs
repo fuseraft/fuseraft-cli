@@ -236,11 +236,11 @@ internal static class ReplTurnOutcome
     {
         // FileSystem (no prefix)
         "grep_file", "read_file", "list_directory", "list_files",
-        "get_file_summary", "get_file_info",
+        "get_file_summary", "get_file_info", "inspect_file",
         // Search
         "search_content", "search_symbol", "search_callers",
         // Git
-        "git_status", "git_log", "git_diff", "git_show", "git_branch_list", "git_stash_list",
+        "git_status", "git_log", "git_diff", "git_show", "git_blame", "git_branch_list", "git_stash_list",
         // Shell (shell_ prefix — get_env and which were stale names)
         "shell_get_env", "shell_which",
     };

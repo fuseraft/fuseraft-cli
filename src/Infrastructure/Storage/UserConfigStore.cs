@@ -10,7 +10,8 @@ public static class UserConfigStore
 {
     private static string ConfigDir => FuseraftPaths.GlobalRoot;
 
-    public static string ConfigPath => FuseraftPaths.GlobalConfig;
+    /// <summary>The global config file, <c>settings.json</c>; reading it renames a leftover <c>config</c> first.</summary>
+    public static string ConfigPath => FuseraftPaths.MigrateGlobalConfig();
 
     // Pre-fold-in location of MCP servers saved by the REPL's /mcp add wizard. Migrated into
     // the mcpServers section of ConfigPath the first time Load() runs after an upgrade — see
@@ -80,6 +81,7 @@ public static class UserConfigStore
                         StreamIdleTimeoutSeconds = onDisk.Provider?.StreamIdleTimeoutSeconds,
                         MaxRetries               = onDisk.Provider?.MaxRetries,
                         OllamaContextLength      = onDisk.Provider?.OllamaContextLength,
+                        Headers                  = new(onDisk.Provider?.Headers ?? [], StringComparer.OrdinalIgnoreCase),
                         Sampling      = onDisk.Sampling      ?? new SamplingDefaultsConfig(),
                         Repl          = onDisk.Repl          ?? new ReplDefaultsConfig(),
                         McpServers    = onDisk.McpServers    ?? [],
@@ -87,6 +89,7 @@ public static class UserConfigStore
                         SkillCuration = onDisk.SkillCuration,
                         Skills        = onDisk.Skills,
                         Files         = onDisk.Files,
+                        Context       = onDisk.Context,
                         Memory        = onDisk.Memory,
                         Subagent      = onDisk.Subagent,
                     };
@@ -163,6 +166,7 @@ public static class UserConfigStore
                 StreamIdleTimeoutSeconds = config.StreamIdleTimeoutSeconds,
                 MaxRetries               = config.MaxRetries,
                 OllamaContextLength      = config.OllamaContextLength,
+                Headers                  = config.Headers.Count > 0 ? new(config.Headers) : null,
             },
             Sampling      = config.Sampling,
             Repl          = config.Repl,
@@ -171,6 +175,7 @@ public static class UserConfigStore
             SkillCuration = config.SkillCuration,
             Skills        = config.Skills,
             Files         = config.Files,
+            Context       = config.Context,
             Memory        = config.Memory,
             Subagent      = config.Subagent,
         };
@@ -206,6 +211,10 @@ public static class UserConfigStore
         [JsonPropertyName("files")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FilesConfig? Files { get; set; }
+
+        [JsonPropertyName("context")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ContextConfig? Context { get; set; }
 
         [JsonPropertyName("memory")]
         public MemoryExtractionConfig? Memory { get; set; }
@@ -243,6 +252,10 @@ public static class UserConfigStore
         [JsonPropertyName("ollamaContextLength")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? OllamaContextLength { get; set; }
+
+        [JsonPropertyName("headers")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? Headers { get; set; }
     }
 
     // Mirrors the pre-sectioning flat file exactly. Used only to migrate an existing config on

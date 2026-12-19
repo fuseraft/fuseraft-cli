@@ -30,7 +30,7 @@ internal sealed class ReplLineReader
         "/fork", "/goal", "/help", "/hitl", "/history", "/image", "/last", "/locate",
         "/max-tokens", "/mcp", "/memory", "/model", "/models", "/paste", "/plan",
         "/provider", "/reasoning", "/recover", "/replay", "/resume", "/retry", "/rewind",
-        "/run", "/safe-mode", "/save", "/seed", "/sessions", "/snapshot", "/switch",
+        "/run", "/safe-mode", "/sandbox", "/save", "/seed", "/sessions", "/snapshot", "/switch",
         "/system", "/temperature", "/theme", "/title", "/tools", "/top-p", "/undo",
     ];
 
@@ -43,7 +43,7 @@ internal sealed class ReplLineReader
         ["/dock"]        = ["bottom", "top"],
         ["/fork"]        = ["switch"],
         ["/goal"]        = ["drop", "resume"],
-        ["/hitl"]        = ["off", "on"],
+        ["/hitl"]        = ["auto", "off", "on", "policy", "smart"],
         ["/max-tokens"]  = ["reset"],
         ["/mcp"]         = ["add", "log", "login", "logout", "reconnect", "remove"],
         ["/memory"]      = ["delete", "list", "save", "show"],

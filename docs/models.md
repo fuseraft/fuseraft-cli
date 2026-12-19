@@ -1,11 +1,11 @@
 ---
 title: "Models & Providers"
-description: "The Model field on any agent (or on a magentic Flow, Compaction or SkillCuration) accepts three forms:"
+description: "The Model field on any agent (or on Compaction or SkillCuration) accepts three forms:"
 ---
 
 ## Specifying a model
 
-The `model` field on any agent (or on a `magentic` flow, `advanced.compaction` or `advanced.skillCuration`) accepts three forms:
+The `model` field on any agent (or on `advanced.compaction` or `advanced.skillCuration`) accepts three forms:
 
 ### 1. Plain string — auto-detection
 
@@ -61,16 +61,17 @@ Any field left empty falls back to auto-detection.
 |-------|------|---------|-------------|
 | `modelId` | string | — | Model identifier sent to the API. |
 | `provider` | string | auto | Connector type: `openai`, `anthropic`, `azure`, `google`, `mistral`, `ollama`. Auto-detected from `modelId` if omitted. |
-| `endpoint` | string | auto | API base URL. Auto-detected from provider if omitted. Required for `azure`. Falls back to `endpoint` in `~/.fuseraft/config` when blank. |
-| `apiKeyEnvVar` | string | auto | Name of the environment variable holding the primary API key. Auto-detected from provider if omitted. Leave empty for `ollama`. Falls back to `apiKeyEnvVar` in `~/.fuseraft/config` when blank. |
+| `endpoint` | string | auto | API base URL. Auto-detected from provider if omitted. Required for `azure`. Falls back to `endpoint` in `~/.fuseraft/settings.json` when blank. |
+| `apiKeyEnvVar` | string | auto | Name of the environment variable holding the primary API key. Auto-detected from provider if omitted. Leave empty for `ollama`. Falls back to `apiKeyEnvVar` in `~/.fuseraft/settings.json` when blank. |
 | `apiKey` | string | — | Literal API key. Takes precedence over `apiKeyEnvVar`. Used by the REPL wizard; not recommended in YAML configs. |
 | `apiKeys` | array | — | Additional literal API keys for pool rotation. See [Credential pool rotation](#credential-pool-rotation). |
 | `apiKeyEnvVars` | array | — | Additional environment variable names each holding an API key, for pool rotation. See [Credential pool rotation](#credential-pool-rotation). |
-| `maxTokens` | int | `0` | Max tokens per response. `0` = use model default. |
+| `maxTokens` | int | `0` | Max tokens per response. `0` = a cap of 32,000, so a model stuck repeating itself can't spend its whole output limit (128K tokens for grok) on one reply. A model that refuses 32,000 as too large is asked again without a cap. |
 | `maxContextTokens` | int | `0` | Input context window limit (≈85% of the model's advertised maximum). Requests that would exceed this value are rejected before the API call — prevents expensive failures on models with hard limits. `0` disables the check. |
 | `maxPayloadBytes` | integer | `0` | Maximum serialized request body size in bytes. When set, the agent middleware estimates the outgoing JSON payload size (content × 1.2 + tool schemas × 1.1 + 2 KB envelope) before each API call and rejects it if it would exceed this limit — preventing HTTP 413 errors from upstream proxies (e.g. nginx). Set to your proxy's `client_max_body_size` minus ~10% headroom. `0` = no limit enforced. |
 | `temperature` | number | — | Sampling temperature (0.0–2.0). Omit for reasoning models that reject this parameter. |
 | `reasoningEffort` | string | — | Reasoning depth for models that support it (e.g. `grok-4.3`). Passed through verbatim — not validated against a fixed list, since accepted values are provider- and model-specific and keep growing (common: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). Injected as `"reasoning": {"effort": "..."}` in the request. Omit for models that do not support this parameter. |
+| `headers` | map | — | Extra HTTP headers sent with this model's requests, such as a gateway's `x-litellm-tags`. Sent only to the model's own endpoint, and they win over the [global and project headers](#custom-request-headers). Values may use `${VAR}`. Credentials and headers fuseraft sets itself (`Authorization`, `x-api-key`, `Content-Type`, `x-litellm-session-id`, …) are refused at load. |
 | `falloverModels` | array | — | Ordered list of fallover models to try when this model fails with a classifiable error. Each entry supports the same shorthand as `modelId` (a plain string in YAML). See [Fallover chain](#fallover-chain). |
 | `falloverOn` | array | — | Error reasons that trigger fallover. Defaults to all recoverable reasons: `RateLimit`, `ContextExceeded`, `QuotaExceeded`, `ServerError`. `AuthError` is never fallover-able. Only relevant when `falloverModels` is set. |
 
@@ -101,7 +102,7 @@ A table entry's key variable goes only to that entry's endpoint. A `claude-*` mo
 
 ## Global config defaults
 
-`~/.fuseraft/config`'s `provider` section can define a default `endpoint` and `apiKeyEnvVar` that are applied to every agent model (and named alias) that doesn't set those fields itself. This means you only need to configure the provider once — generated agent files work out of the box without repeating the values. The same file's `telemetry` section also seeds `telemetry.otlpEndpoint`/`serviceName` for any project config that doesn't declare its own (see [Telemetry](configuration.md#telemetry)).
+`~/.fuseraft/settings.json`'s `provider` section can define a default `endpoint` and `apiKeyEnvVar` that are applied to every agent model (and named alias) that doesn't set those fields itself. This means you only need to configure the provider once — generated agent files work out of the box without repeating the values. The same file's `telemetry` section also seeds `telemetry.otlpEndpoint`/`serviceName` for any project config that doesn't declare its own (see [Telemetry](configuration.md#telemetry)).
 
 ```json
 {
@@ -122,7 +123,7 @@ Set individual fields from the command line with `fuseraft settings set <key> <v
 
 The REPL trims conversation history against a working-context-token budget (`ctx.ContextTokenBudget`, shown in `/context`), separate from `maxContextTokens` above. By default this budget comes from a per-model-family heuristic (256K for `grok-*`, 150K for other 1M/128K+-class frontier models like `claude-*`/`gemini-*`/`gpt-5*`, 100K for ~128K-class models like `gpt-4*`/`mistral-*`/`deepseek-*`, 80K otherwise) — deliberately conservative, since the REPL's char-based token estimate doesn't account for tool-schema tokens.
 
-Set `repl.contextBudget` in `~/.fuseraft/config` (a positive integer, in tokens — `fuseraft settings set repl.contextBudget 400000`) to override that heuristic for every model used in the REPL session, regardless of family. Leave it unset to keep the built-in heuristic. This is REPL-only and does not affect `maxContextTokens` above (a separate per-agent hard ceiling enforced before each API call in non-REPL agent/orchestration contexts), nor the unrelated `contextBudget` YAML block used in `orchestration.yaml` (warn/cutover/tool-result trimming for multi-agent orchestration runs) — the similarly-named field intentionally lives under the `repl` section to keep the two apart.
+Set `repl.contextBudget` in `~/.fuseraft/settings.json` (a positive integer, in tokens — `fuseraft settings set repl.contextBudget 400000`) to override that heuristic for every model used in the REPL session, regardless of family. Leave it unset to keep the built-in heuristic. This is REPL-only and does not affect `maxContextTokens` above (a separate per-agent hard ceiling enforced before each API call in non-REPL agent/orchestration contexts), nor the unrelated `contextBudget` YAML block used in `orchestration.yaml` (warn/cutover/tool-result trimming for multi-agent orchestration runs) — the similarly-named field intentionally lives under the `repl` section to keep the two apart.
 
 The same budget sizes how much file content `read_file` can return in one turn: half of it, in characters (about 4 per token). That's ~512K chars for a `grok-*` model, ~300K for another 150K-token model, and ~160K for an unrecognized one. A turn that uses it up gets a `[DENIED]` for further reads until the next message, so on a model with a larger real context window, raising `repl.contextBudget` lets the agent read more before stopping. Each subagent run gets its own budget of the same size.
 
@@ -150,13 +151,50 @@ Each accepts `""` to go back to the default.
 
 In the REPL a stream that drops mid-reply is also retried automatically, separately from the above — see `repl.maxStreamRetries` under [`fuseraft settings`](cli-reference.md#fuseraft-settings). A stall that trips the idle timeout counts as such a drop, so with the defaults a fully stalled model costs up to `5 min × (1 + 2 retries)` before the turn fails.
 
+### Custom request headers
+
+Gateways often read extra headers: LiteLLM's `x-litellm-tags` for spend tracking and tag routing, a team or cost-center header, and so on. fuseraft adds them to model requests from three places. A later one replaces an earlier one with the same name:
+
+1. **Global**, in `~/.fuseraft/settings.json`: sent with every request to `provider.endpoint`.
+
+   ```bash
+   fuseraft settings set provider.headers.x-litellm-tags "cli,team-payments"
+   fuseraft settings set provider.headers.x-team '${TEAM_ID}'    # read from the environment
+   fuseraft settings set provider.headers.x-team ""              # remove it
+   ```
+
+2. **Per project**, in `.fuseraft/settings.json` in the directory fuseraft runs in, so each project can carry its own tags. They're used once you approve the file (see [Project settings](repl.md#project-settings)):
+
+   ```bash
+   fuseraft settings set --project provider.headers.x-litellm-tags "payments-api"
+   fuseraft settings trust    # on another machine, or after someone else changes the file
+   ```
+
+   ```json
+   {
+     "provider": {
+       "headers": { "x-litellm-tags": "payments-api" }
+     }
+   }
+   ```
+
+   Commit the file, and everyone who works on the project sends the same tags. Some gateway headers change who pays for a request or where it goes (such as `x-litellm-api-key`, or a gateway's routing config), which is why a project's headers wait for your approval. Values are literal: put a header that needs a secret, or `${VAR}`, in `~/.fuseraft/settings.json`.
+
+3. **Per model**, in a team file's `headers` under `models.<name>` or an agent's inline `model` (see [ModelConfig fields](#modelconfig-fields)).
+
+**Headers go only where they were set.** Global and project headers go only to the global `provider.endpoint` (or, when it's empty, the provider's own server for `provider.modelId`). A model on another endpoint, such as a team-file model or one picked with `/model`, doesn't get them. A model's own `headers` go only to its own endpoint. Credentials and the headers fuseraft sets itself (`Authorization`, `x-api-key`, `api-key`, `Cookie`, `Content-Type`, `Host`, `x-litellm-session-id`, `x-grok-conv-id`, …) can't be set, and a value with a line break is refused.
+
+**User-Agent.** Every request to a model server, including model listings and LiteLLM's `/model_group/info`, says `User-Agent: fuseraft/<version>` (for example `fuseraft/1.45.0`), whatever the provider's SDK would have sent. LiteLLM tags spend by User-Agent, so fuseraft's traffic shows up under its own name. To report something else, set a `User-Agent` header the same way as any other.
+
+`fuseraft settings show` lists the global headers and the current project's, and whether the project's are approved.
+
 ### OS keychain fallback
 
 If an agent model has neither `apiKey` nor `apiKeyEnvVar` set after global defaults are applied, fuseraft retrieves the key stored in the OS keychain (set via `fuseraft keychain --set` or the REPL wizard) and injects it as a literal `apiKey`. This means the full auth resolution order for any agent model is:
 
 1. Explicit `apiKey` in the agent file (literal value)
 2. `apiKeyEnvVar` from the agent file (env var lookup)
-3. `provider.apiKeyEnvVar` from `~/.fuseraft/config` (env var lookup)
+3. `provider.apiKeyEnvVar` from `~/.fuseraft/settings.json` (env var lookup)
 4. OS keychain: the key saved for that model's endpoint (retrieved once at startup, injected as literal key). A model on another endpoint never gets it.
 5. Nothing — Ollama and other unauthenticated providers work without a key
 
@@ -172,7 +210,7 @@ Uses `Microsoft.Extensions.AI` with the OpenAI connector. Works with any API tha
 
 Compatible services include: OpenAI, xAI (Grok), DeepSeek, OpenRouter, Groq, Together AI, LM Studio, vLLM, and many others. Anthropic also exposes an OpenAI-compatible endpoint, reachable this way with an explicit `endpoint` override, but `claude-*` model IDs default to the native `anthropic` provider below instead — the OpenAI-compatible endpoint does not support prompt caching.
 
-A provider's prompt cache lives on the server that wrote it, so the REPL names its session on every request: an `x-litellm-session-id` header, which a LiteLLM gateway with session affinity uses to keep the session on one deployment, and for xAI, or a Grok model behind a gateway, an `x-grok-conv-id` header, which Grok's cache routes by (a gateway has to forward it; LiteLLM doesn't pass client headers on unless it's set up to). Services that don't use them ignore them. Through a LiteLLM gateway, Claude models also get Anthropic `cache_control` breakpoints, which LiteLLM passes to Bedrock as cache points; each `model_response` event in the session log reports how much of the request was cached (see [Sessions](sessions.md)).
+A provider's prompt cache lives on the server that wrote it, so the REPL and `fuseraft run` name the session on every request, their subagents' included: an `x-litellm-session-id` header, which a LiteLLM gateway with session affinity uses to keep the session on one deployment, and for xAI, or a Grok model behind a gateway, an `x-grok-conv-id` header, which Grok's cache routes by (a gateway has to forward it; LiteLLM doesn't pass client headers on unless it's set up to). Services that don't use them ignore them. Through a LiteLLM gateway, Claude models also get Anthropic `cache_control` breakpoints, which LiteLLM passes to Bedrock as cache points; each `model_response` event in the session log reports how much of the request was cached (see [Sessions](sessions.md)).
 
 ```bash
 export OPENAI_API_KEY=sk-...
@@ -258,7 +296,7 @@ model:
 
 **Context window.** Ollama runs a model with its server's default window (a few thousand tokens) unless a request asks for more, and when a prompt doesn't fit it drops the start of it without an error. fuseraft's system prompt and tool definitions alone take about 3K tokens, so on the default window a model loses its instructions and the request it was given, and answers something else. fuseraft therefore sends every chat a `num_ctx`:
 
-1. `provider.ollamaContextLength` in `~/.fuseraft/config`, when set;
+1. `provider.ollamaContextLength` in `~/.fuseraft/settings.json`, when set;
 2. else the model's own `num_ctx` parameter (from its Modelfile), when it has one;
 3. else the model's trained window, up to 32768 tokens.
 

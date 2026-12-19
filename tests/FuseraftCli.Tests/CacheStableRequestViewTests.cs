@@ -116,3 +116,59 @@ public sealed class CacheStableRequestViewTests
         Assert.Equal(["main task", "done"], (await view.RenderAsync(null, main, MaxChars, default)).Select(m => m.Text));
     }
 }
+
+public sealed class CacheStableRequestViewColdTrimTests
+{
+    private sealed class ManualTime : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UnixEpoch;
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    private static List<ChatMessage> History(int results) =>
+    [
+        new(ChatRole.User, "go"),
+        .. Enumerable.Range(0, results).SelectMany(i => new ChatMessage[]
+        {
+            new(ChatRole.Assistant, [new FunctionCallContent($"c{i}", "shell_run", new Dictionary<string, object?> { ["command"] = $"step {i}" })]),
+            new(ChatRole.Tool, [new FunctionResultContent($"c{i}", new string('x', 1_000))]),
+        }),
+    ];
+
+    private static (CacheStableRequestView View, ManualTime Time) NewView(fuseraft.Infrastructure.Context.ContextPolicyMode mode)
+    {
+        var time = new ManualTime();
+        var policy = new fuseraft.Infrastructure.Context.ContextPolicy { Mode = mode };
+        var view = new CacheStableRequestView((stored, target, ct) => AgentContextCompactionFilters.TrimNearBudget(
+            stored, maxInTurnToolPairs: 0, target, triggerChars: 0, ct), policy: policy, time: time);
+        return (view, time);
+    }
+
+    [Fact]
+    public async Task NearTheBudget_AfterTheCacheWentCold_TrimsThen()
+    {
+        var (view, time) = NewView(fuseraft.Infrastructure.Context.ContextPolicyMode.Adaptive);
+        var history = History(9);
+        var budget = AgentContextCompactionFilters.EstimateTotalChars(history) * 100 / 88;
+
+        var first = await view.RenderAsync(null, history, budget, default);
+        Assert.Same(history[^1], first[^1]);
+
+        time.Now += TimeSpan.FromMinutes(6);
+        var cold = await view.RenderAsync(null, history, budget, default);
+        Assert.True(AgentContextCompactionFilters.EstimateTotalChars(cold) <= budget * 0.6 + 200);
+    }
+
+    [Fact]
+    public async Task Fixed_NeverTrimsBecauseOfTime()
+    {
+        var (view, time) = NewView(fuseraft.Infrastructure.Context.ContextPolicyMode.Fixed);
+        var history = History(9);
+        var budget = AgentContextCompactionFilters.EstimateTotalChars(history) * 100 / 88;
+
+        await view.RenderAsync(null, history, budget, default);
+        time.Now += TimeSpan.FromMinutes(30);
+        var later = await view.RenderAsync(null, history, budget, default);
+        Assert.Equal(AgentContextCompactionFilters.EstimateTotalChars(history), AgentContextCompactionFilters.EstimateTotalChars(later));
+    }
+}

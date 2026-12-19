@@ -4,6 +4,7 @@
 ## Run:      fuseraft run --config config/examples/research-team.yaml "Your task"
 ## Validate: fuseraft validate config/examples/research-team.yaml
 
+version: 1
 team: ResearchTeam
 description: "Two-agent research pipeline: Researcher fetches data and writes structured findings to disk; Writer synthesises a polished report. The Writer cannot start before the findings exist on disk."
 

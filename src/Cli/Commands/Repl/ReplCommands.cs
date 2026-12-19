@@ -14,11 +14,12 @@ internal static partial class ReplCommands
             case "/clear":      return await CmdClearAsync(ctx);
             case "/system":     return CmdSystem(ctx, arg);
             case "/tools":      return await CmdToolsAsync(ctx, arg);
+            case "/skills":     return await CmdSkillsAsync(ctx, arg, cancellationToken);
             case "/paste":      return CmdPaste(ctx.JsonMode);
             case "/save":       return await CmdSaveAsync(ctx, arg);
             case "/history":    CmdHistory(ctx); return CommandResult.Continue;
             case "/replay":     return CmdReplay(ctx, arg);
-            case "/context":    await CmdContextAsync(ctx); return CommandResult.Continue;
+            case "/context":    await CmdContextAsync(ctx, arg); return CommandResult.Continue;
             case "/provider":   return await CmdProviderAsync(ctx, arg);
             case "/plan":       return await CmdPlanAsync(ctx, arg);
             case "/execute":    return await CmdExecuteAsync(ctx);
@@ -27,6 +28,7 @@ internal static partial class ReplCommands
             case "/events":     await CmdEventsAsync(ctx, arg); return CommandResult.Continue;
             case "/safe-mode":    return await CmdSafeModeAsync(ctx, arg);
             case "/hitl":         return await CmdHitlAsync(ctx, arg);
+            case "/sandbox":      CmdSandbox(ctx); return CommandResult.Continue;
             case "/adversarial":  return CmdAdversarial(ctx, arg);
             case "/assist":       return await CmdAssistAsync(ctx, cancellationToken);
             case "/goal":         return await CmdGoalAsync(ctx, arg, cancellationToken);
@@ -137,6 +139,8 @@ internal static partial class ReplCommands
         ]),
         new("Tools & modes", [
             new("/tools", "List active tools by category"),
+            new("/skills", "List the skills this chat can use; a skill installed, edited or removed mid-chat is picked up on its own"),
+            new("/skills reload", "Scan the skill folders now"),
             new("/tools disable <category>", "Disable a tool category (FileSystem Shell Search Git Http)"),
             new("/tools enable <category>", "Re-enable a disabled tool category"),
             new("/tools restrict <plugin> <tag…>", "Allow only tools tagged with one of <tag…> for that plugin (e.g. /tools restrict Git read), using the same capability vocabulary as orchestration's AgentConfig.Capabilities"),
@@ -145,10 +149,13 @@ internal static partial class ReplCommands
             new("/safe-mode", "Show safe mode status"),
             new("/safe-mode on", "Block Shell, Git, Http tools (by owning plugin, including Extended-bucket tools)"),
             new("/safe-mode off", "Restore prior category disables"),
+            new("/sandbox", "Show where files and shell commands are confined: the folders the tools may use, and whether commands run in a container"),
             new("/hitl", "Show HITL (human-in-the-loop) mode status"),
             new("/hitl on", "Require y/N approval before each shell command, and before each FileSystem write/delete, Git write, or write-ish Http call"),
-            new("/hitl off", "Run those calls without approval"),
-            new("/approvals", "List the \"always\" answers given to HITL approvals: saved ones (commands by program, Git and Http tools) and this session's (file writes); /approvals clear forgets them"),
+            new("/hitl smart", "Like on, but a small model lets through calls a built-in rule finds safe and asks about the rest"),
+            new("/hitl policy <rule>", "Like smart, with your own rule in plain words; /hitl policy off removes it"),
+            new("/hitl off", "Run those calls without approval (\"never\" answers still block)"),
+            new("/approvals", "List the \"always\" and \"never\" answers given to HITL approvals: saved ones (commands by program, Git, Http and MCP tools) and this session's; /approvals clear forgets them"),
             new("/adversarial", "Show adversarial mode status"),
             new("/adversarial on", "Enable critic agent to review each /execute step"),
             new("/adversarial off", "Disable critic agent"),
@@ -161,6 +168,9 @@ internal static partial class ReplCommands
         ]),
         new("Context & model", [
             new("/context", "Show context window usage (actual once a turn has run, else estimated), per-category breakdown, and cumulative session token usage"),
+            new("/context pin <path>", "Never trim tool results for paths containing this text; /context pin alone lists pins"),
+            new("/context unpin <path>", "Remove a pin"),
+            new("/context drop <path>", "Take the tool results for paths containing this text out of what the model sees (the history keeps them)"),
             new("/compact", "Summarise conversation into a handoff doc and reset history"),
             new("/compact <focus>", "Same, but tailor the summary toward the next session's focus"),
             new("/model", "Show current model and reasoning effort"),

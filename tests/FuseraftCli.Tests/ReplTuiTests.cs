@@ -4,6 +4,15 @@ namespace FuseraftCli.Tests;
 
 public sealed class ReplTuiTests
 {
+    [Theory]
+    [InlineData(100, 2, 2)]
+    [InlineData(64, 2, 2)]
+    [InlineData(63, 2, 0)]
+    [InlineData(200, 8, 8)]
+    [InlineData(100, 0, 0)]
+    public void The_margin_is_dropped_when_the_terminal_cant_spare_it(int width, int margin, int expected) =>
+        Assert.Equal(expected, ReplTui.MarginFor(width, margin));
+
     [Fact]
     public void Arrange_stacks_transcript_queue_suggestions_rule_prompt_and_status()
     {

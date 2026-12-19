@@ -52,14 +52,15 @@ public sealed class ChatClientFactory(
     private readonly TransportOptions _transport = transport ?? TransportOptions.Default;
 
     // Created together so ReasoningEffortInjectHandler gets a reference to the shared dictionary.
-    private static (ConcurrentDictionary<string, string> Efforts, HttpClient Client) CreateComponents(
+    private static (ConcurrentDictionary<string, string> Efforts, HttpClient Client, HttpMessageHandler Handler) CreateComponents(
         string? errorLogPath, EventEmitter? eventEmitter, ILogger? logger, TransportOptions transport)
     {
         var efforts = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        return (efforts, BuildResilientClient(errorLogPath, eventEmitter, logger, efforts, transport));
+        var handler = BuildResilientHandler(errorLogPath, eventEmitter, logger, efforts, transport);
+        return (efforts, new HttpClient(new UserAgentHandler(handler)) { Timeout = transport.RequestTimeout }, handler);
     }
 
-    private readonly (ConcurrentDictionary<string, string> Efforts, HttpClient Client) _components =
+    private readonly (ConcurrentDictionary<string, string> Efforts, HttpClient Client, HttpMessageHandler Handler) _components =
         CreateComponents(errorLogPath, eventEmitter, loggerFactory?.CreateLogger<TransientRetryHandler>(),
             transport ?? TransportOptions.Default);
 
@@ -341,7 +342,9 @@ public sealed class ChatClientFactory(
             _components.Efforts[config.ModelId] = config.ReasoningEffort.ToLowerInvariant();
 
         var provider = config.Provider.Trim().ToLowerInvariant();
-        var transport = new HttpClientPipelineTransport(_components.Client);
+        var headers = HeadersFor(config);
+        var client = headers is null ? _components.Client : WithHeaders(headers.Value.Origin, headers.Value.Headers);
+        var transport = new HttpClientPipelineTransport(client);
 
         switch (provider)
         {
@@ -352,7 +355,7 @@ public sealed class ChatClientFactory(
                 if (string.IsNullOrEmpty(apiKey))
                     throw new InvalidOperationException(
                         $"No API key available for Azure deployment '{config.ModelId}' at '{config.Endpoint}'. " +
-                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
+                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/settings.json.");
                 var azureOptions = new AzureOpenAIClientOptions { Transport = transport, NetworkTimeout = _transport.RequestTimeout, RetryPolicy = NoSdkRetries };
                 return new CacheUsageBackfillChatClient(new AzureOpenAIClient(
                     new Uri(config.Endpoint),
@@ -362,14 +365,14 @@ public sealed class ChatClientFactory(
                     .AsIChatClient());
 
             case "ollama":
-                return CreateOllama(string.IsNullOrEmpty(config.Endpoint) ? OllamaEndpoint : config.Endpoint, config.ModelId);
+                return CreateOllama(string.IsNullOrEmpty(config.Endpoint) ? OllamaEndpoint : config.Endpoint, config.ModelId, headers);
 
             case "anthropic":
                 if (string.IsNullOrEmpty(apiKey))
                     throw new InvalidOperationException(
                         $"No API key available for model '{config.ModelId}' (provider 'anthropic'). " +
-                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
-                var anthropicClient = new AnthropicClient(apiKey, _components.Client);
+                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/settings.json.");
+                var anthropicClient = new AnthropicClient(apiKey, client);
                 if (!string.IsNullOrEmpty(config.Endpoint) && config.Endpoint != AnthropicDefaultEndpoint)
                     anthropicClient.ApiUrlFormat = config.Endpoint.TrimEnd('/') + "/{0}/{1}";
                 return new AnthropicPromptCachingChatClient(anthropicClient, config.ModelId);
@@ -387,7 +390,7 @@ public sealed class ChatClientFactory(
                 if (string.IsNullOrEmpty(apiKey))
                     throw new InvalidOperationException(
                         $"No API key available for model '{config.ModelId}' at '{config.Endpoint}'. " +
-                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/config.");
+                        $"Run 'fuseraft repl' and complete the setup wizard, or add \"apiKeyEnvVar\": \"<VAR>\" to ~/.fuseraft/settings.json.");
                 var openAiOptions = new OpenAIClientOptions { Transport = transport, Endpoint = new Uri(config.Endpoint), NetworkTimeout = _transport.RequestTimeout, RetryPolicy = NoSdkRetries };
                 IChatClient openAiClient = new CacheUsageBackfillChatClient(new OpenAIClient(
                     new ApiKeyCredential(apiKey),
@@ -403,6 +406,24 @@ public sealed class ChatClientFactory(
     }
 
     /// <summary>The endpoint a model is called at: <paramref name="endpoint"/> if set, else what <see cref="Resolve"/> and the client pick.</summary>
+    private static readonly HashSet<string> VendorOrigins = new(
+        new[] { OpenAiEndpoint, AnthropicDefaultEndpoint, XaiEndpoint, GoogleEndpoint, MistralEndpoint, DeepSeekEndpoint }
+            .Select(ProviderKeys.Origin), StringComparer.Ordinal);
+
+    /// <summary>
+    /// The endpoint <paramref name="modelId"/>'s name says it is served at, when <paramref name="currentEndpoint"/> is a different
+    /// vendor's own API, which serves only that vendor's models; otherwise null. A gateway, a custom server or a local Ollama can
+    /// serve any name, so a model there stays there.
+    /// </summary>
+    public static string? OtherVendorEndpoint(string? currentEndpoint, string modelId)
+    {
+        var current = ProviderKeys.Origin(currentEndpoint);
+        if (!VendorOrigins.Contains(current)) return null;
+        var next = DetectFromPrefix(modelId)?.Endpoint;
+        var origin = ProviderKeys.Origin(next);
+        return VendorOrigins.Contains(origin) && origin != current ? next : null;
+    }
+
     public static string EndpointFor(string modelId, string provider, string endpoint)
     {
         if (!string.IsNullOrWhiteSpace(endpoint)) return endpoint.Trim();
@@ -445,31 +466,58 @@ public sealed class ChatClientFactory(
     private static readonly System.ClientModel.Primitives.ClientRetryPolicy NoSdkRetries = new(maxRetries: 0);
 
     // A native Ollama client that requests the model's context window (see OllamaContextChatClient).
-    private IChatClient CreateOllama(string endpoint, string modelId)
+    private IChatClient CreateOllama(string endpoint, string modelId,
+        (string Origin, IReadOnlyDictionary<string, string> Headers)? headers = null)
     {
         var root = OllamaServer.RootOf(endpoint);
         return new OllamaContextChatClient(
-            new OllamaApiClient(BuildOllamaHttpClient(new Uri(root)), modelId),
+            new OllamaApiClient(BuildOllamaHttpClient(new Uri(root), headers), modelId),
             root, modelId, _transport.OllamaContextLength);
     }
+
+    /// <summary>
+    /// The headers <paramref name="config"/>'s requests carry, and the origin they're for: the session's (global and
+    /// project) when the model is on the global endpoint, then its own, which win. Null when there are none.
+    /// </summary>
+    internal (string Origin, IReadOnlyDictionary<string, string> Headers)? HeadersFor(ModelConfig config)
+    {
+        var origin = KeyStore.ProviderKeys.Origin(EndpointFor(config.ModelId, config.Provider, config.Endpoint));
+        if (origin.Length == 0) return null;
+        var all = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (origin == _transport.HeadersOrigin)
+            foreach (var (name, value) in _transport.Headers) all[name] = value;
+        foreach (var (name, value) in config.Headers ?? []) all[name] = value;
+        return all.Count == 0 ? null : (origin, ModelHeaders.Expand(all, config.ModelId));
+    }
+
+    // The shared pipeline, with a model's headers on top; the pipeline stays the factory's to dispose.
+    // The model's headers go on after fuseraft's User-Agent, so one set there replaces it.
+    private HttpClient WithHeaders(string origin, IReadOnlyDictionary<string, string> headers) =>
+        new(new UserAgentHandler(new ModelHeadersHandler(origin, headers) { InnerHandler = _components.Handler }), disposeHandler: false)
+        {
+            Timeout = _transport.RequestTimeout,
+        };
 
     // Deliberately a plain HttpClient, not the resilient one: Ollama streams NDJSON rather than SSE,
     // so TransientRetryHandler's SSE idle-timeout wrapper would mistake every stream for a stalled one.
     // It takes the same request timeout as every other provider rather than OllamaSharp's 100 s: Ollama may send
     // nothing until it has read the whole prompt, which on a CPU with a full context window can take minutes.
-    internal HttpClient BuildOllamaHttpClient(Uri endpoint)
+    internal HttpClient BuildOllamaHttpClient(Uri endpoint, (string Origin, IReadOnlyDictionary<string, string> Headers)? headers = null)
     {
-        var client = new HttpClient { BaseAddress = endpoint, Timeout = _transport.RequestTimeout };
+        var client = headers is { } h
+            ? new HttpClient(new UserAgentHandler(new ModelHeadersHandler(h.Origin, h.Headers) { InnerHandler = new SocketsHttpHandler() }))
+                { BaseAddress = endpoint, Timeout = _transport.RequestTimeout }
+            : new HttpClient(new UserAgentHandler(new SocketsHttpHandler())) { BaseAddress = endpoint, Timeout = _transport.RequestTimeout };
         _ollamaClients.Add(client);
         return client;
     }
 
     // The request timeout (default 20 min) is applied to both HttpClient and the OpenAI SDK's
     // per-request NetworkTimeout so the two layers stay in sync. The SDK default is 100 s, which
-    // is too short for long-running Magentic reasoning turns. Raised so that reasoning models
+    // is too short for long-running reasoning turns. Raised so that reasoning models
     // with large contexts (1 M+ token requests) can complete without hitting the timeout and
     // triggering the retry chain unnecessarily.
-    private static HttpClient BuildResilientClient(
+    private static HttpMessageHandler BuildResilientHandler(
         string? errorLogPath,
         EventEmitter? eventEmitter,
         ILogger? retryLogger,
@@ -501,7 +549,7 @@ public sealed class ChatClientFactory(
                 }
             }
         };
-        return new HttpClient(handler) { Timeout = transport.RequestTimeout };
+        return handler;
     }
 }
 

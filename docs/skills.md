@@ -28,9 +28,23 @@ fuseraft uses a progressive-disclosure pattern to keep context lean:
 2. **On-demand load** — When the model decides a skill is relevant, it calls `load_skill("<slug>")` to retrieve the full `SKILL.md` content, then follows those step-by-step instructions using its other tools.
 3. **Resource reading** — If a skill ships supplementary reference material (e.g. under `references/`), the model reads it with `read_skill_resource("<slug>", "<path>")`, e.g. `read_skill_resource("craft-orchestration", "references/schema-cheatsheet.md")`.
 4. **Script execution** — If a skill bundles executable scripts alongside its `SKILL.md`, the model can run them with `run_skill_script("<slug>", "scripts/<file>")` — the script is named by its path relative to the skill directory. See [Bundled scripts](#bundled-scripts).
-5. **Direct invocation** — Type `$<slug>` at the REPL prompt to invoke a skill immediately without describing what you want. The `SKILL.md` content is loaded directly into the turn so the model applies the skill right away. Append arguments after the slug to pass context: `$commit fix typo in readme`. Tab completion cycles through matching skill slugs.
+5. **Direct invocation** — Type `$<slug>` at the REPL prompt to invoke a skill immediately without describing what you want. The `SKILL.md` content is loaded directly into the turn so the model applies the skill right away. Append arguments after the slug to pass context: `$commit fix typo in readme`. They reach the model as written, after the skill's instructions, so a skill that takes arguments or flags says in its body how to read them. Files named with `@` in the arguments are attached as in any message (`$review check @src/app.py`), and so are images; the skill's own text is never scanned for them. Tab completion cycles through matching skill slugs.
 
 At startup, the skill count appears in the compact info line alongside the active tool categories (e.g. `… · 3 skills · …`). Run `/tools` at any time to list all active tools by category, including the `Skills` category.
+
+### Skills added during a chat
+
+A skill installed, edited or removed while a chat is open is used without restarting it (added in v1.50.0). Before each message, and whenever a skill tool runs, fuseraft checks the four skill folders for changes and scans them again if any changed. Then:
+
+- The model gets a note after your message naming the new, updated and removed skills. The system prompt isn't rewritten, so the cached start of the conversation stays cached.
+- `load_skill`, `read_skill_resource` and `run_skill_script` use the latest scan. An edited `SKILL.md` gives its new text, and the model can load a skill it installed itself on the same turn, which also tells it what changed.
+- A chat that started with no skills gets the skill tools once the first skill appears.
+- `$<name>` completes the new skill's name, and the REPL prints a line such as `Skills: new triage · updated commit` before the prompt.
+- A new chat (`/clear`, `/switch`) lists the current skills in its system prompt.
+
+`/skills` lists the skills the chat can use; `/skills reload` scans the folders now. So the model, or you with `!`, can run `fuseraft skills add <git URL>` and use the skill straight away.
+
+`fuseraft run` scans for skills once, when the run starts.
 
 | Tool | Description |
 |------|-------------|
@@ -111,19 +125,35 @@ The skill gathers requirements (what it does, when it triggers, where it lives),
 
 ---
 
-### `knowledge-setup`
-
-Bootstraps the fuseraft knowledge layer in a new or existing project. Triggers when the user wants to set up ADR tracking, the repository semantic graph, architecture drift detection, or objective tracking — or when `Decision`, `Graph`, or `Objective` plugins are wired in a config but the backing stores have not been initialized.
-
-The skill scaffolds `.fuseraft/knowledge/` via `fuseraft init`, builds the repository semantic graph with `fuseraft graph build`, guides authoring of `.fuseraft/architecture.yaml` for `fuseraft arch check`, tunes the lifecycle policy for `fuseraft knowledge gc`, and wires the knowledge plugins (`Decision`, `Graph`, `Objective`) to the right agents in the orchestration config.
-
----
-
 ### `repl-tmux-driver`
 
 Drives an interactive `fuseraft repl` session from outside via tmux, for live-testing REPL changes against a real model instead of relying on unit tests alone. Triggers when the user wants to dogfood the REPL agent on a real task, reproduce a REPL bug interactively, or verify `/safe-mode`, `/tools`, `/hitl`, or similar mode toggles against real agent-visible behavior.
 
 The skill covers launching the line-based REPL (`--plain`) in a detached tmux session, injecting single- or multi-line input (via `/paste` plus `tmux load-buffer`/`paste-buffer` for anything with embedded newlines), polling for the idle prompt with a wait loop instead of blind sleeps, capturing pane output to a file for review, and cleaning up with `/exit` so session-end bookkeeping runs.
+
+---
+
+### `launchpad`
+
+Cuts a fuseraft release. Triggers only when the user asks to release, cut or tag a version of fuseraft-cli, fuseraft-web or the VS Code extension.
+
+The skill picks the version from what's in the range, waits for green CI on the exact commit, tags it signed and annotated (the CLI and web are tag-driven; the extension releases from a version-bump PR), watches the release run, verifies the downloaded artifact's `--version` and the feature it ships, and adds curated release notes above the generated PR list.
+
+---
+
+### `wiretap`
+
+Shows exactly what fuseraft sends to the model. Triggers when investigating prompt-cache misses, or verifying a trimming, compaction or context change on the wire.
+
+The skill runs a real `fuseraft repl` or `fuseraft run` in an isolated home against a bundled fake OpenAI-compatible server (`scripts/fake_openai.py`) that records every request, then checks with `scripts/prefix_check.py` that each caller's requests are append-only: the same system prompt, tools and `tool_choice`, with earlier messages as a prefix. Breaks are reported with the first message that differs.
+
+---
+
+### `ripple`
+
+Carries a CLI change out to the VS Code extension and fuseraft-web. Triggers after changing bridge events, `--json` output, `serve`/`attach`, commands or settings a client reads, or when a client has drifted from the CLI.
+
+The skill lists every client-visible change, keeps it additive under [the protocol's versioning rules](protocol.md#versioning), finds each client's consumers (including replay paths), gates on the CLI version where an older CLI would misbehave, and live-tests each client against the real CLI build in an isolated home.
 
 ---
 
@@ -135,7 +165,7 @@ Clone the fuseraft repository and install any of them globally with `fuseraft sk
 fuseraft skills add path/to/fuseraft/skills/craft-orchestration
 ```
 
-General-purpose productivity skills (not specific to fuseraft) live in the separate [fuseraft/skills](https://github.com/fuseraft/skills) repository — e.g. `commit`, `sandbox-test`, `build-docx`, `datamap`, `dbconnect`, `terminal-screenshot`, and `azure-devops`. Clone that repo and install from it the same way:
+General-purpose productivity skills (not specific to fuseraft) live in the separate [fuseraft/skills](https://github.com/fuseraft/skills) repository — e.g. `commit`, `sandbox-test`, `build-docx`, `datamap`, `dbconnect`, `terminal-screenshot`, `azure-devops`, and the planning and verification skills `mise-en-plan`, `service`, `receipts`, `canary`, and `mutant-hunt`. Clone that repo and install from it the same way:
 
 ```bash
 fuseraft skills add path/to/skills/commit
@@ -174,9 +204,18 @@ fuseraft skills add ../skills/productivity/handoff
 fuseraft skills add ~/my-skills/triage
 ```
 
+Or install from a git repository, on any host, by its URL (added in v1.50.0). `--path` picks one skill from a repository that holds several, and `--ref` a branch or tag:
+
+```bash
+fuseraft skills add https://github.com/fuseraft/skills.git --path commit
+fuseraft skills add git@gitlab.example.com:team/skills.git --path triage --ref v2.0.0
+```
+
+fuseraft makes a shallow clone with your `git`, installs the skill and deletes the clone. Symbolic links in the repository are left out, so a repository can't link to a file elsewhere on your machine and have it copied in. Read a skill before installing it from a source you don't know: its scripts run on your machine.
+
 The command accepts a path to a skill directory (containing `SKILL.md`) or directly to a `SKILL.md` file. The slug is derived from the `name:` field in the frontmatter; if no `name:` field is present, the directory name is used. If a skill with the same slug already exists it is updated in place — the installed copy is made to mirror the source exactly, so files removed or renamed at the source are pruned from the installed copy too, and directories left empty by that pruning are removed. The whole skill directory is copied (`references/`, `scripts/`, and any other bundled files) except for a `.git` directory or `.git` file, which is never copied; pointing at a bare `SKILL.md` file copies only that file.
 
-You can also install skills by placing them directly under `~/.fuseraft/skills/` without using the CLI — skills are loaded from that directory at session start regardless of how they got there.
+You can also install skills by placing them directly under `~/.fuseraft/skills/` without using the CLI. Skills are found in that directory however they got there, including while a chat is open (see [Skills added during a chat](#skills-added-during-a-chat)).
 
 `fuseraft skills add` canonicalizes the frontmatter as it installs: if the raw `name:` field doesn't already equal the slug it's being installed under (e.g. it had spaces or uppercase letters), the installed copy's `name:` line is rewritten to match. This guarantees an installed skill's `name:` and directory always agree, which orchestration requires (see below).
 
@@ -214,7 +253,7 @@ fuseraft follows the [Agent Skills specification](https://agentskills.io/specifi
 
 If your instructions are long, move reference material into a `references/` subdirectory inside the skill folder. The agent loads those files on demand — with `read_skill_resource` — rather than all at once. `scripts/` and `assets/` are supported the same way.
 
-Resources and scripts may sit in nested subdirectories (`references/components/map_component.md` is read as `read_skill_resource("<slug>", "references/components/map_component.md")`), up to five levels below the skill root counting the root itself. A file deeper than that is not discovered, and `read_skill_resource` reports it as not found. Raise the limit (up to `10`) with `fuseraft settings set skills.searchDepth <n>`, or the `skills` section of `~/.fuseraft/config`:
+Resources and scripts may sit in nested subdirectories (`references/components/map_component.md` is read as `read_skill_resource("<slug>", "references/components/map_component.md")`), up to five levels below the skill root counting the root itself. A file deeper than that is not discovered, and `read_skill_resource` reports it as not found. Raise the limit (up to `10`) with `fuseraft settings set skills.searchDepth <n>`, or the `skills` section of `~/.fuseraft/settings.json`:
 
 ```json
 {
@@ -236,11 +275,13 @@ The setting applies to the REPL, `fuseraft run`, and `fuseraft skills list`/`val
 
 When skill curation is enabled, fuseraft automatically creates or updates a skill at the end of qualifying sessions. If the session produced a reusable procedure — a debugging workflow, a multi-step pattern, a problem-solving approach — fuseraft writes it to `~/.fuseraft/skills/` so future sessions can benefit from it.
 
+In the REPL, a chat is curated when you leave fuseraft, and, from v1.50.0, in the background when `/clear` starts a new chat. A skill curated from the chat you just ended is ready in the next one, without restarting.
+
 Trivial or highly project-specific sessions typically produce no output. If a skill with the same slug already exists it is updated in place, so the procedure is refined over time rather than duplicated.
 
 ### Enabling curation for REPL sessions
 
-Quickest way: `fuseraft settings set skillCuration.enabled true` (see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings)). Or add a `skillCuration` block to `~/.fuseraft/config` directly:
+Quickest way: `fuseraft settings set skillCuration.enabled true` (see [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings)). Or add a `skillCuration` block to `~/.fuseraft/settings.json` directly:
 
 ```json
 {

@@ -35,6 +35,33 @@ public class DirectoryFiltersTests
     }
 
     [Fact]
+    public void DotFuseraftUserFiles_AreNotExcluded()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "repo");
+        var path = Path.Combine(root, ".fuseraft", "skills", "build", "SKILL.md");
+
+        Assert.False(DirectoryFilters.IsExcluded(path, root));
+    }
+
+    [Fact]
+    public void DotFuseraftContextCopies_AreExcludedFromAWalkAboveThem()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "repo");
+
+        Assert.True(DirectoryFilters.IsExcluded(Path.Combine(root, ".fuseraft", "context"), root));
+        Assert.True(DirectoryFilters.IsExcluded(Path.Combine(root, ".fuseraft", "context", "spec", "spec.md"), root));
+        Assert.False(DirectoryFilters.IsExcluded(Path.Combine(root, "src", "context", "Db.cs"), root));
+    }
+
+    [Fact]
+    public void RootInsideDotFuseraftContext_DoesNotExcludeDescendants()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "repo", ".fuseraft", "context");
+
+        Assert.False(DirectoryFilters.IsExcluded(Path.Combine(root, "spec", "spec.md"), root));
+    }
+
+    [Fact]
     public void NormalPathBelowRoot_IsNotExcluded()
     {
         var root = Path.Combine(Path.GetTempPath(), "repo");

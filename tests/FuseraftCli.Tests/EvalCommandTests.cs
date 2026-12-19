@@ -10,8 +10,12 @@ namespace FuseraftCli.Tests;
 /// These exercise the internal static helpers on EvalCommand directly,
 /// without spinning up an orchestrator or hitting any LLM API.
 /// </summary>
-public sealed class EvalCommandTests
+public sealed class EvalCommandTests : IDisposable
 {
+    private readonly string _dir = Directory.CreateTempSubdirectory("fuseraft-eval-test-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
     // ── Score — must_succeed ──────────────────────────────────────────────────
 
     [Fact]
@@ -247,6 +251,30 @@ public sealed class EvalCommandTests
             "sid1");
 
         Assert.False(result.Passed);
+    }
+
+    [Fact]
+    public void Score_FinisherRoutedByKeyword_ScoresItsReplyNotAnEarlierHandoff()
+    {
+        // The Reviewer ended the run with APPROVED in its reply, not a handoff call; the
+        // Developer's earlier handoff must not be scored as the result.
+        var messages = new List<AgentMessage>
+        {
+            new()
+            {
+                AgentName = "Developer", Content = "Implemented the change.", Role = "assistant",
+                ToolCalls = [new ToolCallRecord("handoff", "route_keyword=Reviewer", true)],
+            },
+            new() { AgentName = "Reviewer", Content = "All checks pass. APPROVED", Role = "assistant" },
+        };
+        var sessionResult = new SessionResult(true, null, messages, TimeSpan.FromMilliseconds(500), FinishedBy: "Reviewer");
+
+        var result = EvalCommand.Score(
+            new EvalCase { Id = "t1", ExpectRegex = [@"\bAPPROVED\b"] },
+            sessionResult,
+            "sid1");
+
+        Assert.True(result.Passed);
     }
 
     // ── Score — forbidden_keywords ────────────────────────────────────────────
@@ -524,9 +552,9 @@ public sealed class EvalCommandTests
     private static List<EvalCase> MakeCases(params string[] ids) =>
         ids.Select(id => new EvalCase { Id = id }).ToList();
 
-    private static string WriteTempFile(string content, string extension)
+    private string WriteTempFile(string content, string extension)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"eval_test_{Guid.NewGuid():N}{extension}");
+        var path = Path.Combine(_dir, $"suite-{Guid.NewGuid():N}{extension}");
         File.WriteAllText(path, content);
         return path;
     }

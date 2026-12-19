@@ -229,7 +229,7 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
                     hitlMode: false, sessionId: sessionId);
 
                 var (orchestrator, config, mcpManager, compactor, changeTracker, eventEmitter,
-                     governanceKernel, skillCurator, repoMemoryExtractor, chatClientFactory, sessionMetrics, _, _) = built;
+                     governanceKernel, skillCurator, chatClientFactory, sessionMetrics, _, _) = built;
 
 
                 await using var _mcp = mcpManager;
@@ -271,7 +271,6 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
                         a => a.Name,
                         a => string.IsNullOrWhiteSpace(a.Model.ModelId) ? "unknown" : a.Model.ModelId,
                         StringComparer.OrdinalIgnoreCase),
-                    devUI:          null,
                     configPath:     configPath,
                     maxIterations:  config.MaxTurns,
                     contextBudget:  config.ContextBudget,
@@ -325,9 +324,14 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
 
         // Score the message that finished the run — the one that handed off to "end" — so an
         // auxiliary agent (e.g. a Verifier) speaking afterwards isn't mistaken for the result.
+        // The orchestrator names the agent whose route to end finished it; that agent may have
+        // routed with a keyword in its reply rather than a handoff call, so it comes first.
         // A named route to end (to: end, name: APPROVED) carries its name, so the last handoff counts too.
         var assistants = result.Messages.Where(m => m.Role == MessageRole.Assistant).ToList();
-        var lastAssistant = assistants.LastOrDefault(m => m.ToolCalls?.Any(IsHandoffToEnd) == true)
+        var lastAssistant = (result.FinishedBy is { } finisher
+                                ? assistants.LastOrDefault(m => string.Equals(m.AgentName, finisher, StringComparison.Ordinal))
+                                : null)
+                            ?? assistants.LastOrDefault(m => m.ToolCalls?.Any(IsHandoffToEnd) == true)
                             ?? (result.Succeeded ? assistants.LastOrDefault(m => m.ToolCalls?.Any(IsHandoff) == true) : null)
                             ?? assistants.LastOrDefault();
         var finalContent  = lastAssistant?.Content ?? string.Empty;

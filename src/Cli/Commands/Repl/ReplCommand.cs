@@ -11,8 +11,10 @@ using fuseraft.Cli.Protocol;
 using fuseraft.Cli.Telemetry;
 using fuseraft.Cli.Tui;
 using fuseraft.Core;
+using fuseraft.Infrastructure.Context;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
+using fuseraft.Core.Skills;
 using fuseraft.Core.Subagents;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.KeyStore;
@@ -24,60 +26,81 @@ namespace fuseraft.Cli.Commands.Repl;
 
 public sealed class ReplSettings : CommandSettings
 {
-    [CommandOption("-m|--model")]
-    [Description("Model ID to use (e.g. gpt-4o, claude-sonnet-4-6, grok-4). Overrides ~/.fuseraft/config if set.")]
+    [CommandOption("-m|--model <ID>")]
+    [Description("Model to chat with (e.g. claude-sonnet-4-6, gpt-4o, grok-4), for this session. Add --save to make it the default.")]
     public string? Model { get; set; }
 
-    [CommandOption("--endpoint")]
-    [Description("Provider base URL for this session (e.g. https://api.x.ai/v1, http://localhost:11434). Overrides ~/.fuseraft/config without changing it.")]
+    [CommandOption("--endpoint <URL>")]
+    [Description("Provider URL for this session (e.g. https://api.x.ai/v1, http://localhost:11434). Your settings stay as they are.")]
     public string? Endpoint { get; set; }
 
-    [CommandOption("--provider")]
-    [Description("Provider type for this session: openai (any OpenAI-compatible API), anthropic, azure or ollama. Overrides ~/.fuseraft/config without changing it.")]
+    [CommandOption("--provider <TYPE>")]
+    [Description("Provider for this session: openai (any OpenAI-compatible API), anthropic, azure or ollama. Your settings stay as they are.")]
     public string? Provider { get; set; }
 
     [CommandOption("--save")]
-    [Description("Persist --model as the new default in ~/.fuseraft/config.")]
+    [Description("Save --model as your default model (in ~/.fuseraft/settings.json).")]
     public bool Save { get; set; }
 
-    [CommandOption("-s|--system")]
-    [Description("System prompt for the REPL session.")]
+    [CommandOption("-s|--system <PROMPT>")]
+    [Description("Instructions for the model, for this session (a system prompt).")]
     public string? SystemPrompt { get; set; }
 
     [CommandOption("--no-banner")]
-    [Description("Skip the startup banner.")]
+    [Description("Don't show the startup banner.")]
     public bool NoBanner { get; set; }
 
     [CommandOption("--no-tools")]
-    [Description("Disable all built-in tools (FileSystem, Shell, Search, Git, and any enabled optional plugins).")]
+    [Description("Chat only: the model gets no tools (no files, shell, search or Git).")]
     public bool NoTools { get; set; }
 
     [CommandOption("--verbose")]
-    [Description("Show debug-level log output.")]
+    [Description("Show debug logs.")]
     public bool Verbose { get; set; }
 
     [CommandOption("--resume [ID]")]
-    [Description("Resume a previous REPL session by ID (e.g. --resume abc123ef). Omit the ID to resume the most recent session in this directory.")]
+    [Description("Continue an earlier chat: the latest one in this folder, or the one with this ID (see fuseraft sessions).")]
     public FlagValue<string>? Resume { get; set; }
 
-    [CommandOption("--plugins")]
-    [Description("Comma-separated list of optional plugins to enable: Http, Changes, Chatroom, SessionContext, Scratchpad, Extended.")]
+    [CommandOption("--plugins <LIST>")]
+    [Description("Turn on extra tools, comma-separated: Extended, Documents, Http, Scratchpad, Changes, SessionContext, Chatroom.")]
     public string? Plugins { get; set; }
 
-    [CommandOption("--vscode")]
-    [Description("Run in VS Code webview mode (JSON bridge over stdio). Set globally by Program.cs pre-parse; declared here so Spectre does not reject it as an unknown flag.")]
+    // Program.cs pre-parses --vscode; it is declared so Spectre accepts it, and hidden because only the VS Code extension passes it.
+    [CommandOption("--vscode", IsHidden = true)]
+    [Description("Speak the JSON bridge over stdio, for the VS Code extension.")]
     public bool VsCode { get; set; }
 
     [CommandOption("--yolo")]
-    [Description("Skip the default safety gates: no /hitl approval prompts and no filesystem/shell/git sandbox. Restores fully-open behavior for trusted, unattended sessions.")]
+    [Description("Turn off the safety checks: no approval prompts, and files, shell and Git aren't confined to this folder. Only for work you trust.")]
     public bool Yolo { get; set; }
+
+    [CommandOption("--sandbox <MODE>")]
+    [Description("Where shell commands run: path (here, confined to this folder; the default) or container (in a podman or docker container with this folder mounted, no network).")]
+    public string? Sandbox { get; set; }
+
+    [CommandOption("--sandbox-network")]
+    [Description("Give the shell container a network, for package installs. Needs --sandbox container.")]
+    public bool SandboxNetwork { get; set; }
+
+    [CommandOption("--sandbox-image <IMAGE>")]
+    [Description("Image for the shell container, instead of the project's dev container image or a general one. Needs --sandbox container.")]
+    public string? SandboxImage { get; set; }
 
     [CommandOption("--plain")]
     [Description("Use the line-based REPL instead of the full-screen one. Piped input or output always gets it.")]
     public bool Plain { get; set; }
 
-    [CommandOption("--include")]
-    [Description("Add an additional allowed root directory beyond the primary sandbox root (the launch directory). Repeatable. Ignored under --yolo (already unsandboxed).")]
+    [CommandOption("--bot <NAME>")]
+    [Description("Run as one of this project's bots (.fuseraft/bots/<name>.md): its instructions, goal, notes and tools, resuming its session. fuseraft bot chat <name> does this for you.")]
+    public string? Bot { get; set; }
+
+    [CommandOption("--profile <NAME>")]
+    [Description("What the chat is for: coding (the default) or work, for documents, spreadsheets, research and files. A resumed chat keeps its profile.")]
+    public string? Profile { get; set; }
+
+    [CommandOption("--include <DIR>")]
+    [Description("Let the model use another folder besides this one. Repeat it for more folders.")]
     public string[]? Include { get; set; }
 
     internal IReadOnlySet<string> EnabledPlugins =>
@@ -91,7 +114,7 @@ public sealed class ReplSettings : CommandSettings
 public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<ReplSettings>
 {
     // The bridge's handshake: the first event a client sees, and the one carrying the protocol version.
-    internal static object ReadyEvent(string sessionId, string modelId, string? title, string? autoTitle) => new
+    internal static object ReadyEvent(string sessionId, string modelId, string? title, string? autoTitle, string? bot = null, string? profile = null) => new
     {
         type            = "ready",
         protocolVersion = WireProtocol.Version,
@@ -99,6 +122,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         model           = modelId,
         title,
         autoTitle,
+        bot,
+        profile         = profile ?? ReplProfile.Coding,
         midTurnCommands = ReplCommands.MidTurnCommands,
         commands        = ReplCommands.HostCommands,
     };
@@ -135,6 +160,24 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             : RunAsync(settings, jsonMode, null, cancellationToken);
     }
 
+    // A keychain that doesn't answer (a locked keyring waiting on its unlock prompt) is reported, not a crash.
+    internal static async Task<string?> TryLoadKeyAsync(IApiKeyStore keyStore, UserConfig cfg)
+    {
+        try
+        {
+            await KeyStorePersistence.LoadAsync(keyStore, cfg);
+            return null;
+        }
+        catch (TimeoutException ex) { return ex.Message; }
+    }
+
+    private static int KeychainFailed(string message, bool jsonMode)
+    {
+        if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = message });
+        else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(message)}[/]");
+        return 1;
+    }
+
     private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
         ? StringComparison.OrdinalIgnoreCase
         : StringComparison.Ordinal;
@@ -162,7 +205,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
     {
         var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cwd));
         return sessions
-            .Where(s => !string.IsNullOrWhiteSpace(s.Cwd) &&
+            .Where(s => s.Bot is null && !string.IsNullOrWhiteSpace(s.Cwd) &&
                         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(s.Cwd)), dir, PathComparison))
             .MaxBy(s => s.LastUpdatedAt);
     }
@@ -186,6 +229,19 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         else          AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
     }
 
+    // The VS Code and web panels read only the bridge's events, so a plain-text error left them showing nothing.
+    internal static int ResumeFailed(string message, bool jsonMode)
+    {
+        if (jsonMode)
+        {
+            ReplJsonBridge.Emit(new { type = "error", text = message });
+            return 1;
+        }
+        AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(message)}[/]");
+        AnsiConsole.MarkupLine("[dim]  Use /sessions inside the REPL to list resumable sessions.[/]");
+        return 1;
+    }
+
     private async Task<int> RunAsync(
         ReplSettings settings, bool jsonMode, ReplTui? tui, CancellationToken cancellationToken)
     {
@@ -200,23 +256,57 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             {
                 snapshot = LatestSessionIn(await ReplSessionSnapshot.ListAsync(), Directory.GetCurrentDirectory());
                 if (snapshot is null)
-                {
-                    AnsiConsole.MarkupLine("[red]✗ No saved session found for this directory.[/]");
-                    AnsiConsole.MarkupLine("[dim]  Use /sessions inside the REPL to list resumable sessions.[/]");
-                    return 1;
-                }
+                    return ResumeFailed("No saved session found for this directory.", jsonMode);
             }
             else
             {
                 snapshot = await ReplSessionSnapshot.LoadAsync(resumeId);
                 if (snapshot is null)
-                {
-                    AnsiConsole.MarkupLine($"[red]✗ No saved session found with ID '[/][bold]{Markup.Escape(resumeId)}[/][red]'.[/]");
-                    AnsiConsole.MarkupLine("[dim]  Use /sessions inside the REPL to list resumable sessions.[/]");
-                    return 1;
-                }
+                    return ResumeFailed($"No saved session found with ID '{resumeId}'.", jsonMode);
+            }
+            if (snapshot.Bot is { } owner && !string.Equals(owner, settings.Bot?.Trim(), StringComparison.Ordinal))
+            {
+                var msg = $"Session {snapshot.SessionId} is the bot {owner}'s conversation. Talk to it with fuseraft bot chat {owner}.";
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = msg });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(msg)}[/]");
+                return 1;
             }
             EnterSessionDirectory(snapshot.Cwd, jsonMode);
+        }
+
+        // A resumed chat keeps the profile it started with unless --profile names another.
+        if (!ReplProfile.TryParse(settings.Profile, out var flagProfile) || (settings.Profile is not null && !string.IsNullOrWhiteSpace(settings.Bot)))
+        {
+            var msg = settings.Bot is not null && ReplProfile.TryParse(settings.Profile, out _)
+                ? "--profile can't be combined with --bot: a bot's file sets its instructions and tools."
+                : $"Unknown profile '{settings.Profile}'. Use one of: {string.Join(", ", ReplProfile.Names)}.";
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = msg });
+            else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(msg)}[/]");
+            return 1;
+        }
+        var profile = settings.Profile is not null ? flagProfile : snapshot?.Profile;
+
+        ReplBotMode? botMode = null;
+        using var botLock = new ReplBotMode.LockHolder();
+        if (!string.IsNullOrWhiteSpace(settings.Bot))
+        {
+            botMode = ReplBotMode.Load(settings.Bot.Trim(), Directory.GetCurrentDirectory(), out var botError);
+            if (botMode is null)
+            {
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = botError });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(botError ?? "Could not load the bot.")}[/]");
+                return 1;
+            }
+            if (string.IsNullOrWhiteSpace(settings.Model) && botMode.Bot.Model is { } botModel)
+                settings.Model = botModel;
+            botLock.Held = botMode.TryLockForChat(out var busy);
+            if (botLock.Held is null)
+            {
+                var msg = $"{botMode.Bot.Name} is busy ({busy}). Try again when it's done.";
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = msg });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(msg)}[/]");
+                return 1;
+            }
         }
 
         var keyStore = ApiKeyStoreFactory.Create();
@@ -244,8 +334,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     userCfg.ApiKey       = legacyKey;
                     userCfg.ApiKeyOrigin = ProviderKeys.Origin(KeyStorePersistence.EndpointOf(userCfg));
                 }
-                else
-                    await KeyStorePersistence.LoadAsync(keyStore, userCfg);
+                else if (await TryLoadKeyAsync(keyStore, userCfg) is { } keyError)
+                    return KeychainFailed(keyError, jsonMode);
             }
         }
         else if (!string.IsNullOrEmpty(legacyKey))
@@ -256,9 +346,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 AnsiConsole.MarkupLine($"[dim]API key migrated to {Markup.Escape(keyStore.StoreName)}.[/]");
             UserConfigStore.Save(userCfg);
         }
-        else if (userCfg is not null)
+        else if (userCfg is not null && await TryLoadKeyAsync(keyStore, userCfg) is { } keyError)
         {
-            await KeyStorePersistence.LoadAsync(keyStore, userCfg);
+            return KeychainFailed(keyError, jsonMode);
         }
 
         var modelId = ResolveModelId(settings, userCfg);
@@ -267,12 +357,19 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         bool keyStored   = true;
         if (userCfg == null || !userCfg.IsConfigured)
         {
+            var reason = SetupReason.Describe(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable ? keyStore.StoreName : null);
             if (jsonMode)
             {
-                ReplJsonBridge.Emit(new { type = "error", text = "fuseraft is not configured. Run 'fuseraft setup' or use the fuseraft: Configure fuseraft command in VS Code." });
+                ReplJsonBridge.Emit(new { type = "error", text = $"fuseraft is not configured. {reason} Use the fuseraft: Configure fuseraft command in VS Code." });
                 return 1;
             }
-            AnsiConsole.MarkupLine($"[dim]No configuration found at[/] [bold]{Markup.Escape(UserConfigStore.ConfigPath)}[/]");
+            if (Console.IsInputRedirected)
+            {
+                AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(reason)}");
+                AnsiConsole.MarkupLine($"[dim]{Markup.Escape(SetupReason.Fix(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable))}[/]");
+                return 1;
+            }
+            AnsiConsole.MarkupLine($"[dim]{Markup.Escape(reason)}[/]");
             AnsiConsole.WriteLine();
             string? wizardKey;
             bool selectedFromList;
@@ -294,10 +391,27 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             }
         }
 
+        // A project's settings: at a terminal, the ones waiting for approval are shown once, to use or not; elsewhere
+        // they're a warning. --model, and a bot's own model, beat a project's.
+        var projectDir = Directory.GetCurrentDirectory();
+        var project    = ProjectSettings.Session(projectDir);
+        if (project.Pending is { } pending && !jsonMode && !Console.IsInputRedirected && SettingsTrustCommand.Confirm(pending, ReplInput.Confirm))
+        {
+            ProjectApprovals.Approve(projectDir, pending);
+            project = ProjectSettings.Session(projectDir);
+        }
+        foreach (var warning in project.Warnings)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
+            else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");
+        }
+        if (string.IsNullOrWhiteSpace(settings.Model) && project.ModelId is { } projectModel)
+            modelId = projectModel;
+
         if (string.IsNullOrEmpty(modelId))
         {
             if (jsonMode)
-                ReplJsonBridge.Emit(new { type = "error", text = "No model specified and no supported API key found. Run fuseraft setup to configure." });
+                ReplJsonBridge.Emit(new { type = "error", text = "No model specified and no supported API key found. Use the fuseraft: Configure fuseraft command in VS Code, or pass --model." });
             else
             {
                 AnsiConsole.MarkupLine("[red]✗ No model specified and no supported API key found.[/]");
@@ -318,19 +432,39 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         var connection  = ConnectionOverride.From(settings.Provider, settings.Endpoint);
         var modelConfig = ReplFactory.BuildModelConfig(modelId, userCfg, connection: connection);
-        using var factory = new ChatClientFactory(transport: TransportOptions.From(userCfg));
+        if (connection is null && userCfg is not null && ReplFactory.MovesVendor(userCfg, modelId)
+            && ChatClientFactory.EndpointFor(modelId, string.Empty, string.Empty) is var vendorEndpoint)
+        {
+            try
+            {
+                if (await ProviderKeys.RetrieveAsync(keyStore, vendorEndpoint) is { } vendorKey)
+                    modelConfig = modelConfig with { ApiKey = vendorKey, ApiKeyOrigin = ProviderKeys.Origin(vendorEndpoint) };
+            }
+            catch (KeyStoreUnavailableException) { }
+        }
+        var sessionHeaders = ModelHeaders.ForSession(userCfg, project);
+        var transport = TransportOptions.From(userCfg).WithSessionHeaders(userCfg, sessionHeaders);
+        foreach (var warning in sessionHeaders.Warnings)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
+            else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");
+        }
+        using var factory = new ChatClientFactory(transport: transport);
         fuseraft.Infrastructure.Storage.ModelLimitStore.Enable(factory);
 
         // Persisted REPL defaults (UserConfig.Repl) can only add to what the CLI flags for
         // this invocation already request, never take something away — e.g. a configured
         // `noBanner: true` can't be un-set from the command line, matching how --plugins
         // and --no-banner behave everywhere else (flags enable, they don't disable a default).
-        var enabledPlugins = new HashSet<string>(settings.EnabledPlugins, StringComparer.OrdinalIgnoreCase);
+        // A project's approved repl.plugins start on like --plugins.
+        var startPlugins   = new HashSet<string>(settings.EnabledPlugins.Concat(project.Plugins).Concat(ReplProfile.Plugins(profile)), StringComparer.OrdinalIgnoreCase);
+        var enabledPlugins = new HashSet<string>(startPlugins, StringComparer.OrdinalIgnoreCase);
         if (userCfg?.Repl?.Plugins is { Count: > 0 } cfgPlugins)
             enabledPlugins.UnionWith(cfgPlugins);
         bool noBanner = settings.NoBanner || (userCfg?.Repl?.NoBanner ?? false);
         bool verbose  = settings.Verbose  || (userCfg?.Repl?.Verbose  ?? false);
-        bool yolo     = settings.Yolo     || (userCfg?.Repl?.Yolo     ?? false);
+        // A bot can run with nobody watching, so only an explicit --yolo opens it up, never the saved setting.
+        bool yolo     = settings.Yolo     || (botMode is null && (userCfg?.Repl?.Yolo ?? false));
 
         var toolsByCategory = new Dictionary<string, List<AIFunction>>(StringComparer.OrdinalIgnoreCase);
 
@@ -355,9 +489,26 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // fully unconstrained, matching pre-safety-default behavior.
         string? sandboxRoot = yolo ? null : Directory.GetCurrentDirectory();
 
+        // A project can ask for the container; only an explicit --sandbox overrides it.
+        var sandboxMode = (settings.Sandbox ?? project.Sandbox ?? userCfg?.Repl?.Sandbox ?? "path").Trim().ToLowerInvariant();
+        var fromProject = settings.Sandbox is null && project.Sandbox is not null;
+        string? sandboxError =
+            sandboxMode is not ("path" or "container") ? $"--sandbox must be path or container, not '{settings.Sandbox ?? userCfg?.Repl?.Sandbox}'."
+            : fromProject && OperatingSystem.IsWindows() ? $"{ProjectSettings.FileName} asks for repl.sandbox container, which runs on Linux and macOS. Run fuseraft inside WSL, or pass --sandbox path to run without it."
+            : sandboxMode == "path" && (settings.SandboxNetwork || settings.SandboxImage is not null) ? "--sandbox-network and --sandbox-image need --sandbox container."
+            : sandboxMode == "container" && OperatingSystem.IsWindows() ? "--sandbox container runs on Linux and macOS. On Windows, run fuseraft inside WSL."
+            : null;
+        if (sandboxError is not null)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = sandboxError });
+            else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(sandboxError)}[/]");
+            return 1;
+        }
+        bool containerShell = sandboxMode == "container" && !settings.NoTools;
+
         if (!jsonMode && yolo)
             AnsiConsole.MarkupLine(
-                $"[yellow]⚠ {(settings.Yolo ? "--yolo" : "yolo (repl.yolo setting)")}:[/] [dim]no /hitl approval prompts, no filesystem/shell/git sandbox — full unattended access enabled.[/]");
+                $"[yellow]⚠ {(settings.Yolo ? "--yolo" : "yolo (repl.yolo setting)")}:[/] [dim]no /hitl approval prompts, no filesystem{(containerShell ? "/git sandbox (shell commands still run in the container)" : "/shell/git sandbox")} — full unattended access enabled.[/]");
 
         // --include: additional allowed roots layered on top of sandboxRoot, shared by reference
         // with every sandboxed plugin (see IncludedRootsState) so a HITL-approved sandbox-escape
@@ -428,28 +579,91 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // DefaultSecurityPolicy is merged in unconditionally (not just when that file exists)
         // so "don't leak secrets into context" holds even for a project with no security
         // config at all — the same baseline PluginRegistry.Configure applies for orchestration.
-        var securityConfig       = TryLoadDefaultSecurityConfig();
-        var effectiveShellPolicy = DefaultSecurityPolicy.MergeShellPolicy(securityConfig?.ShellPolicy);
-        var fsDenyPatterns       = DefaultSecurityPolicy.MergeFileSystemDeny(securityConfig?.FileSystemPermissions, securityConfig?.DenyCredentialFiles ?? true);
-        // "Always" answers (see ReplApprovals), starting from the ones saved for this directory.
-        var approvals = new ReplApprovals(ReplApprovalStore.ForWorkspace(Directory.GetCurrentDirectory()), Directory.GetCurrentDirectory());
+        var securityWarnings     = new List<string>();
+        var security             = ReplSecurity.For(TryLoadDefaultSecurityConfig(), project, securityWarnings);
+        var effectiveShellPolicy = security.ShellPolicy;
+        var fsDenyPatterns       = security.FileSystemDeny;
+        foreach (var warning in securityWarnings)
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = warning });
+            else AnsiConsole.MarkupLine($"[yellow]![/] {Markup.Escape(warning)}");
+        }
+        // "Always" and "never" answers (see ReplApprovals), starting from the ones saved for this directory, and the
+        // approval policy, whose model is set once the session's is known.
+        // A bot's approvals are its own: its allow list decides while nobody is watching, and the "always" and "never"
+        // answers given in its chats are kept with it, not with the project a person works in.
+        var approvalPolicy = new ReplApprovalPolicy { Setting = botMode is null ? project.ApprovalPolicy ?? userCfg?.Repl?.ApprovalPolicy : null };
+        var approvals = new ReplApprovals(
+            ReplApprovalStore.ForWorkspace(botMode?.Store.Root ?? Directory.GetCurrentDirectory()),
+            Directory.GetCurrentDirectory(), approvalPolicy);
+        // A "never" holds with HITL off too: it's the user's own rule, not a prompt.
+        // Started now so an image pull is under way before the first command; the ShellPlugin owns and removes it.
+        var shellContainer = containerShell
+            ? new ContainerShell(Directory.GetCurrentDirectory(),
+                new ShellContainerConfig
+                {
+                    Image   = settings.SandboxImage ?? userCfg?.Repl?.SandboxImage,
+                    Network = settings.SandboxNetwork || (userCfg?.Repl?.SandboxNetwork ?? false),
+                    Runtime = userCfg?.Repl?.SandboxRuntime,
+                },
+                () => includedRoots.Snapshot(),
+                notice =>
+                {
+                    if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text = notice });
+                    else AnsiConsole.MarkupLine($"[dim]{Markup.Escape(notice)}[/]");
+                })
+            : null;
+        shellContainer?.StartInBackground();
+
+        // A bot's deny and built-in rules hold in its chats too, with a person there to approve. In a wake the waker
+        // answers every approval itself, and logs what they refuse.
+        var botChat = botMode is not null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(ReplBotMode.RunIdEnvVar));
+        bool BotRefuses(fuseraft.Core.Bots.BotApprovalRequest request)
+        {
+            if (!botChat || fuseraft.Core.Bots.BotPolicy.Refusal(botMode!.Bot, request) is not { } refused) return false;
+            var text = $"{botMode.Bot.Name} may never {request.Describe()}: {refused.Rule}.";
+            fuseraft.Core.Bots.BotAudit.Append(botMode.Store, new() { At = DateTimeOffset.UtcNow, Event = fuseraft.Core.Bots.BotAuditEvents.Refused,
+                                                                     Where = "chat", Request = request, Rule = refused.Rule, By = fuseraft.Cli.Commands.Bot.BotCli.LocalUser });
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text });
+            else AnsiConsole.MarkupLine($"[yellow]⊘ {Markup.Escape(text)}[/]");
+            return true;
+        }
+        // In a bot's chat, every call is logged with what the person there decided.
+        async Task<bool> BotChat(fuseraft.Core.Bots.BotApprovalRequest request, Func<Task<bool>> decide)
+        {
+            if (BotRefuses(request)) return false;
+            var ok = await decide();
+            if (botChat)
+                fuseraft.Core.Bots.BotAudit.Append(botMode!.Store, new()
+                {
+                    At      = DateTimeOffset.UtcNow,
+                    Event   = ok ? fuseraft.Core.Bots.BotAuditEvents.Allowed : fuseraft.Core.Bots.BotAuditEvents.Denied,
+                    Where   = "chat",
+                    Request = request,
+                    Rule    = hitlState.Enabled ? null : "approvals off in the chat",
+                    By      = fuseraft.Cli.Commands.Bot.BotCli.LocalUser,
+                });
+            return ok;
+        }
+
         using ShellPlugin? shellPlugin  = settings.NoTools ? null : new ShellPlugin(
             sandboxRoot:    sandboxRoot,
             shellPolicy:    effectiveShellPolicy,
-            approveCommand: ApprovalScope.Guard(cmd => hitlState.RequiresShellApproval(cmd)
-                ? approvals.ShellAsync(cmd, always => approvalService.PromptShellCommandAsync(cmd, always))
-                : Task.FromResult(true)),
+            approveCommand: ApprovalScope.Guard(cmd => BotChat(new("shell_command", null, null, cmd), () => hitlState.RequiresShellApproval(cmd)
+                ? approvals.ShellAsync(cmd, offer => approvalService.PromptShellCommandAsync(cmd, offer))
+                : Task.FromResult(!approvals.ShellDenied(cmd)))),
             includedRoots:  includedRoots,
-            blockCredentialFiles: securityConfig?.DenyCredentialFiles ?? true,
-            denyPatterns:   fsDenyPatterns);
+            blockCredentialFiles: security.DenyCredentialFiles,
+            denyPatterns:   fsDenyPatterns,
+            container:      shellContainer);
 
         // Same y/N gate as ShellPlugin's approveCommand above, generalized to the mutating
         // FileSystem/Git/Http tools — see IHumanApprovalService.PromptToolActionAsync.
         Func<string, Func<string, string, Task<bool>>> approveToolAction = pluginName =>
-            ApprovalScope.Guard((action, detail) => hitlState.Enabled
+            ApprovalScope.Guard((action, detail) => BotChat(new("tool_action", pluginName, action, detail), () => hitlState.Enabled
                 ? approvals.ToolActionAsync(pluginName, action, detail,
-                    always => approvalService.PromptToolActionAsync(pluginName, action, detail, always))
-                : Task.FromResult(true));
+                    offer => approvalService.PromptToolActionAsync(pluginName, action, detail, offer))
+                : Task.FromResult(!approvals.ToolDenied(pluginName, action, detail))));
 
         // Diff-aware counterpart to approveToolAction, used only by write_file/patch_file
         // (see IHumanApprovalService.PromptFileWriteAsync) so the approval prompt can render
@@ -459,6 +673,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // they show once the write has gone through (see ReplTurn) — this is the one place that sees both versions whether
         // HITL asks or not.
         var fileWriteStats = new System.Collections.Concurrent.ConcurrentDictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
+        var fileWriteDiffs = new System.Collections.Concurrent.ConcurrentDictionary<string, (string Old, string New)>(StringComparer.Ordinal);
+        var bridgeDiffs    = jsonMode && Environment.GetEnvironmentVariable(ReplJsonBridge.DiffsEnvVar) == "1";
         Func<string, string, string, string, Task<bool>> approveFileWrite =
             ApprovalScope.Guard((action, path, oldContent, newContent) =>
             {
@@ -466,15 +682,20 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 {
                     var diff = UnifiedDiff.Build(oldContent, newContent);
                     fileWriteStats[Path.GetFullPath(path)] = (diff.Added, diff.Removed);
+                    if (bridgeDiffs && oldContent.Length + newContent.Length <= ReplJsonBridge.MaxToolOutputChars)
+                        fileWriteDiffs[Path.GetFullPath(path)] = (oldContent, newContent);
                 }
-                return hitlState.Enabled
-                    ? approvals.FileWriteAsync(path, always => approvalService.PromptFileWriteAsync(action, path, oldContent, newContent, always))
-                    : Task.FromResult(true);
+                return BotChat(new("file_write", "FileSystem", action, path), () => hitlState.Enabled
+                    ? approvals.FileWriteAsync(path,
+                        offer => approvalService.PromptFileWriteAsync(action, path, oldContent, newContent, offer),
+                        summary: $"{action} {path}\n{UnifiedDiff.Build(oldContent, newContent).Text}")
+                    : Task.FromResult(true));
             });
         SubagentPlugin? subagent        = null;
         IReadOnlyList<string> agentProblems = [];
         IReadOnlyList<AgentSkill> discoveredSkills = [];
         string?         skillsCatalog   = null;
+        ReplSkillLibrary? skillLibrary  = null;
         List<AIFunction>? explorerTools = null;
         List<AIFunction> sessionDiagnosticTools = [];
         TodoPlugin?     todoPlugin      = null;
@@ -524,6 +745,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // any later /provider or /model rebuild) so adaptive-trim signals from any of them are
         // visible to ReplTurn's post-turn forced-compaction check — see ReplSessionContext.
         var adaptiveTrimTracker = new AdaptiveTrimTracker();
+        adaptiveTrimTracker.Meter.Lifetimes = new CacheLifetimes(CacheLifetimes.DefaultPath);
+        adaptiveTrimTracker.Policy.Mode = userCfg?.Context?.IsFixed == true ? ContextPolicyMode.Fixed : ContextPolicyMode.Adaptive;
 
         var startedAt  = snapshot?.StartedAt  ?? DateTime.UtcNow;
         var eventsPath = FuseraftPaths.ExpandSessionPaths(
@@ -554,7 +777,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         IChatClient client;
         try
         {
-            client = ReplFactory.BuildClient(modelConfig, factory, initialTools.Count > 0, adaptiveTrimTracker, emitter, tools: initialTools, limits: ReplLimits.From(userCfg?.Repl));
+            client = ReplFactory.BuildClient(modelConfig, factory, initialTools.Count > 0, adaptiveTrimTracker, emitter, tools: initialTools, limits: ReplLimits.From(userCfg?.Repl).CappedAt(project.MaxTurnInputTokens));
         }
         catch (Exception ex)
         {
@@ -568,11 +791,13 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // run_skill_script tools all come from Microsoft.Agents.AI's AgentFileSkillsSource/
             // AgentSkillsProvider — the same classes orchestration uses — via a throwaway
             // ChatClientAgent wrapping the client just built above.
-            var skillsResult = await ReplSkillsLoader.BuildAsync(client, loggerFactory, userCfg?.Skills, cancellationToken);
-            discoveredSkills = skillsResult.Skills;
-            skillsCatalog    = skillsResult.CatalogInstructions;
-            if (skillsResult.Tools.Count > 0)
-                toolsByCategory["Skills"] = skillsResult.Tools.ToList();
+            // The library scans again when a skill folder changes, so a skill installed mid-chat is used at once.
+            skillLibrary = await ReplSkillLibrary.CreateAsync(
+                client, loggerFactory, FuseraftSkillsSources.GetDefaultSearchDirs(), userCfg?.Skills, cancellationToken);
+            discoveredSkills = skillLibrary.Skills;
+            skillsCatalog    = skillLibrary.Catalog;
+            if (skillLibrary.Tools.Count > 0)
+                toolsByCategory["Skills"] = [.. skillLibrary.Tools];
         }
 
         ReplSessionPlugin? replSessionPlugin = null;
@@ -594,6 +819,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // mid-chat; ReplToolState.Defaults leaves off the ones neither repl.plugins nor --plugins names. Their
             // constructors only record paths, and the system prompt's folder map names only those on from the start.
             toolsByCategory["Http"] = PluginRegistry.GetFunctionsFromObject(new HttpPlugin(approveToolAction("Http"))).ToList();
+            toolsByCategory["Documents"] = [
+                .. PluginRegistry.GetFunctionsFromObject(new DocumentPlugin(sandboxRoot, fsDenyPatterns)),
+                .. PluginRegistry.GetFunctionsFromObject(new DocumentWriterPlugin(sandboxRoot, approveToolAction("FileSystem"), approveFileWrite, includedRoots, fsDenyPatterns)),
+            ];
 
             if (fsFunctions is not null && shellFunctions is not null && gitFunctions is not null)
                 toolsByCategory["Extended"] = fsFunctions.Where(f => !CoreFileSystemTools.Contains(f.Name))
@@ -614,7 +843,19 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             var managedMcp = ManagedMcpServers.Load(out var managedMcpError);
             if (managedMcpError is not null)
                 AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(managedMcpError)}[/]");
-            foreach (var server in ManagedMcpServers.Merge(ReplMcpServerStore.Load(), managedMcp))
+            var mcpServers = ManagedMcpServers.Merge(ReplMcpServerStore.Load(), managedMcp);
+            // A project's approved servers come after yours and the launcher's, which keep their names.
+            foreach (var server in project.McpServers)
+            {
+                if (mcpServers.Any(s => s.Name.Equals(server.Name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var msg = $"{ProjectSettings.FileName}'s MCP server {server.Name} isn't connected: you have a server of that name.";
+                    if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = msg });
+                    else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
+                }
+                else mcpServers.Add(server);
+            }
+            foreach (var server in mcpServers)
             {
                 try
                 {
@@ -631,10 +872,14 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 catch (Exception ex)
                 {
                     AnsiConsole.MarkupLine(
-                        $"[yellow]⚠ Could not connect saved MCP server '{Markup.Escape(server.Name)}':[/] {ReplCommands.ConnectFailure(ex, server)}");
+                        $"[yellow]⚠ Could not connect MCP server '{Markup.Escape(server.Name)}':[/] {ReplCommands.ConnectFailure(ex, server)}");
                 }
             }
         }
+
+        if (botMode is not null && !settings.NoTools)
+            foreach (var (category, tools) in botMode.ToolCategories())
+                toolsByCategory[category] = [.. tools];
 
         // Built before the wrap loop below so subagent_explore/subagent_locate/subagent_delegate
         // get the same ToolResultLoggingFilter/ToolResultOffloadFilter treatment as every other
@@ -662,8 +907,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // Allow subagent tool calls (/explore, /locate, /delegate) to run on a different,
             // cheaper model than the main REPL chat — mirrors AgentConfig.SubagentModel, which
             // does the same for orchestration agents.
-            var subagentModelCfg = userCfg?.Subagent is { Model: { Length: > 0 } sam } sub
-                ? ReplFactory.ResolveOverrideModel(factory, modelConfig, sam, sub.Provider, sub.Endpoint, sub.ApiKeyEnvVar)
+            var subagentModel    = project.SubagentModel ?? userCfg?.Subagent?.Model;
+            var subagentModelCfg = !string.IsNullOrEmpty(subagentModel)
+                ? ReplFactory.ResolveOverrideModel(factory, modelConfig, subagentModel, userCfg?.Subagent?.Provider, userCfg?.Subagent?.Endpoint, userCfg?.Subagent?.ApiKeyEnvVar)
                 : modelConfig;
 
             // User-defined agents (.fuseraft/agents/*.md, .agents/agents/*.md, and the user-level
@@ -702,7 +948,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         // Recompute now that Subagent and the optional plugins are registered, counting only what the saved
         // defaults leave on, so the session-start event, system prompt, and startup banner report the true count.
-        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, settings.EnabledPlugins, toolsByCategory);
+        var startDisabled = project.DisabledTools.Concat(ReplProfile.Disabled(profile)).ToList();
+        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, startPlugins, toolsByCategory, startDisabled);
         initialTools = toolsByCategory.Where(kv => !startOffCategories.Contains(kv.Key))
             .SelectMany(kv => kv.Value).Where(f => !startOffTools.Contains(f.Name)).ToList();
 
@@ -723,8 +970,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ? await memoryStore.BuildPromptBlockAsync(cwd)
             : null;
         var systemPrompt = new SystemPromptBuilder()
-            .AddIdentity(modelId, initialTools.Count, settings.SystemPrompt)
-            .AddToolGuidance(initialTools.Count)
+            .AddIdentity(modelId, initialTools.Count, settings.SystemPrompt, profile)
+            .AddBot(botMode?.PromptBlock())
+            .AddToolGuidance(initialTools.Count, profile)
             .AddOsEnvironment()
             .AddIncludedRoots(includedRoots.Snapshot())
             .AddProjectInstructions(cwd)
@@ -735,9 +983,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         if (!jsonMode && !noBanner)
         {
-            // Build plugin name list: tool categories + "Memory" if memories are loaded.
-            var pluginNames = toolsByCategory.Keys.Where(k => !startOffCategories.Contains(k)).ToList();
-            if (memoryBlock is not null) pluginNames.Add("Memory");
+            var pluginNames = ReplToolState.HeaderPlugins(toolsByCategory.Keys, startOffCategories, memoryBlock is not null);
 
             MessageRenderer.RenderReplHeader(
                 modelId, cwd, pluginNames, sessionId,
@@ -745,7 +991,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 skillCount:    discoveredSkills.Count,
                 branch:        TryGetGitBranch(cwd),
                 eventsPath:    verbose ? eventsPath : null,
-                includedRoots: includedRoots.Snapshot());
+                includedRoots: includedRoots.Snapshot(),
+                shell:         shellContainer is null ? null : $"in a container · {shellContainer.Image} · {(shellContainer.Network ? "network on" : "no network")}");
         }
 
         var ctx = new ReplSessionContext(
@@ -757,6 +1004,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         {
             JsonMode    = jsonMode,
             Skills      = discoveredSkills,
+            SkillLibrary = skillLibrary,
+            SkillsCatalogInPrompt = skillsCatalog,
+            BotMode     = botMode,
+            LoggerFactory = loggerFactory,
             Todo        = todoPlugin,
             KeyStored   = keyStored,
             NoBanner    = noBanner,
@@ -765,15 +1016,40 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             StdinPump   = stdinPump,
             AgentProblems = agentProblems,
             FileWriteStats = fileWriteStats,
+            FileWriteDiffs = fileWriteDiffs,
+            ShellContainer = shellContainer,
+            IncludedRoots  = includedRoots.Snapshot,
             Approvals      = approvals,
             ApproveToolAction = approveToolAction,
             Yolo           = yolo,
             ToolArtifactStore = toolArtifactStore,
             Connection     = connection,
-            FlagPlugins    = settings.EnabledPlugins,
+            FlagPlugins    = startPlugins,
+            // A profile's tool changes are the chat's, like a project's: /tools save doesn't copy them into every chat.
+            ProjectPlugins = [.. project.Plugins, .. ReplProfile.Plugins(profile)],
+            ProjectMaxTurnInputTokens = project.MaxTurnInputTokens,
+            ProjectMemoryModel = project.MemoryModel,
+            ProjectMcpServers = [.. project.McpServers],
+            ProjectDisabledTools = startDisabled,
+            Profile        = profile,
         };
+        toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
+        approvalPolicy.Emitter      = emitter;
+        approvalPolicy.CreateClient = () => ReplFactory.CreateSideCallClient(ctx);
         ctx.DisabledCategories.UnionWith(startOffCategories);
         ctx.DisabledTools.UnionWith(startOffTools);
+        if (botMode is not null)
+        {
+            botMode.ApplyTools(toolsByCategory, ctx.DisabledCategories, ctx.DisabledTools);
+            botMode.RecordSession(sessionId);
+            ctx.Bot = botMode.Bot.Name;
+            foreach (var unknown in botMode.UnknownTools(toolsByCategory))
+            {
+                var msg = $"{botMode.Bot.Name}: tools lists '{unknown}', which this session doesn't have.";
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = msg });
+                else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
+            }
+        }
         ctx.ChatOptions = ctx.BuildChatOptions();
         ctxForStdin = ctx;
         if (tui is not null)
@@ -800,6 +1076,20 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // Skipped in the VS Code webview bridge, matching how NoBanner is jsonMode-gated above.
         if (!jsonMode && !yolo && userCfg?.Repl?.SafeModeDefault == true)
             await ReplCommands.CmdSafeModeAsync(ctx, "on");
+        // A project's safe mode holds in every host, and against a saved repl.yolo; only an explicit --yolo skips it.
+        if (project.SafeMode && !settings.Yolo && !ctx.SafeMode)
+        {
+            if (jsonMode)
+            {
+                await ReplConsole.QuietlyAsync(() => ReplCommands.CmdSafeModeAsync(ctx, "on"));
+                ReplJsonBridge.Emit(new { type = "info", text = $"Safe mode is on: {ProjectSettings.FileName} asks for it." });
+            }
+            else
+            {
+                await ReplCommands.CmdSafeModeAsync(ctx, "on");
+                AnsiConsole.MarkupLine($"[dim]({Markup.Escape(ProjectSettings.FileName)} asks for safe mode.)[/]");
+            }
+        }
 
         if (!settings.NoTools)
         {
@@ -841,6 +1131,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ctx.History.Clear();
             ctx.History.AddRange(restored);
             ReplTurn.RepairDanglingToolCalls(ctx.History);
+            ctx.RestoreLoadedTools();
             ctx.TurnIndex = snapshot.TurnIndex;
             ctx.LastExtractedTurnIndex = snapshot.LastExtractedTurnIndex ?? -1;
             ctx.Title = snapshot.Title;
@@ -895,8 +1186,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         if (jsonMode)
         {
-            ReplJsonBridge.Emit(ReadyEvent(sessionId, modelId, ctx.Title, ctx.AutoTitle));
+            ReplJsonBridge.Emit(ReadyEvent(sessionId, modelId, ctx.Title, ctx.AutoTitle, botMode?.Bot.Name, profile));
             ReplJsonBridge.Emit(ReplToolState.Event(ctx, userCfg?.Repl));
+            if (todoPlugin?.Snapshot() is { Count: > 0 } restoredTodo)
+                ReplJsonBridge.Emit(ReplJsonBridge.TodoEvent(restoredTodo));
         }
 
         // Write a seed snapshot immediately so this session appears in the sessions list
@@ -927,9 +1220,11 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             await ReplTurn.ExtractMemoriesOnExitAsync(ctx);
         }
 
-        // Post-session skill curation (best-effort — never fails the session).
+        // Post-session skill curation (best-effort — never fails the session), after any a /clear started.
+        if (ctx.CurationTask is { } earlier)
+            await earlier;
         if (userCfg?.SkillCuration?.Enabled == true)
-            await RunSkillCurationAsync(ctx, userCfg.SkillCuration, loggerFactory, jsonMode);
+            await ReplSkillCuration.RunAsync(ctx, [.. ctx.History], ctx.SessionId, userCfg.SkillCuration, loggerFactory, report: !jsonMode);
 
         if (jsonMode)
             ReplJsonBridge.Emit(new { type = "session_end" });
@@ -1026,94 +1321,5 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             return proc.ExitCode == 0 && !string.IsNullOrEmpty(output) && output != "HEAD" ? output : null;
         }
         catch { return null; }
-    }
-
-    /// <summary>
-    /// Runs the skill curator after a REPL session ends. Converts the chat history to the
-    /// <see cref="AgentMessage"/> list the curator expects and fires a single LLM review call.
-    /// Best-effort — any exception is swallowed so it never surfaces to the user as an error.
-    /// </summary>
-    private static async Task RunSkillCurationAsync(
-        ReplSessionContext ctx,
-        SkillCurationConfig curationConfig,
-        ILoggerFactory loggerFactory,
-        bool jsonMode)
-    {
-        try
-        {
-            await ctx.Emitter.EmitAsync(EventTypes.SkillCurationStart,
-                payload: new { session = ctx.SessionId, source = "repl" });
-
-            // Convert ChatMessage history to AgentMessage list (assistant turns only).
-            var messages = ctx.History
-                .Where(m => m.Role == ChatRole.Assistant && !string.IsNullOrWhiteSpace(m.Text))
-                .Select((m, i) => new AgentMessage
-                {
-                    AgentName = AgentNames.Assistant,
-                    Content   = m.Text!,
-                    Role      = "assistant",
-                    TurnIndex = i,
-                })
-                .ToList();
-
-            // Derive a task description from the first user message in the session.
-            var taskDescription = ctx.History
-                .FirstOrDefault(m => m.Role == ChatRole.User && !ReplCommands.IsCompactedSummary(m.Text))?.Text?.Trim()
-                ?? "REPL session";
-
-            var checkpoint = new SessionCheckpoint
-            {
-                Task       = taskDescription,
-                SessionId  = ctx.SessionId,
-                ConfigPath = string.Empty,   // no YAML config in a REPL session
-            };
-
-            // Build a chat client for the curator (use configured model or fall back to session model).
-            var curatorModelCfg = curationConfig.Model is { Length: > 0 } m
-                ? ctx.Factory.Resolve(new ModelConfig { ModelId = m })
-                : ctx.ModelConfig;
-            using var curatorClient = ctx.Factory.Create(curatorModelCfg);
-
-            var curator = new SkillCurator(
-                curatorClient,
-                curationConfig,
-                evidenceStore: null,   // REPL has no EvidenceStore
-                loggerFactory.CreateLogger<SkillCurator>());
-
-            var result = await curator.RunAsync(checkpoint, messages, CancellationToken.None, source: "repl");
-
-            await ctx.Emitter.EmitAsync(EventTypes.SkillCurationComplete,
-                payload: new
-                {
-                    session       = ctx.SessionId,
-                    source        = "repl",
-                    outcome       = result.Outcome.ToString().ToLowerInvariant(),
-                    slug          = result.Slug,
-                    path          = result.Path,
-                    turns_digested = result.TurnsDigested,
-                    failure_reason = result.FailureReason,
-                });
-
-            if (!jsonMode)
-            {
-                if (result.WroteSkill)
-                    AnsiConsole.MarkupLine(
-                        $"[green]✓ Skill {(result.Outcome == SkillCurationOutcome.Updated ? "updated" : "curated")}:[/] " +
-                        $"[bold]{Markup.Escape(result.Slug!)}[/]  [dim]{Markup.Escape(result.Path!)}[/]");
-                else if (result.Outcome == SkillCurationOutcome.Failed)
-                    AnsiConsole.MarkupLine(
-                        $"[dim yellow]Skill curation failed:[/] {Markup.Escape(result.FailureReason ?? "unknown error")}");
-            }
-        }
-        catch (Exception ex)
-        {
-            // Curation is best-effort — log but never surface as an error.
-            try
-            {
-                await ctx.Emitter.EmitAsync(EventTypes.SkillCurationComplete,
-                    payload: new { session = ctx.SessionId, source = "repl", outcome = "failed", failure_reason = ex.Message });
-            }
-            catch (Exception emitEx) { loggerFactory.CreateLogger<ReplCommand>().LogWarning(emitEx, "[SkillCuration] emitter failed: {Message}", emitEx.Message); }
-        }
     }
 }

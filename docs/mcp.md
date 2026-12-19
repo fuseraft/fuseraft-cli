@@ -5,7 +5,7 @@ description: "fuseraft-cli supports the Model Context Protocol (MCP). You can co
 
 fuseraft-cli supports the [Model Context Protocol (MCP)](https://modelcontextprotocol.io). You can connect any MCP server at session startup, and its tools are registered as a plugin that any agent can call.
 
-> **REPL users:** everything below configures MCP servers for `fuseraft run` via a YAML/JSON config. If you're in `fuseraft repl`, use `/mcp add` instead for an interactive wizard that connects a server on the spot and persists it for future sessions — see [CLI Reference — Connecting an MCP server](cli-reference.md#fuseraft-repl). With HITL on, the REPL asks before each call to a tool the server doesn't mark read-only (MCP's `readOnlyHint`), showing the call's arguments; tools marked read-only run without asking, like built-in read-only tools.
+> **REPL users:** everything below configures MCP servers for `fuseraft run` via a YAML/JSON config. If you're in `fuseraft repl`, use `/mcp add` instead for an interactive wizard that connects a server on the spot and persists it for future sessions — see [CLI Reference — Connecting an MCP server](cli-reference.md#fuseraft-repl). A project can also list servers for everyone who works on it in `.fuseraft/settings.json`, used once you approve them (see [Project settings](repl.md#project-settings)). With HITL on, the REPL asks before each call to a tool the server doesn't mark read-only (MCP's `readOnlyHint`), showing the call's arguments; tools marked read-only run without asking, like built-in read-only tools.
 
 > **Looking for the other direction?** Everything below is about fuseraft connecting *out* to MCP servers as a client. If you want fuseraft itself to be callable as an MCP server — so another agent can dispatch tasks into a running fuseraft process — see [CLI Reference — `fuseraft serve`](cli-reference.md#fuseraft-serve).
 
@@ -35,7 +35,7 @@ fuseraft-cli supports the [Model Context Protocol (MCP)](https://modelcontextpro
 | `url` | string | — | **http only.** Endpoint URL (e.g. `"https://mcp.example.com/mcp"`). Supports `${ENV_VAR}` tokens. |
 | `headers` | object | `{}` | **http only.** Extra HTTP headers sent with every request — e.g. a static API key or bearer token. Values support `${ENV_VAR}` tokens. |
 | `transportMode` | string | `"auto"` | **http only.** `"auto"`, `"streamable-http"`, or `"sse"`. Pin this for a server that only implements one, or when auto-detection is unreliable behind a proxy. |
-| `oauth` | object | — | **http only.** Enables interactive OAuth 2.1 login. See [OAuth login](#oauth-login) below. |
+| `oAuth` | object | — | **http only.** Enables interactive OAuth 2.1 login. See [OAuth login](#oauth-login) below. |
 
 ---
 
@@ -69,7 +69,7 @@ at most 10 hops are followed.
 
 ### OAuth login
 
-For a server that requires OAuth 2.1 (the MCP spec's native auth flow), set `oauth` on the
+For a server that requires OAuth 2.1 (the MCP spec's native auth flow), set `oAuth` on the
 server entry — most fields are optional, since fuseraft-cli requests dynamic client registration
 automatically when the server supports it:
 
@@ -78,11 +78,11 @@ mcpServers:
   - name: HostedMcp
     transport: http
     url: https://mcp.example.com/mcp
-    oauth: {}
+    oAuth: {}
 ```
 
 The first time fuseraft connects, it opens your default browser to the server's consent page and
-listens on `http://localhost:1179/callback` (configurable via `oauth.callbackPort`) for the
+listens on `http://localhost:1179/callback` (configurable via `oAuth.callbackPort`) for the
 redirect. Once you approve, the resulting tokens are cached in your OS keychain (macOS Keychain,
 GNOME Keyring, or Windows Credential Manager — never plaintext on disk) keyed by server name, so
 later sessions reconnect silently until the token is revoked or expires with no refresh token.
@@ -191,6 +191,30 @@ Built-in tools always keep their names. This applies in `fuseraft repl` too.
 
 ---
 
+## Deferred tools
+
+Every tool's schema goes out with every request, so a server with dozens of tools costs thousands of tokens
+per turn, and the model has to pick from a long list. When an agent's MCP servers bring more than 20 tools,
+their schemas are sent only once the model asks for them. This works the same in `fuseraft repl` and for
+orchestrated agents:
+
+- The model gets one extra tool, `find_tools`, whose description says how many tools are waiting and on
+  which servers. It searches them by keywords, or loads exact names with `select:name1,name2`.
+- A loaded tool can be called in the same turn, and stays loaded for the rest of the chat. Resuming a chat
+  loads again the tools it already called. `/clear` starts over.
+- Built-in tools are never deferred.
+- Loading a tool adds it at the end of the tool list, so the cached part of the request breaks once per
+  load, not on every request.
+- In the REPL, `/tools` marks the tools that are still deferred, and `/context` counts them.
+- Approval, change tracking and the sandbox apply to a loaded tool as to any other.
+- An orchestrated agent starts with the deferred tools its `instructions` name already loaded, so
+  "file each bug with `create_issue`" works on the first call.
+
+Set the threshold in the REPL with `fuseraft settings set repl.deferTools <n>`, and per agent in a team
+file with `advanced.deferTools`. `0` always sends every schema.
+
+---
+
 ## Servers provided by the launcher
 
 A program that starts fuseraft can give it MCP servers of its own through the `FUSERAFT_MCP_SERVERS`
@@ -212,7 +236,7 @@ names look like secrets (`..._TOKEN`, `..._KEY`) are masked in tool output; `FUS
   doesn't use the name. If it can't connect, the run logs a warning and carries on without its tools, rather
   than failing as a server in `mcpServers` would.
 
-Servers you saved in the REPL (`/mcp add`, kept in `~/.fuseraft/config`) work the same way for `fuseraft run`:
+Servers you saved in the REPL (`/mcp add`, kept in `~/.fuseraft/settings.json`) work the same way for `fuseraft run`:
 an agent that names one in `tools` gets it without the team file declaring it, a team's own `mcpServers` entry
 with the same name wins, and a saved server wins over a launcher-provided one.
 

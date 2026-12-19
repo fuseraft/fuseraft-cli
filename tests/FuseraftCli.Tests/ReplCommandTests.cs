@@ -5,8 +5,26 @@ using fuseraft.Core.Models.Config;
 
 namespace FuseraftCli.Tests;
 
+// ResumeFailed's tests swap ReplJsonBridge.Writer, which the bridge tests in this collection share.
+[Collection("FuseraftHomeEnv")]
 public sealed class ReplCommandTests
 {
+    [Fact]
+    public void ResumeFailed_InTheBridge_IsAnErrorEventThePanelShows()
+    {
+        var original = ReplJsonBridge.Writer;
+        var writer = new StringWriter();
+        ReplJsonBridge.Writer = writer;
+        int code;
+        try { code = ReplCommand.ResumeFailed("No saved session found with ID 'gone'.", jsonMode: true); }
+        finally { ReplJsonBridge.Writer = original; }
+
+        Assert.Equal(1, code);
+        using var doc = JsonDocument.Parse(writer.ToString().Trim());
+        Assert.Equal("error", doc.RootElement.GetProperty("type").GetString());
+        Assert.Contains("'gone'", doc.RootElement.GetProperty("text").GetString());
+    }
+
     [Fact]
     public void ReadyEvent_KeepsEveryFieldVsCodeReads_AndAddsProtocolVersion()
     {
@@ -22,6 +40,30 @@ public sealed class ReplCommandTests
         Assert.Equal(JsonValueKind.Null, root.GetProperty("autoTitle").ValueKind);
         Assert.Contains("/title", root.GetProperty("midTurnCommands").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(WireProtocol.Version, root.GetProperty("protocolVersion").GetInt32());
+    }
+
+    [Fact]
+    public void ReadyEvent_NamesTheBot_OrNull()
+    {
+        using var bot = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null, "ci-medic"), WireProtocol.JsonOpts));
+        Assert.Equal("ci-medic", bot.RootElement.GetProperty("bot").GetString());
+
+        using var plain = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null), WireProtocol.JsonOpts));
+        Assert.Equal(JsonValueKind.Null, plain.RootElement.GetProperty("bot").ValueKind);
+    }
+
+    [Fact]
+    public void ReadyEvent_NamesTheProfile_CodingByDefault()
+    {
+        using var work = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null, profile: "work"), WireProtocol.JsonOpts));
+        Assert.Equal("work", work.RootElement.GetProperty("profile").GetString());
+
+        using var plain = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null), WireProtocol.JsonOpts));
+        Assert.Equal("coding", plain.RootElement.GetProperty("profile").GetString());
     }
 
     [Fact]
@@ -67,5 +109,26 @@ public sealed class ReplCommandTests
     {
         Assert.Equal("claude-x", ReplCommand.WithHostModel(null, "claude-x", null)!.ModelId);
         Assert.Null(ReplCommand.WithHostModel(null, null, "anthropic"));
+    }
+
+    [Fact]
+    public async Task A_keychain_that_doesnt_answer_is_reported_not_thrown()
+    {
+        var cfg = new UserConfig { ModelId = "claude-sonnet-4-6" };
+
+        var error = await ReplCommand.TryLoadKeyAsync(new SilentKeyStore(), cfg);
+
+        Assert.Contains("keyring is locked", error);
+    }
+
+    private sealed class SilentKeyStore : fuseraft.Infrastructure.KeyStore.IApiKeyStore
+    {
+        public string StoreName => "silent";
+        public bool IsAvailable => true;
+        public Task<string?> RetrieveAsync(string account = "default") =>
+            throw new TimeoutException("The keychain didn't answer within 15 seconds. If your login keyring is locked, unlock it and try again.");
+        public Task StoreAsync(string apiKey, string account = "default") => Task.CompletedTask;
+        public Task DeleteAsync(string account = "default") => Task.CompletedTask;
+        public Task<IReadOnlyList<string>> ListAccountsAsync() => Task.FromResult<IReadOnlyList<string>>([]);
     }
 }

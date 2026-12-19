@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.ComponentModel;
+using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.FileSystemGlobbing;
@@ -66,25 +67,31 @@ public sealed class GitPlugin
         return result.ToPluginOutput();
     }
 
-    [Description("Show working-tree or staged diff.")]
+    [Description("Show a diff: working tree, staged, or between commits, optionally limited to some paths.")]
     public async Task<string> DiffAsync(
         [Description("Repo path.")] string repoPath = "",
         [Description("Show staged diff.")] bool staged = false,
-        [Description("Max output lines.")] int maxLines = 200)
+        [Description("Max output lines.")] int maxLines = 200,
+        [Description("Only these paths (space-separated files or directories).")] string? paths = null,
+        [Description("Commits to compare: 'main..HEAD', 'HEAD~3', or 'abc123 def456'. Omit for uncommitted changes.")] string? range = null)
     {
         var denial = ValidateRepoPath(repoPath, out var resolved);
         if (denial is not null) return denial;
 
-        var args = staged ? "diff --cached" : "diff";
+        if (!TryParseRevisions(range, out var revisions, out var refused))
+            return RefusedOption(refused!);
+
+        List<string> args = ["diff", .. staged ? ["--cached"] : Array.Empty<string>(), .. revisions, .. Pathspecs(paths)];
         var result = await Git(args, resolved);
         return TruncateLines(result.ToPluginOutput(), maxLines);
     }
 
-    [Description("Show commit history.")]
+    [Description("Show commit history, optionally only the commits that touched some paths.")]
     public async Task<string> LogAsync(
         [Description("Repo path.")] string repoPath = "",
         [Description("Max commits.")] int count = 10,
-        [Description("Branch or ref.")] string? @ref = null)
+        [Description("Branch or ref.")] string? @ref = null,
+        [Description("Only commits touching these paths (space-separated files or directories).")] string? paths = null)
     {
         var denial = ValidateRepoPath(repoPath, out var resolved);
         if (denial is not null) return denial;
@@ -92,8 +99,47 @@ public sealed class GitPlugin
         if (!TryParseRevisionArguments(@ref, out var refArgs, out var refused))
             return RefusedOption(refused!);
 
-        var result = await Git(["log", "--oneline", "--decorate", "-n", count.ToString(), .. refArgs], resolved);
+        var pathArgs = Pathspecs(paths);
+        if (refArgs.Contains("--") && pathArgs.Count > 0) pathArgs.RemoveAt(0);
+        var result = await Git(["log", "--oneline", "--decorate", "-n", count.ToString(), .. refArgs, .. pathArgs], resolved);
         return result.ToPluginOutput();
+    }
+
+    [Description("Show who last changed each line of a file, and in which commit.")]
+    public async Task<string> BlameAsync(
+        [Description("File path, relative to the repo path.")] string path,
+        [Description("First line (1-based). Omit for the whole file.")] int? startLine = null,
+        [Description("Last line. Omit for the end of the file.")] int? endLine = null,
+        [Description("Blame the file as of this commit or ref instead of the working tree.")] string? @ref = null,
+        [Description("Repo path.")] string repoPath = "",
+        [Description("Max output lines.")] int maxLines = 300)
+    {
+        var denial = ValidateRepoPath(repoPath, out var resolved);
+        if (denial is not null) return denial;
+        if (string.IsNullOrWhiteSpace(path)) return PluginResult.Error("path is required.");
+        if (startLine is < 1 || endLine is < 1 || (startLine is { } s && endLine is { } e && e < s))
+            return PluginResult.Error("startLine and endLine are 1-based, and endLine can't come before startLine.");
+
+        if (!TryParseRevisions(@ref, out var revisions, out var refused))
+            return RefusedOption(refused!);
+        if (revisions.Count > 1)
+            return PluginResult.Error("ref takes one commit or ref.");
+
+        // Blame prints the file's lines, so it gets read_file's checks: inside the sandbox, and no deny rule.
+        string full;
+        try { full = Path.GetFullPath(Path.Combine(resolved ?? Directory.GetCurrentDirectory(), path.Trim())); }
+        catch (ArgumentException) { return PluginResult.Error($"Invalid path: {path}"); }
+        var fileDenial = FileSystemSandbox.ResolveSafe(full, _sandboxRoot, [], _includedRoots.Snapshot(), out _, _denyMatcher);
+        if (fileDenial is not null) return fileDenial;
+
+        List<string> args = ["blame", "--date=short"];
+        if (startLine is not null || endLine is not null)
+            args.Add($"-L{startLine ?? 1},{(endLine is { } end ? end.ToString() : string.Empty)}");
+        args.AddRange(revisions);
+        args.AddRange(["--", path.Trim()]);
+
+        var result = await Git(args, resolved);
+        return TruncateLines(result.ToPluginOutput(), maxLines);
     }
 
     [Description("Show a specific commit.")]
@@ -142,7 +188,7 @@ public sealed class GitPlugin
 
     [Description("Stage files for commit.")]
     public async Task<string> AddAsync(
-        [Description("File path(s) or '.' for everything.")] string paths,
+        [Description("File path(s), space-separated, or '.' for everything. Put a path with spaces in double quotes.")] string paths,
         [Description("Repo path.")] string repoPath = "")
     {
         var pathDenial = ValidateRepoPath(repoPath, out var resolved);
@@ -151,14 +197,33 @@ public sealed class GitPlugin
         var approvalDenial = await CheckApprovalAsync("git_add", paths);
         if (approvalDenial is not null) return approvalDenial;
 
-        // Split on whitespace so "src/ tests/" stages two paths safely.
-        var parts = paths.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var args = new[] { "add" }.Concat(parts);
+        var args = new[] { "add", "--" }.Concat(SplitPaths(paths, resolved));
+        // No unstaging of .fuseraft/: it holds team files, skills and bots people commit; runtime data lives in ~/.fuseraft.
         var result = await ProcessHelper.RunAsync("git", args, resolved);
-        // Always unstage fuseraft's own working directory — .fuseraft/ contains session
-        // artifacts (event logs, summaries, memory) that should never be committed by the agent.
-        await ProcessHelper.RunAsync("git", ["reset", "--", ".fuseraft/"], resolved);
         return result.ToPluginOutput();
+    }
+
+    // "src/ tests/" is two paths, but "My Docs/a.md" is one when it exists; double quotes group a path with spaces among others.
+    internal static List<string> SplitPaths(string paths, string repoDir)
+    {
+        var whole = paths.Trim().Trim('"');
+        if (whole.Contains(' ') && Path.Exists(Path.Combine(repoDir, whole)))
+            return [whole];
+
+        var parts = new List<string>();
+        var current = new StringBuilder();
+        var quoted = false;
+        foreach (var c in paths)
+        {
+            if (c == '"') quoted = !quoted;
+            else if (!quoted && char.IsWhiteSpace(c))
+            {
+                if (current.Length > 0) { parts.Add(current.ToString()); current.Clear(); }
+            }
+            else current.Append(c);
+        }
+        if (current.Length > 0) parts.Add(current.ToString());
+        return parts;
     }
 
     [Description("Create a commit.")]
@@ -545,6 +610,22 @@ public sealed class GitPlugin
             args.Add(token);
         }
         return true;
+    }
+
+    // A commit range or a single ref: commits only, never options, since `git diff` takes ones that write
+    // files (--output) or run programs (--ext-diff).
+    private static bool TryParseRevisions(string? text, out List<string> revisions, out string? refusedOption)
+    {
+        revisions = [.. (text ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)];
+        refusedOption = revisions.FirstOrDefault(r => r.StartsWith('-'));
+        return refusedOption is null;
+    }
+
+    // Words after `--` are always paths to git, so a path that starts with '-' can't become an option.
+    private static List<string> Pathspecs(string? paths)
+    {
+        var parts = (paths ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? [] : ["--", .. parts];
     }
 
     private static string RefusedOption(string option) =>

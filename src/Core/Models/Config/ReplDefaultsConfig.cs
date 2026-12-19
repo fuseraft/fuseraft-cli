@@ -31,6 +31,10 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("dock")]
     public string? Dock { get; set; }
 
+    /// <summary>Blank columns the full-screen REPL leaves at each side of the conversation and prompt; 2 unless set.</summary>
+    [JsonPropertyName("margin")]
+    public int? Margin { get; set; }
+
     /// <summary>Whether the full-screen REPL rings the terminal bell when a turn ends or a question waits; on unless false.</summary>
     [JsonPropertyName("bell")]
     public bool? Bell { get; set; }
@@ -38,6 +42,20 @@ public sealed class ReplDefaultsConfig
     /// <summary>Whether a chat is named from its first exchange (with the memory.model override, if set); on unless false.</summary>
     [JsonPropertyName("autoTitle")]
     public bool? AutoTitle { get; set; }
+
+    /// <summary>
+    /// With approvals on, a rule in plain words a small model judges each call against before asking
+    /// ("read-only is fine, and writes under ./out"), or <c>smart</c> for a built-in one. Null or <c>off</c>: every call asks.
+    /// </summary>
+    [JsonPropertyName("approvalPolicy")]
+    public string? ApprovalPolicy { get; set; }
+
+    /// <summary>
+    /// MCP tools past this many are deferred: their schemas aren't sent until the model loads them with
+    /// <c>find_tools</c>. Null uses the default (20); 0 never defers.
+    /// </summary>
+    [JsonPropertyName("deferTools")]
+    public int? DeferTools { get; set; }
 
     [JsonPropertyName("noBanner")]
     public bool NoBanner { get; set; }
@@ -52,6 +70,22 @@ public sealed class ReplDefaultsConfig
     /// <summary>Start every session as if <c>--yolo</c> were passed: HITL off and no filesystem/shell/git sandbox.</summary>
     [JsonPropertyName("yolo")]
     public bool Yolo { get; set; }
+
+    /// <summary>Where shell commands run: <c>path</c> (here, confined to the launch folder) or <c>container</c>. Like <c>--sandbox</c>.</summary>
+    [JsonPropertyName("sandbox")]
+    public string? Sandbox { get; set; }
+
+    /// <summary>Image for the shell container. Empty picks one from the project's files.</summary>
+    [JsonPropertyName("sandboxImage")]
+    public string? SandboxImage { get; set; }
+
+    /// <summary>Give the shell container a network. Like <c>--sandbox-network</c>.</summary>
+    [JsonPropertyName("sandboxNetwork")]
+    public bool? SandboxNetwork { get; set; }
+
+    /// <summary><c>podman</c> or <c>docker</c> for the shell container. Empty uses podman when it's installed, else docker.</summary>
+    [JsonPropertyName("sandboxRuntime")]
+    public string? SandboxRuntime { get; set; }
 
     /// <summary>Optional plugins enabled by default, e.g. <c>["Scratchpad", "Http"]</c>. Merged with <c>--plugins</c>.</summary>
     [JsonPropertyName("plugins")]

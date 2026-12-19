@@ -1,0 +1,132 @@
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using fuseraft.Cli.Commands.Repl;
+using fuseraft.Core;
+using fuseraft.Core.Images;
+using fuseraft.Infrastructure.Chat;
+using fuseraft.Infrastructure.KeyStore;
+
+namespace FuseraftCli.Tests;
+
+/// <summary>
+/// <see cref="ReplTurn.BuildSkillTurnAsync"/>: what a <c>$skill args</c> line sends. The words after the slug get
+/// the same @ mentions and images as any message; the skill's own body is never scanned for them.
+/// </summary>
+[Collection("FuseraftHomeEnv")]
+public sealed class ReplSkillTurnTests : IDisposable
+{
+    private readonly string? _originalHome = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+    private readonly string _root = Directory.CreateTempSubdirectory("fuseraft-skillturn-").FullName;
+    private readonly List<ReplSessionContext> _contexts = [];
+    private readonly List<string> _reads = [];
+
+    public ReplSkillTurnTests()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, Path.Combine(_root, "home"));
+        File.WriteAllText(Path.Combine(_root, "notes.md"), "the notes\n");
+        File.WriteAllText(Path.Combine(_root, "body.md"), "named only by the skill\n");
+        File.WriteAllBytes(Path.Combine(_root, "shot.png"), ImageAttachmentsTests.Png(64));
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, _originalHome);
+        foreach (var c in _contexts) { c.Emitter.Dispose(); c.Factory.Dispose(); }
+        try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
+    }
+
+    private sealed class NonInvocableStubChatClient : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Building a skill turn should never call the model.");
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException("Building a skill turn should never call the model.");
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose() { }
+    }
+
+    private async Task<AgentSkill> Skill(string body)
+    {
+        var dir = Path.Combine(_root, "skills", "review");
+        Directory.CreateDirectory(dir);
+        await File.WriteAllTextAsync(Path.Combine(dir, "SKILL.md"), $"---\nname: review\ndescription: Review a change.\n---\n\n{body}");
+        var result = await ReplSkillsLoader.BuildAsync(new NonInvocableStubChatClient(), NullLoggerFactory.Instance,
+            [Path.Combine(_root, "skills")], skillsConfig: null, CancellationToken.None);
+        return Assert.Single(result.Skills);
+    }
+
+    private ReplSessionContext NewContext()
+    {
+        var events = Path.Combine(_root, "events.jsonl");
+        List<AIFunction> files =
+        [
+            AIFunctionFactory.Create((string path) => { _reads.Add(path); return "1 | " + File.ReadAllText(Path.Combine(_root, path)).Trim(); }, "read_file"),
+        ];
+        var ctx = new ReplSessionContext(
+            cwd: _root, sessionId: "skill-turn", startedAt: DateTime.UtcNow,
+            modelId: "test-model", modelConfig: new() { ModelId = "test-model" },
+            userCfg: null, client: new NonInvocableStubChatClient(), factory: new ChatClientFactory(),
+            keyStore: new UnavailableKeyStore(),
+            emitter: new EventEmitter(events), eventsPath: events,
+            memoryStore: MemoryStore.CreateForTest(Path.Combine(_root, "mem")),
+            toolsByCategory: new() { ["FileSystem"] = files }, systemPrompt: "sys", pendingSave: false, adaptiveTrimTracker: new());
+        ctx.JsonMode = true;
+        _contexts.Add(ctx);
+        return ctx;
+    }
+
+    [Fact]
+    public async Task Args_mentioning_a_file_attach_it_after_the_skill_and_the_words()
+    {
+        var skill = await Skill("## Steps\n1. Review it.");
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "check @notes.md --strict", [], CancellationToken.None);
+
+        Assert.Contains("1. Review it.", turn.Input);
+        Assert.EndsWith("\n\ncheck @notes.md --strict", turn.Input);
+        Assert.Equal(["notes.md"], _reads);
+        Assert.Contains("<file path=\"notes.md\">\n1 | the notes\n</file>", turn.Mentioned);
+        Assert.Empty(turn.Attachments);
+    }
+
+    [Fact]
+    public async Task The_skill_body_is_never_scanned_for_mentions_or_images()
+    {
+        var skill = await Skill("Read @body.md, look at @shot.png, compare with @{upstream}.");
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "go", [], CancellationToken.None);
+
+        Assert.Empty(_reads);
+        Assert.Null(turn.Mentioned);
+        Assert.Empty(turn.Attachments);
+    }
+
+    [Fact]
+    public async Task Images_named_in_the_args_join_the_ones_the_panel_sent()
+    {
+        var skill = await Skill("Describe the screen.");
+        ImageAttachments.TryCreate([.. ImageAttachmentsTests.Png(80)], "pasted.png", out var pasted, out _);
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "what's wrong in @shot.png", [pasted!], CancellationToken.None);
+
+        Assert.Equal(2, turn.Attachments.Count);
+        Assert.Same(pasted, turn.Attachments[0]);
+        Assert.Null(turn.Mentioned);
+    }
+
+    [Fact]
+    public async Task No_args_sends_the_skill_alone()
+    {
+        var skill = await Skill("## Steps\n1. Review it.");
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "", [], CancellationToken.None);
+
+        Assert.Equal(await skill.GetContentAsync(CancellationToken.None), turn.Input);
+        Assert.Null(turn.Mentioned);
+        Assert.Empty(turn.Attachments);
+    }
+}

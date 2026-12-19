@@ -31,6 +31,21 @@ public sealed record TransportOptions
     /// <summary>The <c>num_ctx</c> asked of an Ollama server; null lets <c>OllamaServer</c> pick it from the model.</summary>
     public int? OllamaContextLength { get; init; }
 
+    /// <summary>Headers from the global config and the project, sent with requests to <see cref="HeadersOrigin"/> only.</summary>
+    public IReadOnlyDictionary<string, string> Headers { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>The origin of the global config's endpoint, which <see cref="Headers"/> were set for.</summary>
+    public string HeadersOrigin { get; init; } = string.Empty;
+
+    /// <summary>These options with <paramref name="session"/>'s headers, for the global config's endpoint.</summary>
+    public TransportOptions WithSessionHeaders(UserConfig? cfg, SessionHeaders session)
+    {
+        var headers = session.Headers;
+        var origin = cfg is null ? string.Empty
+            : KeyStore.ProviderKeys.Origin(ChatClientFactory.EndpointFor(cfg.ModelId, cfg.Provider, cfg.Endpoint));
+        return this with { Headers = headers, HeadersOrigin = origin };
+    }
+
     /// <summary>Never shorter than <see cref="StreamIdleTimeout"/>, or the byte-level check would fire first and make a raised idle window meaningless.</summary>
     public TimeSpan ByteIdleTimeout => StreamIdleTimeout > MinByteIdleTimeout ? StreamIdleTimeout : MinByteIdleTimeout;
 

@@ -118,6 +118,10 @@ public sealed class ShellPlugin : IDisposable
     private readonly bool _blockCredentialFiles;
     private readonly Matcher? _denyMatcher;
     private readonly IEventSink? _eventSink;
+    private readonly ContainerShell? _container;
+    private readonly bool _ownsContainer;
+    // set_env's variables when commands run in the container: they go to each command, not to this process.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _containerEnv = new(StringComparer.Ordinal);
     private readonly object _tempDirLock = new();
     private string? _sessionTempDir;
 
@@ -293,8 +297,13 @@ public sealed class ShellPlugin : IDisposable
         try { originalProcess.Dispose(); } catch { /* already exited */ }
     }
 
-    public ShellPlugin(string? sandboxRoot = null, Func<string, Task<bool>>? approveCommand = null, ShellPolicy? shellPolicy = null, IEventSink? eventSink = null, IncludedRootsState? includedRoots = null, bool blockCredentialFiles = true, IReadOnlyList<string>? denyPatterns = null)
+    /// <param name="container">Runs every command in this container instead of on this machine.</param>
+    /// <param name="ownsContainer">Whether disposing the plugin removes the container; false when the caller shares it.</param>
+    public ShellPlugin(string? sandboxRoot = null, Func<string, Task<bool>>? approveCommand = null, ShellPolicy? shellPolicy = null, IEventSink? eventSink = null, IncludedRootsState? includedRoots = null, bool blockCredentialFiles = true, IReadOnlyList<string>? denyPatterns = null, ContainerShell? container = null, bool ownsContainer = true)
     {
+        _container = container;
+        _ownsContainer = ownsContainer;
+        if (container is not null) container.JobsRunning = () => _jobs.Values.Any(j => j.IsRunning);
         _blockCredentialFiles = blockCredentialFiles;
         _sandboxRoot    = sandboxRoot is not null ? FuseraftPaths.ExpandPath(sandboxRoot) : null;
         _denyMatcher    = FileSystemSandbox.BuildDenyMatcher(denyPatterns);
@@ -347,7 +356,27 @@ public sealed class ShellPlugin : IDisposable
             try { job.Process?.Dispose(); } catch { }
         }
         _jobs.Clear();
+        // Removing the container ends whatever its commands left running.
+        if (_ownsContainer) _container?.Dispose();
     }
+
+    /// <summary>The container commands run in, or null when they run on this machine.</summary>
+    public ContainerShell? Container => _container;
+
+    /// <summary>
+    /// Runs <paramref name="program"/> where this plugin runs commands: in its container, or here. For sibling plugins
+    /// (<c>Probe</c>) that start processes on its behalf, after <see cref="VetAsync"/>.
+    /// </summary>
+    internal Task<ProcessResult> RunProgramAsync(string program, IReadOnlyList<string> args, string? workingDirectory, int timeoutSeconds, CancellationToken cancellationToken = default) =>
+        _container is not null
+            ? _container.RunProgramAsync(program, args, workingDirectory, timeoutSeconds, _containerEnv, cancellationToken)
+            : ProcessHelper.RunAsync(program, args, workingDirectory, timeoutSeconds, cancellationToken: cancellationToken);
+
+    /// <summary>A new temp file path that the commands can read too: in the container's shared folder when there is one.</summary>
+    internal string NewSharedTempFile(string prefix, string extension) =>
+        _container is not null
+            ? Path.Combine(_container.SharedTempDir, $"{prefix}_{Guid.NewGuid():N}{extension}")
+            : FuseraftPaths.NewTempFile(prefix, extension);
 
     // Core execution
 
@@ -389,7 +418,11 @@ public sealed class ShellPlugin : IDisposable
         if (denial is not null) return denial;
 
         ProcessResult result;
-        if (OperatingSystem.IsWindows() && PowerShellScriptFor(command, shellChoice) is { } script)
+        if (_container is not null)
+        {
+            result = await _container.RunCommandAsync(command, resolvedDir, timeoutSeconds, _containerEnv, cancellationToken);
+        }
+        else if (OperatingSystem.IsWindows() && PowerShellScriptFor(command, shellChoice) is { } script)
         {
             result = await RunPowerShellAsync(script, resolvedDir, timeoutSeconds, cancellationToken);
         }
@@ -533,6 +566,20 @@ public sealed class ShellPlugin : IDisposable
         var denial = ValidateWorkingDirectory(workingDirectory, out var resolvedDir);
         if (denial is not null) return denial;
 
+        if (_container is not null)
+        {
+            var shared = NewSharedTempFile("script", ".sh");
+            try
+            {
+                await File.WriteAllTextAsync(shared, script, cancellationToken);
+                return Present(await _container.RunScriptFileAsync(shared, resolvedDir, timeoutSeconds, _containerEnv, cancellationToken), resolvedDir);
+            }
+            finally
+            {
+                try { File.Delete(shared); } catch { /* best effort */ }
+            }
+        }
+
         if (OperatingSystem.IsWindows() &&
             (shellChoice == WindowsShell.PowerShell ||
              (shellChoice is null && WindowsShellRouting.LooksLikePowerShellScript(script))))
@@ -572,7 +619,9 @@ public sealed class ShellPlugin : IDisposable
     [Description("Get an environment variable value. Values of secret-looking variables (KEY/TOKEN/SECRET/PASSWORD names) are hidden — reference them as $NAME in commands instead.")]
     public string GetEnv([Description("Variable name.")] string name)
     {
-        var value = Environment.GetEnvironmentVariable(name) ?? string.Empty;
+        if (_container is not null && !_containerEnv.ContainsKey(name))
+            return PluginResult.Info($"{name} isn't set with set_env. Commands run in a container, so this machine's variables don't apply; run `printenv {name}` to see the container's.");
+        var value = (_container is not null ? _containerEnv[name] : Environment.GetEnvironmentVariable(name)) ?? string.Empty;
         return value.Length > 0 && EnvSecretMasker.IsSensitiveName(name)
             ? EnvSecretMasker.Placeholder
             : EnvSecretMasker.Mask(value);
@@ -585,6 +634,19 @@ public sealed class ShellPlugin : IDisposable
     {
         if (string.IsNullOrWhiteSpace(name))
             return PluginResult.Error("Variable name must not be empty.");
+
+        if (_container is not null)
+        {
+            if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_]*$"))
+                return PluginResult.Error($"'{name}' isn't a valid variable name: letters, digits and _, not starting with a digit.");
+            if (string.IsNullOrEmpty(value))
+            {
+                _containerEnv.TryRemove(name, out _);
+                return PluginResult.Ok($"Cleared environment variable '{name}'.");
+            }
+            _containerEnv[name] = value;
+            return PluginResult.Ok($"Set {name}={value} for the commands this session runs.");
+        }
 
         var target = EnvironmentVariableTarget.Process;
         if (string.IsNullOrEmpty(value))
@@ -600,6 +662,14 @@ public sealed class ShellPlugin : IDisposable
     [Description("Get the path of a program (like 'which').")]
     public async Task<string> WhichAsync([Description("Program name.")] string program)
     {
+        if (_container is not null)
+        {
+            var found = await _container.RunProgramAsync("sh", ["-c", "command -v -- \"$1\"", "sh", program], null, 30, _containerEnv, CancellationToken.None);
+            return found.ExitCode == 0 && found.Stdout.Trim().Length > 0
+                ? found.Stdout.Trim()
+                : PluginResult.NotFound($"'{program}' is not in the container's PATH.");
+        }
+
         var cmd = OperatingSystem.IsWindows() ? "where" : "which";
         var result = await ProcessHelper.RunAsync(cmd, program);
         return result.Succeeded
@@ -613,6 +683,7 @@ public sealed class ShellPlugin : IDisposable
     [Description("Get a session-scoped temp directory (auto-deleted on exit).")]
     public string GetSessionTempDir()
     {
+        if (_container is not null) return _container.SharedTempDir;
         if (_sessionTempDir is null)
         {
             lock (_tempDirLock)
@@ -671,6 +742,21 @@ public sealed class ShellPlugin : IDisposable
         }
 
         System.Diagnostics.Process process;
+        if (_container is not null)
+        {
+            try
+            {
+                var (program, args) = await _container.PrepareBackgroundAsync(jobId, command, resolvedDir, _containerEnv);
+                process = StartProcess(program, args, workingDir);
+            }
+            catch (Exception ex) when (ex is ContainerSandboxException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                return PluginResult.Error(ex is ContainerSandboxException ? ex.Message : $"Failed to start background process: {ex.Message}");
+            }
+            WireOutputReaders(job, process);
+            _jobs[jobId] = job;
+            return PluginResult.Ok($"Background job started. Job ID: {jobId}\nCommand: {command}\nUse shell_job_status({jobId}) to check progress.");
+        }
         try
         {
             process = powerShellArgs is not null
@@ -748,6 +834,8 @@ public sealed class ShellPlugin : IDisposable
 
         try
         {
+            // Killing `podman exec` leaves the command running in the container.
+            _container?.KillAsync(jobId).Wait(TimeSpan.FromSeconds(20));
             job.Process?.Kill(entireProcessTree: true);
             job.Killed = true;
             return PluginResult.Ok($"Job {jobId} killed.");

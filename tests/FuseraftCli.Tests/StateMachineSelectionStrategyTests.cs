@@ -133,7 +133,6 @@ public sealed class StateMachineSelectionStrategyTests
         public Task<bool> PromptShellCommandAsync(string command) => Task.FromResult(true);
         public Task<bool> PromptToolActionAsync(string plugin, string action, string detail) => Task.FromResult(true);
         public Task<bool> PromptFileWriteAsync(string action, string path, string oldContent, string newContent) => Task.FromResult(true);
-        public Task<string?> PromptPlanReviewAsync(string planText) => Task.FromResult<string?>(null);
     }
 
     private static AIAgent Agent(string name) => new ChatClientAgent(new NoopChatClient(), instructions: "x", name: name);
@@ -188,6 +187,18 @@ public sealed class StateMachineSelectionStrategyTests
     }
 
     [Fact]
+    public async Task RouteToEnd_RecordsWhoFinishedTheRun()
+    {
+        var sm = Machine(new TransitionConfig { To = "end", Signal = "end" }, op: null);
+        var history = new List<ChatMessage> { Handoff("Lead", "end") };
+        sm.SetHistory(history);
+        Assert.Null(sm.FinishedBy);
+
+        Assert.Null(await sm.SelectAsync(Pool, history));
+        Assert.Equal("Lead", sm.FinishedBy);
+    }
+
+    [Fact]
     public async Task Approve_NotRequested_NeverAsks()
     {
         var op = new Operator(approve: false);
@@ -220,6 +231,84 @@ public sealed class StateMachineSelectionStrategyTests
         Assert.Contains(history, m => m.Text == "[fuseraft:blocked Lead→Join]");
     }
 
+    // In evals, a Reviewer whose approval failed a gate judged the work not ready and routed back to the
+    // Developer 32 times; every attempt was refused until the run hit maxTurns.
+    [Fact]
+    public async Task BackEdgeAfterAGateFailure_IsRefusedOnce_ThenTaken()
+    {
+        var missing = Path.Combine(Path.GetTempPath(), $"review-{Guid.NewGuid():N}.json");
+        var states = new Dictionary<string, StateConfig>
+        {
+            ["Dev"] = new StateConfig { Agent = "Dev", Transitions = [new TransitionConfig { To = "Rev", Signal = "Rev" }] },
+            ["Rev"] = new StateConfig { Agent = "Rev", Transitions =
+            [
+                new TransitionConfig { To = "end", Signal = "end", Contract = "ready" },
+                new TransitionConfig { To = "Dev", Signal = "Dev" },
+                new TransitionConfig { To = "Plan", Signal = "Plan" },
+            ] },
+            ["Plan"] = new StateConfig { Agent = "Plan", Transitions = [new TransitionConfig { To = "Dev", Signal = "Dev" }] },
+            ["end"] = new StateConfig { Agent = string.Empty, Terminal = true },
+        };
+        var sm = new StateMachineSelectionStrategy(new StateMachineConfig { Initial = "Plan", States = states },
+            contractEngine: new ContractEngine([FileContract(missing)]));
+        IReadOnlyList<AIAgent> pool = [Agent("Plan"), Agent("Dev"), Agent("Rev")];
+        var history = new List<ChatMessage> { Handoff("Plan", "Dev") };
+        sm.SetHistory(history);
+
+        Assert.Equal("Dev", (await sm.SelectAsync(pool, history))!.Name);
+        history.Add(Handoff("Dev", "Rev"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+        history.Add(Handoff("Rev", "end"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+
+        history.Add(Handoff("Rev", "Dev"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+        Assert.Contains(history, m => m.Text?.StartsWith("REPLAN BLOCKED") == true && m.Text.Contains("route to 'Dev' again"));
+
+        // Trying another back-edge in between must not reset the first one's refusal.
+        history.Add(Handoff("Rev", "Plan"));
+        Assert.Equal("Rev", (await sm.SelectAsync(pool, history))!.Name);
+
+        history.Add(Handoff("Rev", "Dev"));
+        Assert.Equal("Dev", (await sm.SelectAsync(pool, history))!.Name);
+    }
+
+    [Fact]
+    public async Task GateFailureFixed_TellsTheNextAgentItIsResolved()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"brief-{Guid.NewGuid():N}.json");
+        try
+        {
+            var sm = Machine(new TransitionConfig { To = "A", Signal = "A", Contract = "ready" }, null, [FileContract(file)]);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+            Assert.Equal("Lead", (await sm.SelectAsync(Pool, history))!.Name);
+
+            await File.WriteAllTextAsync(file, "{}");
+            history.Add(Handoff("Lead", "A"));
+            Assert.Equal("A", (await sm.SelectAsync(Pool, history))!.Name);
+
+            Assert.Contains("not yours to act on", history[^1].Text);
+            Assert.Equal("[fuseraft: Lead → A]", history[^2].Text);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task GatePassesFirstTime_AddsNoResolvedNote()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            var sm = Machine(new TransitionConfig { To = "A", Signal = "A", Contract = "ready" }, null, [FileContract(file)]);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+            Assert.Equal("A", (await sm.SelectAsync(Pool, history))!.Name);
+            Assert.DoesNotContain(history, m => m.Text?.Contains("[fuseraft: resolved]") == true);
+        }
+        finally { File.Delete(file); }
+    }
+
     [Fact]
     public async Task Parallel_GatePasses_FansOut()
     {
@@ -232,6 +321,49 @@ public sealed class StateMachineSelectionStrategyTests
 
             var batch = await sm.TrySelectParallelAsync(Pool, history);
             Assert.Equal(["A", "B"], batch!.Branches.Select(b => b.Agent.Name));
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static TransitionConfig FanOutEdge(string path, string? field) => new()
+    {
+        To = "Join", Targets = ["A"], Parallel = true, Signal = "A",
+        Each = new FanOutConfig { Path = path, Field = field, Source = "plan.items", MaxConcurrency = 2 },
+    };
+
+    [Fact]
+    public async Task FanOut_RunsTheTargetOncePerItem()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, """{"work": {"items": ["a.md", {"path": "b.md"}, 3]}}""");
+            var sm = Machine(FanOutEdge(file, "work.items"), null);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+
+            var batch = await sm.TrySelectParallelAsync(Pool, history);
+
+            Assert.Equal(["a.md", """{"path": "b.md"}""", "3"], batch!.Branches.Select(b => b.Item));
+            Assert.All(batch.Branches, b => Assert.Equal("A", b.Agent.Name));
+            Assert.Equal((2, "plan.items", "Join"), (batch.MaxConcurrency, batch.Each, batch.JoinState));
+            Assert.Contains(history, m => m.Text == "[fuseraft: Lead → parallel(A × 3) → Join]");
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task FanOut_FileThatIsAList_UsesIt()
+    {
+        var file = Path.GetTempFileName();
+        try
+        {
+            await File.WriteAllTextAsync(file, """["x", "y"]""");
+            var sm = Machine(FanOutEdge(file, null), null);
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+
+            Assert.Equal(["x", "y"], (await sm.TrySelectParallelAsync(Pool, history))!.Branches.Select(b => b.Item));
         }
         finally { File.Delete(file); }
     }

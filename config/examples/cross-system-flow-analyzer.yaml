@@ -60,6 +60,7 @@
 ## Run:      fuseraft run --config config/examples/cross-system-flow-analyzer.yaml
 ## Validate: fuseraft validate config/examples/cross-system-flow-analyzer.yaml
 
+version: 1
 team: CrossSystemFlowAnalyzer
 description: "Maps data flows, API/DB interactions, async event boundaries, and integration patterns across subsystems. Produces a normalized canonical model and a DrawIO diagram of the end-to-end flow."
 

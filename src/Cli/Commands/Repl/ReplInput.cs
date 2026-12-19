@@ -116,35 +116,41 @@ internal static class ReplInput
                    input.Equals("yes", StringComparison.OrdinalIgnoreCase);
         }
         var question = System.Text.RegularExpressions.Regex.Replace(Plain(prompt), @"\s*\(y/N\):?$", "");
-        return Approve(question, alwaysLabel: null) == ApprovalAnswer.Yes;
+        return Approve(question, ApprovalOffer.None) == ApprovalAnswer.Yes;
     }
 
     /// <summary>
-    /// An approval: yes, no, or (when <paramref name="alwaysLabel"/> isn't null) always, for what the label describes.
-    /// The TUI takes one key, and ignores keys typed as it appears; a plain terminal reads y, a (always) or anything
-    /// else for no.
+    /// An approval: yes, no, and what <paramref name="offer"/> adds: always and never, each for what its label
+    /// describes. The TUI takes one key, and ignores keys typed as it appears; a plain terminal reads y, a (always),
+    /// v (never) or anything else for no.
     /// </summary>
-    internal static ApprovalAnswer Approve(string question, string? alwaysLabel)
+    internal static ApprovalAnswer Approve(string question, ApprovalOffer offer)
     {
+        var (always, never) = (offer.Always, offer.Never);
         if (Screen is not { } screen)
         {
-            var input = ReadLine($"[dim]{Markup.Escape(question)} (y/N{(alwaysLabel is null ? "" : "/a")}):[/]  " +
-                                 (alwaysLabel is null ? "" : $"[dim](a = always: {Markup.Escape(alwaysLabel)})[/]  "))?.Trim() ?? string.Empty;
+            var input = ReadLine($"[dim]{Markup.Escape(question)} (y/N{(always is null ? "" : "/a")}{(never is null ? "" : "/v")}):[/]  " +
+                                 (always is null ? "" : $"[dim](a = always: {Markup.Escape(always)})[/]  ") +
+                                 (never is null ? "" : $"[dim](v = never: {Markup.Escape(never)})[/]  "))?.Trim() ?? string.Empty;
             return input.ToLowerInvariant() switch
             {
                 "y" or "yes" => ApprovalAnswer.Yes,
-                "a" or "always" when alwaysLabel is not null => ApprovalAnswer.Always,
+                "a" or "always" when always is not null => ApprovalAnswer.Always,
+                "v" or "never" when never is not null => ApprovalAnswer.Never,
                 _ => ApprovalAnswer.No,
             };
         }
         var prompt = $"\e[33m{question}\e[0m \e[1m[y]\e[0mes \e[1m[n]\e[0mo"
-                     + (alwaysLabel is null ? "" : $" \e[1m[a]\e[0mlways\e[2m: {alwaysLabel}\e[0m");
-        var key = screen.KeyAsync(prompt, alwaysLabel is null ? "ny" : "nya", CancellationToken.None).GetAwaiter().GetResult();
-        var answer = key switch { 'y' => ApprovalAnswer.Yes, 'a' => ApprovalAnswer.Always, _ => ApprovalAnswer.No };
+                     + (always is null ? "" : $" \e[1m[a]\e[0mlways\e[2m: {always}\e[0m")
+                     + (never is null ? "" : $" ne\e[1m[v]\e[0mer\e[2m: {never}\e[0m");
+        var keys = "ny" + (always is null ? "" : "a") + (never is null ? "" : "v");
+        var key = screen.KeyAsync(prompt, keys, CancellationToken.None).GetAwaiter().GetResult();
+        var answer = key switch { 'y' => ApprovalAnswer.Yes, 'a' => ApprovalAnswer.Always, 'v' => ApprovalAnswer.Never, _ => ApprovalAnswer.No };
         AnsiConsole.MarkupLine($"[dim]  {Markup.Escape(question)}[/] " + answer switch
         {
             ApprovalAnswer.Yes    => "[green]yes[/]",
-            ApprovalAnswer.Always => $"[green]always[/][dim]: {Markup.Escape(alwaysLabel!)}[/]",
+            ApprovalAnswer.Always => $"[green]always[/][dim]: {Markup.Escape(always!)}[/]",
+            ApprovalAnswer.Never  => $"[red]never[/][dim]: {Markup.Escape(never!)}[/]",
             _                     => "[red]no[/]",
         });
         return answer;

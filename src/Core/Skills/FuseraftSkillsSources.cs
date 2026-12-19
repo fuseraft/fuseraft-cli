@@ -56,7 +56,7 @@ public static class FuseraftSkillsSources
         SearchDepth = Math.Clamp(config?.SearchDepth ?? SkillsConfig.DefaultSearchDepth, 1, SkillsConfig.MaxSearchDepth),
     };
 
-    /// <summary><see cref="CreateSourceOptions(SkillsConfig?)"/> using the <c>skills</c> section of <c>~/.fuseraft/config</c>.</summary>
+    /// <summary><see cref="CreateSourceOptions(SkillsConfig?)"/> using the <c>skills</c> section of <c>~/.fuseraft/settings.json</c>.</summary>
     public static AgentFileSkillsSourceOptions CreateSourceOptions() =>
         CreateSourceOptions(UserConfigStore.Load().Config?.Skills);
 

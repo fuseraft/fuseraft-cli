@@ -19,7 +19,7 @@ A new chat offers up to three places to start, depending on what's open:
 
 Clicking one fills in the prompt for you to edit. **Continue** resumes that chat in the same panel.
 
-Below them, a line shows where the agent may work: the folder it's sandboxed to, or a warning when `repl.yolo` has turned the sandbox off. See [Security & Sandbox](security.md).
+Below them, a line shows where the agent may work: the folder it's sandboxed to, or a warning when `repl.yolo` has turned the sandbox off, and "shell in a container" when `repl.sandbox` is `container` (see [Shell in a Container](shell-container.md)). See [Security & Sandbox](security.md).
 
 A chat that's open when VS Code closes or reloads is resumed in its tab when it comes back.
 

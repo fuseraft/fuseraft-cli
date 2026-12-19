@@ -17,7 +17,7 @@ fuseraft
 fuseraft repl
 ```
 
-If `~/.fuseraft/config` doesn't exist yet, a setup wizard asks for a provider URL and API key and lets you pick a model from the live results — see [Getting Started](getting-started.md#set-your-api-key). After that, every future launch starts chatting immediately.
+If `~/.fuseraft/settings.json` doesn't exist yet, a setup wizard asks for a provider URL and API key and lets you pick a model from the live results — see [Getting Started](getting-started.md#set-your-api-key). After that, every future launch starts chatting immediately.
 
 ```bash
 fuseraft --model claude-sonnet-4-6      # override the model for this session
@@ -31,7 +31,7 @@ Every session gets an 8-character session ID (shown in the startup header) and a
 
 ## The prompt
 
-The REPL fills the terminal: the conversation scrolls above a prompt editor, and a status line at the bottom shows the model, the turn, how full the context is (green, then yellow as auto-compaction nears, red once it's past), the tokens the session has used (and how many of its input tokens came from the provider's cache), and whether HITL or safe mode is on. Replies stream in styled as Markdown, with highlighted code blocks; each tool call shows as a line of its own (`↳ shell_run dotnet test`) that counts up while it runs and turns ✓ or ✗ with how long it took, each changed file as `✎ src/app.cs +4 -1`, and the model's thinking dims under a `∴` while it lasts. Ctrl+O opens any of the last 100 tool outputs (each beside the arguments it was called with), approval diffs or thoughts in full.
+The REPL fills the terminal: the conversation scrolls above a prompt editor, and a status line at the bottom shows the model, the turn, how full the context is (green, then yellow as auto-compaction nears, red once it's past), the tokens the session has used (and how many of its input tokens came from the provider's cache), and whether HITL or safe mode is on. Replies stream in styled as Markdown, with highlighted code blocks; each tool call shows as a line of its own (`↳ shell_run dotnet test`) that counts up while it runs and turns ✓ or ✗ with how long it took, each changed file as `✎ src/app.cs +4 -1`, and the model's thinking dims under a `∴` while it lasts. Click a tool or thought line to read its output in full (it underlines under the mouse), however far back it is; Ctrl+O opens the latest of the last 100 tool outputs (each beside the arguments it was called with), approval diffs or thoughts, and ←/→ steps through the rest.
 
 While a turn runs you can keep typing: a message joins the turn right after its current tool calls, and a `/command` waits for the turn to end, queued above the prompt. Approvals and questions appear in place of the prompt. Name files with `@` (`explain @src/parser.py`) to attach them to your message, read through the same tools and rules the model uses. `/copy` copies the last reply (`/copy code` a code block from it), `/theme` changes the colors, and `/dock top` moves the prompt to the top. `--plain` (or piped input or output) gives you the line-based REPL instead.
 
@@ -69,12 +69,17 @@ Unless `--no-tools` is passed, the model gets a curated core toolset by default:
 | Git | Status, diff, log, add, commit |
 | Todo | A self-directed checklist the model uses to plan and track multi-step work |
 | Subagent | `subagent_explore` / `subagent_locate` / `subagent_delegate` — the same tools behind [`/explore`, `/locate` and `/delegate`](#subagents-and-getting-unstuck), callable mid-turn; `subagent_explore_many` to run up to 4 read-only explorations at the same time; plus `subagent_run` when you've defined [custom subagents](subagents.md) |
-| Session | Context-budget self-management (`compact_context`, `get_context_status`) |
+| Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make |
+| Session | `repl_session_get_context_status` — how much of the context budget is used |
 | Skills | `load_skill` / `run_skill_script`, when [skills](#skills) are installed |
 
-Rarer or destructive operations (`delete_file`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.
+Rarer or destructive operations (`delete_directory`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Documents` (read PDFs and Office files, write Word, Excel and PowerPoint files), `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.
 
 Run `/tools` at any time to see what's active right now.
+
+### Work that isn't code: `--profile work`
+
+`fuseraft repl --profile work` makes the chat an assistant for documents, spreadsheets, presentations, research and files, for people who may not write code. It plans with the to-do list in plain words, reads the files you give it (PDFs, scanned ones too, Office and LibreOffice files, saved emails with their attachments, CSVs, photos), and hands back real files: `write_docx` for reports and letters, `write_xlsx` for anything with numbers (totals as formulas, so they stay right when edited), `write_pptx` for slides. `Documents` and `Http` start on, `Git` starts off, and the same approvals and sandbox apply. A resumed chat keeps its profile. Added in v1.50.0.
 
 When the model asks for several tools in one response, the read-only ones run at the same time: searches, git reads, `subagent_explore` / `subagent_locate`, `http_get`, and MCP tools their server marks read-only. File reads take turns with each other but overlap the rest. Anything that can change something (a write, a shell command, a commit, a tool fuseraft can't vouch for) waits for every call before it, and the calls after it wait for it, so the model's order still holds. Approval prompts are asked one at a time, and shell commands from explorations running side by side never overlap.
 
@@ -96,15 +101,82 @@ Allow? (y/N):  n
 Command blocked.
 ```
 
-Answer `a` (always) to stop being asked about that kind of action: commands using the same programs (saved for the directory, except interpreters such as `python3` or `bash`, which last the session), file writes in the workspace for this session, or a Git, Http or MCP tool. `/approvals` lists them and `/approvals clear` forgets them; see [CLI Reference — "Always" answers](cli-reference.md#always-answers).
+Answer `a` (always) to stop being asked about that kind of action: commands using the same programs (saved for the directory, except interpreters such as `python3` or `bash`, which last the session), file writes in the workspace for this session, or a Git, Http or MCP tool. Answer `v` (never) to block that kind of action without being asked again, even with HITL off. `/approvals` lists both and `/approvals clear` forgets them; see [CLI Reference — "Always" answers](cli-reference.md#always-answers) and ["Never" answers](cli-reference.md#never-answers).
 
-Toggle it with `/hitl on` / `/hitl off`, or run `/hitl auto` to stop being asked about commands that are provably read-only (`ls`, `git status`, `grep`, … — see [Read-only auto-approval](cli-reference.md#read-only-auto-approval-hitl-auto)). Or skip it for the whole session with `--yolo` (which also drops the sandbox — full unattended access, for trusted use only), or make that the default for every session with `fuseraft settings set repl.yolo true`.
+Toggle it with `/hitl on` / `/hitl off`, or run `/hitl auto` to stop being asked about commands that are provably read-only (`ls`, `git status`, `grep`, … — see [Read-only auto-approval](cli-reference.md#read-only-auto-approval-hitl-auto)). `/hitl smart`, or `/hitl policy <rule>` with a rule in your own words, has a small model let through the calls the rule allows and ask about the rest, with its reason (see [Approval policy](cli-reference.md#approval-policy-hitl-smart-hitl-policy)). Or skip it for the whole session with `--yolo` (which also drops the sandbox — full unattended access, for trusted use only), or make that the default for every session with `fuseraft settings set repl.yolo true`.
 
 Working across more than one project tree in a session? `--include <dir>` (repeatable) adds more allowed roots alongside the launch directory — shown in the banner as `Included:`. A path outside every allowed root isn't always a hard stop either: for the FileSystem read/write tools, a denied path offers a HITL prompt to grant it on the spot, and the grant covers the rest of the session. See [CLI Reference](cli-reference.md#fuseraft-repl) and [Security — Multi-root sessions](security.md#multi-root-sessions) for the full picture.
 
 **Capability restriction** — `/safe-mode on` blocks Shell/Git/Http outright, and every MCP tool its server doesn't mark read-only; `/tools restrict <plugin> <tag…>` is finer-grained (e.g. `/tools restrict Git read` removes `git_commit`/`git_push` from the model's tool schema entirely, while leaving `git_status`/`git_diff` available). Both also bind [subagents](subagents.md#safety): a delegated agent cannot use a tool the session has closed off.
 
 None of this touches read-only tools (`read_file`, `git_status`, `http_get`, ...) — approval gates are for actions with side effects. See [CLI Reference — Shell/FileSystem/Git/Http write approval](cli-reference.md#fuseraft-repl) for prompts, defaults, and how restriction reaches across the `Extended` tool bucket.
+
+---
+
+## Project settings
+
+A project can carry settings for everyone who works on it, in `.fuseraft/settings.json` in the directory fuseraft runs in. It uses the same keys as `~/.fuseraft/settings.json`, but takes only these (in your home directory the two are the same file, so there it's read only as your global settings, and `settings set --project` refuses):
+
+| Key | What it does | Needs your approval |
+|-----|--------------|---------------------|
+| `provider.headers.<name>` | Adds a header to model requests to your `provider.endpoint` (see [Custom request headers](models.md#custom-request-headers)) | Yes |
+| `provider.modelId` | The model chats here use, on your provider and with your key | Yes |
+| `repl.safeMode` | `true` starts every chat here in `/safe-mode` | No |
+| `repl.sandbox` | `container` runs shell commands in a [container](shell-container.md) | No |
+| `repl.disabledTools` | Tools or tool categories chats here start with off | No |
+| `repl.maxTurnInputTokens` | A lower cap on the uncached input tokens one turn may spend; it never raises yours | No |
+| `repl.approvalPolicy` | The [approval policy](cli-reference.md#approval-policy-hitl-smart-hitl-policy) for chats here, e.g. `writes under ./out are fine`. `off` (every call asks) applies at once | Yes, except `off` |
+| `repl.plugins` | Optional plugins chats here start with on (`Extended`, `Http`, `Scratchpad`) | Yes |
+| `subagent.model` | The model for `/explore`, `/locate` and `/delegate`, on your subagent provider | Yes |
+| `memory.model` | The model for saving memories, titling chats and judging calls against the approval policy | Yes |
+| `mcpServers` | [MCP servers](mcp.md) chats here connect to, after yours (see below) | Yes |
+| `security.fileSystemDeny` | Globs the file, search and Git tools may never touch, such as `secrets/**` (see [deny rules](security.md#filesystem-permissions-read--write--deny-globs)) | No |
+| `security.shellDeny` | Text a shell command may not contain, such as `terraform apply` | No |
+| `security.denyCredentialFiles` | `false` lets chats here read [credential files](security.md#credential-files) such as SSH keys; `.env` stays blocked | Yes |
+
+```bash
+fuseraft settings set --project provider.modelId claude-haiku-4-5
+fuseraft settings set --project repl.disabledTools "Shell,git_push"
+fuseraft settings set --project repl.safeMode ""     # remove a setting
+```
+
+```json
+{
+  "provider": { "modelId": "claude-haiku-4-5" },
+  "repl": { "disabledTools": ["Shell", "git_push"] }
+}
+```
+
+**Settings that cost money, send data somewhere or lift a protection wait for your approval.** The file arrives with a clone, so headers, models, plugins, an approval policy and `security.denyCredentialFiles` are used only once you've seen them:
+
+```bash
+fuseraft settings trust            # shows what the file sets, and asks
+fuseraft settings trust --yes      # approves without asking, e.g. in a script
+fuseraft settings trust --revoke   # stops using them
+```
+
+`fuseraft repl` at a terminal asks the same question when it starts in a project whose settings you haven't approved. Elsewhere (VS Code, fuseraft-web, `fuseraft run`, a bot's wake), they're left out, with a warning saying to run `fuseraft settings trust`.
+
+An approval is for exactly the settings that need it. If they change (a pull switches the model, or adds a header), they stop being used until you approve the file again, the same rule as [enabling a bot](bots.md#enabling-a-bot). They're used wherever the same settings turn up, such as another clone of the project or a bot's worktree. Your own `fuseraft settings set --project` keeps a file you'd approved (or one that needed no approval) approved. Approvals are kept in `~/.fuseraft/trusted-settings.json`, and a bot can't write that file, the global config or a bot file.
+
+**MCP servers** use the same fields as in a [team file](mcp.md#mcpserverconfig-fields), and you add them by editing the file:
+
+```json
+{
+  "mcpServers": [
+    { "name": "docs", "command": "npx", "args": ["-y", "@acme/docs-mcp"] },
+    { "name": "tickets", "transport": "http", "url": "https://mcp.acme.example/mcp" }
+  ]
+}
+```
+
+A server runs its command on your machine, as you, so the approval prompt shows each one's full command line or URL, with its environment, headers and working directory, and any change to them needs a new approval. Values are literal: `${VAR}` and `oauth.clientSecret` are refused, so a server that needs a secret belongs in your own config (`/mcp add`). A project server doesn't replace one of yours or the launcher's with the same name. `/mcp` marks it "from this project", and `/mcp remove` disconnects it for the chat; it's back next time unless you take it out of the file or run `fuseraft settings trust --revoke`.
+
+**Settings that only restrict always apply.** A project can turn safe mode on, ask for the container sandbox, turn tools off, add deny rules, lower the turn's token cap and turn the approval policy off, but never the reverse: `repl.safeMode: false` and `repl.sandbox: path` are refused. They hold even with `repl.yolo` saved. Only what you choose yourself overrides them: `--yolo` for this run skips the project's safe mode, `--sandbox path` its container, and `/tools enable` turns a tool back on for the chat. `/tools save` doesn't copy the project's disabled tools or plugins into your global defaults, and `/tools reset` keeps them as the project set them. A bot ignores a project's approval policy, as it does yours.
+
+**What never comes from a project:** your keys, endpoint and provider, how the REPL looks, `repl.yolo`, and turning approvals off. The file holds literal values only (`${VAR}` is refused, so a cloned project can't make fuseraft read your environment), and anything else in it is reported and ignored.
+
+What wins, from strongest: flags for this run (`--model`, `--sandbox`, `--yolo`, and a bot's own `model`), then the project's settings, then your global config. `fuseraft settings show` lists the project's settings in their own section, and whether they're approved. Team files run with `fuseraft run` name their own models, tools and `security:`, so only a project's headers apply there. A project's team file also adds its `security:` deny rules and shell policy to chats, but its `denyCredentialFiles: false` doesn't apply to them.
 
 ---
 
@@ -141,9 +213,10 @@ If [skills](skills.md) are installed, invoke one directly with `$<skill-name>`:
 
 ```
 1> $commit
+1> $review check @src/app.py --strict
 ```
 
-Tab-completes after typing `$`. The model can also load skills itself via the `load_skill` tool without you naming one — `$skill` is just the fast path when you already know which one you want.
+Whatever follows the name goes to the model after the skill's instructions, and `@` mentions in it attach files and images as in any message. Tab-completes after typing `$`. The model can also load skills itself via the `load_skill` tool without you naming one — `$skill` is just the fast path when you already know which one you want.
 
 ---
 
@@ -259,7 +332,7 @@ See [CLI Reference — Memory commands](cli-reference.md#fuseraft-repl) for scop
 
 ## Managing context
 
-`/context` shows current token usage against the model's budget. `/compact` summarizes everything older than a recent verbatim tail into a handoff document and resets history on top of it — the same thing fires automatically once usage crosses 75% of budget (tunable with `repl.autoCompactThreshold`), so a long session doesn't need to be babysat. Facts the model stated without a backing tool call are tombstoned as `[UNVERIFIED ASSUMPTION: ...]` during compaction rather than carried forward as established truth. See [CLI Reference — Compacting a session](cli-reference.md#fuseraft-repl) for the full mechanics.
+`/context` shows how full the context is against the model's budget and how close auto-compaction is, what's in it, its largest tool results, and how well the prompt cache is doing. When something is worth doing it says so, with the command: a large result nothing uses any more to drop, a file that keeps being re-read to pin (see [The /context view](context-management.md#the-context-view)). `/context pin <path>` keeps a file's tool results from being trimmed (compaction can still summarize them), and `/context drop <path>` takes them out of what the model sees (see [Adaptive context policy](context-management.md#adaptive-context-policy)). `/compact` summarizes everything older than a recent verbatim tail into a handoff document and resets history on top of it — the same thing fires automatically once usage crosses 75% of budget (tunable with `repl.autoCompactThreshold`), so a long session doesn't need to be babysat. Facts the model stated without a backing tool call are tombstoned as `[UNVERIFIED ASSUMPTION: ...]` during compaction rather than carried forward as established truth. See [CLI Reference — Compacting a session](cli-reference.md#fuseraft-repl) for the full mechanics.
 
 ---
 

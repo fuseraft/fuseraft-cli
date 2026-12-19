@@ -1,0 +1,3 @@
+name: swe
+title: Software Engineering Team
+description: "Preflight → Planner → PlannerCritic → Developer → Tester → Reviewer, with every handoff gated on evidence: a brief, files written, a verify command that passed, a test report."

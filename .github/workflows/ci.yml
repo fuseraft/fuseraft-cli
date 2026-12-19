@@ -10,11 +10,17 @@ on:
 permissions:
   contents: read   # minimum needed for actions/checkout on all jobs
 
+# A new push to a pull request replaces its running checks; pushes to main and tags always finish.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # Build & Test — runs on every push and PR
   build:
     name: Build & Test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v7
@@ -30,7 +36,60 @@ jobs:
         run: ./build.sh --target=Build
 
       - name: Test
-        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --logger "console;verbosity=normal"
+        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --logger "console;verbosity=normal" --blame-hang-timeout 5m --blame-hang-dump-type full
+
+      # A hung test host leaves a dump. Print its threads and pending async work into the log, then delete
+      # it: a memory dump holds whatever the process held, so it's never uploaded.
+      - name: Print where a hung test was stuck
+        if: failure()
+        run: |
+          dumps=$(find tests/FuseraftCli.Tests/TestResults -name '*.dmp' 2>/dev/null)
+          [ -n "$dumps" ] || exit 0
+          dotnet tool install --tool-path "$RUNNER_TEMP/tools" dotnet-dump --version 10.0.750501
+          for d in $dumps; do
+            "$RUNNER_TEMP/tools/dotnet-dump" analyze "$d" -c "clrstack -all" -c "dumpasync" -c "exit"
+          done
+          find tests/FuseraftCli.Tests/TestResults -name '*.dmp' -delete
+
+  # Bots lock files, run git and gh, and decide which shell commands may run unasked by how cmd.exe, PowerShell and
+  # sh read them, so their tests run where those differ.
+  bots:
+    name: Bot tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test
+        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --filter "FullyQualifiedName~Bot|FullyQualifiedName~ProcessResultOutput|FullyQualifiedName~KeychainStore"
+
+  # The one check main's ruleset requires, so jobs can change without changing the ruleset.
+  # It runs even when a job it needs fails: a skipped check would count as passed.
+  passed:
+    name: CI passed
+    needs: [build, bots]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          BUILD: ${{ needs.build.result }}
+          BOTS: ${{ needs.bots.result }}
+        run: |
+          [ "$BUILD" = success ] && [ "$BOTS" = success ]
 
   # Publish — self-contained single-file binaries for each platform.
   # Runs on push to main and on tag pushes (not on PRs).
@@ -85,6 +144,17 @@ jobs:
       # Windows). Tests already ran in the build job, so skip re-running them per RID.
       - name: Publish via build.cake
         run: ./build.sh --target=Publish --runtime=${{ matrix.rid }} --skipTests=true
+
+      # The binary carries its own .NET runtime, so it must be the latest .NET 10 patch.
+      - name: Check bundled .NET runtime is current
+        run: |
+          latest=$(curl -fsSL https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json | jq -r '."latest-runtime"')
+          bundled=$(grep -haoE 'Microsoft\.NETCore\.App\.Runtime\.${{ matrix.rid }}/[0-9.]+' bin/fuseraft bin/fuseraft.exe 2>/dev/null | head -1 | cut -d/ -f2)
+          echo "bundled .NET runtime: ${bundled:-unknown}, latest: $latest"
+          if [ "$bundled" != "$latest" ]; then
+            echo "::error::The binary bundles .NET runtime ${bundled:-unknown}, but $latest is the latest .NET 10 patch."
+            exit 1
+          fi
 
       - name: Archive (tar)
         if: matrix.archive == 'tar'

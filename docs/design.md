@@ -14,7 +14,7 @@ This document describes the architecture and design decisions behind fuseraft-cl
 3. [Directory Layout](#3-directory-layout)
 4. [Configuration](#4-configuration)
 5. [Agent Construction](#5-agent-construction)
-6. [Orchestrators](#6-orchestrators) (AgentOrchestrator, MagenticOrchestrator, AdversarialOrchestrator, MapReduceOrchestrator, ScatterGatherOrchestrator, sub-graph nodes)
+6. [Orchestrators](#6-orchestrators) (AgentOrchestrator)
 7. [Selection](#7-selection)
 8. [Ending a run](#8-ending-a-run)
 9. [Routing Validators](#9-routing-validators)
@@ -24,10 +24,9 @@ This document describes the architecture and design decisions behind fuseraft-cl
 13. [Governance](#13-governance)
 14. [Change Tracking](#14-change-tracking)
 15. [Event Emission](#15-event-emission)
-16. [DevUI](#16-devui)
-17. [Microsoft Agent Framework Usage](#17-microsoft-agent-framework-usage)
-18. [Decisions Against Framework Features](#18-decisions-against-framework-features)
-19. [The `fuseraft serve` Daemon](#19-the-fuseraft-serve-daemon)
+16. [Microsoft Agent Framework Usage](#16-microsoft-agent-framework-usage)
+17. [Decisions Against Framework Features](#17-decisions-against-framework-features)
+18. [The `fuseraft serve` Daemon](#18-the-fuseraft-serve-daemon)
 
 ---
 
@@ -35,7 +34,7 @@ This document describes the architecture and design decisions behind fuseraft-cl
 
 fuseraft-cli is a multi-agent coordination CLI built on the Microsoft Agent Framework (MAF). It drives teams of AI agents, whether backed by frontier LLMs or local SLMs, through configurable workflows — software development pipelines, research tasks, general automation — with runtime verification of agent contracts, built-in governance, budget control, session persistence, and human-in-the-loop support.
 
-A session is started with a natural-language task. The CLI selects which agents speak, validates routing decisions against deterministic rules, persists the conversation to disk after every turn, and streams output to the terminal and an optional browser-based DevUI.
+A session is started with a natural-language task. The CLI selects which agents speak, validates routing decisions against deterministic rules, persists the conversation to disk after every turn, and streams output to the terminal.
 
 ---
 
@@ -44,7 +43,6 @@ A session is started with a natural-language task. The CLI selects which agents 
 ```
 Cli/
   Commands/         — Spectre.Console CLI entry points (run, sessions, init, ...)
-  DevUI/            — Lightweight SSE server for browser-based session visualization
   OrchestratorBuilder.cs  — Wires up the full object graph from a config file (no DI host)
   SessionRunner.cs  — Drives the streaming loop; handles HITL, compaction, checkpointing
 
@@ -73,16 +71,12 @@ Infrastructure/
 
 Orchestration/
   AgentOrchestrator.cs       — The loop for Steps flows (state machine selector, gates, verifier)
-  MagenticOrchestrator.cs    — Magentic-One style two-level manager/participant loop
-  AdversarialOrchestrator.cs — GAN-style adversarial loop; paired generator/critic stages; context firewall isolates the critic
-  ContextAssemblyPipeline.cs — Unified context assembly: intent → memory → knowledge → history → prompt; single entry point for all agent invocations
+  ContextAssemblyPipeline.cs — Unified context assembly: intent → memory → history → prompt; single entry point for all agent invocations
   ConversationCompactor.cs   — LLM-based history summarization; injects tool-call trace into summary prompt
   ChangeTracker.cs           — Intercepts tool calls to record file/shell/git activity
   ContextWindowFilter.cs     — Applies per-agent context window config to conversation history
   EventEmitter.cs            — Appends structured JSONL events to a log file (turn_end, context_assembly, reasoning, ...)
-  GraphExpansionRetriever.cs — One-hop graph traversal for KnowledgeWeight.High agents
-  KnowledgeRetriever.cs      — Queries IKnowledgeLayer + RepositoryMemoryStore + RepositoryKnowledgeStore
-  ObservationExtractor.cs    — Extracts entity-scoped findings from tool call results; builds compaction tool traces
+  ToolTrace.cs               — Builds the tool-call trace a compaction summary carries
   MemoryManager.cs           — Aggregates IMemoryProvider instances; PreTurnAsync builds the memory block for every agent turn
   Strategies/             — StateMachineSelectionStrategy and the StrategyFactory that builds it
   Validation/             — History-based validators that gate checks run through ContractEngine
@@ -101,7 +95,7 @@ A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from
 
 | Path | Contents |
 |------|----------|
-| `~/.fuseraft/config` | Sectioned global config: provider (model ID, endpoint URL — no secrets), sampling defaults, REPL defaults, MCP servers, telemetry default, skill curation, memory/subagent model overrides. See [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings). |
+| `~/.fuseraft/settings.json` | Sectioned global config: provider (model ID, endpoint URL — no secrets), sampling defaults, REPL defaults, MCP servers, telemetry default, skill curation, memory/subagent model overrides. See [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings). |
 | `~/.fuseraft/.key` | Plain-text fallback API key (mode 0600; used only when no keychain) |
 | `~/.fuseraft/sessions/` | Session checkpoint files (`<sessionId>.json`, mode 0600) — flat, not nested by `{project_slug}` |
 | `~/.fuseraft/sessions/index.json` | Lightweight session index (no message history) for fast listing |
@@ -116,6 +110,8 @@ A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from
 | `~/.fuseraft/state/{project_slug}/changes.json` | Change tracker: file/shell/git activity per turn |
 | `~/.fuseraft/state/{project_slug}/evidence.json` | Evidence graph: typed nodes for contract evaluation |
 | `~/.fuseraft/state/{project_slug}/file_versions.json` | Per-file monotonic write counters for conflict detection |
+| `~/.fuseraft/state/{project_slug}/summaries/` | File summaries written by `save_file_summary` |
+| `~/.fuseraft/state/{project_slug}/code-repl-sessions.json` | `CodeExecution` REPL sessions |
 | `~/.fuseraft/logs/{project_slug}/repl_events/{session_id}.jsonl` | REPL session events, one file per session |
 | `~/.fuseraft/logs/{project_slug}/provider_errors.jsonl` | LLM provider error records |
 | `~/.fuseraft/logs/{project_slug}/app.log` | Warning+ diagnostic log (always-on Serilog file sink, 5 MB rolling, 3 retained) |
@@ -128,26 +124,27 @@ A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from
 
 **Local (`.fuseraft/` relative to CWD)**
 
-Only a few artifacts remain project-local; everything session- or state-scoped now lives under `~/.fuseraft/` (above).
+Only files people keep remain project-local; everything session- or state-scoped lives under `~/.fuseraft/` (above). Agents see `.fuseraft/` like any other folder: searches from the project root skip only `.fuseraft/context/`, which holds copies of imported documents.
 
 | Path | Contents |
 |------|----------|
-| `.fuseraft/config/orchestration.yaml` | Orchestration config file (default path passed to `fuseraft run`) |
+| `.fuseraft/config/orchestration.yaml` | Team file (default path passed to `fuseraft run`) |
+| `.fuseraft/skills/`, `.fuseraft/bots/`, `.fuseraft/evals/` | Project skills, bots and eval suites |
+| `.fuseraft/settings.json` | Project settings (used once approved with `fuseraft settings trust`) |
 | `.fuseraft/artifacts/test-report.json` | Tester report (validator input) |
 | `.fuseraft/context/` | Context store entries and index |
-| `.fuseraft/summaries/` | File summaries written by FileSystem plugin |
 
 All paths are configurable via their corresponding config keys. The table above shows defaults.
 
-**Folder orientation for agents** — `FuseraftPaths.BuildFolderOrientationBlock()` generates a compact manifest of the runtime directory layout (both the local `.fuseraft/` artifacts and the global `~/.fuseraft/` session/state paths above) and is appended to every agent's instructions by `OrchestratorBuilder` at session start. This means agents never need to call `list_files` on `.fuseraft/` to discover its layout — they already have it. In REPL mode the log-file entries are omitted (the session section already covers them; agents are directed to the `repl_session_*` tools). `SubagentPlugin` prompts receive a one-line skip directive instead of the full manifest to keep their system prompts compact.
+**Folder orientation for agents** — `FuseraftPaths.BuildFolderOrientationBlock()` generates a compact manifest of the runtime directory layout (both the local `.fuseraft/` artifacts and the global `~/.fuseraft/` session/state paths above) and is appended to every agent's instructions by `OrchestratorBuilder` at session start. This means agents never need to call `list_files` on `.fuseraft/` to discover its layout — they already have it. In REPL mode the log-file entries are omitted (the session section already covers them; agents are directed to the `repl_session_*` tools). `SubagentPlugin` prompts get no manifest, to keep them compact.
 
 ---
 
 ## 4. Configuration
 
-Users write a **team file** (`team`, `models`, `artifacts`, `agents`, `flow`, `limits`, `security`, `mcpServers`, `advanced`; see [Configuration](configuration.md)). Keys are written in camelCase and matched case-insensitively, so a PascalCase file still loads; a field written twice in different cases is an error. It is never executed directly. Loading runs in two stages:
+Users write a **team file** (`version`, `team`, `models`, `artifacts`, `agents`, `flow`, `limits`, `security`, `mcpServers`, `advanced`; see [Configuration](configuration.md)). Keys are written in camelCase and matched case-insensitively, so a PascalCase file still loads; a field written twice in different cases is an error. It is never executed directly. Loading runs in two stages:
 
-1. **`TeamConfigLoader`** reads YAML or JSON strictly: every unknown field is an error, a field written twice in different cases is an error, an agent written as a `.md` path is read from that file (frontmatter fields, body as instructions, checked as strictly as the team file), and an old `Orchestration:` file or an `agentFile:` agent is rejected with a pointer to `fuseraft migrate`.
+1. **`TeamConfigLoader`** reads YAML or JSON strictly: every unknown field is an error, a field written twice in different cases is an error, an agent written as a `.md` path is read from that file (frontmatter fields, body as instructions, checked as strictly as the team file), and an old `Orchestration:` file or an `agentFile:` agent is rejected.
 2. **`TeamCompiler`** compiles the `TeamConfig` into the runtime `OrchestrationConfig`, which everything below consumes.
 
 The compiler is where the format's "say each fact once" rule pays off:
@@ -160,17 +157,18 @@ The compiler is where the format's "say each fact once" rule pays off:
 | an edge's `approve: true` | `TransitionConfig.RequireHumanApproval`, asked through `IHumanApprovalService.PromptRouteApprovalAsync` after the contract passes |
 | `artifacts` + `reads`/`writes` | `file:` context sources, `Validation.BriefPath`/`TestReportPath`, and the generated "Team protocol" section of each agent's instructions (`TeamPrompt`) |
 | `sees` | `AgentConfig.Isolation` (`handoff` → `Fresh`, `conversation` → `Shared`, `fork` → `Fork`); `Fresh` flow agents also get `own_history:4` |
-| `flow.pattern` | `Selection.Type` of the same name with its config block |
 | `limits` | `OrchestrationConfig.MaxTurns` and `MaxTotalTokens` |
 | `advanced` | the matching `OrchestrationConfig` sections, bound unchanged |
 
 `ChangeTracking`, `EvidenceStore`, `Events` and `Checkpoint` are always enabled at their default paths, so gates always have evidence to read.
 
+**The format is frozen at version 1** ([Configuration → Stability](configuration.md#stability)). `TeamConfigLoader` checks `version` before anything else, so a file from a newer format names its version instead of failing on the first field this build doesn't know. Version 1 only grows: `TeamFormatV1Tests` keeps a frozen copy of the schema, the gate vocabulary, the tool groups, the examples and a kitchen-sink team under `tests/FuseraftCli.Tests/TeamFormat/v1/`, and fails if the current build no longer accepts any of them. Gate names are the one place a team's own names meet fuseraft's, so only the version 1 gates are reserved from artifact names; a bare name in `requires` resolves to an artifact first, so a gate added later can't break a team that already uses its name.
+
 **Environment variable expansion** for `security.httpAllowedHosts`, `advanced.apiProfiles[*].baseUrl`, and all `apiProfiles` header values is performed at startup via `${ENV_VAR}` tokens. Credentials never appear in agent instructions or conversation history.
 
 **Config formats:** Both JSON (`.json`) and YAML (`.yaml` / `.yml`) are supported. YAML is converted to JSON by `YamlConfigLoader.ConvertYamlToJson`, then bound with `System.Text.Json` using `JsonUnmappedMemberHandling.Disallow`. `TeamSchema` exports the same records as a JSON Schema (`fuseraft schema`, `schema/team.schema.json`); `TeamSchemaTests` keeps the checked-in file current and checks every example and `init` template against it.
 
-**Team files stay declarative.** A team file has no includes, overlays, inheritance, variables or expressions, and an agent file is a whole agent rather than a base that inline fields override. Each of those would add a rule a reader has to apply in their head (which value wins, where a field came from) and would move part of the flow outside what the compiler can see; the gates-before-handoff invariant holds because the whole flow is data the compiler checks before the first turn. Reuse has two forms only: an agent in its own markdown file, and global settings (default model, saved MCP servers) in `~/.fuseraft/config`. Anything that needs logic belongs in a script that generates a team file, the way CDK generates CloudFormation: code produces the file, and only the file runs.
+**Team files stay declarative.** A team file has no includes, overlays, inheritance, variables or expressions, and an agent file is a whole agent rather than a base that inline fields override. Each of those would add a rule a reader has to apply in their head (which value wins, where a field came from) and would move part of the flow outside what the compiler can see; the gates-before-handoff invariant holds because the whole flow is data the compiler checks before the first turn. Reuse has two forms only: an agent in its own markdown file, and global settings (default model, saved MCP servers) in `~/.fuseraft/settings.json`. Anything that needs logic belongs in a script that generates a team file, the way CDK generates CloudFormation: code produces the file, and only the file runs.
 
 ---
 
@@ -180,7 +178,7 @@ The compiler is where the format's "say each fact once" rule pays off:
 
 **Steps:**
 
-0. **Remote agent short-circuit** — When `AgentConfig.RemoteAgent` is set, `AgentFactory` resolves the remote agent card from `{Url}/.well-known/agent-card.json` via `A2ACardResolver`, wraps it as an `AIAgent`, and returns immediately. Steps 1–5 below are skipped; `Model`, `Plugins`, `FunctionChoice`, and `Capabilities` are ignored. `Instructions`, `ContextWindow`, and `ChangeTracker` wrapping all continue to apply. `TrustScore` is recorded in the governance audit-emit call for observability, but does **not** govern an execution ring for remote agents — `BuildGovernanceMiddleware` (the only code path that computes a ring via `ComputeRing`) is never reached from this short-circuit, since `SandboxEnforcementFilter` has no local tool surface to enforce against for a remote agent's tool calls (those happen inside the remote A2A service, invisible to this process). `GetAIAgentAsync` is dispatched via `Task.Run` so the blocking `.GetAwaiter().GetResult()` call runs on the thread pool rather than the caller's `SynchronizationContext`, avoiding potential deadlocks in hosted environments.
+0. **Remote agent short-circuit** — When `AgentConfig.RemoteAgent` is set, `AgentFactory` resolves the remote agent card from `{Url}/.well-known/agent-card.json` via `A2ACardResolver`, wraps it as an `AIAgent` that accepts only card addresses on `Url`'s host or `AllowedHosts` (and `http` only when `Url` is `http`), and returns immediately. Steps 1–5 below are skipped; `Model`, `Plugins`, `FunctionChoice`, and `Capabilities` are ignored. `Instructions`, `ContextWindow`, and `ChangeTracker` wrapping all continue to apply. `TrustScore` is recorded in the governance audit-emit call for observability, but does **not** govern an execution ring for remote agents — `BuildGovernanceMiddleware` (the only code path that computes a ring via `ComputeRing`) is never reached from this short-circuit, since `SandboxEnforcementFilter` has no local tool surface to enforce against for a remote agent's tool calls (those happen inside the remote A2A service, invisible to this process). `GetAIAgentAsync` is dispatched via `Task.Run` so the blocking `.GetAwaiter().GetResult()` call runs on the thread pool rather than the caller's `SynchronizationContext`, avoiding potential deadlocks in hosted environments.
 
 1. **Identity** — An `AgentIdentity` (DID: `did:fuseraft:<name>`) is created and registered with the `IdentityRegistry`. The governance audit log uses the DID as the actor identifier.
 
@@ -201,15 +199,11 @@ The compiler is where the format's "say each fact once" rule pays off:
 
 ## 6. Orchestrators
 
-`OrchestratorBuilder` picks the orchestrator from the compiled config's `Selection.Type`:
+Every team runs on **`AgentOrchestrator`**, the loop for a steps flow, driven by the state machine selector.
 
-1. **`AdversarialOrchestrator`** — `adversarial` pattern
-2. **`MapReduceOrchestrator`** — `mapreduce` pattern
-3. **`ScatterGatherOrchestrator`** — `scattergather` pattern
-4. **`MagenticOrchestrator`** — `magentic` pattern
-5. **`AgentOrchestrator`** — every `Steps` flow (`statemachine`)
+A manager that picks who works next, a generate-and-critique loop, a panel of parallel experts and map-reduce were once patterns with orchestrators of their own (`magentic`, `adversarial`, `scattergather`, `mapreduce`). Each is a steps flow now: a manager agent with `sees: handoff` sees only its workers' handoffs, which is the isolation the Magentic manager was built around; a critic with `sees: handoff` that `reads` the artifact is the adversarial context firewall; a parallel edge with a `join` is scatter-gather; an edge with `each` is map-reduce. Building them from the same edges means every one of them gets gates, checkpoints, compaction and the turn cap the same way. See [Flows → Common shapes](strategies.md#common-shapes).
 
-All five implement `IOrchestrator`:
+It implements `IOrchestrator`:
 
 ```csharp
 Task<OrchestrationResult> RunAsync(string task, IReadOnlyList<AgentMessage>? priorHistory, CancellationToken ct)
@@ -229,16 +223,14 @@ The general-purpose path. Drives any selection strategy through a single `while(
 2. Call `IContextAssemblyPipeline.AssembleAsync` — single entry point for all context construction:
    - Extracts intent signals (keywords, symbols, failure patterns) from the task
    - Loads and relevance-ranks the agent's persistent memories
-   - Retrieves knowledge from the ADR registry, repository graph, repository memory, and session findings store
    - Applies the agent's `ContextWindow` filter to the shared history (or `ContextAssembler.AssembleForAgentAsync` when a `Context:` spec is declared)
-   - Injects session context and the knowledge artifact (`[Pipeline Knowledge]`) into the message list
+   - Injects session context into the message list
    - Returns `AssembledContext` containing the final message list and `ContextAssemblyMetrics`
 3. Call `agent.RunAsync(assembled.Messages, null, null, ct)` via the governance circuit breaker
 4. Append all response messages to shared history with `AuthorName` set — the selector always reads from the full history
-5. Persist entity-scoped observations to `RepositoryKnowledgeStore` (post-turn)
-6. Emit `context_assembly` event with assembly metrics
-7. Yield the final text response as an `AgentMessage`
-8. Select again; a `null` selection (an edge to `end` whose gates passed) ends the run
+5. Emit `context_assembly` event with assembly metrics
+6. Yield the final text response as an `AgentMessage`
+7. Select again; a `null` selection (an edge to `end` whose gates passed) ends the run
 
 **Execution model:**
 
@@ -246,10 +238,9 @@ The general-purpose path. Drives any selection strategy through a single `while(
 START
   → SelectAgent             (IAgentSelector.SelectAsync)
   → AssembleContext         (IContextAssemblyPipeline.AssembleAsync)
-      intent → memory → knowledge → history filter → artifact injection
+      intent → memory → history filter → session context
   → InvokeAgent             (agent.RunAsync via circuit breaker)
   → AppendHistory           (always writes to shared history for routing)
-  → PersistFindings         (RepositoryKnowledgeStore, post-turn)
   → EmitContextAssembly     (EventEmitter context_assembly event)
   → CheckTurnCap            (MaxTurns)
   → SelectAgent             (null at `end` → END)
@@ -257,136 +248,19 @@ START
 
 **Shared history:** All agents read from and write to the same `List<ChatMessage>`. This is intentional — the state machine reads `AuthorName` from the most recent assistant message to determine who just spoke and where they want to route. `AssembledContext.Messages` is what the *model* sees; the full shared history is what routing sees.
 
-### 6.2 MagenticOrchestrator
+### 6.2 Parallel branches and fan-out
 
-A Magentic-One style two-level orchestrator. A dedicated manager LLM drives a planning and evaluation loop; participant agents execute tasks on the manager's instructions.
+A parallel edge (`to: [A, B]`) or a fan-out edge (`each: plan.items`) compiles to a transition with `Parallel = true`, its branch targets and a join state. `StateMachineSelectionStrategy.TrySelectParallelAsync` runs the edge's gates, then returns a `ParallelAgentBatch`: one `ParallelBranch` per target, or for a fan-out one per item of the list, read from the artifact after the gates confirmed it is a list. A fan-out's gates are the artifact's own plus a `Shape` predicate requiring a list at the field path, so a bad list gets the ordinary correction path.
 
-**Two-history model (the core invariant):**
-- `sharedHistory` — what participant agents see: user task + all participant responses
-- `managerHistory` — what the manager sees: fact-gather prompt/response, plan, and JSON ledger evaluations only. The manager **never** sees raw participant messages directly.
+`AgentOrchestrator` runs the branches with `Task.WhenAll` (bounded by a `SemaphoreSlim` when the edge sets `maxConcurrency`), each on its own snapshot of the history. A fan-out branch gets an `AgentDirective` naming its item, with the handoff that started the fan-out as background. `MergeEngine` folds the outputs into one user message in shared history, after a `[fuseraft: A → parallel(...) → J]` marker.
 
-**How the invariant is enforced — `SummarizeParticipantActivityAsync`:** Before every ledger evaluation, replan, and final-answer synthesis, `MagenticOrchestrator` takes the relevant `sharedHistory` window and sends it to `managerClient` through a separate, isolated, one-shot call under a neutral third-person summarizer system prompt (*not* the manager's own persona/instructions from `_magConfig.Instructions`). Only that call's output — a short bullet summary of what was attempted/succeeded/failed/produced — is what actually reaches the manager: it's what gets embedded in the ledger/replan/final-answer prompt, and it's what `ReplanAsync` persists into `managerHistory`. Raw `[AuthorName]: text` participant dialogue is never added to `managerHistory` or shown to the manager's own reasoning call. This costs one extra LLM call per ledger round / replan / final answer, which is the deliberate tradeoff for the invariant actually holding rather than being aspirational.
+The join agent reads that merge through `ContextAssembler`: `OrchestratorHelpers.PendingBranchResults` finds the last parallel marker naming the agent and returns the merge, until another agent works. A join on `sees: handoff` gets the run's task in place of the last handoff, which was addressed to the branches. Because it reads history, it survives a resume.
 
-**Phase structure:**
-
-1. **Fact gathering** — Manager summarizes what it knows about the task and available agents
-2. **Planning** — Manager produces a step-by-step plan. Optional HITL review via `IHumanApprovalService.PromptPlanReviewAsync` (feedback loop with revision until approved)
-3. **Inner loop** — For each round:
-   - Manager evaluates a JSON progress ledger (`MagenticProgressLedger`) against the current plan and a summary of shared-history activity (see above — never the raw history)
-   - If `IsRequestSatisfied`: synthesize final answer → done
-   - If stalled (`!IsProgressBeingMade || IsInLoop`): increment stall counter
-   - Manager selects next participant and generates a targeted instruction
-   - Selected participant context is assembled via `IContextAssemblyPipeline.AssembleAsync` (memory + knowledge + filtered `sharedHistory`); the manager's targeted instruction is appended as the final user message
-   - Stall counter ≥ `MaxStallCount` → replan (resets counters); too many replans → terminate
-
-**Why MagenticOrchestrator is not built on `GroupChatWorkflowBuilder`:** The framework's `GroupChatWorkflowBuilder` passes the same shared history to both the manager (`SelectNextAgentAsync`) and participants. Our manager must never see participant messages directly — it reasons from a private ledger. There is also no equivalent to our planning/fact-gathering phases, stall detection, or HITL plan review loop in the framework abstraction. Mapping our design onto `GroupChatManager` would require abusing `UpdateHistoryAsync` to fabricate the manager's context, which would be misleading and fragile. The two-history model is the core architectural invariant that makes this Magentic-style.
-
-**Execution model:**
-
-```
-START
-  → FactGather
-  → Plan  (+ optional HITL review loop until approved)
-  → InnerLoop:
-      → EvaluateLedger  (MagenticProgressLedger)
-      → (IsRequestSatisfied ? SynthesizeAnswer → END)
-      → (Stalled ? Replan → reset counters)
-      → SelectParticipant + GenerateInstruction
-      → InvokeParticipant  (against sharedHistory)
-      → UpdateLedger
-      → InnerLoop
-```
-
-**History isolation invariant:** The manager must not see raw participant messages. The manager may only reason over its own prior outputs, the structured progress ledger, and explicit summaries derived from `sharedHistory`. No implicit leakage from `sharedHistory` to `managerHistory` is permitted. Future changes that "helpfully" pass participant context to the manager violate this invariant and break the two-history model.
-
-**Checkpoint state** (`MagenticCheckpointState`): `CurrentPlan`, `CurrentPlanSteps`, `RoundIndex`, `StallCount`, `ResetCount`, `AwaitingPlanReview` — enough to resume the inner loop exactly where it paused. Exposed via `CurrentState` so `SessionRunner` can snapshot it after each yielded message.
-
-### 6.4 AdversarialOrchestrator
-
-A GAN-style adversarial orchestrator for `Selection.Type: adversarial`. Each `AdversarialStageConfig` pairs a generator agent with a critic agent. Stages run sequentially; the approved artifact from each stage is appended to a shared history that subsequent generators receive as prior context.
-
-**Context firewall (the core invariant):** The critic always receives a fresh context containing only its own system instructions and the artifact under review — never the generator's reasoning chain or prior shared history. This produces genuine independent review rather than rubber-stamping.
-
-**Stage loop:** Within each stage the orchestrator runs up to `Rounds` generate/critique cycles:
-
-1. The generator produces an artifact from its instructions, the accumulated prior-stage `sharedHistory`, and the task.
-2. The critic evaluates the artifact in isolation. If it emits `PassKeyword` on its own line, the stage exits early and the artifact is promoted.
-3. If not approved and rounds remain, the generator receives its previous artifact plus the critique and revises.
-4. If all rounds are exhausted without approval, the last artifact is promoted anyway so the pipeline continues.
-
-After each stage the final artifact is appended to `sharedHistory` as an assistant message so subsequent stages have accumulated context.
-
-**`AdversarialConfig` fields:**
-
-| Field | Purpose |
-|---|---|
-| `Stages` | Ordered list of `AdversarialStageConfig` (`Generator`, `Critic`, optional `Label`) |
-| `Rounds` | Maximum generate/critique cycles per stage (≥ 1) |
-| `PassKeyword` | String the critic emits on its own line to signal approval |
-
-**Execution model:**
-
-```
-START
-  → For each Stage:
-      → GenerateArtifact  (generator: instructions + sharedHistory + task)
-      → For each Round (1..Rounds):
-          → CritiqueArtifact  (critic: fresh context — instructions + artifact only)
-          → (PassKeyword found ? PromoteArtifact → next Stage)
-          → (rounds remain ? ReviseArtifact → repeat CritiqueArtifact)
-      → (rounds exhausted ? PromoteArtifact anyway)
-  → END
-```
-
-**Why the context firewall matters:** If the critic saw the generator's reasoning chain it would be primed by the same assumptions and more likely to ratify flawed outputs. The fresh-context invariant is what makes adversarial critique structurally independent — violating it turns the orchestrator into a consensus loop rather than a quality gate.
-
-### 6.5 MapReduceOrchestrator
-
-A three-phase data-parallel orchestrator for `Selection.Type: mapreduce`. No MAF DAG is involved — phases are driven directly.
-
-**Phase 1 — Split:** The `Splitter` agent is invoked with the task. Its response must contain a JSON object with a string array at `ItemsJsonPath` (dot-notation). If the JSON is absent or the path resolves to a non-array, the splitter is retried up to `MaxSplitterRetries` times with a correction message. After exhausting retries a hard exception is thrown.
-
-**Phase 2 — Map:** The `Mapper` agent is invoked once per item using `Task.WhenAll`. Each mapper call receives an isolated snapshot of the base history (task + splitter output) plus a user message identifying its specific item. A `SemaphoreSlim` bounds parallelism when `MaxConcurrency > 0`. Results are collected in item-index order before being yielded or merged.
-
-**Phase 3 — Reduce:** The `Reducer` agent receives the full shared history (task + splitter output + all labeled mapper outputs) plus a synthesise prompt, then produces the terminal message.
-
-Each of the three phases assembles its agent's context via `IContextAssemblyPipeline.AssembleAsync` (memory augmentation, ADR/knowledge retrieval, per-agent `advanced.context` spec) when a pipeline is wired, falling back to raw instructions+history otherwise — shared with `ScatterGatherOrchestrator` via `FanOutHelpers.AssembleContextAsync`. Per-turn observations are also persisted to `RepositoryKnowledgeStore` when configured, matching `AgentOrchestrator`/`MagenticOrchestrator`.
-
-**Execution model:**
-
-```
-START
-  → InvokeSplitter (retry on no JSON array at ItemsJsonPath)
-  → (items.Count == 0 ? skip map, prompt reducer directly)
-  → Task.WhenAll (mapper × items, bounded by MaxConcurrency)
-  → Yield mapper outputs in index order → merge into shared history
-  → InvokeReducer → yield terminal message
-  → END
-```
-
-### 6.6 ScatterGatherOrchestrator
-
-A two-phase broadcast orchestrator for `Selection.Type: scattergather`. Distinct from map-reduce: all participants receive the same task rather than different items split from it. Distinct from graph parallel fan-out: no coordinator node, no keyword trigger, and participants are different named agents (not N copies of the same mapper).
-
-**Phase 1 — Scatter:** All `Participants` are invoked in parallel using `Task.WhenAll`. Each receives an isolated snapshot of the base history with no visibility into other participants' in-progress work. Concurrency is bounded by `MaxConcurrency` when non-zero.
-
-**Phase 2 — Gather:** The `Synthesizer` agent receives the original task history plus every participant's output labeled `[Participant: AgentName]`, then produces the terminal response.
-
-Both phases assemble their agents' context via `IContextAssemblyPipeline.AssembleAsync` when a pipeline is wired (shared with `MapReduceOrchestrator` via `FanOutHelpers.AssembleContextAsync`), and persist per-turn observations to `RepositoryKnowledgeStore` when configured.
-
-**Execution model:**
-
-```
-START
-  → Task.WhenAll (all Participants, isolated history snapshots, bounded by MaxConcurrency)
-  → Yield participant outputs in declaration order → merge into gather history
-  → InvokeSynthesizer (task + labeled participant outputs) → yield terminal message
-  → END
-```
+Each fan-out reply carries `AgentMessage.FanOutItem`; only item 1 counts toward `limits.maxTurns`, in both `AgentOrchestrator` and `SessionRunner`.
 
 ## 7. Selection
 
-A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSelection` builds a `StateMachineSelectionStrategy` (the only `IAgentSelector`) with a `ContractEngine` for its gates. Patterns have their own orchestrators and no selector.
+A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSelection` builds a `StateMachineSelectionStrategy` (the only `IAgentSelector`) with a `ContractEngine` for its gates.
 
 **`StateMachineSelectionStrategy`** tracks the current step and evaluates its outgoing transitions after each agent turn:
 - The route is read from the agent's `handoff` call (`route_keyword` is an enum of the step's edges) or, for a remote agent, from a route name alone on a line.
@@ -394,7 +268,7 @@ A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSe
 - A transition fires when its route is present AND its one compiled contract passes. A failure is classified by `FailureClassifier`/`FailureHandlingConfig` and injects a typed correction (or calls the `OnStuck` agent after two failures, or escalates).
 - A transition to the agentless terminal state `end` makes `SelectAsync` return `null`, which ends the run.
 - A verifier agent can be scheduled for the next turn on `ConflictingEvidence` or `NoProgress` failures when `VerifierConfig` is configured.
-- Parallel transitions (`To: [A, B]` with `Join`) are exposed through `IParallelAgentSelector`; branches run with isolated history snapshots and are combined by `MergeEngine`.
+- Parallel and fan-out transitions are exposed through `IParallelAgentSelector`; see §6.2.
 
 ---
 
@@ -403,8 +277,7 @@ A `Steps` flow compiles to a `StateMachineConfig`, and `StrategyFactory.CreateSe
 There are no termination strategies. A run ends when:
 
 - a `Steps` flow takes an edge to `end` whose gates passed (`SelectAsync` returns `null`; `termination_satisfied` is emitted with `reason: "flow_complete"`);
-- a pattern orchestrator finishes its own loop;
-- `OrchestrationConfig.MaxTurns` (from `Limits.MaxTurns`) is reached; or
+- `OrchestrationConfig.MaxTurns` (from `Limits.MaxTurns`) is reached. The cap is checked after selection, when another agent is about to run, so a handoff to `end` on the last allowed turn still finishes the run; or
 - `MaxTotalTokens` (from `Limits.MaxTokens`) is exceeded, which throws `BudgetExceededException` and saves the session.
 
 ---
@@ -419,7 +292,6 @@ Validators implement `IRoutingValidator` and run synchronously before a route or
 | `RequireReviewJudgementValidator` (`ReviewJudgement`) | Parses a structured `{"review":[{criterion, verdict, evidence}]}` block from the agent's reply; no FAIL, one entry per brief criterion, and a successful shell run this turn if any PASS |
 | `RequireAcceptanceCriteriaPassedValidator` (`AcceptanceCriteriaPassed`) | Every brief criterion with `expected_output_contains` was met by a successful command's output this run |
 | `ConsecutiveShellFailValidator` (`NoRepeatedShellFailures`) | Blocks the handoff when the same command has failed in recent turns, and tells the agent to hand off for replanning |
-| `ArchitectureValidator` (`Architecture`) | No architecture layer violations per `.fuseraft/architecture.yaml` |
 | `RequireSessionContextWriteValidator` (`SessionContextWritten`) | The agent called `session_context_write` this turn |
 
 The other gate checks (`FilesWritten`, `CommandSucceeded`, `TestReport`, `FileExists`, `ChecklistComplete`, `RelatedTestsPass`, artifact shapes) are `ContractEngine` predicates that read the change log and evidence graph directly.
@@ -456,7 +328,6 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 | `StartedAt` | UTC timestamp of session creation (immutable) |
 | `LastUpdatedAt` | UTC timestamp of last save (set by `SaveAsync`) |
 | `IsComplete` | Set to `true` after the session runs to completion; prevents re-resume |
-| `MagenticState` | `MagenticCheckpointState` snapshot for Magentic loop resume |
 
 **`AgentMessage` fields:** `AgentName`, `Content`, `Role`, `TurnIndex`, `Timestamp`, `Usage` (`TokenUsage`: input/output token counts — no cost/pricing is tracked anywhere in this layer), `IsCompactionSummary`, `ToolCalls` (name, args summary, succeeded).
 
@@ -477,7 +348,7 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 
 **Resume path** (`RunCommand`): `--resume <sessionId>` loads the checkpoint, validates `IsComplete == false`, rehydrates `priorHistory`, and calls `SetResumeStateName` with the checkpoint's `CurrentStateName` before the next `StreamAsync` call, so a `steps` flow resumes at the step it stopped on.
 
-**Why we did not use the MAF framework's checkpointing layer:** The framework's `Checkpoint` type captures MAF workflow execution state — executor queue, edge state, outstanding external requests. Our `SessionCheckpoint` captures conversation semantics — agent messages, token usage, Magentic loop counters. They solve different problems at different levels of abstraction. The framework layer applies only to `GraphOrchestrator` (which uses `InProcessExecution`); `AgentOrchestrator` and `MagenticOrchestrator` are manual loops with no MAF workflow graph. Replacing our layer with the framework's would lose agent identity, role, token usage, and Magentic loop state, while gaining sub-turn recovery that provides no practical benefit given our turns are already fine-grained checkpointed.
+**Why we did not use the MAF framework's checkpointing layer:** The framework's `Checkpoint` type captures MAF workflow execution state — executor queue, edge state, outstanding external requests. Our `SessionCheckpoint` captures conversation semantics — agent messages, token usage, state-machine position. They solve different problems at different levels of abstraction. The framework layer applies only to `GraphOrchestrator` (which uses `InProcessExecution`); `AgentOrchestrator` is a manual loop with no MAF workflow graph. Replacing our layer with the framework's would lose agent identity, role, token usage, and state-machine state, while gaining sub-turn recovery that provides no practical benefit given our turns are already fine-grained checkpointed.
 
 ---
 
@@ -491,7 +362,7 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 
 **Change log grounding:** When `ChangeTracking` or `Validation.ChangeLogPath` is configured, the compactor reads the change log at compaction time and includes it in the summary prompt as authoritative ground truth. The prompt instructs the LLM to trust the change log over agent self-reports — if an agent claimed success but the change log records a non-zero exit code or no file write, the summary reflects reality. Sessions without a change log use a standard prompt that summarizes conversation claims only.
 
-**Resume note:** For non-Magentic sessions, a standard `WorkflowResumptionNote` is appended to the summary prompt instructing agents to re-read the brief and change log (not available from memory alone after compaction). This note is suppressed for Magentic sessions, which have no brief or change log.
+**Resume note:** A standard `WorkflowResumptionNote` is appended to the summary prompt instructing agents to re-read the brief and change log (not available from memory alone after compaction).
 
 **After compaction:** `CompactionCoordinator` records the state machine's current step in `CurrentStateName`, updates the checkpoint, and saves before continuing.
 
@@ -513,15 +384,13 @@ Plugins are `AIFunction`-providing objects registered in `PluginRegistry` and re
 
 | Plugin | Tools |
 |---|---|
-| `FileSystem` | `read_file`, `grep_file`, `get_file_summary`, `get_file_info`, `save_file_summary`, `list_files`, `list_directory`, `write_file`, `patch_file`, `create_directory`, `copy_file`, `move_file`, `set_permissions`, `delete_file`, `delete_directory` |
+| `FileSystem` | `read_file`, `grep_file`, `get_file_summary`, `get_file_info`, `inspect_file`, `save_file_summary`, `list_files`, `list_directory`, `write_file`, `patch_file`, `create_directory`, `copy_file`, `move_file`, `set_permissions`, `delete_file`, `delete_directory` |
 | `Shell` | `shell_run`, `shell_run_script`, `shell_run_background`, `shell_set_env`, `shell_get_env`, `shell_get_job_status`, `shell_get_job_output`, `shell_kill_job`, `shell_which`, `shell_get_working_directory`, `shell_get_session_temp_dir` |
-| `Git` | `git_status`, `git_diff`, `git_log`, `git_show`, `git_branch_list`, `git_stash_list`, `git_is_inside_work_tree`, `git_add`, `git_commit`, `git_checkout`, `git_create_branch`, `git_init`, `git_push`, `git_pull`, `git_stash`, `git_stash_pop`, `git_reset`, `git_rebase` |
+| `Git` | `git_status`, `git_diff`, `git_log`, `git_show`, `git_blame`, `git_branch_list`, `git_stash_list`, `git_is_inside_work_tree`, `git_add`, `git_commit`, `git_checkout`, `git_create_branch`, `git_init`, `git_push`, `git_pull`, `git_stash`, `git_stash_pop`, `git_reset`, `git_rebase` |
 | `Http` | `http_get`, `http_head`, `http_post`, `http_put`, `http_patch`, `http_delete` — uses named `ApiProfiles` |
 | `Json` | `json_format`, `json_minify`, `json_get`, `json_keys`, `json_search`, `json_to_text`, `json_validate`, `json_merge` |
 | `Document` | `document_extract_text`, `document_get_info`, `document_list_sheets`, `document_get_sheet` |
 | `Search` | `search_content`, `search_symbol`, `search_callers` — finding files by name is `list_files` (FileSystem) |
-| `Decision` | `decision_search`, `decision_read`, `decision_create`, `decision_supersede` — ADR registry |
-| `Graph` | `graph_search`, `graph_refs`, `graph_dependents` — repository semantic graph, all read-only |
 | `CodeExecution` | `code_execution_check_docker`, `code_execution_sandbox_run`, `code_execution_repl_start`, `code_execution_repl_exec`, `code_execution_repl_reset`, `code_execution_repl_stop` — Docker-sandboxed execution |
 | `Changes` | `changes_read`, `changes_read_latest` — read the JSONL change log for observability by downstream agents |
 | `Probe` | `probe_code`, `probe_assert_output`, `probe_compare_outputs`, `probe_run_hypothesis` — code execution and output verification |
@@ -538,9 +407,9 @@ Plugins are `AIFunction`-providing objects registered in `PluginRegistry` and re
 
 | Plugin | Capabilities |
 |---|---|
-| `FileSystem` | `read` (read_file, grep_file, get_file_summary, get_file_info, list_files) · `write` (write_file, patch_file, save_file_summary, create_directory, copy_file, move_file, set_permissions) · `delete` (delete_file, delete_directory). `list_directory` is not in the capability map and always passes through unfiltered regardless of declared capabilities. |
+| `FileSystem` | `read` (read_file, grep_file, get_file_summary, get_file_info, inspect_file, list_files) · `write` (write_file, patch_file, save_file_summary, create_directory, copy_file, move_file, set_permissions) · `delete` (delete_file, delete_directory). `list_directory` is not in the capability map and always passes through unfiltered regardless of declared capabilities. |
 | `Shell` | `read` (shell_get_env, shell_get_job_status, shell_get_job_output, shell_which, shell_get_working_directory, shell_get_session_temp_dir) · `run` (shell_run, shell_run_script, shell_run_background, shell_set_env, shell_kill_job) |
-| `Git` | `read` (git_status, git_diff, git_log, git_show, git_branch_list, git_stash_list, git_is_inside_work_tree) · `write` (git_add, git_commit, git_checkout, git_create_branch, git_init, git_push, git_pull, git_stash, git_stash_pop, git_reset, git_rebase) |
+| `Git` | `read` (git_status, git_diff, git_log, git_show, git_blame, git_branch_list, git_stash_list, git_is_inside_work_tree) · `write` (git_add, git_commit, git_checkout, git_create_branch, git_init, git_push, git_pull, git_stash, git_stash_pop, git_reset, git_rebase) |
 | `Http` | `get` (http_get, http_head) · `post` · `put` · `patch` · `delete` — `http_head` maps to the `get` capability, not a separate `head` capability |
 | `Json` | `read` · `write` (merge) |
 | `Document` | `read` (document_extract_text, document_get_info, document_list_sheets, document_get_sheet) |
@@ -550,8 +419,6 @@ Plugins are `AIFunction`-providing objects registered in `PluginRegistry` and re
 | `Chatroom` | `read` · `write` |
 | `Probe` | `run` (probe_code, probe_assert_output, probe_compare_outputs, probe_run_hypothesis) |
 | `CodeExecution` | `read` (check_docker) · `execute` (sandbox_run, repl_*) |
-| `Decision` | `read` (decision_search, decision_read) · `write` (decision_create, decision_supersede) |
-| `Graph` | `read` (graph_search, graph_refs, graph_dependents — all read-only) |
 
 Example — a Reviewer that inspects files and git history but cannot write, delete, or run commands:
 
@@ -599,7 +466,7 @@ Example — a Reviewer that inspects files and git history but cannot write, del
 
 **Intent log** (`~/.fuseraft/sessions/{project_slug}/{session_id}/intents.json`): Alongside the change log, `CapturingMiddleware` also writes to an `IntentLog` — one entry per tracked tool call, written *before* the call executes with `Status: Pending`, then updated to `Applied` or `Failed` once the call returns.
 
-- `BeginTurn(agentName, turnIndex)` must be called before each `agent.RunAsync` so middleware has the correct turn index. All orchestrators (`AgentOrchestrator`, `MagenticOrchestrator`, and the pattern orchestrators) call this immediately after `OnAgentTurnStarting()`.
+- `BeginTurn(agentName, turnIndex)` must be called before each `agent.RunAsync` so middleware has the correct turn index. `AgentOrchestrator` calls this immediately after `OnAgentTurnStarting()`.
 - On session resume, any `Pending` entries indicate operations that were in-flight at interruption time.
 - The `"intent"` compaction mode reads from this log to produce a deterministic `✓`/`✗` summary — no LLM call required.
 - If the intent log file is corrupt or unreadable on load, the failure is emitted via `ILogger<IntentLog>` at Warning level and the store resets to empty for the session.
@@ -612,7 +479,7 @@ Example — a Reviewer that inspects files and git history but cannot write, del
 
 **`FileVersionStore`** (`~/.fuseraft/state/{project_slug}/file_versions.json`): A lightweight per-file version counter, also initialized by `OrchestratorBuilder`. Every successful `write_file` call increments the counter. Agents call `get_file_info` to probe the current version and pass `baseVersion` to `write_file` to detect concurrent-write conflicts. If the store file is corrupt or unreadable, the failure is emitted via `ILogger<FileVersionStore>` at Warning level and the counter resets to zero for the session — agents will see all files at version 0 and conflict detection will not fire until files are written again.
 
-**Downstream use:** The `Changes` plugin exposes `changes_read` and `changes_read_latest` so agents (typically Tester or Reviewer) can read what previous agents actually did rather than inferring it from chat history. `RequireShellPass` and `RequireWriteFile` validators also read this log to verify deterministic pre-conditions before routes fire.
+**Downstream use:** The `Changes` plugin exposes `changes_read` and `changes_read_latest` so agents (typically Tester or Reviewer) can read what previous agents actually did rather than inferring it from chat history. Gates such as `commandSucceeded`, `filesWritten` and `anyFileWritten` also read this log to check what actually happened before a handoff goes through.
 
 **`SetSessionIdAsync`** is called by `SessionRunner` once the session ID is established, stamping the `ActiveSessionId` field so multiple sessions in the same working directory can be distinguished.
 
@@ -635,8 +502,6 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 | `session_start` | `ReplCommand` | `task` (raw task string), `start_node`, `resume` |
 | `session_end` | `ReplCommand` | Turn count, succeeded |
 | `session_summary` | `SessionMetrics` | `total_turns`, `total_input_tokens`, `total_output_tokens`, `max_turn_input_tokens`, `total_tool_calls`, `total_patch_failures`, `total_duplicate_reads`, `total_compactions` |
-| `phase_start` | `MapReduceOrchestrator`, `ScatterGatherOrchestrator` | Phase number, agent |
-| `phase_end` | `MapReduceOrchestrator`, `ScatterGatherOrchestrator` | Phase number, item count |
 | `compaction` | `SessionRunner` | Turn count before/after, `reason` |
 | `compaction_resume_candidate` | `SessionRunner` | `last_assistant_agent`, `current_state_name`, `reason`, `total_messages` — emitted at compaction time to diagnose handoff-then-compaction resume divergence |
 | `session_error` | `SessionRunner` | Exception message |
@@ -646,9 +511,9 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 | Event | Emitter | Payload |
 |---|---|---|
 | `turn_start` | REPL (`ReplTurn`) | Agent name, turn index |
-| `turn_end` | `AgentOrchestrator`, `MagenticOrchestrator` | Agent name, turn index, input/output tokens |
+| `turn_end` | `AgentOrchestrator` | Agent name, turn index, input/output tokens |
 | `reasoning` | `AgentOrchestrator` | Reasoning token content |
-| `context_assembly` | All orchestrators | `knowledge_retrieved`, `knowledge_included`, `memory_loaded`, `memory_included`, `artifacts`, `context_chars`, `system_prompt_chars`, `assembly_ms`, `context_chars_breakdown` (per-source: `system_prompt`, `memory`, `session_context`, `knowledge`, `history`), `tool_count`, `tool_schema_est_tokens` |
+| `context_assembly` | All orchestrators | `memory_loaded`, `memory_included`, `context_chars`, `system_prompt_chars`, `assembly_ms`, `context_chars_breakdown` (per-source: `system_prompt`, `memory`, `session_context`, `history`), `tool_count`, `tool_schema_est_tokens` |
 
 *Routing*
 
@@ -664,23 +529,6 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 |---|---|---|
 | `validation_fail` | `StateMachineSelectionStrategy` | Gate name, consecutive failure count, error detail |
 | `hitl_escalation` | `SessionRunner` | Reason (stuck gate or explicit escalation) |
-
-*Magentic*
-
-| Event | Emitter | Payload |
-|---|---|---|
-| `magentic_plan` | `MagenticOrchestrator` | Plan text |
-| `magentic_replan` | `MagenticOrchestrator` | Round index, stall count, replan reason |
-| `magentic_complete` | `MagenticOrchestrator` | Round count, final answer excerpt |
-
-*Adversarial*
-
-| Event | Emitter | Payload |
-|---|---|---|
-| `adversarial_stage_start` | `AdversarialOrchestrator` | Stage index, label, generator agent, critic agent |
-| `adversarial_stage_pass` | `AdversarialOrchestrator` | Stage index, label, round at which the critic approved |
-| `adversarial_stage_timeout` | `AdversarialOrchestrator` | Stage index, label, rounds exhausted (artifact promoted without approval) |
-| `adversarial_complete` | `AdversarialOrchestrator` | Total stage count |
 
 *Tools and infrastructure*
 
@@ -728,25 +576,7 @@ Event consumers may inject messages, trigger external systems, or enforce additi
 
 ---
 
-## 16. DevUI
-
-`DevUIServer` is a lightweight ASP.NET Core server (started inline via `WebApplication.CreateSlimBuilder`) that provides real-time session visualization in a browser.
-
-**Endpoints:**
-- `GET /` — self-contained HTML page (inline in `DevUIHtml.cs`)
-- `GET /api/stream` — Server-Sent Events stream of session events
-
-**Event types:** `session_start`, `agent_starting`, `message` (with agent name, content, token usage, elapsed ms — no cost/pricing, which isn't tracked anywhere in this layer), `session_end`.
-
-**Full-history replay:** New SSE clients receive the complete event history on connect so page refresh always shows the entire session from the beginning.
-
-**Port:** dynamically assigned via Kestrel's `UseUrls("http://localhost:0")` at startup (not `TcpListener`), read back from `_app.Urls.First()`, and printed to the terminal.
-
-**Why we did not use the framework's `Microsoft.Agents.AI.DevUI`:** The framework's DevUI is an API playground for hosted agent services — it requires `AddOpenAIResponses()`, `AddOpenAIConversations()`, and ASP.NET Core hosting, and presents a chat interface over those HTTP endpoints. Fuseraft-cli is a console executable with no hosted agent API. Our DevUI visualizes the streaming event flow of a running orchestration session (agent turns, token usage, phase transitions) — a fundamentally different use case that the framework's DevUI does not address.
-
----
-
-## 17. Microsoft Agent Framework Usage
+## 16. Microsoft Agent Framework Usage
 
 Fuseraft-cli is built on MAF (`Microsoft.Agents.AI`) with optional A2A federation: the client via `Microsoft.Agents.AI.A2A`, and hosting (`fuseraft serve --a2a`) via `Microsoft.Agents.AI.Hosting.A2A.AspNetCore`.
 
@@ -758,7 +588,7 @@ Fuseraft-cli is built on MAF (`Microsoft.Agents.AI`) with optional A2A federatio
 | `OllamaSharp` | `5.4.25` | Replaces the deprecated `Microsoft.Extensions.AI.Ollama` package (frozen at `9.7.0-preview.1`, no GA planned). `OllamaApiClient` implements `IChatClient` directly — no `.AsIChatClient()` adapter required. |
 | `A2A` | `1.0.0-preview2` | Google's open A2A protocol client library. Used by `AgentFactory` for remote agent card discovery. |
 | `Microsoft.Agents.AI.A2A` | `1.22.0-preview.260918.1` | MAF bridge that wraps an A2A `AgentCard` as an `AIAgent`. Provides `A2ACardResolver.GetAIAgentAsync()` used in the remote agent short-circuit path. |
-| `Microsoft.Agents.AI.Hosting.A2A.AspNetCore` | `1.22.0-preview.260918.1` | The server side: `AddA2AServer`/`MapA2AJsonRpc` expose an `AIAgent` as an A2A JSON-RPC endpoint. Used by `ServeA2AHost` (§19). |
+| `Microsoft.Agents.AI.Hosting.A2A.AspNetCore` | `1.22.0-preview.260918.1` | The server side: `AddA2AServer`/`MapA2AJsonRpc` expose an `AIAgent` as an A2A JSON-RPC endpoint. Used by `ServeA2AHost` (§17). |
 | `Anthropic.SDK` | `5.10.0` | Native Claude Messages API client (not a MAF/`Microsoft.Extensions.AI` package). Claude models (`claude-*` model ID prefix, `provider: anthropic`) are routed through this instead of the generic OpenAI-compatible client path — talking to `https://api.anthropic.com` directly is what makes prompt caching available (see `AnthropicPromptCachingChatClient`); Anthropic's own OpenAI-compatible endpoint does not support it. |
 
 **What we use:**
@@ -777,41 +607,25 @@ The `Microsoft.Agents.AI.Workflows` package was dropped with the team-file forma
 
 | MAF Feature | Reason |
 |---|---|
-| `AgentWorkflowBuilder.BuildConcurrent` (Concurrent orchestration) | Fan-out/fan-in via MAF; no per-branch retry loop (the actual incompatibility — see §18); implemented instead at fuseraft level |
+| `AgentWorkflowBuilder.BuildConcurrent` (Concurrent orchestration) | Fan-out/fan-in via MAF; no per-branch retry loop (the actual incompatibility — see §16); implemented instead at fuseraft level |
 | Conditional edge predicates / `SwitchBuilder` | Routing logic lives inside executors (requires retry loop that graph edges cannot provide) |
-| `StatefulExecutor` | `AgentContext` (a fuseraft type, not a MAF one) as a shared context object serves the same purpose without scoped state isolation |
+| `StatefulExecutor` | The session checkpoint (`SessionCheckpoint`, a fuseraft type) holds the run's state; no executor needs scoped state of its own |
 | `AggregatingExecutor` | No incremental aggregation pattern in any current orchestrator |
-| `RequestPort` (external request handling) | Currently unused; a natural fit for Magentic's HITL plan review loop (see below) |
+| `RequestPort` (external request handling) | Currently unused |
 | `CheckpointManager` / `FileSystemJsonCheckpointStore` | Framework layer captures workflow execution state; our layer captures conversation semantics — different problems |
-| `Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` (session-level compaction) | Operate on `ChatMessage`/`CompactionMessageGroup`, not `AgentMessage`/`AgentContext.History` (a different, fuseraft-owned model carrying `TurnIndex`, `Usage`, `IsCompactionSummary`, checkpoint state); neither strategy knows about `HandoffPlugin` routing signals, so `TryPinLastRoutingSignal` (§11) would still need reimplementing on top — see §18 |
-| `GroupChatWorkflowBuilder` | The manager can hold private state via a `GroupChatManager` subclass (the framework's own checkpoint hooks are documented for exactly this — see §18), but `GroupChatHost.TakeTurnAsync` always passes the full canonical history into `SelectNextAgentAsync`/`ShouldTerminateAsync`; it cannot be made to see only a summary. Magentic's two-history model requires exactly that — see §6.2 |
-| `MagenticWorkflowBuilder` | Present in the pinned MAF version (1.16.0) as a purpose-built Magentic-One builder, but its internal `MagenticOrchestrator`/`MagenticManager` feed every manager reasoning call from the same shared `taskContext.ChatHistory` participants see, with no private-context/summarization layer — same defect as `GroupChatWorkflowBuilder`, just Magentic-specific — see §18 |
-| `AgentWorkflowBuilder.CreateHandoffBuilderWith()` (Handoff orchestration) | Mesh routing via auto-injected handoff tool calls; shared history across all participants is incompatible with per-agent `ContextWindow` filtering; autonomous mode (graduated out of experimental as of a version already an ancestor of what we pin) does inject a continuation message and re-invoke the agent when the handoff tool isn't called — see §18 for what that changes and doesn't |
-| `Microsoft.Agents.AI.DevUI` | For hosted agent services with OpenAI-compatible API endpoints; our DevUI serves a different purpose |
-
-**Future opportunity — `RequestPort` for Magentic HITL:** The framework's `RequestPort` is a pause-and-wait-for-external-input primitive: the workflow halts at a `RequestHaltEvent`, the caller calls `SendResponseAsync(response)` to resume. This maps cleanly onto Magentic's plan review loop (currently a polling `IHumanApprovalService` call). Migrating the plan review to `RequestPort` would require `MagenticOrchestrator` to be backed by a MAF workflow rather than a manual loop, which is a non-trivial refactor but architecturally sound.
+| `Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` (session-level compaction) | Operate on `ChatMessage`/`CompactionMessageGroup`, not `AgentMessage`/`SessionCheckpoint.Messages` (a different, fuseraft-owned model carrying `TurnIndex`, `Usage`, `IsCompactionSummary`, checkpoint state); neither strategy knows about `HandoffPlugin` routing signals, so `TryPinLastRoutingSignal` (§11) would still need reimplementing on top — see §17 |
+| `AgentWorkflowBuilder.CreateHandoffBuilderWith()` (Handoff orchestration) | Mesh routing via auto-injected handoff tool calls; shared history across all participants is incompatible with per-agent `ContextWindow` filtering; autonomous mode (graduated out of experimental as of a version already an ancestor of what we pin) does inject a continuation message and re-invoke the agent when the handoff tool isn't called — see §17 for what that changes and doesn't |
 
 ---
 
-## 18. Decisions Against Framework Features
+## 17. Decisions Against Framework Features
 
 > Several entries below discuss `GraphOrchestrator`, which ran on `Microsoft.Agents.AI.Workflows` until the team-file format replaced it with the state machine. They are kept as the record of why the framework's orchestration builders didn't fit.
 
 A summary of explicit decisions **not** to use certain framework capabilities, with rationale.
 
-**`GroupChatWorkflowBuilder` for `MagenticOrchestrator`**
-Rejected. The framework's group chat model passes the same conversation history to both the manager and participants. `MagenticOrchestrator` requires two entirely separate histories: a private manager context (fact-gather, plan, ledger evaluations) and a shared participant context.
-
-**Nuance (checked against source):** a `GroupChatManager` subclass *can* hold private state — the framework's own `OnCheckpointingAsync`/`OnCheckpointRestoredAsync` hooks are documented for persisting "additional state they maintain (e.g., a round-robin cursor or an LLM session)." So it's not literally true that the manager has no way to keep anything private. What's actually forced is narrower but still fatal for our design: `GroupChatHost.TakeTurnAsync` always passes the *full* canonical history into `SelectNextAgentAsync`/`ShouldTerminateAsync` — the manager cannot be given a filtered or summarized view for its own decision-making, only supplement it with private side-state. Our invariant is that the manager's reasoning calls never see raw participant messages at all, only LLM-generated summaries; `GroupChatWorkflowBuilder` cannot express that no matter what the manager subclass holds privately. Forcing it in via `UpdateHistoryAsync` would still require fabricating the manager's history on every call (that hook shapes the *participant* broadcast, not the manager's decision input), which is fragile and defeats the architecture's clarity. The planning phases, stall detection, replan cycles, and HITL plan review also have no equivalent in the framework abstraction.
-
-**`MagenticWorkflowBuilder` for `MagenticOrchestrator`**
-Rejected. This is available in the pinned MAF version — `Microsoft.Agents.AI.Workflows` 1.16.0 (`src/fuseraft.csproj`), which corresponds to upstream tag `dotnet-1.16.0`; `MagenticWorkflowBuilder` was introduced well before that release (upstream commit `ce70ca1a9`). It is a fluent builder purpose-built for Magentic-One orchestration: participants, round/reset/stall limits, `RequirePlanSignoff` human-in-the-loop review via `RequestPort`, prompt overrides, response-language control, and its own checkpoint hooks. Checked against source (`Specialized/Magentic/MagenticOrchestrator.cs`, `MagenticManager.cs`): it has the same defect as `GroupChatWorkflowBuilder` above, just built directly into the Magentic-specific implementation instead of something a manager subclass could theoretically work around. A participant's raw reply is appended straight into the shared `taskContext.ChatHistory` (`ChatHistory.AddRange(messages)`, `MagenticOrchestrator.cs:205`), and that same shared history is passed unfiltered into every manager reasoning call — facts/plan update, progress-ledger evaluation, and final-answer synthesis all invoke the manager agent with `[.. taskContext.ChatHistory, ...]` (`MagenticManager.cs:45`, `:75`, `:111`). There is no private-manager-context or summarization layer standing between raw participant dialogue and the manager's reasoning. Adopting it would mean giving up the two-history invariant (§6.2) that makes our design Magentic-style in the first place, plus losing the governance middleware, `ISessionStore` checkpointing, and `RepositoryKnowledgeStore` observation hooks that wrap our manual loop.
-
 **MAF framework checkpointing (`CheckpointManager`, `FileSystemJsonCheckpointStore`)**
-Rejected as a replacement for `ISessionStore`. The framework's `Checkpoint` type captures MAF runtime execution state (executor queues, edge state, workflow topology). Our `SessionCheckpoint` captures conversation semantics (agent messages, token usage, cost, Magentic loop state). They operate at different layers of abstraction and solve different problems. Framework checkpointing applies only to `GraphOrchestrator` and would not help `AgentOrchestrator` or `MagenticOrchestrator` at all. Sub-turn recovery (the only benefit the framework layer would add to `GraphOrchestrator`) is not a practical concern given our turns are already fine-grained checkpointed at the conversation level.
-
-**`Microsoft.Agents.AI.DevUI`**
-Rejected as a replacement for our `DevUIServer`. The framework's DevUI is designed for hosted ASP.NET Core services exposing OpenAI-compatible Responses and Conversations API endpoints. It presents a chat interface over those endpoints. Fuseraft-cli is a console executable — it has no hosted agent API to point the DevUI at. Our `DevUIServer` visualizes the real-time streaming event flow of a running orchestration session, which is a different problem the framework's DevUI does not address.
+Rejected as a replacement for `ISessionStore`. The framework's `Checkpoint` type captures MAF runtime execution state (executor queues, edge state, workflow topology). Our `SessionCheckpoint` captures conversation semantics (agent messages, token usage, cost, state-machine position). They operate at different layers of abstraction and solve different problems. Framework checkpointing applies only to `GraphOrchestrator` and would not help `AgentOrchestrator` at all. Sub-turn recovery (the only benefit the framework layer would add to `GraphOrchestrator`) is not a practical concern given our turns are already fine-grained checkpointed at the conversation level.
 
 **`Microsoft.Agents.AI.Compaction.TruncationCompactionStrategy` / `SummarizationCompactionStrategy` for session-level compaction**
 Not adopted for `ConversationCompactor` (§11). Both strategies operate on `Microsoft.Extensions.AI.ChatMessage`, indexed into atomic `CompactionMessageGroup`s via `CompactionMessageIndex` — the raw per-call chat-client message list. That's the layer `ToolResultCompactionStrategy` already lives at (`AgentContextCompactionFilters.KeepLastToolPairs`), which is why that strategy was adopted and these were not. `ConversationCompactor` operates one layer up, on fuseraft's own `AgentMessage`/`AgentContext.History` — a persisted, cross-turn model carrying `TurnIndex`, `AgentName`, `Usage`, `ToolCalls`, `IsCompactionSummary`, and checkpoint state with no equivalent in MAF's `ChatMessage`/`CompactionMessageGroup` world. Adopting either strategy here would require converting `AgentMessage` to `ChatMessage` and back, reattaching all of that metadata.
@@ -844,18 +658,15 @@ Not adopted as the parallelism primitive. MAF's `BuildConcurrent` fans out to a 
 
 The actual incompatibility is **retry semantics**. MAF concurrent branches fire once. When a parallel agent fails to emit its routing keyword, the `CorrectionEngine` must inject a correction message and re-invoke the agent. That loop must live inside the branch's executor, not at the graph-edge level. The concurrent builder has no built-in retry path — this is the reason we didn't adopt it, on its own, without needing the shared-history argument.
 
-**What we do instead.** Parallel node execution is implemented entirely within `GraphOrchestrator`:
+**What we do instead.** `GraphOrchestrator` forked the history per branch and ran a correction loop inside each one. It is gone; today a parallel `to` or an `each` edge runs in the state machine (`StateMachineSelectionStrategy.TrySelectParallelAsync` and the parallel branch in `AgentOrchestrator`):
 
-- Nodes marked `Parallel: true` in the graph config participate in a fan-out group. When the source agent emits the group's trigger keyword, `GraphOrchestrator.RunNodeExecutorAsync` forks the `AgentContext` via `ForkContext` — creating isolated `History` snapshots that share only the `MessageSink` (already `SingleWriter = false`).
-- Each parallel worker runs `RunParallelNodeAsync` — a full correction-retry loop identical to `RunNodeExecutorAsync` but without MAF routing calls. Workers run concurrently via `Task.WhenAll`.
-- After all workers complete, `MergeParallelContexts` appends each worker's post-fork messages to the parent history under a labelled section header, aggregates token counts, and takes the maximum turn index.
-- The source node's executor then calls `wfCtx.SendMessageAsync` to the merge-target node, which was registered in the MAF DAG via a bridging edge during `BuildPhaseWorkflow`.
-
-This preserves the full correction-loop guarantee for each parallel branch while keeping parallel execution transparent to the MAF workflow layer.
+- Each branch agent runs one turn, concurrently, on its own snapshot of the shared history (an `each` edge caps how many run at once with `maxConcurrency`).
+- `MergeEngine` combines their outputs by the edge's `merge` strategy and appends the result to the shared history.
+- The `join` agent then runs, and the gates on its own edges check the combined work. A branch doesn't hand off, so there is no per-branch gate to retry against.
 
 ---
 
-## 19. The `fuseraft serve` Daemon
+## 18. The `fuseraft serve` Daemon
 
 Every other entry point in this document — `run`, `repl`, `schedule run` — builds an orchestrator, drives it to completion (or one interactive session), and exits. `serve` (`src/Cli/Serve/ServeHost.cs`) is the one long-lived process: it builds the orchestrator once and stays resident, waiting for a human or another agent to dispatch work into it, going idle again between tasks.
 
@@ -864,10 +675,10 @@ Every other entry point in this document — `run`, `repl`, `schedule run` — b
 **Serialized task queue is the idle mode.** `ServeTaskQueue` wraps a `Channel<ServeTaskRequest>`; `dispatch_task` enqueues and returns immediately with a session ID, and a single worker loop (`ServeHost.WorkerLoopAsync`) drains it one task at a time. This isn't a throughput choice — every orchestrator in this codebase assumes one shared, mutable `List<ChatMessage>` history (§6.1); running two tasks concurrently against the same orchestrator instance would violate that invariant. Blocking on an empty channel *is* the idle state. Each dequeued task gets a fresh `SessionCheckpoint` and a new `SessionRunner` (cheap — matches how `RunCommand` already treats `SessionRunner` as per-invocation), with the shared orchestrator/compactor re-stamped via `SetSessionId`/`SetStructuredTask` exactly as `RunCommand` does for a fresh session. The session-*scoped* collaborators built once inside `BuildAsync` (`SessionReadCache`, `ToolResultArtifactStore`, `SessionContextPlugin`) aren't rebuilt per task — that would mean rebuilding the whole orchestrator — but `OrchestratorBuilder` hands back a `RebindSessionScopedState` closure over their shared instances that `ProcessTaskAsync` calls with the new session ID before every task, so each one still ends up scoped to the task actually running instead of staying permanently bound to whatever session ID (or none) was current at daemon startup.
 
 **Two front doors, one queue.** Both funnel into the same `ServeTaskQueue`:
-- **MCP over streamable HTTP** (`ServeMcpTools`, hosted via `ModelContextProtocol.AspNetCore`'s `WithHttpTransport()`/`MapMcp()` inside a Kestrel `WebApplication`, the same in-process hosting shape `DevUIServer` already uses) — `dispatch_task`/`get_status`/`get_result`, for other agents. HTTP rather than stdio deliberately: an MCP stdio server is spawned per-caller as a child process and dies with that caller's connection, which is the opposite of "stays resident between callers." The port defaults to `FuseraftPaths.DefaultDaemonHttpPort` — deterministically derived from the project slug the same way `DaemonSocketPath` is — rather than one hardcoded number for every project, so two daemons for two different projects started with no flags don't fail with an address-in-use error against each other; `--http-port` still pins a specific one.
+- **MCP over streamable HTTP** (`ServeMcpTools`, hosted via `ModelContextProtocol.AspNetCore`'s `WithHttpTransport()`/`MapMcp()` inside a Kestrel `WebApplication`) — `dispatch_task`/`get_status`/`get_result`, for other agents. HTTP rather than stdio deliberately: an MCP stdio server is spawned per-caller as a child process and dies with that caller's connection, which is the opposite of "stays resident between callers." The port defaults to `FuseraftPaths.DefaultDaemonHttpPort` — deterministically derived from the project slug the same way `DaemonSocketPath` is — rather than one hardcoded number for every project, so two daemons for two different projects started with no flags don't fail with an address-in-use error against each other; `--http-port` still pins a specific one.
 - **A Unix domain socket** (`ServeSocketListener`) for `fuseraft attach` — a human front door reusing the REPL's VS Code JSON-bridge protocol (`ReplStdinPump` verbatim; a per-connection sibling of `ReplJsonBridge`, since that class's output writer is a process-wide static). Any number of clients may attach concurrently. The socket lives at `FuseraftPaths.DaemonSocketPath` — a short hash of the project slug in a flat `~/.fuseraft/run/` directory, deliberately *not* the `{project_slug}`-templated path every other per-project artifact uses, because AF_UNIX paths are capped at 108 bytes on Linux and a full absolute-path-derived slug can easily exceed that for a nested project directory.
 
-**Approval routing — broadcast vs. origin-targeted, attended vs. unattended.** `ServeHumanApprovalService` is constructed before `BuildAsync` (it's one of that call's own parameters — see §5) and passed with `hitlMode: true` unconditionally, which is what wires the mutating-action approval closures into the sandboxed plugins at all (`OrchestratorBuilder.ResolveSecurityConfig` only wires `shellApprover`/`toolActionApprover`/`fileWriteApprover` when `hitlMode && humanApprovalService is not null`). `SessionRunner.RunAsync`'s own per-call `hitlMode` — the "pause after every turn" loop — is deliberately always `false` for dispatched tasks; a daemon task runs straight through rather than stopping after every message for a prompt nobody may be present to answer. The service holds two independent things: a broadcast list of every attached connection, and a single "current task origin" pointer set by `ServeHost.ProcessTaskAsync` right before (and cleared right after) invoking the orchestrator for one task, mirroring the existing per-task `SetSessionId` re-stamping. Live progress (`AgentStarting`/`ToolCalling`/`TokenBudgetWarning` — the same events `DevUIServer` consumes) is forwarded to *every* attached connection via `BroadcastEvent`, subscribed and unsubscribed per task in `ServeHost` (not once at startup — the same orchestrator instance is reused across every task for the daemon's lifetime, so a startup-only subscription would multiply on every dispatch). The three mutating-action gates, plus `PromptRouteApprovalAsync` (gating `RequireHumanApproval` route/edge decisions the same way, rather than always auto-approving), go only to the *current task's origin* — a bystander connection that's merely attached is never asked to approve a task it didn't dispatch. Each gate's emit-then-read round-trip against a sink is serialized behind a semaphore in `ServeHumanApprovalService`: `IServeAttachSink`'s wire protocol has no per-request correlation ID, which only stayed safe once orchestrators that can run agent branches concurrently within one task (`ScatterGatherOrchestrator`, `MapReduceOrchestrator`, both via `Task.WhenAll`) started calling these gates from more than one branch at a time — without the lock, two concurrent round-trips could deliver one branch's answer to a different branch's pending action. A task with no origin (dispatched over MCP, or whose dispatching connection has since disconnected) falls through to the unattended policy: **deny by default** rather than auto-approving like `NonInteractiveHumanApprovalService`'s CI-oriented default, matching the project's existing default-deny precedents (`.env` denied by default, `--yolo` required to open the sandbox) rather than the "an operator launched this and chose not to babysit it" CI case. `--unattended-policy allow` opts back into auto-approve. Critically, this unattended fallback still applies even when other connections are attached and idle — attaching does not retroactively make a bystander an approver for work they didn't ask for (live-verified: an MCP-dispatched shell command was denied with two humans attached and watching, neither of whom saw an approval prompt for it).
+**Approval routing — broadcast vs. origin-targeted, attended vs. unattended.** `ServeHumanApprovalService` is constructed before `BuildAsync` (it's one of that call's own parameters — see §5) and passed with `hitlMode: true` unconditionally, which is what wires the mutating-action approval closures into the sandboxed plugins at all (`OrchestratorBuilder.ResolveSecurityConfig` only wires `shellApprover`/`toolActionApprover`/`fileWriteApprover` when `hitlMode && humanApprovalService is not null`). `SessionRunner.RunAsync`'s own per-call `hitlMode` — the "pause after every turn" loop — is deliberately always `false` for dispatched tasks; a daemon task runs straight through rather than stopping after every message for a prompt nobody may be present to answer. The service holds two independent things: a broadcast list of every attached connection, and a single "current task origin" pointer set by `ServeHost.ProcessTaskAsync` right before (and cleared right after) invoking the orchestrator for one task, mirroring the existing per-task `SetSessionId` re-stamping. Live progress (`AgentStarting`/`ToolCalling`/`TokenBudgetWarning`) is forwarded to *every* attached connection via `BroadcastEvent`, subscribed and unsubscribed per task in `ServeHost` (not once at startup — the same orchestrator instance is reused across every task for the daemon's lifetime, so a startup-only subscription would multiply on every dispatch). The three mutating-action gates, plus `PromptRouteApprovalAsync` (gating `RequireHumanApproval` route/edge decisions the same way, rather than always auto-approving), go only to the *current task's origin* — a bystander connection that's merely attached is never asked to approve a task it didn't dispatch. Each gate's emit-then-read round-trip against a sink is serialized behind a semaphore in `ServeHumanApprovalService`: `IServeAttachSink`'s wire protocol has no per-request correlation ID, which only stayed safe once orchestrators that can run agent branches concurrently within one task (a steps flow's parallel and fan-out branches, via `Task.WhenAll`) started calling these gates from more than one branch at a time — without the lock, two concurrent round-trips could deliver one branch's answer to a different branch's pending action. A task with no origin (dispatched over MCP, or whose dispatching connection has since disconnected) falls through to the unattended policy: **deny by default** rather than auto-approving like `NonInteractiveHumanApprovalService`'s CI-oriented default, matching the project's existing default-deny precedents (`.env` denied by default, `--yolo` required to open the sandbox) rather than the "an operator launched this and chose not to babysit it" CI case. `--unattended-policy allow` opts back into auto-approve. Critically, this unattended fallback still applies even when other connections are attached and idle — attaching does not retroactively make a bystander an approver for work they didn't ask for (live-verified: an MCP-dispatched shell command was denied with two humans attached and watching, neither of whom saw an approval prompt for it).
 
 **Queue position.** `ServeTaskQueue.GetQueuePosition` counts tasks ahead of a given one (running, plus earlier-queued still-`Queued` records by `CreatedAt`), returning `null` once it's no longer queued. Surfaced in `dispatch_task`/`get_status` (`ServeMcpTools`) and the attach socket's `queued` acknowledgement.
 

@@ -44,7 +44,7 @@ public sealed class FuseraftPathsHomeOverrideTests : IDisposable
     {
         var overridePath = Path.Combine(Path.GetTempPath(), "fuseraft-share-test");
         Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, overridePath);
-        Assert.Equal(Path.Combine(overridePath, "config"), FuseraftPaths.GlobalConfig);
+        Assert.Equal(Path.Combine(overridePath, "settings.json"), FuseraftPaths.GlobalConfig);
         Assert.Equal(Path.Combine(overridePath, "sessions"), FuseraftPaths.GlobalSessions);
     }
 

@@ -1,5 +1,6 @@
 using System.Net;
 using fuseraft.Core.Models.Agents;
+using A2A;
 using fuseraft.Infrastructure.Agents;
 
 namespace FuseraftCli.Tests;
@@ -102,4 +103,52 @@ public sealed class RemoteAgentHttpClientTests
         Url     = url,
         Headers = headers.ToDictionary(h => h.Name, h => h.Value),
     };
+
+    [Theory]
+    [InlineData("agents.example.com", true)]
+    [InlineData("agents.example.com:8443", true)]
+    [InlineData("10.0.0.5", true)]
+    [InlineData("::1", true)]
+    [InlineData("[::1]:8443", true)]
+    [InlineData("https://agents.example.com", false)]
+    [InlineData("agents.example.com/a2a", false)]
+    [InlineData("*.example.com", false)]
+    [InlineData("user@agents.example.com", false)]
+    [InlineData("agents.example.com:0", false)]
+    [InlineData("agents.example.com:99999", false)]
+    [InlineData(" agents.example.com", false)]
+    [InlineData("", false)]
+    public void IsHostEntry_AcceptsOnlyAHostWithAnOptionalPort(string entry, bool valid) =>
+        Assert.Equal(valid, RemoteAgentHttpClient.IsHostEntry(entry));
+
+    [Theory]
+    [InlineData("http://localhost:8080/Dev", true)]
+    [InlineData("https://agents.example.com/Dev", false)]
+    public void CardMayUseHttp_OnlyWhenTheUrlIsHttp(string url, bool http) =>
+        Assert.Equal(http, RemoteAgentHttpClient.CardMayUseHttp(new RemoteAgentConfig { Url = url }));
+
+    // MAF checks each card address against these hosts; an IPv6 url must give a host it can parse.
+    [Theory]
+    [InlineData("https://agents.example.com:8443/Dev", "https://agents.example.com:9443/Dev", true)]
+    [InlineData("https://agents.example.com/Dev", "https://elsewhere.example.com/Dev", false)]
+    [InlineData("https://agents.example.com/Dev", "https://api.example.com/Dev", true)]
+    [InlineData("http://[::1]:9000/Dev", "http://[::1]:9000/Dev", true)]
+    [InlineData("https://agents.example.com/Dev", "http://agents.example.com/Dev", false)]
+    public void CardHosts_AllowTheUrlsHostAndTheListedOnes(string url, string cardAddress, bool allowed)
+    {
+        var config = new RemoteAgentConfig { Url = url, AllowedHosts = ["api.example.com"] };
+#pragma warning disable MAAI001
+        var options = new Microsoft.Agents.AI.A2A.A2AAgentOptions { AllowAgentCardHostsInsecureHttp = RemoteAgentHttpClient.CardMayUseHttp(config) };
+#pragma warning restore MAAI001
+        var card = new AgentCard
+        {
+            Name = "Dev", Description = "d", Version = "1",
+            SupportedInterfaces = [new() { Url = cardAddress, ProtocolBinding = "JSONRPC", ProtocolVersion = "1.0" }],
+        };
+
+        var make = () => card.AsAIAgent(RemoteAgentHttpClient.CardHosts(config), options);
+
+        if (allowed) Assert.NotNull(make());
+        else Assert.Throws<InvalidOperationException>(make);
+    }
 }

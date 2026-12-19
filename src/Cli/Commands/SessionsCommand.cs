@@ -43,6 +43,14 @@ public sealed class SessionsSettings : CommandSettings
     [Description("List REPL chats instead of orchestration sessions.")]
     public bool Repl { get; set; }
 
+    [CommandOption("--export <id>")]
+    [Description("Write one REPL chat as Markdown: every message, and each tool call with its arguments and the start of its result. To stdout unless --output is given.")]
+    public string? Export { get; set; }
+
+    [CommandOption("-o|--output <file>")]
+    [Description("With --export: the file to write instead of stdout.")]
+    public string? Output { get; set; }
+
     [CommandOption("--json")]
     [Description("Print one JSON object to stdout instead of a table (see docs/protocol.md). Listing only.")]
     public bool Json { get; set; }
@@ -57,6 +65,22 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
     {
         if (settings.Json && (settings.Prune || settings.Cleanup || settings.Delete is not null))
             return WireProtocol.WriteError("--json applies only to listing sessions, not --prune, --cleanup, or --delete.");
+
+        if (settings.Output is not null && settings.Export is null)
+        {
+            Console.Error.WriteLine("--output goes with --export.");
+            return 1;
+        }
+
+        if (settings.Export is { } exportId)
+        {
+            if (settings.Json || settings.Show is not null || settings.Repl || settings.Prune || settings.Cleanup || settings.Delete is not null)
+            {
+                Console.Error.WriteLine("--export can't be combined with --json, --show, --repl, --prune, --cleanup, or --delete.");
+                return 1;
+            }
+            return await ExportReplAsync(exportId, settings.Output, cancellationToken);
+        }
 
         if (settings.Show is { } showId)
         {
@@ -262,6 +286,35 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
     {
         try { return await sessionStore.LoadAsync(sessionId, ct); }
         catch (ArgumentException) { return null; }
+    }
+
+    // On stderr, so a caller reading the Markdown from stdout never mistakes an error for a transcript.
+    private static async Task<int> ExportReplAsync(string sessionId, string? output, CancellationToken ct)
+    {
+        // The ID names a file in the sessions directory, so nothing that could lead out of it is taken.
+        if (sessionId.Length == 0 || !sessionId.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
+        {
+            Console.Error.WriteLine($"Not a chat ID: {sessionId}");
+            return 1;
+        }
+        var chat = await ReplSessionSnapshot.LoadAsync(sessionId, ct);
+        if (chat is null)
+        {
+            Console.Error.WriteLine($"REPL chat not found: {sessionId}");
+            return 1;
+        }
+        var markdown = Repl.ReplTranscriptExport.Render(chat.RestoreHistory(), chat.ModelId, chat.SessionId, chat.Cwd, DateTimeOffset.Now,
+            chat.Title ?? chat.AutoTitle);
+        if (output is not null)
+        {
+            Repl.ReplTranscriptExport.Save(output, markdown);
+            Console.Error.WriteLine($"Transcript saved to {Path.GetFullPath(output)}");
+            return 0;
+        }
+        // Raw UTF-8, not through Console.Out, whose encoding follows the console's code page.
+        await using var stdout = Console.OpenStandardOutput();
+        await stdout.WriteAsync(System.Text.Encoding.UTF8.GetBytes(markdown), ct);
+        return 0;
     }
 
     private static async Task<int> ListReplAsync(SessionsSettings settings, CancellationToken ct)

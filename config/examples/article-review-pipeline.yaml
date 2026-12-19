@@ -5,6 +5,7 @@
 ## Run:      fuseraft run --config config/examples/article-review-pipeline.yaml "Your task"
 ## Validate: fuseraft validate config/examples/article-review-pipeline.yaml
 
+version: 1
 team: ArticleReviewPipeline
 description: Writer drafts an article, Editor approves or sends it back, Publisher saves it.
 

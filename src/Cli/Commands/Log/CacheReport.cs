@@ -28,11 +28,12 @@ internal sealed class CacheReport
     internal const string History      = "history rewritten";
     internal const string StaleDrop    = "stale-read drop";
     internal const string InTurnTrim   = "in-turn trim";
+    internal const string UserDrop     = "/context drop";
     internal const string Overflow     = "overflow retry";
     internal const string Tools        = "tools changed";
 
     private static readonly string[] Order =
-        [FirstRequest, Idle, Unchanged, Compaction, HistoryTrim, History, StaleDrop, InTurnTrim, Overflow, Tools];
+        [FirstRequest, Idle, Unchanged, Compaction, HistoryTrim, History, StaleDrop, UserDrop, InTurnTrim, Overflow, Tools];
 
     public string? Session { get; private set; }
     public string? Model { get; private set; }
@@ -149,6 +150,7 @@ internal sealed class CacheReport
         "tools"         => Tools,
         "stale_drop"    => StaleDrop,
         "in_turn_trim"  => InTurnTrim,
+        "user_drop"     => UserDrop,
         "overflow_trim" => Overflow,
         "history"       => compacted ? Compaction : trimmed ? HistoryTrim : History,
         _ when previousCount == 0 => FirstRequest,

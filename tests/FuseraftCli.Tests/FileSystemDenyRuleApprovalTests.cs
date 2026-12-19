@@ -73,6 +73,14 @@ public sealed class FileSystemDenyRuleApprovalTests : IDisposable
     }
 
     [Theory, MemberData(nameof(ProtectedFiles))]
+    public async Task InspectFile_OfAProtectedFile_IsDenied_AndNeverEscalatedToAPrompt(string relative)
+    {
+        var path = Write(relative);
+
+        AssertDeniedWithoutAsking(await _ops.InspectFileAsync(path));
+    }
+
+    [Theory, MemberData(nameof(ProtectedFiles))]
     public async Task WriteFile_OverAProtectedFile_IsDenied_AndTheFileIsUntouched(string relative)
     {
         var path = Write(relative);

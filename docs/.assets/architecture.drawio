@@ -14,7 +14,7 @@
         </mxCell>
 
         <!-- ===================== BAND BACKGROUNDS ===================== -->
-        <mxCell id="bandAgents" value="Agents &amp; Flow  (a steps flow shown; magentic / adversarial / mapreduce / scattergather patterns are the alternatives)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacingLeft=14;spacingTop=8;fontSize=13;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="bandAgents" value="Agents &amp; Flow  (a steps flow)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;align=left;spacingLeft=14;spacingTop=8;fontSize=13;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="20" y="60" width="1610" height="150" as="geometry" />
         </mxCell>
 
