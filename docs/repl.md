@@ -73,9 +73,13 @@ Unless `--no-tools` is passed, the model gets a curated core toolset by default:
 | Session | `repl_session_get_context_status` — how much of the context budget is used |
 | Skills | `load_skill` / `run_skill_script`, when [skills](#skills) are installed |
 
-Rarer or destructive operations (`delete_directory`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.
+Rarer or destructive operations (`delete_directory`, `git_push`, `shell_run_background`, ...) are opt-in via `--plugins Extended`, and `Documents` (read PDFs and Office files, write Word, Excel and PowerPoint files), `Http` and a few session-scoping plugins are opt-in the same way — kept out of the default set so every request's tool schema stays small. See [CLI Reference — Built-in tools](cli-reference.md#fuseraft-repl) for the full lists, or [Plugins](plugins.md) for what each tool actually does.
 
 Run `/tools` at any time to see what's active right now.
+
+### Work that isn't code: `--profile work`
+
+`fuseraft repl --profile work` makes the chat an assistant for documents, spreadsheets, presentations, research and files, for people who may not write code. It plans with the to-do list in plain words, reads the PDFs and Office files you give it, and hands back real files: `write_docx` for reports and letters, `write_xlsx` for anything with numbers (totals as formulas, so they stay right when edited), `write_pptx` for slides. `Documents` and `Http` start on, `Git` starts off, and the same approvals and sandbox apply. A resumed chat keeps its profile. Added in v1.50.0.
 
 When the model asks for several tools in one response, the read-only ones run at the same time: searches, git reads, `subagent_explore` / `subagent_locate`, `http_get`, and MCP tools their server marks read-only. File reads take turns with each other but overlap the rest. Anything that can change something (a write, a shell command, a commit, a tool fuseraft can't vouch for) waits for every call before it, and the calls after it wait for it, so the model's order still holds. Approval prompts are asked one at a time, and shell commands from explorations running side by side never overlap.
 

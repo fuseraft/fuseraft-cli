@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using fuseraft.Infrastructure.Plugins;
 using Microsoft.Extensions.AI;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Core;
@@ -124,6 +125,43 @@ public sealed class ReplTurnBridgeEventsTests : IDisposable
         Assert.Equal(1, change.GetProperty("removed").GetInt32());
         Assert.Equal("call-1", change.GetProperty("id").GetString());
         Assert.Equal(JsonValueKind.Null, change.GetProperty("newText").ValueKind);
+    }
+
+    [Fact]
+    public async Task TodoWrite_SendsTheWholeList()
+    {
+        var ctx = NewContext(new ScriptedChatClient(
+        [
+            Update(new FunctionCallContent("call-1", "todo_write", new Dictionary<string, object?>())),
+            Update(new FunctionResultContent("call-1", "Todo list updated.")),
+            Update(new TextContent("Planned.")),
+        ]));
+        ctx.Todo = new TodoPlugin();
+        ctx.Todo.Restore([new TodoItem { Content = "Read the receipts", Status = "in_progress" }, new TodoItem { Content = "Build the sheet" }]);
+
+        await RunTurnAsync(ctx);
+
+        var items = Assert.Single(Events("todo")).GetProperty("items").EnumerateArray().ToList();
+        Assert.Equal(2, items.Count);
+        Assert.Equal("Read the receipts", items[0].GetProperty("content").GetString());
+        Assert.Equal("in_progress", items[0].GetProperty("status").GetString());
+        Assert.Equal("pending", items[1].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task AFailedTodoWrite_SendsNoList()
+    {
+        var ctx = NewContext(new ScriptedChatClient(
+        [
+            Update(new FunctionCallContent("call-1", "todo_write", new Dictionary<string, object?>())),
+            Update(new FunctionResultContent("call-1", "x") { Exception = new InvalidOperationException("bad list") }),
+            Update(new TextContent("Oops.")),
+        ]));
+        ctx.Todo = new TodoPlugin();
+
+        await RunTurnAsync(ctx);
+
+        Assert.Empty(Events("todo"));
     }
 
     [Fact]

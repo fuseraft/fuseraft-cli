@@ -250,6 +250,7 @@ fuseraft repl [options]
 | `--sandbox-network` | off | Give the shell container a network. Needs `--sandbox container`. |
 | `--sandbox-image <IMAGE>` | the dev container's image, else a general one | Image for the shell container. Needs `--sandbox container`. |
 | `--bot <name>` | — | Run as one of this project's [bots](bots.md): its instructions, goal, notes and tools are added, its approvals are its own (your saved `repl.yolo` and `repl.approvalPolicy` don't apply), and the session is recorded as the bot's. `fuseraft bot chat` runs this, resuming the bot's session. |
+| `--profile <name>` | `coding` | What the chat is for. `coding`: the coding and research assistant. `work`: an assistant for documents, spreadsheets, presentations, research and files, for people who may not write code. It plans in plain words with the to-do list, talks without jargon, and writes real Word, Excel and PowerPoint files; the `Documents` and `Http` plugins start on and `Git` starts off. A resumed chat keeps its profile unless you pass another. Can't be combined with `--bot`. Added in v1.50.0. |
 | `--include <dir>` | — | Add an additional allowed root directory alongside the launch directory, for a session spanning more than one project tree. Repeatable (`--include ../shared-lib --include ../other-service`). Shown in the startup banner as `Included:` and listed for the model in its system prompt. Ignored (with a warning) under `--yolo`, since there's no sandbox to add to. See [Filesystem sandbox](security.md#filesystem-sandbox) for how a path outside every allowed root is handled — a HITL grant on demand, not just a hard error. |
 
 A `repl.*` default from `fuseraft settings` only ever *adds* to what a flag for this invocation already requests — e.g. `repl.noBanner: true` can't be un-set from the command line; there's no `--banner` flag to force it back on for one run.
@@ -331,6 +332,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Plugin | Tools |
 |--------|-------|
 | `Extended` | The rarer/destructive half of FileSystem, Shell, and Git: `delete_directory`, `copy_file`, `set_permissions`, `save_file_summary`, `list_directory`; `shell_get_session_temp_dir`, `shell_run_background`, `shell_get_job_status`, `shell_get_job_output`, `shell_kill_job`; `git_checkout`, `git_create_branch`, `git_init`, `git_is_inside_work_tree`, `git_is_repo_root`, `git_push`, `git_pull`, `git_stash`, `git_stash_pop`, `git_reset`, `git_rebase`. |
+| `Documents` | `document_extract_text`, `document_get_info`, `document_list_sheets`, `document_get_sheet` (read PDF, Word, PowerPoint and Excel files); `write_docx` (a Word document from Markdown), `write_xlsx` (a workbook from rows, with column formats such as currency and percent, dates and `=` formulas), `write_pptx` (a 16:9 deck from titles and bullets). A write is approved like `write_file`, showing the document's text before and after, and needs nothing installed. On in `--profile work`. Added in v1.50.0. |
 | `Http` | `http_get`, `http_post`, ... |
 | `Changes` | `changes_read`, `changes_read_latest` |
 | `Chatroom` | `chatroom_send`, `chatroom_read` |

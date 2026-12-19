@@ -62,7 +62,7 @@ public sealed class ReplSettings : CommandSettings
     public FlagValue<string>? Resume { get; set; }
 
     [CommandOption("--plugins <LIST>")]
-    [Description("Turn on extra tools, comma-separated: Extended, Http, Scratchpad, Changes, SessionContext, Chatroom.")]
+    [Description("Turn on extra tools, comma-separated: Extended, Documents, Http, Scratchpad, Changes, SessionContext, Chatroom.")]
     public string? Plugins { get; set; }
 
     // Program.cs pre-parses --vscode; it is declared so Spectre accepts it, and hidden because only the VS Code extension passes it.
@@ -94,6 +94,10 @@ public sealed class ReplSettings : CommandSettings
     [Description("Run as one of this project's bots (.fuseraft/bots/<name>.md): its instructions, goal, notes and tools, resuming its session. fuseraft bot chat <name> does this for you.")]
     public string? Bot { get; set; }
 
+    [CommandOption("--profile <NAME>")]
+    [Description("What the chat is for: coding (the default) or work, for documents, spreadsheets, research and files. A resumed chat keeps its profile.")]
+    public string? Profile { get; set; }
+
     [CommandOption("--include <DIR>")]
     [Description("Let the model use another folder besides this one. Repeat it for more folders.")]
     public string[]? Include { get; set; }
@@ -109,7 +113,7 @@ public sealed class ReplSettings : CommandSettings
 public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<ReplSettings>
 {
     // The bridge's handshake: the first event a client sees, and the one carrying the protocol version.
-    internal static object ReadyEvent(string sessionId, string modelId, string? title, string? autoTitle, string? bot = null) => new
+    internal static object ReadyEvent(string sessionId, string modelId, string? title, string? autoTitle, string? bot = null, string? profile = null) => new
     {
         type            = "ready",
         protocolVersion = WireProtocol.Version,
@@ -118,6 +122,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         title,
         autoTitle,
         bot,
+        profile         = profile ?? ReplProfile.Coding,
         midTurnCommands = ReplCommands.MidTurnCommands,
         commands        = ReplCommands.HostCommands,
     };
@@ -267,6 +272,18 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             }
             EnterSessionDirectory(snapshot.Cwd, jsonMode);
         }
+
+        // A resumed chat keeps the profile it started with unless --profile names another.
+        if (!ReplProfile.TryParse(settings.Profile, out var flagProfile) || (settings.Profile is not null && !string.IsNullOrWhiteSpace(settings.Bot)))
+        {
+            var msg = settings.Bot is not null && ReplProfile.TryParse(settings.Profile, out _)
+                ? "--profile can't be combined with --bot: a bot's file sets its instructions and tools."
+                : $"Unknown profile '{settings.Profile}'. Use one of: {string.Join(", ", ReplProfile.Names)}.";
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = msg });
+            else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(msg)}[/]");
+            return 1;
+        }
+        var profile = settings.Profile is not null ? flagProfile : snapshot?.Profile;
 
         ReplBotMode? botMode = null;
         using var botLock = new ReplBotMode.LockHolder();
@@ -439,7 +456,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // `noBanner: true` can't be un-set from the command line, matching how --plugins
         // and --no-banner behave everywhere else (flags enable, they don't disable a default).
         // A project's approved repl.plugins start on like --plugins.
-        var startPlugins   = new HashSet<string>(settings.EnabledPlugins.Concat(project.Plugins), StringComparer.OrdinalIgnoreCase);
+        var startPlugins   = new HashSet<string>(settings.EnabledPlugins.Concat(project.Plugins).Concat(ReplProfile.Plugins(profile)), StringComparer.OrdinalIgnoreCase);
         var enabledPlugins = new HashSet<string>(startPlugins, StringComparer.OrdinalIgnoreCase);
         if (userCfg?.Repl?.Plugins is { Count: > 0 } cfgPlugins)
             enabledPlugins.UnionWith(cfgPlugins);
@@ -798,6 +815,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // mid-chat; ReplToolState.Defaults leaves off the ones neither repl.plugins nor --plugins names. Their
             // constructors only record paths, and the system prompt's folder map names only those on from the start.
             toolsByCategory["Http"] = PluginRegistry.GetFunctionsFromObject(new HttpPlugin(approveToolAction("Http"))).ToList();
+            toolsByCategory["Documents"] = [
+                .. PluginRegistry.GetFunctionsFromObject(new DocumentPlugin(sandboxRoot, fsDenyPatterns)),
+                .. PluginRegistry.GetFunctionsFromObject(new DocumentWriterPlugin(sandboxRoot, approveToolAction("FileSystem"), approveFileWrite, includedRoots, fsDenyPatterns)),
+            ];
 
             if (fsFunctions is not null && shellFunctions is not null && gitFunctions is not null)
                 toolsByCategory["Extended"] = fsFunctions.Where(f => !CoreFileSystemTools.Contains(f.Name))
@@ -923,7 +944,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         // Recompute now that Subagent and the optional plugins are registered, counting only what the saved
         // defaults leave on, so the session-start event, system prompt, and startup banner report the true count.
-        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, startPlugins, toolsByCategory, project.DisabledTools);
+        var startDisabled = project.DisabledTools.Concat(ReplProfile.Disabled(profile)).ToList();
+        var (startOffCategories, startOffTools) = ReplToolState.Defaults(userCfg?.Repl, startPlugins, toolsByCategory, startDisabled);
         initialTools = toolsByCategory.Where(kv => !startOffCategories.Contains(kv.Key))
             .SelectMany(kv => kv.Value).Where(f => !startOffTools.Contains(f.Name)).ToList();
 
@@ -944,9 +966,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ? await memoryStore.BuildPromptBlockAsync(cwd)
             : null;
         var systemPrompt = new SystemPromptBuilder()
-            .AddIdentity(modelId, initialTools.Count, settings.SystemPrompt)
+            .AddIdentity(modelId, initialTools.Count, settings.SystemPrompt, profile)
             .AddBot(botMode?.PromptBlock())
-            .AddToolGuidance(initialTools.Count)
+            .AddToolGuidance(initialTools.Count, profile)
             .AddOsEnvironment()
             .AddIncludedRoots(includedRoots.Snapshot())
             .AddProjectInstructions(cwd)
@@ -995,11 +1017,13 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             ToolArtifactStore = toolArtifactStore,
             Connection     = connection,
             FlagPlugins    = startPlugins,
-            ProjectPlugins = [.. project.Plugins],
+            // A profile's tool changes are the chat's, like a project's: /tools save doesn't copy them into every chat.
+            ProjectPlugins = [.. project.Plugins, .. ReplProfile.Plugins(profile)],
             ProjectMaxTurnInputTokens = project.MaxTurnInputTokens,
             ProjectMemoryModel = project.MemoryModel,
             ProjectMcpServers = [.. project.McpServers],
-            ProjectDisabledTools = [.. project.DisabledTools],
+            ProjectDisabledTools = startDisabled,
+            Profile        = profile,
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
         approvalPolicy.Emitter      = emitter;
@@ -1154,8 +1178,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         if (jsonMode)
         {
-            ReplJsonBridge.Emit(ReadyEvent(sessionId, modelId, ctx.Title, ctx.AutoTitle, botMode?.Bot.Name));
+            ReplJsonBridge.Emit(ReadyEvent(sessionId, modelId, ctx.Title, ctx.AutoTitle, botMode?.Bot.Name, profile));
             ReplJsonBridge.Emit(ReplToolState.Event(ctx, userCfg?.Repl));
+            if (todoPlugin?.Snapshot() is { Count: > 0 } restoredTodo)
+                ReplJsonBridge.Emit(ReplJsonBridge.TodoEvent(restoredTodo));
         }
 
         // Write a seed snapshot immediately so this session appears in the sessions list

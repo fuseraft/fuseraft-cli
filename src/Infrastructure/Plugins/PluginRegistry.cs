@@ -374,7 +374,7 @@ public sealed class PluginRegistry : IDisposable
     // would break all existing tool references in agent instructions.
     private static readonly HashSet<string> NoPrefixPlugins =
         new(StringComparer.OrdinalIgnoreCase)
-            { "FileSystem", "FileSystemManagementOps", "Handoff", "Skills", "Compaction" };
+            { "FileSystem", "FileSystemManagementOps", "Handoff", "Skills", "Compaction", "DocumentWriter" };
 
     /// <summary>
     /// Builds <see cref="AIFunction"/> instances from a plugin object by reflecting over

@@ -17,6 +17,19 @@ public sealed class ReplToolCatalogTests
     }
 
     [Fact]
+    public void Documents_IsOptional_AndHoldsTheReadersAndWriters()
+    {
+        var tools = ReplToolCatalog.StaticTools("Documents")!.Select(t => t.Name).ToList();
+
+        Assert.Contains("Documents", ReplToolCatalog.OptionalPlugins);
+        Assert.Contains("document_extract_text", tools);
+        Assert.Contains("document_get_sheet", tools);
+        Assert.Contains("write_docx", tools);
+        Assert.Contains("write_xlsx", tools);
+        Assert.Contains("write_pptx", tools);
+    }
+
+    [Fact]
     public void CoreAndExtended_SplitEachPluginsTools()
     {
         var git      = ReplToolCatalog.StaticTools("Git")!.Select(t => t.Name).ToList();

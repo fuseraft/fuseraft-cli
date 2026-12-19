@@ -55,6 +55,18 @@ public sealed class ReplCommandTests
     }
 
     [Fact]
+    public void ReadyEvent_NamesTheProfile_CodingByDefault()
+    {
+        using var work = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null, profile: "work"), WireProtocol.JsonOpts));
+        Assert.Equal("work", work.RootElement.GetProperty("profile").GetString());
+
+        using var plain = JsonDocument.Parse(JsonSerializer.Serialize(
+            ReplCommand.ReadyEvent("abc123", "model-x", null, null), WireProtocol.JsonOpts));
+        Assert.Equal("coding", plain.RootElement.GetProperty("profile").GetString());
+    }
+
+    [Fact]
     public void ReadyEvent_ListsHelpCommandsForAHostMenu_WithoutTerminalOnlyOnes()
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(
