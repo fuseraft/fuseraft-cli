@@ -68,4 +68,22 @@ public sealed class DocumentTextExtractorTests : IDisposable
             body))));
         return slidePart;
     }
+
+    [Theory]
+    [InlineData("notes.csv")]
+    [InlineData("page.html")]
+    [InlineData("mail.eml")]
+    [InlineData("memo.rtf")]
+    public void TextFormats_AreReadOnlyWhenAskedFor_SoContextSourcesKeepTheirMeaning(string name)
+    {
+        Assert.False(DocumentTextExtractor.IsSupported(name));
+        Assert.True(DocumentTextExtractor.IsSupported(name, includeTextFormats: true));
+    }
+
+    [Theory]
+    [InlineData("notes.odt")]
+    [InlineData("sheet.ods")]
+    [InlineData("deck.odp")]
+    [InlineData("mail.msg")]
+    public void BinaryFormats_AreAlwaysRead(string name) => Assert.True(DocumentTextExtractor.IsSupported(name));
 }

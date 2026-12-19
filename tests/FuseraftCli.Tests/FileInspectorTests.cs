@@ -37,7 +37,7 @@ public sealed class FileInspectorTests : IDisposable
         Assert.Contains("banner.png: PNG image, 1280×640", text);
         Assert.Contains("attached below", text);
         Assert.Contains("[image attached: ", text);
-        Assert.Equal("image/png", image!.MediaType);
+        Assert.Equal("image/png", Assert.Single(image).MediaType);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class FileInspectorTests : IDisposable
         var (text, image) = FileInspector.Inspect(Write("notes.txt", Png(2, 3)));
 
         Assert.Contains("PNG image, 2×3", text);
-        Assert.NotNull(image);
+        Assert.Single(image);
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public sealed class FileInspectorTests : IDisposable
         Assert.Contains("9000×9000", text);
         Assert.Contains("Too large to show you", text);
         Assert.DoesNotContain("[image attached", text);
-        Assert.Null(image);
+        Assert.Empty(image);
     }
 
     [Fact]
@@ -155,4 +155,109 @@ public sealed class FileInspectorTests : IDisposable
     [Fact]
     public void A_text_file_points_to_read_file() =>
         Assert.Contains("Use read_file", FileInspector.Inspect(Write("README.md", "# hi\n"u8.ToArray())).Text);
+
+    [Fact]
+    public void A_scanned_pdf_shows_its_scanned_pages_as_pictures()
+    {
+        var (text, images) = FileInspector.Inspect(Write("statement.pdf", PdfPageImagesTests.Pdf("Cover letter", "jpeg", "png")));
+
+        Assert.Contains("3 page(s), 2 scanned without text", text);
+        Assert.Contains("Page 2, attached below", text);
+        Assert.Contains("Page 3, attached below", text);
+        Assert.Equal(2, images.Count);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(text, @"\[image attached: ").Count);
+        Assert.Equal("image/jpeg", images[0].MediaType);
+    }
+
+    [Fact]
+    public void Pages_picks_which_pdf_pages_are_shown_and_says_how_to_see_more()
+    {
+        var path = Write("long.pdf", PdfPageImagesTests.Pdf("jpeg", "jpeg", "jpeg", "jpeg", "jpeg", "jpeg"));
+
+        var (first, shown) = FileInspector.Inspect(path);
+        var (later, laterShown) = FileInspector.Inspect(path, pages: "6");
+
+        Assert.Equal(4, shown.Count);
+        Assert.Contains("Showing page(s) 1-4 of 6. Give inspect_file pages, like \"5-6\"", first);
+        Assert.Single(laterShown);
+        Assert.Contains("Page 6, attached below", later);
+        Assert.Contains("No pages shown: 'x' isn't a page", FileInspector.Inspect(path, pages: "x").Text);
+    }
+
+    [Fact]
+    public void A_pdf_with_text_shows_no_pictures_unless_pages_are_asked_for()
+    {
+        var path = Write("report.pdf", PdfPageImagesTests.Pdf("Quarterly report"));
+
+        Assert.Empty(FileInspector.Inspect(path).Images);
+        Assert.Contains("Page 1 can't be shown: it has no picture", FileInspector.Inspect(path, pages: "1").Text);
+    }
+
+    [Fact]
+    public void An_email_shows_its_photos_and_the_pages_of_a_scanned_pdf_attached_to_it()
+    {
+        var (text, images) = FileInspector.Inspect(Write("fwd.eml", EmailReaderTests.Eml(pdf: PdfPageImagesTests.Pdf("jpeg", "Typed page"))));
+
+        Assert.Contains("Subject: Fwd: receipt", text);
+        Assert.Contains("Attachment IMG_2041.jpg, attached below", text);
+        Assert.Contains("Attachment invoice.pdf, page 1, attached below", text);
+        Assert.Equal(2, images.Count);
+    }
+
+    [Fact]
+    public void A_csv_rtf_or_html_file_is_read_as_a_document()
+    {
+        var csv = Write("rows.csv", "a,b\n1,2\n"u8.ToArray());
+        var html = Write("page.html", "<html><head><title>Policy</title></head><body><p>Book economy.</p></body></html>"u8.ToArray());
+
+        Assert.Contains("CSV — 2 row(s), 2 column(s)", FileInspector.Inspect(csv).Text);
+        Assert.Contains("HTML page — Policy", FileInspector.Inspect(html).Text);
+        Assert.Contains("Book economy.", FileInspector.Inspect(html).Text);
+    }
+}
+
+[Collection(nameof(HeicConverterTests))]
+public sealed class FileInspectorHeicTests : IDisposable
+{
+    private readonly Func<string, string?> _original = fuseraft.Infrastructure.Util.HeicConverter.FindTool;
+    private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("fuseraft-inspect-heic-");
+
+    public void Dispose()
+    {
+        fuseraft.Infrastructure.Util.HeicConverter.FindTool = _original;
+        _dir.Delete(recursive: true);
+    }
+
+    [Fact]
+    public void A_heic_photo_is_converted_and_shown_when_the_machine_can()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var jpeg = Path.Combine(_dir.FullName, "out.jpg");
+        File.WriteAllBytes(jpeg, PdfPageImagesTests.TinyJpeg);
+        var script = Path.Combine(_dir.FullName, "heif-dec");
+        File.WriteAllText(script, $"#!/bin/sh\ncp '{jpeg}' \"$4\"\n");
+        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        fuseraft.Infrastructure.Util.HeicConverter.FindTool = name => name == "heif-dec" ? script : null;
+        var photo = Path.Combine(_dir.FullName, "IMG_0001.HEIC");
+        File.WriteAllBytes(photo, HeicConverterTests.Heic());
+
+        var (text, images) = FileInspector.Inspect(photo);
+
+        Assert.Contains("IMG_0001.HEIC: a HEIC photo (the iPhone's format)", text);
+        Assert.Contains("Converted to JPEG (16×12) and attached below", text);
+        Assert.Equal("image/jpeg", Assert.Single(images).MediaType);
+    }
+
+    [Fact]
+    public void A_heic_photo_that_cannot_be_converted_says_why()
+    {
+        fuseraft.Infrastructure.Util.HeicConverter.FindTool = _ => null;
+        var photo = Path.Combine(_dir.FullName, "IMG_0002.heic");
+        File.WriteAllBytes(photo, HeicConverterTests.Heic());
+
+        var (text, images) = FileInspector.Inspect(photo);
+
+        Assert.Contains("It can't be shown: Model providers don't accept HEIC", text);
+        Assert.Empty(images);
+    }
 }

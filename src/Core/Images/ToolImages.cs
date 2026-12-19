@@ -56,9 +56,9 @@ public static partial class ToolImages
                 if (content is FunctionCallContent call)
                     (toolOf ??= new(StringComparer.Ordinal))[call.CallId] = call.Name;
                 else if (content is FunctionResultContent result && ResultText(result) is { } text
-                         && toolOf is not null && toolOf.TryGetValue(result.CallId, out var name) && name == ToolName
-                         && MarkerPattern().Match(text) is { Success: true } m)
-                    found.Add((i, m.Groups[1].Value));
+                         && toolOf is not null && toolOf.TryGetValue(result.CallId, out var name) && name == ToolName)
+                    foreach (Match m in MarkerPattern().Matches(text))
+                        found.Add((i, m.Groups[1].Value));
             }
         if (found.Count == 0) return list;
 

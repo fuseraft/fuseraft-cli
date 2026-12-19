@@ -36,6 +36,18 @@ public sealed class ToolImagesTests
     }
 
     [Fact]
+    public void Every_image_one_result_names_is_sent()
+    {
+        var (first, a) = Image();
+        var (second, b) = Image();
+        var history = Round("c1", "inspect_file", $"scan.pdf\nPage 1:\n{a}\nPage 2:\n{b}");
+
+        var images = ToolImages.WithToolImages(history).Last().Contents.OfType<DataContent>().ToList();
+
+        Assert.Equal([first, second], images);
+    }
+
+    [Fact]
     public void Images_wait_for_the_end_of_a_rounds_results()
     {
         var (_, marker) = Image();

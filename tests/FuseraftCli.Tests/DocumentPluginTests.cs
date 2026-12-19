@@ -200,7 +200,7 @@ public sealed class DocumentPluginTests : IDisposable
 
         var result = plugin.GetSheet(path, "Data", maxRows: 2);
 
-        Assert.Contains("first 2 rows", result);
+        Assert.Contains("Sheet: Data — rows 1–2 of 3", result);
     }
 
     [Fact]
@@ -214,5 +214,54 @@ public sealed class DocumentPluginTests : IDisposable
 
         Assert.StartsWith("[ERROR]", result);
         Assert.Contains("only works on .xlsx", result);
+    }
+
+    [Fact]
+    public void ExtractText_ACsv_GivesItsSize_AndTheFirstRows_WithHowToReadMore()
+    {
+        var path = Path.Combine(_root, "big.csv");
+        File.WriteAllLines(path, ["id,name", .. Enumerable.Range(1, 250).Select(n => $"{n},item {n}")]);
+
+        var result = new DocumentPlugin().ExtractText(path);
+
+        Assert.Contains("[CSV — 251 row(s), 2 column(s)]", result);
+        Assert.Contains("99 | item 99", result);
+        Assert.DoesNotContain("100 | item 100", result);
+        Assert.Contains("Rows 1–100 of 251. document_get_sheet reads more", result);
+    }
+
+    [Fact]
+    public void GetSheet_PagesThroughACsv()
+    {
+        var path = Path.Combine(_root, "big.csv");
+        File.WriteAllLines(path, ["id,name", .. Enumerable.Range(1, 250).Select(n => $"{n},item {n}")]);
+
+        var result = new DocumentPlugin().GetSheet(path, maxRows: 2, startRow: 101);
+
+        Assert.Contains("[big.csv — rows 101–102 of 251]", result);
+        Assert.Contains("100 | item 100\n101 | item 101", result.ReplaceLineEndings("\n"));
+        Assert.Contains("none from row 900", new DocumentPlugin().GetSheet(path, startRow: 900));
+    }
+
+    [Fact]
+    public void GetSheet_WithNoSheetName_ReadsTheFirstSheet_AndCanStartPartWay()
+    {
+        var path = CreateMinimalXlsx("first.xlsx", "Data", [["r1"], ["r2"], ["r3"]]);
+
+        var result = new DocumentPlugin().GetSheet(path, startRow: 2);
+
+        Assert.Contains("Sheet: (first) — rows 2–3 of 3", result);
+        Assert.DoesNotContain("r1", result);
+    }
+
+    [Fact]
+    public void ExtractText_ReadsEmailAndOpenDocument()
+    {
+        var eml = Path.Combine(_root, "fwd.eml");
+        File.WriteAllBytes(eml, EmailReaderTests.Eml());
+        var odt = OpenDocumentReaderTests.Save(_root, "notes.odt", "<office:text><text:p>Offsite in Boulder</text:p></office:text>");
+
+        Assert.Contains("Subject: Fwd: receipt", new DocumentPlugin().ExtractText(eml));
+        Assert.Contains("Offsite in Boulder", new DocumentPlugin().ExtractText(odt));
     }
 }

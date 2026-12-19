@@ -11,16 +11,23 @@ namespace fuseraft.Infrastructure.Plugins;
 
 /// <summary>
 /// What <c>inspect_file</c> says about a file, by what its bytes are (never its extension alone): an image is described
-/// and kept for the model to see, a document's text is extracted, an archive's entries are listed, and anything else
-/// gets its type, size and hash. Reads only; runs nothing.
+/// and kept for the model to see, a document's text is extracted (with a scanned PDF's pages and an email's photos kept
+/// as images), an archive's entries are listed, and anything else gets its type, size and hash. Reads only; the one
+/// program it may run is a HEIC converter the machine already has (<see cref="HeicConverter"/>), on a copy.
 /// </summary>
 internal static class FileInspector
 {
     internal const int MaxDocumentChars = 20_000;
     internal const int MaxArchiveEntries = 200;
 
-    /// <summary>The description of <paramref name="path"/> and, for an image small enough to send, the image itself.</summary>
-    internal static (string Text, DataContent? Image) Inspect(string path)
+    /// <summary>Most image bytes one call sends, however many pages or photos it shows.</summary>
+    internal const int MaxImageBytesPerCall = 12 * 1024 * 1024;
+
+    /// <summary>
+    /// The description of <paramref name="path"/> and the images it shows: the image itself, a scanned PDF's pages (those
+    /// <paramref name="pages"/> names, or the scanned ones), or the photos attached to an email.
+    /// </summary>
+    internal static (string Text, IReadOnlyList<DataContent> Images) Inspect(string path, string? pages = null)
     {
         var info = new FileInfo(path);
         var name = Path.GetFileName(path);
@@ -30,49 +37,164 @@ internal static class FileInspector
         if (ImageAttachments.SniffMediaType(head) is { } mediaType)
             return InspectImage(path, name, mediaType, head, info.Length, size);
 
+        if (HeicConverter.IsHeic(head))
+            return InspectHeic(path, name, size);
+
         if (IsDocument(path, head))
-            return (InspectDocument(path, name, size), null);
+            return InspectDocument(path, name, size, head, pages);
 
         if (ArchiveKind(head) is { } kind)
-            return (InspectArchive(path, name, kind, size), null);
+            return (InspectArchive(path, name, kind, size), []);
 
         if (!BinaryFileSniffer.LooksBinary(path))
-            return ($"{name}: text, {size}. Use read_file to read it.", null);
+            return ($"{name}: text, {size}. Use read_file to read it.", []);
 
         var type = KnownType(head) ?? "binary data of a type inspect_file doesn't recognize";
-        return ($"{name}: {type}, {size}.\nSHA-256: {Sha256(path)}\ninspect_file can't interpret it further.", null);
+        return ($"{name}: {type}, {size}.\nSHA-256: {Sha256(path)}\ninspect_file can't interpret it further.", []);
     }
 
-    private static (string, DataContent?) InspectImage(string path, string name, string mediaType, byte[] head, long length, string size)
+    private static (string, IReadOnlyList<DataContent>) InspectImage(string path, string name, string mediaType, byte[] head, long length, string size)
     {
         var dims = ImageSize(head, path) is { } d ? $", {d.Width}×{d.Height}" : "";
         var described = $"{name}: {mediaType[6..].ToUpperInvariant()} image{dims}, {size}.";
         if (length > ToolImages.MaxBytes)
-            return ($"{described} Too large to show you: providers accept images up to about {ToolImages.MaxBytes / 1024 / 1024} MB.", null);
+            return ($"{described} Too large to show you: providers accept images up to about {ToolImages.MaxBytes / 1024 / 1024} MB.", []);
 
         if (!ImageAttachments.TryCreate(File.ReadAllBytes(path), name, out var image, out var error))
-            return ($"{described} It can't be shown: {error}.", null);
-        return ($"{described} The image is attached below for you to look at.\n{ToolImages.Remember(image!)}", image);
+            return ($"{described} It can't be shown: {error}.", []);
+        return ($"{described} The image is attached below for you to look at.\n{ToolImages.Remember(image!)}", [image!]);
+    }
+
+    private static (string, IReadOnlyList<DataContent>) InspectHeic(string path, string name, string size)
+    {
+        var described = $"{name}: a HEIC photo (the iPhone's format), {size}.";
+        var (jpeg, problem) = HeicConverter.ToJpeg(path);
+        if (jpeg is null) return ($"{described} It can't be shown: {problem}", []);
+        if (jpeg.Length > ToolImages.MaxBytes || !ImageAttachments.TryCreate(jpeg, Path.ChangeExtension(name, ".jpg"), out var image, out _))
+            return ($"{described} Converted, it's still too large to show you.", []);
+        string dims;
+        try { var (_, w, h) = OfficeDocumentWriter.ImageInfo(jpeg, name); dims = $" ({w}×{h})"; }
+        catch (ArgumentException) { dims = ""; }
+        return ($"{described} Converted to JPEG{dims} and attached below for you to look at.\n{ToolImages.Remember(image!)}", [image!]);
     }
 
     private static bool IsDocument(string path, byte[] head) =>
-        DocumentTextExtractor.IsSupported(path)
-        && (StartsWith(head, "%PDF-"u8) || StartsWith(head, [0x50, 0x4B, 0x03, 0x04]));
+        (DocumentTextExtractor.IsSupported(path)
+         && (StartsWith(head, "%PDF-"u8) || StartsWith(head, [0x50, 0x4B, 0x03, 0x04]) || StartsWith(head, [0xD0, 0xCF, 0x11, 0xE0])))
+        || (DocumentTextExtractor.TextFormatExtensions.Contains(Path.GetExtension(path)) && !BinaryFileSniffer.LooksBinary(path));
 
-    private static string InspectDocument(string path, string name, string size)
+    private static (string, IReadOnlyList<DataContent>) InspectDocument(string path, string name, string size, byte[] head, string? pages)
     {
+        string text;
         try
         {
-            var (text, info) = DocumentTextExtractor.Extract(path);
-            if (string.IsNullOrWhiteSpace(text)) return $"{name}: {info}, {size}. It has no text to extract.";
-            var cut = text.Length > MaxDocumentChars;
-            return $"{name}: {info}, {size}.\n\n{(cut ? text[..MaxDocumentChars] : text)}" +
-                   (cut ? $"\n\n[Text cut at {MaxDocumentChars:N0} of {text.Length:N0} characters.]" : "");
+            var (extracted, info) = DocumentTextExtractor.Extract(path);
+            var cut = extracted.Length > MaxDocumentChars;
+            text = string.IsNullOrWhiteSpace(extracted)
+                ? $"{name}: {info}, {size}. It has no text to extract."
+                : $"{name}: {info}, {size}.\n\n{(cut ? extracted[..MaxDocumentChars] : extracted)}" +
+                  (cut ? $"\n\n[Text cut at {MaxDocumentChars:N0} of {extracted.Length:N0} characters.]" : "");
         }
         catch (Exception ex)
         {
-            return $"{name}: a document ({Path.GetExtension(path)}), {size}, whose text couldn't be extracted: {ex.Message}";
+            return ($"{name}: a document ({Path.GetExtension(path)}), {size}, whose text couldn't be extracted: {ex.Message}", []);
         }
+
+        var shown = new ShownImages();
+        try
+        {
+            if (StartsWith(head, "%PDF-"u8)) PdfPages(path, pages, shown);
+            else if (EmailReader.IsEmail(path)) EmailPhotos(path, shown);
+        }
+        catch (FormatException ex)
+        {
+            shown.Notes.Add($"No pages shown: {ex.Message}");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            shown.Notes.Add($"Its pictures couldn't be read: {ex.Message}");
+        }
+        if (shown.Notes.Count == 0 && shown.Images.Count == 0) return (text, []);
+        return ($"{text}\n\n{string.Join("\n", shown.Notes)}", shown.Images);
+    }
+
+    private sealed class ShownImages
+    {
+        public List<DataContent> Images { get; } = [];
+        public List<string> Notes { get; } = [];
+        private long _bytes;
+
+        public void Add(byte[] bytes, string name, string label)
+        {
+            if (bytes.Length > ToolImages.MaxBytes) { Notes.Add($"{label} is too large to show you."); return; }
+            if (_bytes + bytes.Length > MaxImageBytesPerCall) { Notes.Add($"{label} isn't shown: this call has sent as many image bytes as it can. Ask for it on its own."); return; }
+            if (!ImageAttachments.TryCreate(bytes, name, out var image, out var error)) { Notes.Add($"{label} can't be shown: {error}."); return; }
+            _bytes += bytes.Length;
+            Images.Add(image!);
+            Notes.Add($"{label}, attached below for you to look at:\n{ToolImages.Remember(image!)}");
+        }
+    }
+
+    private static void PdfPages(string path, string? spec, ShownImages shown)
+    {
+        using var pdf = UglyToad.PdfPig.PdfDocument.Open(path);
+        var scanned = Enumerable.Range(1, pdf.NumberOfPages).Any(n => PdfPageImages.IsScanned(pdf.GetPage(n)));
+        if (!scanned && string.IsNullOrWhiteSpace(spec)) return;
+
+        var chosen = PdfPageImages.Choose(pdf, spec);
+        foreach (var number in chosen)
+        {
+            var (bytes, problem) = PdfPageImages.PageImage(pdf.GetPage(number));
+            if (bytes is null) shown.Notes.Add($"Page {number} can't be shown: {problem}.");
+            else shown.Add(bytes, $"page-{number}{(bytes[0] == 0xFF ? ".jpg" : ".png")}", $"Page {number}");
+        }
+        var rest = pdf.NumberOfPages - chosen.Count;
+        if (rest > 0 && chosen.Count > 0)
+            shown.Notes.Add($"[Showing page(s) {PdfPageImages.Ranges(chosen)} of {pdf.NumberOfPages}. Give inspect_file pages, like \"{chosen[^1] + 1}-{Math.Min(pdf.NumberOfPages, chosen[^1] + PdfPageImages.MaxPages)}\", to see others; at most {PdfPageImages.MaxPages} at a time.]");
+    }
+
+    // An email's photos, and the pages of a scanned PDF attached to it, up to the number of images one call shows.
+    private static void EmailPhotos(string path, ShownImages shown)
+    {
+        var skipped = 0;
+        foreach (var attachment in EmailReader.Read(path).Attachments)
+        {
+            if (EmailReader.ImageKind(attachment.Data) is not null)
+            {
+                if (shown.Images.Count >= PdfPageImages.MaxPages) { skipped++; continue; }
+                var (bytes, name) = (attachment.Data, attachment.Name);
+                if (HeicConverter.IsHeic(bytes))
+                {
+                    var (jpeg, problem) = HeicConverter.ToJpeg(bytes);
+                    if (jpeg is null) { shown.Notes.Add($"Attachment {attachment.Name} is a HEIC photo that can't be shown: {problem}"); continue; }
+                    (bytes, name) = (jpeg, Path.ChangeExtension(attachment.Name, ".jpg"));
+                }
+                shown.Add(bytes, name, $"Attachment {attachment.Name}");
+            }
+            else if (attachment.Data.AsSpan().StartsWith("%PDF-"u8))
+            {
+                skipped += ScannedAttachmentPages(attachment, shown);
+            }
+        }
+        if (skipped > 0)
+            shown.Notes.Add($"[{skipped} more picture(s) attached to the email aren't shown: at most {PdfPageImages.MaxPages} at a time. Ask for the rest once you've read these.]");
+    }
+
+    private static int ScannedAttachmentPages(EmailAttachment attachment, ShownImages shown)
+    {
+        using var pdf = UglyToad.PdfPig.PdfDocument.Open(attachment.Data);
+        var skipped = 0;
+        for (var n = 1; n <= pdf.NumberOfPages; n++)
+        {
+            var page = pdf.GetPage(n);
+            if (!PdfPageImages.IsScanned(page)) continue;
+            if (shown.Images.Count >= PdfPageImages.MaxPages) { skipped++; continue; }
+            var (bytes, problem) = PdfPageImages.PageImage(page);
+            var label = $"Attachment {attachment.Name}, page {n}";
+            if (bytes is null) shown.Notes.Add($"{label} can't be shown: {problem}.");
+            else shown.Add(bytes, $"page-{n}{(bytes[0] == 0xFF ? ".jpg" : ".png")}", label);
+        }
+        return skipped;
     }
 
     private enum Archive { Zip, Tar, GzipTar, Gzip }

@@ -50,6 +50,9 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
+    <!-- Saved emails: .eml (MIME) and Outlook .msg (a compound file) -->
+    <PackageReference Include="MimeKitLite" Version="4.18.1" />
+    <PackageReference Include="OpenMcdf" Version="3.4.0" />
 
     <!-- Structured logging -->
     <PackageReference Include="Serilog.Extensions.Hosting" Version="11.0.1" />

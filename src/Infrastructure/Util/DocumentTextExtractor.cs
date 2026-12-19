@@ -7,17 +7,33 @@ using UglyToad.PdfPig;
 namespace fuseraft.Infrastructure.Util;
 
 /// <summary>
-/// Extracts plain text from rich document formats (PDF, DOCX, PPTX, XLSX).
-/// Used by <see cref="ContextStore"/> at import time and by
+/// Extracts plain text from documents: PDF, Office, OpenDocument and Outlook files, and (when asked for) the text formats
+/// that read better converted (email, RTF, HTML, CSV). Used by <see cref="ContextStore"/> at import time and by
 /// <see cref="Plugins.DocumentPlugin"/> at agent runtime.
 /// </summary>
 public static class DocumentTextExtractor
 {
     public static readonly IReadOnlySet<string> SupportedExtensions =
-        new HashSet<string>([".pdf", ".docx", ".pptx", ".xlsx"], StringComparer.OrdinalIgnoreCase);
+        new HashSet<string>([".pdf", ".docx", ".pptx", ".xlsx", ".odt", ".ods", ".odp", ".msg"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Text files whose raw form reads badly. Kept apart from <see cref="SupportedExtensions"/> so that a team's context
+    /// sources, which read these as text, keep meaning what they did.
+    /// </summary>
+    public static readonly IReadOnlySet<string> TextFormatExtensions =
+        new HashSet<string>([".eml", ".rtf", ".html", ".htm", ".csv", ".tsv"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rows of a CSV that <see cref="Extract"/> shows; document_get_sheet reads the rest.</summary>
+    internal const int CsvPreviewRows = 100;
 
     public static bool IsSupported(string path) =>
         SupportedExtensions.Contains(Path.GetExtension(path));
+
+    public static bool IsSupported(string path, bool includeTextFormats) =>
+        IsSupported(path) || (includeTextFormats && TextFormatExtensions.Contains(Path.GetExtension(path)));
+
+    /// <summary>Every extension <see cref="Extract"/> reads, for error messages.</summary>
+    public static string SupportedList => string.Join(", ", SupportedExtensions.Concat(TextFormatExtensions));
 
     /// <summary>
     /// Extracts plain text from <paramref name="path"/>.
@@ -33,6 +49,11 @@ public static class DocumentTextExtractor
             ".docx" => ExtractDocx(path),
             ".pptx" => ExtractPptx(path),
             ".xlsx" => ExtractXlsx(path),
+            ".odt" or ".ods" or ".odp" => OpenDocumentReader.Extract(path),
+            ".eml" or ".msg" => EmailReader.Extract(path),
+            ".rtf" => ExtractRtf(path),
+            ".html" or ".htm" => ExtractHtml(path),
+            ".csv" or ".tsv" => ExtractCsv(path),
             _ => throw new NotSupportedException($"Unsupported document format: {ext}")
         };
     }
@@ -49,35 +70,79 @@ public static class DocumentTextExtractor
     /// <summary>
     /// Extracts a single sheet from an Excel file as pipe-delimited rows.
     /// </summary>
-    public static (string Text, int RowCount) ExtractSheet(string path, string sheetName, int maxRows = 0)
+    public static (string Text, int RowCount) ExtractSheet(string path, string sheetName, int maxRows = 0) =>
+        ExtractRows(path, sheetName, maxRows, startRow: 1) is var r ? (r.Text, r.RowCount) : default;
+
+    /// <summary>
+    /// Rows <paramref name="startRow"/> (1-based) onward of a sheet, or of a CSV/TSV file, as pipe-delimited lines, with how
+    /// many rows the sheet has. An empty <paramref name="sheetName"/> means the first sheet.
+    /// </summary>
+    public static (string Text, int RowCount, int TotalRows) ExtractRows(string path, string sheetName, int maxRows, int startRow)
     {
+        startRow = Math.Max(1, startRow);
+        if (Path.GetExtension(path).ToLowerInvariant() is ".csv" or ".tsv")
+        {
+            var rows = CsvTable.Read(path);
+            var shown = rows.Skip(startRow - 1).Take(maxRows > 0 ? maxRows : int.MaxValue).Count();
+            return (CsvTable.Format(rows, startRow, maxRows), shown, rows.Count);
+        }
+
         using var doc = SpreadsheetDocument.Open(path, false);
         var workbookPart = doc.WorkbookPart
             ?? throw new InvalidOperationException("Workbook has no parts.");
 
         var sharedStrings = BuildSharedStrings(workbookPart);
 
-        var sheet = workbookPart.Workbook?.Sheets?.Elements<Sheet>()
-            .FirstOrDefault(s => string.Equals(s.Name?.Value, sheetName, StringComparison.OrdinalIgnoreCase))
+        var sheets = workbookPart.Workbook?.Sheets?.Elements<Sheet>().ToList() ?? [];
+        var sheet = (string.IsNullOrWhiteSpace(sheetName)
+            ? sheets.FirstOrDefault()
+            : sheets.FirstOrDefault(s => string.Equals(s.Name?.Value, sheetName, StringComparison.OrdinalIgnoreCase)))
             ?? throw new KeyNotFoundException($"Sheet '{sheetName}' not found.");
+        sheetName = sheet.Name?.Value ?? sheetName;
 
         if (sheet.Id?.Value is null)
             throw new InvalidOperationException($"Sheet '{sheetName}' has no part ID.");
 
         var wsPart = (WorksheetPart)workbookPart.GetPartById(sheet.Id.Value);
         var data = wsPart.Worksheet?.GetFirstChild<SheetData>();
-        if (data is null) return (string.Empty, 0);
+        if (data is null) return (string.Empty, 0, 0);
 
         var sb = new StringBuilder();
-        int rowCount = 0;
+        int rowCount = 0, total = 0;
         foreach (var row in data.Elements<Row>())
         {
-            if (maxRows > 0 && rowCount >= maxRows) break;
+            total++;
+            if (total < startRow || (maxRows > 0 && rowCount >= maxRows)) continue;
             var cells = RowValues(row, sharedStrings);
             sb.AppendLine(string.Join(" | ", cells));
             rowCount++;
         }
-        return (sb.ToString().Trim(), rowCount);
+        return (sb.ToString().Trim(), rowCount, total);
+    }
+
+    // Text formats
+
+    private static (string Text, string Info) ExtractRtf(string path)
+    {
+        var text = RtfText.Convert(System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(path)));
+        return (text, $"RTF — ~{text.Split((char[])[' ', '\n'], StringSplitOptions.RemoveEmptyEntries).Length:N0} word(s)");
+    }
+
+    private static (string Text, string Info) ExtractHtml(string path)
+    {
+        var (title, text) = Plugins.HtmlText.Convert(CsvTable.ReadText(path));
+        return (text, string.IsNullOrWhiteSpace(title) ? "HTML page" : $"HTML page — {title.Trim()}");
+    }
+
+    private static (string Text, string Info) ExtractCsv(string path)
+    {
+        var rows = CsvTable.Read(path);
+        var columns = rows.Count == 0 ? 0 : rows.Max(r => r.Count);
+        var kind = Path.GetExtension(path).TrimStart('.').ToUpperInvariant();
+        var text = CsvTable.Format(rows, 1, CsvPreviewRows);
+        if (rows.Count > CsvPreviewRows)
+            text += $"\n\n[Rows 1–{CsvPreviewRows} of {rows.Count:N0}. document_get_sheet reads more: give it startRow and maxRows.]";
+        return (text, $"{kind} — {rows.Count:N0} row(s), {columns} column(s)");
     }
 
     // PDF
@@ -87,13 +152,19 @@ public static class DocumentTextExtractor
         using var pdf = PdfDocument.Open(path);
         var pages = pdf.GetPages().ToList();
         var sb    = new StringBuilder();
+        var scanned = new List<int>();
         foreach (var page in pages)
         {
             var text = page.Text;
             if (!string.IsNullOrWhiteSpace(text))
                 sb.AppendLine(text);
+            else if (PdfPageImages.IsScanned(page))
+                scanned.Add(page.Number);
         }
-        return (sb.ToString().Trim(), $"PDF — {pages.Count} page(s)");
+        if (scanned.Count > 0)
+            sb.AppendLine($"[{(scanned.Count == pages.Count ? "Every page is" : $"Page(s) {PdfPageImages.Ranges(scanned)} are")} a scanned image with no text. " +
+                          $"inspect_file shows them as pictures to read: give it pages, like \"{PdfPageImages.Ranges(scanned.Take(PdfPageImages.MaxPages).ToList())}\".]");
+        return (sb.ToString().Trim(), $"PDF — {pages.Count} page(s){(scanned.Count > 0 ? $", {scanned.Count} scanned without text" : "")}");
     }
 
     // DOCX
