@@ -1559,7 +1559,7 @@ fuseraft memory delete [name] [options]
 |------|---------|-------------|
 | `--all` | off | Delete every stored memory instead of a single named entry. |
 | `--agent <agent>` | — | Target the named agent's memory store (`~/.fuseraft/memory/agents/<agent>`) instead of the REPL memory store. |
-| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories, session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
+| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories, session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept, including the objectives of a project in your home folder, which live in `~/.fuseraft/knowledge/objectives`. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
 | `-y, --yes` | off | Skip the confirmation prompt for `--all` or `--everything`. Without it, a non-interactive session is refused. |
 
 **Examples**
@@ -2752,7 +2752,7 @@ fuseraft uninstall [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--purge` | off | Also delete your fuseraft home (`~/.fuseraft`, or `FUSERAFT_HOME`), every fuseraft entry in the OS keychain, and fuseraft's temp files. |
+| `--purge` | off | Also delete your fuseraft home (`~/.fuseraft`, or `FUSERAFT_HOME`), every fuseraft entry in the OS keychain, and fuseraft's temp files. Running fuseraft in your home folder puts that folder's project files (a team file, bots, docs, objectives) in `~/.fuseraft` too; the plan names them, since a purge removes them with the rest. |
 | `--dry-run` | off | Show what would be removed and change nothing. |
 | `-y`, `--yes` | off | Don't ask for confirmation. Required when stdin isn't a terminal. |
 
