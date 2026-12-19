@@ -5,7 +5,7 @@ using fuseraft.Infrastructure;
 namespace fuseraft.Infrastructure.Plugins;
 
 /// <summary>
-/// Reads rich document formats (PDF, DOCX, PPTX, XLSX) as plain text.
+/// Reads documents as plain text: PDF, Office, OpenDocument, email, RTF, HTML and CSV.
 /// All operations are read-only. Path arguments are sandbox-checked when a
 /// sandbox root is configured, and checked against the FileSystem deny rules when
 /// <c>denyPatterns</c> are supplied: a configured <c>Deny: ["secrets/**"]</c> that covers
@@ -20,16 +20,18 @@ public sealed class DocumentPlugin(string? sandboxRoot = null, IReadOnlyList<str
     private readonly Microsoft.Extensions.FileSystemGlobbing.Matcher? _denyMatcher =
         FileSystemSandbox.BuildDenyMatcher(denyPatterns);
 
-    [Description("Extract plain text from a document. Supports PDF, DOCX, PPTX, XLSX.")]
+    [Description("Extract plain text from a document: PDF, Word, Excel, PowerPoint, OpenDocument (.odt, .ods, .odp), email " +
+                 "(.eml, Outlook .msg, with its attachments' text), RTF, HTML, or CSV/TSV (row and column counts and the first " +
+                 "rows). A scanned PDF page has no text: inspect_file shows it as a picture.")]
     public string ExtractText([Description("Path to the document.")] string path)
     {
         var denial = ResolveSafe(path, out var resolved);
         if (denial is not null) return denial;
         if (!File.Exists(resolved)) return PluginResult.Error($"File not found: {resolved}");
-        if (!DocumentTextExtractor.IsSupported(resolved))
+        if (!DocumentTextExtractor.IsSupported(resolved, includeTextFormats: true))
             return PluginResult.Error(
                 $"Unsupported format '{Path.GetExtension(resolved)}'. " +
-                $"Supported: {string.Join(", ", DocumentTextExtractor.SupportedExtensions)}");
+                $"Supported: {DocumentTextExtractor.SupportedList}");
 
         try
         {
@@ -44,16 +46,16 @@ public sealed class DocumentPlugin(string? sandboxRoot = null, IReadOnlyList<str
         }
     }
 
-    [Description("Get format and size metadata for a document. Cheaper than extract_text. Supports PDF, DOCX, PPTX, XLSX.")]
+    [Description("Get format and size metadata for a document: any format extract_text reads.")]
     public string GetInfo([Description("Path to the document.")] string path)
     {
         var denial = ResolveSafe(path, out var resolved);
         if (denial is not null) return denial;
         if (!File.Exists(resolved)) return PluginResult.Error($"File not found: {resolved}");
-        if (!DocumentTextExtractor.IsSupported(resolved))
+        if (!DocumentTextExtractor.IsSupported(resolved, includeTextFormats: true))
             return PluginResult.Error(
                 $"Unsupported format '{Path.GetExtension(resolved)}'. " +
-                $"Supported: {string.Join(", ", DocumentTextExtractor.SupportedExtensions)}");
+                $"Supported: {DocumentTextExtractor.SupportedList}");
 
         try
         {
@@ -93,27 +95,31 @@ public sealed class DocumentPlugin(string? sandboxRoot = null, IReadOnlyList<str
         }
     }
 
-    [Description("Read one sheet from an Excel file (.xlsx) as a pipe-delimited text table.")]
+    [Description("Read rows of an Excel sheet (.xlsx) or a CSV/TSV file as a pipe-delimited table. Page through a large one " +
+                 "with startRow and maxRows.")]
     public string GetSheet(
-        [Description("Path to the .xlsx file.")] string path,
-        [Description("Sheet name.")] string sheetName,
-        [Description("Maximum rows to return (0 = all).")] int maxRows = 0)
+        [Description("Path to the .xlsx, .csv or .tsv file.")] string path,
+        [Description("Sheet name; leave it empty for the first sheet, and for a CSV.")] string sheetName = "",
+        [Description("Maximum rows to return (0 = all).")] int maxRows = 0,
+        [Description("First row to return, counting from 1.")] int startRow = 1)
     {
         var denial = ResolveSafe(path, out var resolved);
         if (denial is not null) return denial;
         if (!File.Exists(resolved)) return PluginResult.Error($"File not found: {resolved}");
 
         var ext = Path.GetExtension(resolved).ToLowerInvariant();
-        if (ext != ".xlsx")
-            return PluginResult.Error($"get_sheet only works on .xlsx files, not '{ext}'.");
+        if (ext is not (".xlsx" or ".csv" or ".tsv"))
+            return PluginResult.Error($"get_sheet only works on .xlsx, .csv and .tsv files, not '{ext}'.");
 
+        var label = ext == ".xlsx" ? $"Sheet: {(string.IsNullOrWhiteSpace(sheetName) ? "(first)" : sheetName)}" : Path.GetFileName(resolved);
         try
         {
-            var (text, rowCount) = DocumentTextExtractor.ExtractSheet(resolved, sheetName, maxRows);
+            var (text, rowCount, total) = DocumentTextExtractor.ExtractRows(resolved, sheetName ?? "", maxRows, startRow);
             if (string.IsNullOrWhiteSpace(text))
-                return PluginResult.Info($"Sheet '{sheetName}' is empty.");
-            var truncNote = maxRows > 0 && rowCount >= maxRows ? $" — first {maxRows} rows" : string.Empty;
-            return $"[Sheet: {sheetName} — {rowCount} row(s){truncNote}]\n\n{text}";
+                return PluginResult.Info(total == 0 ? $"{label} is empty." : $"{label} has {total:N0} row(s); none from row {startRow}.");
+            var first = Math.Max(1, startRow);
+            var range = rowCount == total ? $"{total:N0} row(s)" : $"rows {first:N0}–{first + rowCount - 1:N0} of {total:N0}";
+            return $"[{label} — {range}]\n\n{text}";
         }
         catch (KeyNotFoundException ex)
         {
@@ -121,7 +127,7 @@ public sealed class DocumentPlugin(string? sandboxRoot = null, IReadOnlyList<str
         }
         catch (Exception ex)
         {
-            return PluginResult.Error($"Could not read sheet '{sheetName}': {ex.Message}");
+            return PluginResult.Error($"Could not read {label}: {ex.Message}");
         }
     }
 
