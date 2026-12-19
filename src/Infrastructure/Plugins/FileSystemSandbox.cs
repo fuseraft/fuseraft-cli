@@ -124,6 +124,19 @@ internal static class FileSystemSandbox
     internal static bool IsDenyRuleDenial(string? denial) =>
         denial is not null && denial.Contains(DenyRulePhrase, StringComparison.Ordinal);
 
+    private const string SymlinkEscapePhrase = "through a symlink, which is outside";
+
+    /// <summary>True when <paramref name="denial"/> is for a path spelled inside the sandbox that a symlink leads out of it.</summary>
+    internal static bool IsSymlinkEscapeDenial(string? denial) =>
+        denial is not null && denial.Contains(SymlinkEscapePhrase, StringComparison.Ordinal);
+
+    /// <summary>True when the file or directory at <paramref name="path"/> is itself a symlink or junction.</summary>
+    internal static bool IsLink(string path)
+    {
+        try { return new FileInfo(path).LinkTarget is not null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     // Builds a case-insensitive glob matcher from a deny pattern list, or null when the list is
     // empty — callers can pass the result straight to ResolveSafe's denyMatcher parameter without
     // a separate null check. Shared by FileSystemPlugin and FileSystemManagementOps so both read
@@ -230,7 +243,7 @@ internal static class FileSystemSandbox
                 [.. exemptedPrefixes.Select(p => RealPathOrSelf(p.TrimEnd(Path.DirectorySeparatorChar)) + Path.DirectorySeparatorChar)],
                 [.. additionalRoots.Select(RealPathOrSelf)]))
             return PluginResult.Denied(
-                $"Path '{resolved}' leads to '{real}' through a symlink, which is outside the configured sandbox {RootsNote(sandboxRoot!, additionalRoots)}.");
+                $"Path '{resolved}' leads to '{real}' {SymlinkEscapePhrase} the configured sandbox {RootsNote(sandboxRoot!, additionalRoots)}.");
         return null;
     }
 
@@ -306,7 +319,7 @@ internal static class FileSystemSandbox
         return Path.Combine(linkDirectory, target);
     }
 
-    private static string RealPathOrSelf(string fullPath) =>
+    internal static string RealPathOrSelf(string fullPath) =>
         TryGetRealPath(Path.GetFullPath(fullPath), out var real) ? real : fullPath;
 
     // Validates that a directory argument (a shell working directory, a git repo path) stays
@@ -347,7 +360,7 @@ internal static class FileSystemSandbox
         if (!string.Equals(real, resolved, RootComparison)
             && IsOutsideSandbox(real, RealPathOrSelf(sandboxRoot), additionalRoots: [.. additionalRoots.Select(RealPathOrSelf)]))
             return PluginResult.Denied(
-                $"Directory '{resolved}' leads to '{real}' through a symlink, which is outside the configured sandbox {RootsNote(sandboxRoot, additionalRoots)}.");
+                $"Directory '{resolved}' leads to '{real}' {SymlinkEscapePhrase} the configured sandbox {RootsNote(sandboxRoot, additionalRoots)}.");
         return null;
     }
 }

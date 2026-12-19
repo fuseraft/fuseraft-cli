@@ -1947,6 +1947,8 @@ For each due job (or the named job when `-n` is used):
 3. After the run completes, `last_run` is set to the current UTC time, `last_exit_code` to the run's exit code (0 when it succeeded), and `next_run` is computed from the cron expression. The job YAML is updated atomically.
 4. The lock file is removed.
 
+The command exits with 1 if any job failed or a job file couldn't be read, and 0 otherwise, including when nothing was due. If it's stopped while a job runs (Ctrl+C, or a service manager), it stops the job too, saves what the job had printed, and leaves the job due, so the next tick runs it again.
+
 **Examples**
 
 ```bash

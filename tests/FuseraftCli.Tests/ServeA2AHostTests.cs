@@ -206,7 +206,10 @@ public sealed class ServeA2AHostTests
         using var http = RemoteAgentHttpClient.Create(remote);
         var resolver = new A2ACardResolver(RemoteAgentHttpClient.CardBaseUri(remote.Url), http);
 
-        var agent = await resolver.GetAIAgentAsync(new Microsoft.Agents.AI.A2A.A2AAgentOptions { Name = "Helper" }, http);
+#pragma warning disable MAAI001
+        var options = new Microsoft.Agents.AI.A2A.A2AAgentOptions { Name = "Helper", AllowAgentCardHostsInsecureHttp = RemoteAgentHttpClient.CardMayUseHttp(remote) };
+#pragma warning restore MAAI001
+        var agent = await resolver.GetAIAgentAsync(RemoteAgentHttpClient.CardHosts(remote), options, http);
 
         Assert.Equal("pong", (await agent.RunAsync("ping")).Text);
     }

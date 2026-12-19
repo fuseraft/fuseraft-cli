@@ -31,7 +31,7 @@ security:
 
 ### Path resolution
 
-All paths are resolved to their canonical absolute form (symlinks followed, `..` removed) before checking. A path is allowed if its canonical form starts with the sandbox root.
+All paths are resolved to their canonical absolute form (symlinks followed, `..` removed) before checking. A path is allowed if its canonical form starts with the sandbox root. Deny rules are checked against that form too, so a link can't reach a denied file under another name. Searches and recursive file listings skip links that lead outside the sandbox, and a prompt to allow access outside it shows where a link really leads.
 
 ### Shell command scanning
 

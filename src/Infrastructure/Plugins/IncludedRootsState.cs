@@ -135,16 +135,21 @@ public sealed class IncludedRootsState
     internal const string EscapeMarker = "is outside the current sandbox";
 
     private async Task<bool?> TryGrantEscapeAsync(
-        string resolvedPath, string toolName, Func<string, string, Task<bool>>? approveEscape)
+        string resolvedPath, string toolName, Func<string, string, Task<bool>>? approveEscape, bool throughSymlink)
     {
         if (approveEscape is null || !_allowEscapeGrants) return null;
 
-        var grantDir = Directory.Exists(resolvedPath)
-            ? resolvedPath
-            : Path.GetDirectoryName(resolvedPath) ?? resolvedPath;
+        // The person has to see where a link really goes. One inside the sandbox is the agent's to change, so the
+        // grant is for the place it leads to now, not for whatever the link points at later.
+        var real      = FileSystemSandbox.RealPathOrSelf(resolvedPath);
+        var shown     = real == resolvedPath ? resolvedPath : $"{resolvedPath} (leads to {real})";
+        var grantPath = throughSymlink ? real : resolvedPath;
+        var grantDir  = Directory.Exists(grantPath)
+            ? grantPath
+            : Path.GetDirectoryName(grantPath) ?? grantPath;
 
         if (!await approveEscape(toolName,
-                $"{resolvedPath} {EscapeMarker} — grants '{grantDir}' for the rest of this session"))
+                $"{shown} {EscapeMarker} — grants '{grantDir}' for the rest of this session"))
             return false;
 
         TryAdd(grantDir);
@@ -172,7 +177,8 @@ public sealed class IncludedRootsState
         // rules stay denied, whatever the user is asked.
         if (FileSystemSandbox.IsDenyRuleDenial(denial)) return denial;
 
-        return await TryGrantEscapeAsync(resolvedPath, toolName, approveEscape) switch
+        return await TryGrantEscapeAsync(
+            resolvedPath, toolName, approveEscape, FileSystemSandbox.IsSymlinkEscapeDenial(denial)) switch
         {
             true  => null,
             false => PluginResult.Denied("Sandbox-escape request blocked by user."),
