@@ -550,6 +550,16 @@ Read rich document formats as plain text. All operations are read-only. Sandbox 
 
 **Context store integration:** When you run `fuseraft context add` on a supported document, the text is automatically extracted and stored as a `.txt` file at import time. Agents can then access it via `read_file` without needing the `Document` plugin. Use `Document` when you need on-demand extraction inside a session (e.g. processing documents found during a task, or working with individual Excel sheets).
 
+### Writing documents (chat only)
+
+In `fuseraft repl`, the `Documents` tool group (on in `--profile work`, else `--plugins Documents`) adds three writers to the readers above. They're built with OpenXml, so nothing has to be installed, and each write is approved like `write_file`, the approval showing the document's text before and after. They aren't in a team file's tool groups. Added in v1.50.0.
+
+| Function | Parameters | Description |
+|----------|-----------|-------------|
+| `write_docx` | `path`, `markdown` | A Word document from Markdown: headings, paragraphs, **bold**, *italic*, `code`, web and mail links, bullet and numbered lists (two spaces nest), quotes, tables, code blocks and rules. |
+| `write_xlsx` | `path`, `sheets` (`[{name, rows, header?, formats?}]`) | A workbook. Cells are JSON values: strings such as `"$1,234.50"`, `"12%"`, `"1,200"` and `"2026-03-31"` become currency, percentages, numbers and dates, `"=SUM(B2:B9)"` is a formula, and a leading zero stays text. `formats` sets each column's number format: `currency` (or `currency:€`, `currency:£`), `percent`, `number`, `integer`, `date`, `text` (kept exactly as typed) or `general`. The first row is a bold, frozen header unless `header` is false, and a printed sheet fits one page wide. `document_get_sheet` shows a formula the file hasn't calculated as `=SUM(B2:B9)`. |
+| `write_pptx` | `path`, `slides` (`[{title, bullets?, subtitle?}]`) | A 16:9 deck. A slide without bullets is a title slide; two leading spaces nest a bullet. |
+
 ---
 
 ## Objective

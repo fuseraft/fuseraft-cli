@@ -1,4 +1,5 @@
 using System.Text.Json;
+using fuseraft.Infrastructure.Plugins;
 
 namespace fuseraft.Cli.Commands.Repl;
 
@@ -35,6 +36,13 @@ internal static class ReplJsonBridge
 
     // Tool output and thinking can be huge; the panel keeps them for its viewer, so cap what crosses the pipe.
     internal const int MaxToolOutputChars = 100_000;
+
+    /// <summary>The model's whole to-do list, sent after each <c>todo_write</c> and on resume, for a host to show as a checklist.</summary>
+    internal static object TodoEvent(IEnumerable<TodoItem> items) => new
+    {
+        type  = "todo",
+        items = items.Select(i => new { content = i.Content, status = i.Status }).ToArray(),
+    };
 
     internal static string Cap(string text) =>
         text.Length <= MaxToolOutputChars ? text : text[..MaxToolOutputChars] + $"\n… ({text.Length - MaxToolOutputChars:N0} more characters not shown)";

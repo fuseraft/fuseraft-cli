@@ -862,7 +862,8 @@ internal static class ReplTurn
                 lastExtractedTurnIndex: ctx.LastExtractedTurnIndex >= 0 ? ctx.LastExtractedTurnIndex : null,
                 title:           ctx.Title,
                 autoTitle:       ctx.AutoTitle,
-                bot:             ctx.Bot);
+                bot:             ctx.Bot,
+                profile:         ctx.Profile);
             await ReplSessionSnapshot.SaveAsync(snap);
             ctx.TitleUnsaved = false;
         }
@@ -2075,7 +2076,12 @@ internal static class ReplTurn
                         var name   = callNames.GetValueOrDefault(callId, "tool");
                         var output = result.Exception?.Message ?? McpToolResult.Display(result.Result, indentJson: true);
                         if (screen is not null) screen.ToolFinished(callId, name, ok, output);
-                        else ReplJsonBridge.Emit(new { type = "tool_result", id = callId, name, ok, output = ReplJsonBridge.Cap(output) });
+                        else
+                        {
+                            ReplJsonBridge.Emit(new { type = "tool_result", id = callId, name, ok, output = ReplJsonBridge.Cap(output) });
+                            if (ok && ctx.Todo is not null && name.Equals("todo_write", StringComparison.OrdinalIgnoreCase))
+                                ReplJsonBridge.Emit(ReplJsonBridge.TodoEvent(ctx.Todo.Snapshot()));
+                        }
                         if (ok && pendingFileChanges.TryGetValue(callId, out var change))
                         {
                             var known = ctx.FileWriteStats.TryRemove(Path.GetFullPath(change.Path, ctx.Cwd), out var stats);
@@ -2718,6 +2724,7 @@ internal static class ReplTurn
         "write_file", "patch_file", "create_directory", "delete_file",
         "move_file", "copy_file", "set_permissions", "shell_run",
         "git_commit", "git_add", "git_rebase",
+        "write_docx", "write_xlsx", "write_pptx",
     };
 
     // Matches "I updated", "I've created", "I have fixed", "I just patched", etc.
@@ -2755,7 +2762,7 @@ internal static class ReplTurn
         var n = toolName.Replace("_", "").ToLowerInvariant();
         string? rawPath;
         char sigil;
-        if (n is "writefile" or "patchfile")
+        if (n is "writefile" or "patchfile" or "writedocx" or "writexlsx" or "writepptx")
         {
             rawPath = GetArg(args, "path");
             var abs = rawPath is null ? null

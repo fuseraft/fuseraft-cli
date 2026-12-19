@@ -73,7 +73,7 @@ public static class DocumentTextExtractor
         foreach (var row in data.Elements<Row>())
         {
             if (maxRows > 0 && rowCount >= maxRows) break;
-            var cells = row.Elements<Cell>().Select(c => GetCellValue(c, sharedStrings));
+            var cells = RowValues(row, sharedStrings);
             sb.AppendLine(string.Join(" | ", cells));
             rowCount++;
         }
@@ -189,7 +189,7 @@ public static class DocumentTextExtractor
 
             foreach (var row in data.Elements<Row>())
             {
-                var cells = row.Elements<Cell>().Select(c => GetCellValue(c, sharedStrings));
+                var cells = RowValues(row, sharedStrings);
                 sb.AppendLine(string.Join(" | ", cells));
                 totalRows++;
             }
@@ -207,8 +207,38 @@ public static class DocumentTextExtractor
             .Select(s => s.InnerText)
             .ToList() ?? [];
 
+    // A row's values in column order, an empty one for each cell the file leaves out, so a value after a gap stays in its column.
+    private static List<string> RowValues(Row row, List<string> sharedStrings)
+    {
+        var values = new List<string>();
+        foreach (var cell in row.Elements<Cell>())
+        {
+            if (ColumnIndex(cell.CellReference?.Value) is { } column)
+                while (values.Count < column) values.Add(string.Empty);
+            values.Add(GetCellValue(cell, sharedStrings));
+        }
+        return values;
+    }
+
+    private static int? ColumnIndex(string? reference)
+    {
+        if (string.IsNullOrEmpty(reference)) return null;
+        var index = 0;
+        var letters = 0;
+        foreach (var ch in reference)
+        {
+            if (ch is < 'A' or > 'Z') break;
+            index = index * 26 + (ch - 'A' + 1);
+            letters++;
+        }
+        return letters is > 0 and <= 3 ? index - 1 : null;
+    }
+
     private static string GetCellValue(Cell cell, List<string> sharedStrings)
     {
+        // A formula nothing has calculated yet (a file a program wrote) has no value to show, so show the formula.
+        if (cell.CellValue is null && cell.CellFormula?.Text is { Length: > 0 } formula)
+            return "=" + formula;
         var value = cell.CellValue?.Text ?? string.Empty;
         if (cell.DataType?.Value == CellValues.SharedString
             && int.TryParse(value, out var idx)

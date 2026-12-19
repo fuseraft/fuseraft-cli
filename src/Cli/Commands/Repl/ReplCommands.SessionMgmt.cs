@@ -59,7 +59,8 @@ internal static partial class ReplCommands
             todoItems:       ctx.Todo?.Snapshot() is { Count: > 0 } todoItems ? [.. todoItems] : null,
             goal:            ctx.LastGoal?.ToSaved(),
             title:           ctx.Title,
-            autoTitle:       ctx.AutoTitle);
+            autoTitle:       ctx.AutoTitle,
+            profile:         ctx.Profile);
 
         try
         {

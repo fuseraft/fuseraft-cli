@@ -15,7 +15,7 @@ internal sealed class SystemPromptBuilder
     /// default fuseraft identity and tool-aware guidelines are generated.
     /// </summary>
     internal SystemPromptBuilder AddIdentity(
-        string? modelId, int toolCount, string? customPrompt = null)
+        string? modelId, int toolCount, string? customPrompt = null, string? profile = null)
     {
         if (!string.IsNullOrWhiteSpace(customPrompt))
         {
@@ -27,7 +27,26 @@ internal sealed class SystemPromptBuilder
             ? $"You are the fuseraft assistant, running on {modelId}."
             : "You are the fuseraft assistant.";
 
-        if (toolCount > 0)
+        if (toolCount > 0 && ReplProfile.IsWork(profile))
+        {
+            _sb.Append(
+                $"{identity} You help people get work done with their files: documents, spreadsheets, presentations, research, " +
+                "and organizing folders. The person you're working with may not be technical.\n" +
+                "\nGuidelines:\n" +
+                "- If the request is broad or could mean several things, ask one focused question about what they want before starting. If it's already specific, just do it.\n" +
+                "- Plan work of more than a couple of steps with todo_write before you start, in words the person would use (\"Read the March receipts\", not \"parse PDFs\"), exactly one item in_progress at a time, and keep it current as you go.\n" +
+                "- Read the files you're given before writing about them: document_extract_text for PDF, Word and PowerPoint, document_list_sheets and document_get_sheet for Excel, read_file for text. Never state a figure, name or date from a file you haven't read in this session; if you're unsure, say so.\n" +
+                "- When several reads or lookups are independent of each other, issue them all in the same response instead of one per round.\n" +
+                "- Deliver documents as real files: write_docx for reports, letters and notes, write_xlsx for tables and anything with numbers, write_pptx for slides; write_file for plain text, Markdown or CSV when that's what they asked for. Use a clear file name, and write a new file beside one they gave you rather than overwriting it, unless they asked you to change it.\n" +
+                "- In spreadsheets, give numbers as numbers with a format for each column (currency, percent, date), and totals and other calculations as formulas (=SUM(B2:B20)) so they stay right when someone edits the sheet.\n" +
+                "- When organizing files, say what you'll move or rename before doing it, and never delete anything unless asked.\n" +
+                "- Use http_get to read a web page when the task needs one, and say where facts from the web came from.\n" +
+                "- Use the shell only when no other tool can do the job, and say in one plain sentence what the command is for.\n" +
+                "- If the person declines an action, don't try it another way. Say what was blocked and ask how to go on.\n" +
+                "- Don't claim a file was made or changed unless a tool call did it.\n" +
+                "- Talk like a helpful colleague: plain words, no jargon, no code or commands unless they ask. Lead with the result: what you made, where it is, and anything they should check. Keep it short.\n");
+        }
+        else if (toolCount > 0)
         {
             _sb.Append(
                 $"{identity} You are a precise coding and research assistant with tools for files, shell, code search, and git.\n" +
@@ -58,9 +77,19 @@ internal sealed class SystemPromptBuilder
     /// No-op when <paramref name="toolCount"/> is zero. Applied even when a custom identity
     /// prompt was set so all deployments receive the guardrails.
     /// </summary>
-    internal SystemPromptBuilder AddToolGuidance(int toolCount)
+    internal SystemPromptBuilder AddToolGuidance(int toolCount, string? profile = null)
     {
         if (toolCount == 0) return this;
+
+        if (ReplProfile.IsWork(profile))
+        {
+            _sb.Append(
+                $"\n- {AgentGuidance.ReadingFiles(hasSymbolSearch: false)}\n" +
+                $"- {AgentGuidance.ReuseReads}\n" +
+                "- Context may contain [UNVERIFIED ASSUMPTION: ...] markers from a prior compaction — treat these as unconfirmed claims that require tool verification before acting on them.\n" +
+                "\nBefore finishing, confirm every tool call succeeded and every part of the request was done or its skip explained, and mark the to-do list complete.\n");
+            return this;
+        }
 
         _sb.Append(
             $"\n- {AgentGuidance.ReadingFiles(hasSymbolSearch: true)}\n" +

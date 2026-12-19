@@ -115,6 +115,7 @@ A REPL chat.
 | `turnIndex` | int | |
 | `firstUserMessage` | string | Preview of the first message, up to 500 characters. Empty if there isn't one yet. |
 | `bot` | string \| null | The [bot](bots.md) whose conversation this is. It resumes only as that bot (`fuseraft bot chat`); `repl --resume` refuses it, and a chat list should leave it out. Since 1.40.0. |
+| `profile` | string | `coding` or `work`: the chat's `--profile`. A host can list only the chats it made. Since 1.50.0. |
 
 ### Memory
 
@@ -347,7 +348,7 @@ Ignore any stdout line that doesn't parse as JSON. Slash-command output can occa
 
 | Event | Fields | |
 |-------|--------|---|
-| `ready` | `protocolVersion`, `sessionId`, `model`, `title`, `autoTitle`, `bot`, `midTurnCommands[]`, `commands[]` | `repl --vscode`. The chat is ready for input. `bot` is the [bot](bots.md) the chat runs as (`--bot`), or null (since 1.40.0). `midTurnCommands` lists the slash commands that take effect at once when sent while the REPL is busy: during a turn, a whole `/goal` run, or another command. `commands` is `/help` as `{usage, description}`, such as `{"usage": "/model <id> [effort]", …}`, for a command menu; the `!` shell entries are in it too, and the full-screen terminal's own commands are not. |
+| `ready` | `protocolVersion`, `sessionId`, `model`, `title`, `autoTitle`, `bot`, `profile`, `midTurnCommands[]`, `commands[]` | `repl --vscode`. The chat is ready for input. `bot` is the [bot](bots.md) the chat runs as (`--bot`), or null (since 1.40.0). `profile` is `coding` or `work` (`--profile`, since 1.50.0). `midTurnCommands` lists the slash commands that take effect at once when sent while the REPL is busy: during a turn, a whole `/goal` run, or another command. `commands` is `/help` as `{usage, description}`, such as `{"usage": "/model <id> [effort]", …}`, for a command menu; the `!` shell entries are in it too, and the full-screen terminal's own commands are not. |
 | `ready` | `protocolVersion`, `sessionId`, `task`, `config`, `resumed`, `agents[]` | `run --bridge`. The session is about to start. |
 | `hello` | `protocolVersion`, `clientId`, `readOnly`, `inFlight`, `pendingResults[]` | Serve socket and WebSocket. Sent as soon as you connect. `clientId` echoes your `Fuseraft-Client-Id` (null without one). `readOnly` is true when your bearer token is a `read` token: the daemon answers any `user_input` with an `error` event instead of queuing it. `inFlight` is your task that's still queued or running (`{sessionId, task, status, position}`), or null; its pending approval, if any, is asked again right after. `pendingResults` lists the session IDs of your tasks that finished while you were away; their `result` events follow the `hello`. |
 
@@ -382,6 +383,7 @@ There are no request IDs. A response is simply the next matching line on stdin, 
 | `compacted` | — | History was replaced with a summary. |
 | `goal_audit` | `iteration`, `max`, `score`, `complete`, `blocked`, `missing` | A `/goal` judge's verdict after one turn. Since 1.40.0. |
 | `goal_end` | `objective`, `end`, `audits`, `score`, `missing` | A `/goal` run ended. `end` is `Complete`, `Blocked`, `Stalled`, `Capped`, `Interrupted` or `JudgeFailed`. Since 1.40.0. |
+| `todo` | `items[]` (`{content, status}`) | The model's whole to-do list, after each `todo_write` that succeeded, and right after `ready` when a resumed chat has one. `status` is `pending`, `in_progress` or `completed`. Draw it as a checklist; each event replaces the last. Since 1.50.0. |
 | `plan` | `steps[]` | |
 | `step_status` | `step`, `total`, `status`, `stepsLeft` | |
 | `shell_start` / `shell_output` / `shell_end` | `command` / `text` / — | A `!command` shell escape. |
