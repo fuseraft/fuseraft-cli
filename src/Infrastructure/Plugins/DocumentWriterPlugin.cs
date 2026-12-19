@@ -38,7 +38,7 @@ public sealed class DocumentWriterPlugin(
         var documentDir = Path.GetDirectoryName(FileSystemSandbox.ResolveAgainstRoot(path ?? string.Empty, _sandboxRoot));
         foreach (var source in OfficeDocumentWriter.ImageSources(markdown))
         {
-            var (error, bytes) = await LoadImageAsync(source, documentDir);
+            var (error, bytes) = await LoadImageAsync(source, documentDir, "write_docx");
             if (error is not null) return error;
             images[source] = bytes!;
         }
@@ -61,12 +61,25 @@ public sealed class DocumentWriterPlugin(
     [Description(
         "Write a 16:9 PowerPoint deck (.pptx). Each slide has a title and bullets; a slide with no bullets is a title slide " +
         "that shows its subtitle under the title. Start a bullet with two spaces to nest it; **bold** works inside one. " +
-        "Keep slides to about six short bullets. Replaces the file if it exists.")]
-    public Task<string> WritePptx(
+        "Give a slide an image (a PNG, JPEG, GIF or BMP file in the workspace) to show it beside the bullets, or large under " +
+        "the title when the slide has none, with an optional caption below it. Keep slides to about six short bullets. " +
+        "Replaces the file if it exists.")]
+    public async Task<string> WritePptx(
         [Description("Path of the .pptx to write.")] string path,
-        [Description("The slides, in order: {title, bullets?, subtitle?}.")] List<PptxSlide> slides) =>
-        WriteAsync("write_pptx", path, ".pptx", OfficeDocumentWriter.PreviewPptx(slides ?? []),
-            stream => OfficeDocumentWriter.WritePptx(stream, slides ?? []));
+        [Description("The slides, in order: {title, bullets?, subtitle?, image?, caption?}.")] List<PptxSlide> slides)
+    {
+        slides ??= [];
+        var images = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        var documentDir = Path.GetDirectoryName(FileSystemSandbox.ResolveAgainstRoot(path ?? string.Empty, _sandboxRoot));
+        foreach (var source in slides.Select(s => s.Image).Where(i => !string.IsNullOrWhiteSpace(i)).Distinct(StringComparer.Ordinal))
+        {
+            var (error, bytes) = await LoadImageAsync(source!, documentDir, "write_pptx");
+            if (error is not null) return error;
+            images[source!] = bytes!;
+        }
+        return await WriteAsync("write_pptx", path!, ".pptx", OfficeDocumentWriter.PreviewPptx(slides),
+            stream => OfficeDocumentWriter.WritePptx(stream, slides, images));
+    }
 
     private async Task<string> WriteAsync(string tool, string path, string extension, string preview, Action<Stream> build)
     {
@@ -111,10 +124,10 @@ public sealed class DocumentWriterPlugin(
     }
 
     // A relative image path is tried from the working folder, then from the document's folder, as Markdown would have it.
-    private async Task<(string? Error, byte[]? Bytes)> LoadImageAsync(string source, string? documentDir)
+    private async Task<(string? Error, byte[]? Bytes)> LoadImageAsync(string source, string? documentDir, string tool)
     {
         if (Uri.TryCreate(source, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "data")
-            return (PluginResult.Error($"Image '{source}' isn't a file: write_docx only embeds image files from the workspace."), null);
+            return (PluginResult.Error($"Image '{source}' isn't a file: {tool} only embeds image files from the workspace."), null);
 
         var candidates = new List<string> { Uri.UnescapeDataString(source) };
         if (!Path.IsPathRooted(candidates[0]) && documentDir is not null)
@@ -131,7 +144,7 @@ public sealed class DocumentWriterPlugin(
         if (firstDenial is not null)
         {
             var resolved = FileSystemSandbox.ResolveAgainstRoot(candidates[0], _sandboxRoot);
-            var escalated = await _includedRoots.DenyOrEscalateAsync(firstDenial, resolved, "write_docx", approveAction);
+            var escalated = await _includedRoots.DenyOrEscalateAsync(firstDenial, resolved, tool, approveAction);
             if (escalated is not null) return (escalated, null);
             if (File.Exists(resolved)) return await ReadImageAsync(source, resolved);
         }

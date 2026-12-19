@@ -13,8 +13,11 @@ namespace fuseraft.Infrastructure.Util;
 /// <summary>One worksheet for <see cref="OfficeDocumentWriter.WriteXlsx"/>: cells are JSON values, strings parsed for numbers, dates and formulas; <c>Formats</c> names each column's number format.</summary>
 public sealed record XlsxSheet(string Name, List<List<JsonElement>> Rows, bool Header = true, List<string>? Formats = null);
 
-/// <summary>One slide for <see cref="OfficeDocumentWriter.WritePptx"/>: with no bullets it is a title slide.</summary>
-public sealed record PptxSlide(string Title, List<string>? Bullets = null, string? Subtitle = null);
+/// <summary>
+/// One slide for <see cref="OfficeDocumentWriter.WritePptx"/>: with an image, the picture sits beside the bullets, or fills the
+/// slide under the title when there are none; with neither bullets nor an image it is a title slide.
+/// </summary>
+public sealed record PptxSlide(string Title, List<string>? Bullets = null, string? Subtitle = null, string? Image = null, string? Caption = null);
 
 /// <summary>Writes Word, Excel and PowerPoint files with OpenXml alone, so nothing has to be installed on the host.</summary>
 public static partial class OfficeDocumentWriter
@@ -764,10 +767,15 @@ public static partial class OfficeDocumentWriter
         "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
         "<p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>";
 
-    /// <summary>Writes a 16:9 .pptx: a slide with no bullets is a title slide, the others a title over a bulleted list (two leading spaces nest a bullet).</summary>
-    public static void WritePptx(Stream stream, IReadOnlyList<PptxSlide> slides)
+    /// <summary>
+    /// Writes a 16:9 .pptx: a title over a bulleted list (two leading spaces nest a bullet), a picture beside the bullets or under
+    /// the title, or a title slide. <paramref name="images"/> holds each slide image's bytes by its source as written.
+    /// </summary>
+    public static void WritePptx(Stream stream, IReadOnlyList<PptxSlide> slides, IReadOnlyDictionary<string, byte[]>? images = null)
     {
         if (slides.Count == 0) throw new ArgumentException("Give at least one slide.");
+        images ??= new Dictionary<string, byte[]>();
+        var pictures = new Dictionary<string, (ImagePart Part, int Width, int Height)>(StringComparer.Ordinal);
 
         using var doc = PresentationDocument.Create(stream, PresentationDocumentType.Presentation);
         var presentationPart = doc.AddPresentationPart();
@@ -791,7 +799,27 @@ public static partial class OfficeDocumentWriter
         {
             var slidePart = presentationPart.AddNewPart<SlidePart>($"rIdSlide{i + 1}");
             slidePart.AddPart(layoutPart, "rIdLayout");
-            Feed(slidePart, PptxSlideXml(slides[i]));
+            (int Width, int Height)? picture = null;
+            if (!string.IsNullOrWhiteSpace(slides[i].Image))
+            {
+                var src = slides[i].Image!;
+                if (!pictures.TryGetValue(src, out var embedded))
+                {
+                    if (!images.TryGetValue(src, out var bytes))
+                        throw new ArgumentException($"Image '{src}' wasn't found.");
+                    var (type, w, h) = ImageInfo(bytes, src);
+                    var part = slidePart.AddImagePart(type, "rIdImage");
+                    using (var data = new MemoryStream(bytes)) part.FeedData(data);
+                    embedded = (part, w, h);
+                    pictures[src] = embedded;
+                }
+                else
+                {
+                    slidePart.AddPart(embedded.Part, "rIdImage");
+                }
+                picture = (embedded.Width, embedded.Height);
+            }
+            Feed(slidePart, PptxSlideXml(slides[i], picture));
             slideIds.Append($"<p:sldId id=\"{256 + i}\" r:id=\"rIdSlide{i + 1}\"/>");
         }
 
@@ -802,13 +830,24 @@ public static partial class OfficeDocumentWriter
             $"<p:sldSz cx=\"{SlideWidth}\" cy=\"{SlideHeight}\"/><p:notesSz cx=\"6858000\" cy=\"9144000\"/></p:presentation>");
     }
 
-    private static string PptxSlideXml(PptxSlide slide)
+    private const long ContentTop = 1600200, ColumnGap = 365760, CaptionHeight = 457200;
+
+    private static string PptxSlideXml(PptxSlide slide, (int Width, int Height)? picture)
     {
         var bullets = (slide.Bullets ?? []).Where(b => !string.IsNullOrWhiteSpace(b)).ToList();
         var shapes = new StringBuilder();
         var contentWidth = SlideWidth - 2 * Margin;
+        var contentHeight = SlideHeight - ContentTop - Margin;
+        var caption = !string.IsNullOrWhiteSpace(slide.Caption) ? slide.Caption.Trim()
+            : bullets.Count == 0 && !string.IsNullOrWhiteSpace(slide.Subtitle) ? slide.Subtitle.Trim() : null;
 
-        if (bullets.Count == 0)
+        if (picture is { } image && bullets.Count == 0)
+        {
+            shapes.Append(TextBox(2, "Title", Margin, 457200, contentWidth, 1005840, "b",
+                Para(slide.Title, 3600, bold: true, color: "1F2937", align: "l", major: true)));
+            shapes.Append(PictureShape(3, slide, image, Margin, ContentTop, contentWidth, contentHeight - (caption is null ? 0 : CaptionHeight), caption));
+        }
+        else if (bullets.Count == 0)
         {
             shapes.Append(TextBox(2, "Title", Margin, 2286000, contentWidth, 1371600, "b",
                 Para(slide.Title, 4400, bold: true, color: "1F2937", align: "ctr", major: true)));
@@ -831,11 +870,37 @@ public static partial class OfficeDocumentWriter
                 var text = BulletPrefixRegex().Replace(bullet.Trim(), string.Empty);
                 body.Append(BulletPara(text, level, level == 0 ? size : Math.Max(size - 400, 1400)));
             }
-            shapes.Append(TextBox(3, "Content", Margin, 1600200, contentWidth, SlideHeight - 1600200 - Margin, "t", body.ToString()));
+            var textWidth = picture is null ? contentWidth : (contentWidth - ColumnGap) / 2;
+            shapes.Append(TextBox(3, "Content", Margin, ContentTop, textWidth, contentHeight, "t", body.ToString()));
+            if (picture is { } beside)
+                shapes.Append(PictureShape(4, slide, beside, Margin + textWidth + ColumnGap, ContentTop, contentWidth - textWidth - ColumnGap,
+                    contentHeight - (caption is null ? 0 : CaptionHeight), caption, alignTop: true));
         }
 
         return $"<p:sld {Ns}><p:cSld><p:spTree>{EmptyTree}{shapes}</p:spTree></p:cSld>" +
                "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>";
+    }
+
+    // The picture fits its box, keeping its shape, never larger than its own size; centered, or at the top beside bullets so it
+    // lines up with them. A caption goes under it.
+    private static string PictureShape(int id, PptxSlide slide, (int Width, int Height) image, long x, long y, long boxWidth, long boxHeight, string? caption, bool alignTop = false)
+    {
+        double naturalCx = image.Width * (double)EmuPerPixel, naturalCy = image.Height * (double)EmuPerPixel;
+        var scale = Math.Min(1.0, Math.Min(boxWidth / naturalCx, boxHeight / naturalCy));
+        long cx = (long)(naturalCx * scale), cy = (long)(naturalCy * scale);
+        long left = x + (boxWidth - cx) / 2, top = alignTop ? y + 91440 : y + (boxHeight - cy) / 2;
+        var description = SecurityElement.Escape(caption ?? Path.GetFileNameWithoutExtension(slide.Image ?? "picture"));
+
+        var xml = new StringBuilder(
+            $"<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"Picture {id}\" descr=\"{description}\"/>" +
+            "<p:cNvPicPr><a:picLocks noChangeAspect=\"1\"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>" +
+            "<p:blipFill><a:blip r:embed=\"rIdImage\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>" +
+            $"<p:spPr><a:xfrm><a:off x=\"{left}\" y=\"{top}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>" +
+            "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr></p:pic>");
+        if (caption is not null)
+            xml.Append(TextBox(id + 1, "Caption", x, top + cy + 91440, boxWidth, CaptionHeight, "t",
+                Para(caption, 1400, bold: false, color: "6B7280", align: "ctr", major: false)));
+        return xml.ToString();
     }
 
     private static string TextBox(int id, string name, long x, long y, long cx, long cy, string anchor, string paragraphs) =>
@@ -919,6 +984,7 @@ public static partial class OfficeDocumentWriter
         string.Join("\n\n", slides.Select((s, i) =>
             $"=== Slide {i + 1} ===\n{s.Title}" +
             (string.IsNullOrWhiteSpace(s.Subtitle) ? "" : $"\n{s.Subtitle}") +
+            (string.IsNullOrWhiteSpace(s.Image) ? "" : $"\n[image: {s.Image}{(string.IsNullOrWhiteSpace(s.Caption) ? "" : $" — {s.Caption}")}]") +
             string.Concat((s.Bullets ?? []).Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => $"\n{b.TrimEnd()}"))));
 
     [GeneratedRegex(@"^(#{1,6})\s+(.+)$")] private static partial Regex HeadingRegex();
