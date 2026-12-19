@@ -101,6 +101,85 @@ public sealed class DocumentWriterPluginTests : IDisposable
         Assert.Empty(_asked);
     }
 
+    private static int ImageCount(string docx)
+    {
+        using var doc = DocumentFormat.OpenXml.Packaging.WordprocessingDocument.Open(docx, false);
+        return doc.MainDocumentPart!.ImageParts.Count();
+    }
+
+    [Fact]
+    public async Task WriteDocx_EmbedsAnImage_FromTheWorkingFolder_OrTheDocumentsFolder()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "charts"));
+        Directory.CreateDirectory(Path.Combine(_root, "out"));
+        await File.WriteAllBytesAsync(Path.Combine(_root, "charts", "sales.png"), OfficeDocumentWriterTests.TinyPng);
+        await File.WriteAllBytesAsync(Path.Combine(_root, "out", "logo.png"), OfficeDocumentWriterTests.TinyPng);
+
+        var result = await Plugin().WriteDocx("out/report.docx", "![Sales](charts/sales.png)\n\n![Logo](logo.png)");
+
+        Assert.Contains("Wrote", result);
+        Assert.Equal(2, ImageCount(Path.Combine(_root, "out", "report.docx")));
+    }
+
+    [Fact]
+    public async Task WriteDocx_AMissingImage_IsAnError_BeforeAsking()
+    {
+        var result = await Plugin().WriteDocx("r.docx", "![Chart](chart.png)");
+
+        Assert.Contains("wasn't found", result);
+        Assert.Empty(_asked);
+        Assert.False(File.Exists(Path.Combine(_root, "r.docx")));
+    }
+
+    [Fact]
+    public async Task WriteDocx_AFileThatIsNotAnImage_IsAnError()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "fake.png"), "not a picture");
+
+        var result = await Plugin().WriteDocx("r.docx", "![x](fake.png)");
+
+        Assert.Contains("isn't a PNG", result);
+        Assert.Empty(_asked);
+    }
+
+    [Theory]
+    [InlineData("https://example.com/chart.png")]
+    [InlineData("data:image/png;base64,AAAA")]
+    public async Task WriteDocx_AWebImage_IsNotFetched(string source)
+    {
+        var result = await Plugin().WriteDocx("r.docx", $"![x]({source})");
+
+        Assert.Contains("only embeds image files from the workspace", result);
+        Assert.Empty(_asked);
+    }
+
+    [Fact]
+    public async Task WriteDocx_AnImageOutsideTheSandbox_IsDenied()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), $"fuseraft_outside_{Guid.NewGuid():N}.png");
+        await File.WriteAllBytesAsync(outside, OfficeDocumentWriterTests.TinyPng);
+        try
+        {
+            var result = await Plugin().WriteDocx("r.docx", $"![x]({outside})");
+
+            Assert.Contains("outside the configured sandbox", result);
+            Assert.Empty(_asked);
+        }
+        finally { File.Delete(outside); }
+    }
+
+    [Fact]
+    public async Task WriteDocx_ADenyRule_CoversImagesToo()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "secrets"));
+        await File.WriteAllBytesAsync(Path.Combine(_root, "secrets", "id.png"), OfficeDocumentWriterTests.TinyPng);
+
+        var result = await Plugin(deny: ["secrets/**"]).WriteDocx("r.docx", "![x](secrets/id.png)");
+
+        Assert.Contains("DENIED", result);
+        Assert.Empty(_asked);
+    }
+
     [Fact]
     public async Task WriteXlsx_AsksWithTheRowsAsText()
     {

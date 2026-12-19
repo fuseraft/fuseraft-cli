@@ -19,6 +19,7 @@ public sealed class ReplSystemPromptProfileTests
         Assert.Contains("write_xlsx", prompt);
         Assert.Contains("todo_write", prompt);
         Assert.Contains("may not be technical", prompt);
+        Assert.Contains("not with a skill, a script or the shell", prompt);
         Assert.DoesNotContain("coding", prompt);
         Assert.DoesNotContain("search_symbol", prompt);
         Assert.DoesNotContain("git", prompt, StringComparison.OrdinalIgnoreCase);
