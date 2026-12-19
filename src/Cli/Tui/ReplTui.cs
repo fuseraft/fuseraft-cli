@@ -589,15 +589,21 @@ internal sealed partial class ReplTui : IReplScreen
     // The prompt's area grows with the draft (or the panel), and the transcript gets what's left.
     void Layout()
     {
+        // The margin is the conversation's; the prompt and status line sit flush with the rule, which runs edge to edge.
         var margin = Margin;
-        foreach (var view in new View[] { _view, _outputView, _caret, _suggest, _queue, _panel, _status })
+        foreach (var view in new View[] { _view, _outputView })
         {
             view.X = margin;
-            if (view != _caret) view.Width = Dim.Fill(margin);
+            view.Width = Dim.Fill(margin);
         }
-        _prompt.X = margin + 2;
-        _prompt.Width = Dim.Fill(margin);
-        var promptWidth = _app.Screen.Width - 2 - 2 * margin;
+        foreach (var view in new View[] { _caret, _suggest, _queue, _panel, _status })
+        {
+            view.X = 0;
+            if (view != _caret) view.Width = Dim.Fill();
+        }
+        _prompt.X = 2;
+        _prompt.Width = Dim.Fill();
+        var promptWidth = _app.Screen.Width - 2;
         if (_prompt.Viewport.Y > 0 && _prompt.Rows(promptWidth) <= MaxPromptRows)
             _prompt.Viewport = _prompt.Viewport with { Y = 0 };
         var rows = _panel.Visible ? _panel.Needed() : Math.Clamp(_prompt.Rows(promptWidth), 1, MaxPromptRows);
