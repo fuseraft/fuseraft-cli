@@ -184,9 +184,10 @@ internal sealed class FileSystemManagementOps
     // the cap inside whichever subdirectory the file system happens to return first (a vendored
     // dependency, a large model project) and never reaching the folder the user named. Excluded
     // trees (bin, obj, node_modules, …) are skipped without being entered, and a directory that
-    // can't be read is skipped rather than ending the walk.
-    private static IEnumerable<string> WalkBreadthFirst(string root, string pattern)
+    // can't be read is skipped rather than ending the walk, and so is a link to one outside the sandbox.
+    private IEnumerable<string> WalkBreadthFirst(string root, string pattern)
     {
+        var includedRoots = _includedRoots.Snapshot();
         var pending = new Queue<string>([root]);
         while (pending.TryDequeue(out var dir))
         {
@@ -194,7 +195,9 @@ internal sealed class FileSystemManagementOps
                 yield return file;
             foreach (var sub in SafeEnumerate(() => Directory.EnumerateDirectories(dir))
                          .Order(StringComparer.OrdinalIgnoreCase))
-                if (!DirectoryFilters.IsExcluded(sub, root))
+                if (!DirectoryFilters.IsExcluded(sub, root)
+                    && (!FileSystemSandbox.IsLink(sub)
+                        || FileSystemSandbox.ResolveSafe(sub, _sandboxRoot, _exemptedPrefixes, includedRoots, out _, _denyMatcher) is null))
                     pending.Enqueue(sub);
         }
     }

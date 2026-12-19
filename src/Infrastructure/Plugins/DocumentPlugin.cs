@@ -131,34 +131,11 @@ public sealed class DocumentPlugin(string? sandboxRoot = null, IReadOnlyList<str
         }
     }
 
-    private string? ResolveSafe(string path, out string resolved)
-    {
-        var expanded = ProcessHelper.ExpandHome(path);
-        resolved = _sandboxRoot is not null && !Path.IsPathRooted(expanded)
-            ? Path.GetFullPath(expanded, _sandboxRoot)
-            : Path.GetFullPath(expanded);
+    private string? ResolveSafe(string path, out string resolved) =>
+        FileSystemSandbox.ResolveSafe(path, _sandboxRoot, HomeExemption, [], out resolved, _denyMatcher);
 
-        // Checked before the sandbox test, as in FileSystemSandbox.ResolveSafe: a deny rule is an
-        // explicit "never", whether or not the file is inside the sandbox.
-        if (FileSystemSandbox.MatchesDenyRule(_denyMatcher, resolved, _sandboxRoot))
-            return FileSystemSandbox.DenyRuleDenial(resolved);
-
-        if (_sandboxRoot is null) return null;
-
-        var sandboxPrefix = _sandboxRoot.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var resolvedCheck = resolved.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var comparison    = OperatingSystem.IsWindows()
-            ? StringComparison.OrdinalIgnoreCase
-            : StringComparison.Ordinal;
-
-        var fuseraftPrefix = FuseraftPaths.ExpandPath("~/.fuseraft").TrimEnd(Path.DirectorySeparatorChar)
-                           + Path.DirectorySeparatorChar;
-
-        return resolvedCheck.StartsWith(sandboxPrefix, comparison)
-            || resolvedCheck.StartsWith(fuseraftPrefix, comparison)
-            ? null
-            : PluginResult.Denied($"Path '{resolved}' is outside the configured sandbox '{_sandboxRoot}'.");
-    }
+    private static string[] HomeExemption =>
+        [FuseraftPaths.ExpandPath("~/.fuseraft").TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar];
 
     private static string FormatSize(long bytes) => bytes switch
     {

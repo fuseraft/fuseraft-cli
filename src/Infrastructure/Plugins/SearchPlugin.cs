@@ -46,6 +46,18 @@ public sealed class SearchPlugin
         DirectoryFilters.IsExcluded(file, searchRoot)
         || FileSystemSandbox.MatchesDenyRule(_denyMatcher, file, _sandboxRoot);
 
+    // A search reads files it found itself, so each needs read_file's answer to where it really leads: a link can
+    // point out of the sandbox or at a deny-ruled file. Only links, and what's under a linked directory, pay for
+    // the full check; realDirs remembers each directory for the rest of the walk.
+    private bool LeadsSomewhereForbidden(string file, IReadOnlyList<string> includedRoots, Dictionary<string, bool> realDirs)
+    {
+        var dir = Path.GetDirectoryName(file) ?? file;
+        if (!realDirs.TryGetValue(dir, out var dirIsReal))
+            realDirs[dir] = dirIsReal = FileSystemSandbox.TryGetRealPath(dir, out var real) && real == dir;
+        if (dirIsReal && !FileSystemSandbox.IsLink(file)) return false;
+        return FileSystemSandbox.ResolveSafe(file, _sandboxRoot, [], includedRoots, out _, _denyMatcher) is not null;
+    }
+
     // Compiled Regex instances are expensive to create and are safe to share across calls.
     // Keyed by (pattern, options) so different case-sensitivity settings stay independent.
     private static readonly ConcurrentDictionary<(string Pattern, RegexOptions Options), Regex> RegexCache = new();
@@ -118,17 +130,19 @@ public sealed class SearchPlugin
     // its parent directory.
     private IEnumerable<string>? EnumerateTargets(string resolved, string filePattern)
     {
+        var includedRoots = _includedRoots.Snapshot();
+        var realDirs      = new Dictionary<string, bool>();
         if (File.Exists(resolved))
         {
             var parent = Path.GetDirectoryName(resolved) ?? resolved;
-            return IsSkipped(resolved, parent) ? [] : [resolved];
+            return IsSkipped(resolved, parent) || LeadsSomewhereForbidden(resolved, includedRoots, realDirs) ? [] : [resolved];
         }
 
         if (!Directory.Exists(resolved))
             return null;
 
         return Directory.EnumerateFiles(resolved, filePattern, SearchOption.AllDirectories)
-            .Where(f => !IsSkipped(f, resolved));
+            .Where(f => !IsSkipped(f, resolved) && !LeadsSomewhereForbidden(f, includedRoots, realDirs));
     }
 
     // Content search

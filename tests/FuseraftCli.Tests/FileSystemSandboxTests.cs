@@ -254,6 +254,27 @@ public sealed class FileSystemSandboxTests : IDisposable
     }
 
     [Fact]
+    public void ResolveSafeDirectory_RelativeDirectory_ResolvesAgainstThePrimaryRoot()
+    {
+        // Like ResolveSafe: a relative path means the same place whatever the process's own working directory is.
+        Directory.CreateDirectory(Path.Combine(_primary, "src"));
+
+        var denial = FileSystemSandbox.ResolveSafeDirectory("src", _primary, [_includedA], out var resolved);
+
+        Assert.Null(denial);
+        Assert.Equal(Path.Combine(Path.GetFullPath(_primary), "src"), resolved);
+    }
+
+    [Fact]
+    public void ResolveSafeDirectory_RelativeDirectoryEscapingTheRoot_Denied()
+    {
+        var denial = FileSystemSandbox.ResolveSafeDirectory("../..", _primary, [_includedA], out _);
+
+        Assert.NotNull(denial);
+        Assert.StartsWith("[DENIED]", denial);
+    }
+
+    [Fact]
     public void ResolveSafeDirectory_QuotedDirectory_UnwrapsBeforeResolving()
     {
         // Regression for #117: a model that wraps the workingDirectory argument in literal

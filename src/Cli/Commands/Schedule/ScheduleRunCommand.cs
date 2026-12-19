@@ -23,6 +23,13 @@ public sealed class ScheduleRunSettings : CommandSettings
 
 public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 {
+    private readonly string? _executable;
+
+    public ScheduleRunCommand() : this(null) { }
+
+    /// <param name="executable">What runs each job; null for this fuseraft. Tests pass a stand-in.</param>
+    internal ScheduleRunCommand(string? executable) => _executable = executable;
+
     public override async Task<int> ExecuteAsync(
         CommandContext context,
         ScheduleRunSettings settings,
@@ -41,6 +48,9 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 
         var ran     = 0;
         var skipped = 0;
+        // Jobs that failed, and job files that couldn't be read: either makes the tick exit 1, so cron's
+        // mail or a CI step sees it.
+        var failed  = 0;
 
         foreach (var file in files)
         {
@@ -50,11 +60,19 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
                 return 1;
             }
 
-            ScheduledJob job;
-            try { job = ScheduleUtil.Deserialize(await File.ReadAllTextAsync(file, cancellationToken))!; }
+            ScheduledJob? job;
+            try { job = ScheduleUtil.Deserialize(await File.ReadAllTextAsync(file, cancellationToken)); }
             catch (Exception ex)
             {
                 AnsiConsole.MarkupLine($"[red]✗ Cannot parse {Markup.Escape(file)}:[/] {Markup.Escape(ex.Message)}");
+                failed++;
+                continue;
+            }
+            // An empty file (or a bare `~`) reads as no job at all; it mustn't stop the jobs after it.
+            if (job is null)
+            {
+                AnsiConsole.MarkupLine($"[red]✗ Job file is empty:[/] {Markup.Escape(file)}");
+                failed++;
                 continue;
             }
 
@@ -92,12 +110,14 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             }
 
             AnsiConsole.MarkupLine($"[dim]→ Running:[/] [bold]{Markup.Escape(job.Name)}[/]  [dim]{Markup.Escape(job.Cron)}[/]");
-            var exitCode = await ExecuteJobAsync(job, lockPath, file, cancellationToken);
+            var exitCode = await ExecuteJobAsync(job, lockPath, file, _executable, cancellationToken);
 
             AnsiConsole.MarkupLine(exitCode == 0
                 ? $"[green]✓ Completed:[/] [bold]{Markup.Escape(job.Name)}[/]"
                 : $"[red]✗ Failed (exit {exitCode}):[/] [bold]{Markup.Escape(job.Name)}[/]");
             ran++;
+            if (exitCode != 0) failed++;
+            if (cancellationToken.IsCancellationRequested) break;
         }
 
         if (settings.DryRun)
@@ -105,13 +125,14 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         else if (ran == 0 && skipped > 0)
             AnsiConsole.MarkupLine("[dim]No jobs were due. Use --dry-run to preview.[/]");
 
-        return 0;
+        return failed > 0 ? 1 : 0;
     }
 
     private static async Task<int> ExecuteJobAsync(
         ScheduledJob job,
         string lockPath,
         string jobFilePath,
+        string? executable,
         CancellationToken ct)
     {
         // Acquire lock
@@ -121,16 +142,20 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             AnsiConsole.MarkupLine($"[yellow]⚠ Could not write lock file for {Markup.Escape(job.Name)} — concurrent runs are not protected:[/] {Markup.Escape(ex.Message)}");
         }
 
-        var exitCode = 0;
+        var exitCode  = 0;
+        var cancelled = false;
+        Process? process = null;
+        string? resolvedOutput = null;
+        Task<string>? stdoutTask = null, stderrTask = null;
         try
         {
-            var exePath = Environment.ProcessPath ?? "fuseraft";
+            var exePath = executable ?? Environment.ProcessPath ?? "fuseraft";
             var now     = DateTimeOffset.UtcNow;
             var args    = BuildArgs(job);
             var psi     = new ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true };
             foreach (var arg in args) psi.ArgumentList.Add(arg);
 
-            var resolvedOutput = ResolveOutputPath(job, now);
+            resolvedOutput = ResolveOutputPath(job, now);
             if (resolvedOutput is not null)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(resolvedOutput)!);
@@ -138,23 +163,32 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
                 psi.RedirectStandardError  = true;
             }
 
-            using var process = Process.Start(psi)!;
+            process = Process.Start(psi)!;
 
             if (resolvedOutput is not null)
             {
-                await using var writer = new StreamWriter(resolvedOutput, append: false);
-                var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-                var stderrTask = process.StandardError.ReadToEndAsync(ct);
-                await process.WaitForExitAsync(ct);
-                await writer.WriteAsync(await stdoutTask);
-                await writer.WriteAsync(await stderrTask);
+                // Not cancellable: once the job is stopped its streams close, and what it wrote still belongs in the log.
+                stdoutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
             }
-            else
-            {
-                await process.WaitForExitAsync(ct);
-            }
+            await process.WaitForExitAsync(ct);
+            await WriteOutputAsync(resolvedOutput, stdoutTask, stderrTask);
 
             exitCode = process.ExitCode;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Stopped (Ctrl+C, or a service manager stopping the tick): stop the job too. Left running, it
+            // would carry on without its lock, and the next tick would start it a second time.
+            Stop(process);
+            AnsiConsole.MarkupLine($"[yellow]  Cancelled; stopped {Markup.Escape(job.Name)}.[/]");
+            exitCode  = 1;
+            cancelled = true;
+            try { await WriteOutputAsync(resolvedOutput, stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (Exception ex)
+            {
+                AnsiConsole.MarkupLine($"[yellow]⚠ Could not save the output of {Markup.Escape(job.Name)}:[/] {Markup.Escape(ex.Message)}");
+            }
         }
         catch (Exception ex)
         {
@@ -163,6 +197,7 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         }
         finally
         {
+            process?.Dispose();
             try { if (File.Exists(lockPath)) File.Delete(lockPath); }
             catch (Exception ex)
             {
@@ -170,10 +205,11 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
             }
         }
 
-        // Update job state regardless of exit code
+        // Update job state regardless of exit code. A cancelled run never finished, so NextRun stays where it
+        // was and the next tick runs the job again instead of skipping it until its next cron time.
         try
         {
-            var text     = await File.ReadAllTextAsync(jobFilePath, ct);
+            var text     = await File.ReadAllTextAsync(jobFilePath, CancellationToken.None);
             var reloaded = ScheduleUtil.Deserialize(text);
             if (reloaded is not null)
             {
@@ -186,8 +222,9 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
 
                 reloaded.LastRun      = DateTimeOffset.UtcNow;
                 reloaded.LastExitCode = exitCode;
-                reloaded.NextRun = cronExpr?.GetNextOccurrence(DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
-                await File.WriteAllTextAsync(jobFilePath, ScheduleUtil.Serialize(reloaded), ct);
+                if (!cancelled)
+                    reloaded.NextRun = cronExpr?.GetNextOccurrence(DateTimeOffset.UtcNow, TimeZoneInfo.Utc);
+                await File.WriteAllTextAsync(jobFilePath, ScheduleUtil.Serialize(reloaded), CancellationToken.None);
             }
         }
         catch (Exception ex)
@@ -196,6 +233,29 @@ public sealed class ScheduleRunCommand : AsyncCommand<ScheduleRunSettings>
         }
 
         return exitCode;
+    }
+
+    private static async Task WriteOutputAsync(string? path, Task<string>? stdout, Task<string>? stderr)
+    {
+        if (path is null || stdout is null || stderr is null) return;
+        await using var writer = new StreamWriter(path, append: false);
+        await writer.WriteAsync(await stdout);
+        await writer.WriteAsync(await stderr);
+    }
+
+    private static void Stop(Process? process)
+    {
+        if (process is null) return;
+        try
+        {
+            if (process.HasExited) return;
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // It exited on its own in the meantime.
+        }
     }
 
     internal static List<string> BuildArgs(ScheduledJob job)
