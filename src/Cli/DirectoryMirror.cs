@@ -17,12 +17,13 @@ internal static class DirectoryMirror
     /// Git metadata (a <c>.git</c> directory, or the <c>.git</c> pointer file of a worktree or
     /// submodule) is never copied, so a stale one from an earlier install is pruned too.
     /// </summary>
-    internal static void Mirror(string sourceDir, string destDir)
+    /// <param name="skipLinks">Leave out symbolic links, files and folders alike: a downloaded folder could otherwise link to a file elsewhere on this machine and have it copied in.</param>
+    internal static void Mirror(string sourceDir, string destDir, bool skipLinks = false)
     {
         Directory.CreateDirectory(destDir);
 
         var sourceRelativePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var filePath in EnumerateFiles(sourceDir))
+        foreach (var filePath in EnumerateFiles(sourceDir, skipLinks))
         {
             var relative = Path.GetRelativePath(sourceDir, filePath);
             sourceRelativePaths.Add(relative);
@@ -52,22 +53,24 @@ internal static class DirectoryMirror
     }
 
     // Walks manually rather than using SearchOption.AllDirectories so a large .git tree is never descended into.
-    private static IEnumerable<string> EnumerateFiles(string dir)
+    private static IEnumerable<string> EnumerateFiles(string dir, bool skipLinks)
     {
         foreach (var file in Directory.EnumerateFiles(dir))
         {
-            if (!IsGitMetadata(file))
+            if (!IsGitMetadata(file) && !(skipLinks && IsLink(file)))
                 yield return file;
         }
 
         foreach (var subDir in Directory.EnumerateDirectories(dir))
         {
-            if (IsGitMetadata(subDir))
+            if (IsGitMetadata(subDir) || (skipLinks && IsLink(subDir)))
                 continue;
-            foreach (var file in EnumerateFiles(subDir))
+            foreach (var file in EnumerateFiles(subDir, skipLinks))
                 yield return file;
         }
     }
+
+    private static bool IsLink(string path) => new FileInfo(path).LinkTarget is not null;
 
     private static bool IsGitMetadata(string path) =>
         Path.GetFileName(path).Equals(".git", StringComparison.OrdinalIgnoreCase);

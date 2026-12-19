@@ -292,6 +292,7 @@ internal static partial class ReplCommands
 
         // Restore history; keep the current system prompt so memories and AGENTS.md
         // stay fresh (same approach as --resume at startup).
+        await ctx.UpdateSkillCatalogAsync(cancellationToken);
         var restored   = snapshot.RestoreHistory();
         var currentSys = ctx.History.FirstOrDefault(m => m.Role == ChatRole.System);
         if (restored.Count > 0 && restored[0].Role == ChatRole.System && currentSys is not null)

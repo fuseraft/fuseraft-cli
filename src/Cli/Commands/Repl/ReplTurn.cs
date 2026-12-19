@@ -2,6 +2,7 @@ using System.ClientModel;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+
 using Microsoft.Extensions.AI;
 using Spectre.Console;
 using fuseraft.Cli.Display;
@@ -567,6 +568,8 @@ internal static class ReplTurn
                 ctx.CarriedInput = string.Join("\n\n", left);
             }
 
+            await ReportSkillChangesAsync(ctx, cancellationToken);
+
             string? raw;
             IReadOnlyList<DataContent> bridgeImages = [];
             var quietCommand = false;
@@ -700,7 +703,10 @@ internal static class ReplTurn
                 var slug  = parts[0][1..]; // strip '$'
                 var args  = parts.Length > 1 ? parts[1] : string.Empty;
 
-                var skill = ctx.Skills.FirstOrDefault(s => string.Equals(s.Frontmatter.Name, slug, StringComparison.OrdinalIgnoreCase));
+                var skill = FindSkill(ctx, slug);
+                // Installed while the prompt was open.
+                if (skill is null && await ctx.RefreshSkillsAsync(cancellationToken))
+                    skill = FindSkill(ctx, slug);
                 if (skill is null)
                 {
                     var available = ctx.Skills.Count > 0
@@ -822,6 +828,21 @@ internal static class ReplTurn
     };
 
     // The TUI's status line: the model, the turn, how full the context is (and how near auto-compaction), and the modes.
+    private static Microsoft.Agents.AI.AgentSkill? FindSkill(ReplSessionContext ctx, string slug) =>
+        ctx.Skills.FirstOrDefault(s => string.Equals(s.Frontmatter.Name, slug, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Before each prompt and turn: scans the skill folders again if one changed, and tells the user what did.</summary>
+    internal static async Task ReportSkillChangesAsync(ReplSessionContext ctx, CancellationToken cancellationToken)
+    {
+        if (ctx.SkillLibrary is not { } library) return;
+        await ctx.RefreshSkillsAsync(cancellationToken);
+        var changes = library.TakeUserChanges();
+        if (!changes.Any) return;
+        var line = ReplSkillLibrary.UserLine(changes);
+        if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "info", text = line });
+        else AnsiConsole.MarkupLine($"[dim]{Markup.Escape(line)}[/]");
+    }
+
     internal static ReplStatus BuildStatus(ReplSessionContext ctx, IReadOnlyList<string> modeTags)
     {
         var tokens  = ctx.EstimateTokens();
@@ -931,6 +952,13 @@ internal static class ReplTurn
         // Files the model has seen that changed while it waited (an edit in the user's editor, say), before it answers from its copy.
         if (FileLedger.Shared.Sweep() is { Count: > 0 } changed)
             ctx.History.Add(new ChatMessage(ChatRole.User, FileChangeNotice.Build(changed, during: null)));
+        // Skills installed, edited or removed since the model last heard: at the end, so the cached prefix stays.
+        if (originalInput is null && ctx.SkillLibrary is { } skills)
+        {
+            await ReportSkillChangesAsync(ctx, cancellationToken);
+            if (skills.TakeModelNotice() is { } skillNotice)
+                ctx.History.Add(new ChatMessage(ChatRole.User, skillNotice));
+        }
         if (attachments is { Count: > 0 })
         {
             var dropped = ImageAttachments.StripOlderImages(ctx.History);

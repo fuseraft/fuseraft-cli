@@ -247,4 +247,35 @@ public sealed class DirectoryMirrorTests : IDisposable
 
         Assert.True(Directory.Exists(_destDir));
     }
+
+    [Fact]
+    public void Mirror_SkipLinks_LeavesOutLinkedFilesAndFolders_AndCopiesTheRest()
+    {
+        if (OperatingSystem.IsWindows()) return;   // symlinks need extra rights there
+        var outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "secret.txt"), "private");
+        File.WriteAllText(Path.Combine(_sourceDir, "SKILL.md"), "body");
+        File.CreateSymbolicLink(Path.Combine(_sourceDir, "leak.md"), Path.Combine(outside, "secret.txt"));
+        Directory.CreateSymbolicLink(Path.Combine(_sourceDir, "linked"), outside);
+
+        DirectoryMirror.Mirror(_sourceDir, _destDir, skipLinks: true);
+
+        Assert.True(File.Exists(Path.Combine(_destDir, "SKILL.md")));
+        Assert.False(File.Exists(Path.Combine(_destDir, "leak.md")));
+        Assert.False(Directory.Exists(Path.Combine(_destDir, "linked")));
+    }
+
+    [Fact]
+    public void Mirror_WithoutSkipLinks_CopiesWhatALinkPointsTo()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        File.WriteAllText(Path.Combine(_root, "shared.md"), "shared");
+        File.WriteAllText(Path.Combine(_sourceDir, "SKILL.md"), "body");
+        File.CreateSymbolicLink(Path.Combine(_sourceDir, "shared.md"), Path.Combine(_root, "shared.md"));
+
+        DirectoryMirror.Mirror(_sourceDir, _destDir);
+
+        Assert.Equal("shared", File.ReadAllText(Path.Combine(_destDir, "shared.md")));
+    }
 }

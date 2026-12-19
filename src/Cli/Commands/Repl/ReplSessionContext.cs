@@ -76,6 +76,21 @@ internal sealed class ReplSessionContext
     // Mirrors CompactionCoordinator's role in `fuseraft run`.
     public readonly AdaptiveTrimTracker AdaptiveTrimTracker;
     public IReadOnlyList<AgentSkill>    Skills       { get; set; } = [];
+
+    /// <summary>The chat's skills, found again when a skill folder changes; null with tools off.</summary>
+    public ReplSkillLibrary? SkillLibrary { get; set; }
+
+    /// <summary>The skill catalog the system prompt holds, so a new chat can swap it for the current one.</summary>
+    public string? SkillsCatalogInPrompt { get; set; }
+
+    /// <summary>The bot this chat runs as, whose tool list a skill tool added mid-chat must respect.</summary>
+    public ReplBotMode? BotMode { get; set; }
+
+    /// <summary>Skill curation of a chat /clear ended, which exit waits for.</summary>
+    public Task? CurationTask { get; set; }
+
+    /// <summary>The session's logger factory, for work a command starts (curation after /clear).</summary>
+    public Microsoft.Extensions.Logging.ILoggerFactory LoggerFactory { get; init; } = Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance;
     public TodoPlugin?                  Todo         { get; set; }
     // Todo.Version when the current user request began (see ReplTurn.ExecuteAsync): the todo
     // nudge only fires for a list the model wrote while working on this request.
@@ -508,6 +523,53 @@ internal sealed class ReplSessionContext
         if (hasTopP)  opts.TopP = (float)TopP!.Value;
         if (hasSeed)  opts.Seed = Seed!.Value;
         return opts;
+    }
+
+    /// <summary>Scans the skill folders again if one changed, and brings the chat up to date. True when one changed.</summary>
+    public async Task<bool> RefreshSkillsAsync(CancellationToken cancellationToken, bool force = false)
+    {
+        if (SkillLibrary is not { } library) return false;
+        bool changed;
+        try { changed = await library.RefreshAsync(cancellationToken, force); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return false; }
+        SyncSkills();
+        return changed;
+    }
+
+    /// <summary>
+    /// Takes the library's latest scan, which a skill tool may have made mid-turn: the skill list, the $ completions,
+    /// and the skill tools, added once the first skill appears in a chat that started with none.
+    /// </summary>
+    public void SyncSkills()
+    {
+        if (SkillLibrary is not { } library) return;
+        Skills = library.Skills;
+        LineReader.SetSkillSlugs([.. library.Skills.Select(s => s.Frontmatter.Name)]);
+        if (library.Tools.Count == 0 || ToolsByCategory.ContainsKey("Skills")) return;
+        ToolsByCategory["Skills"] = [.. library.Tools];
+        BotMode?.ApplyTools(ToolsByCategory, DisabledCategories, DisabledTools);
+        ChatOptions = BuildChatOptions();
+    }
+
+    /// <summary>
+    /// Puts the current skill catalog in the system prompt, for a chat starting afresh (/clear, /switch), whose
+    /// request prefix is new anyway. The model then knows every skill without a change note.
+    /// </summary>
+    public async Task UpdateSkillCatalogAsync(CancellationToken cancellationToken)
+    {
+        if (SkillLibrary is not { } library) return;
+        await RefreshSkillsAsync(cancellationToken);
+        var catalog = library.Catalog;
+        var index   = History.FindIndex(m => m.Role == ChatRole.System);
+        if (catalog != SkillsCatalogInPrompt && index >= 0 && History[index].Text is { } text)
+        {
+            var updated = SkillsCatalogInPrompt is { } old && text.Contains("\n\n" + old, StringComparison.Ordinal)
+                ? text.Replace("\n\n" + old, catalog is null ? string.Empty : "\n\n" + catalog, StringComparison.Ordinal)
+                : catalog is null ? text : text + "\n\n" + catalog;
+            History[index] = new ChatMessage(ChatRole.System, updated);
+            SkillsCatalogInPrompt = catalog;
+        }
+        library.MarkModelTold();
     }
 
     public int EstimateTokens() =>

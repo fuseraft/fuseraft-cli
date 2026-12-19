@@ -23,6 +23,17 @@ internal static partial class ReplCommands
         var prevId   = ctx.SessionId;
         var hadChat  = ctx.History.Any(m => m.Role != ChatRole.System);
         if (hadChat) await ReplTurn.SaveSnapshotAsync(ctx);
+        // The chat is over, so it's curated now, in the background, and a skill it yields is there for the next one.
+        if (hadChat && ctx.UserCfg?.SkillCuration is { Enabled: true } curation)
+        {
+            var finished = ctx.History.ToList();
+            var earlier  = ctx.CurationTask;
+            ctx.CurationTask = Task.Run(async () =>
+            {
+                if (earlier is not null) await earlier;
+                await ReplSkillCuration.RunAsync(ctx, finished, prevId, curation, ctx.LoggerFactory, report: false);
+            });
+        }
 
         ctx.SessionId = StringHelpers.NewSessionId();
         ctx.StartedAt = DateTime.UtcNow;
@@ -34,6 +45,7 @@ internal static partial class ReplCommands
         FileLedger.Shared.Clear();
         ctx.AdaptiveTrimTracker.ResetContext();
         if (sys is not null) ctx.History.Add(sys);
+        await ctx.UpdateSkillCatalogAsync(CancellationToken.None);
         ctx.TurnIndex              = 0;
         ctx.LastExtractedTurnIndex = -1;
         ctx.PrevTurnTokenEstimate  = 0;
