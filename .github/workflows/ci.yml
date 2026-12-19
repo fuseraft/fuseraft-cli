@@ -76,6 +76,21 @@ jobs:
       - name: Test
         run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --filter "FullyQualifiedName~Bot|FullyQualifiedName~ProcessResultOutput|FullyQualifiedName~KeychainStore"
 
+  # The one check main's ruleset requires, so jobs can change without changing the ruleset.
+  # It runs even when a job it needs fails: a skipped check would count as passed.
+  passed:
+    name: CI passed
+    needs: [build, bots]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          BUILD: ${{ needs.build.result }}
+          BOTS: ${{ needs.bots.result }}
+        run: |
+          [ "$BUILD" = success ] && [ "$BOTS" = success ]
+
   # Publish — self-contained single-file binaries for each platform.
   # Runs on push to main and on tag pushes (not on PRs).
   # Cross-compiled from a single ubuntu-latest runner.
