@@ -148,6 +148,7 @@ public static class DocumentTextExtractor
             .ToList();
         var sb       = new StringBuilder();
         int slideNum = 0;
+        var images   = 0;
 
         foreach (var slidePart in slideParts)
         {
@@ -165,10 +166,16 @@ public static class DocumentTextExtractor
                 if (text.Length > 0)
                     sb.AppendLine(text);
             }
+            foreach (var picture in slidePart.Slide?.Descendants<DocumentFormat.OpenXml.Presentation.Picture>() ?? [])
+            {
+                var props = picture.NonVisualPictureProperties?.NonVisualDrawingProperties;
+                sb.AppendLine($"[image: {(string.IsNullOrWhiteSpace(props?.Description?.Value) ? props?.Name?.Value ?? "picture" : props.Description.Value)}]");
+                images++;
+            }
             sb.AppendLine();
         }
 
-        return (sb.ToString().Trim(), $"PPTX — {slideParts.Count} slide(s)");
+        return (sb.ToString().Trim(), $"PPTX — {slideParts.Count} slide(s){(images > 0 ? $", {images} image(s)" : "")}");
     }
 
     // XLSX

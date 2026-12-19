@@ -181,6 +181,26 @@ public sealed class DocumentWriterPluginTests : IDisposable
     }
 
     [Fact]
+    public async Task WritePptx_EmbedsSlideImages_AndChecksThemLikeAnyRead()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "secrets"));
+        await File.WriteAllBytesAsync(Path.Combine(_root, "chart.png"), OfficeDocumentWriterTests.TinyPng);
+        await File.WriteAllBytesAsync(Path.Combine(_root, "secrets", "id.png"), OfficeDocumentWriterTests.TinyPng);
+
+        var ok = await Plugin(deny: ["secrets/**"]).WritePptx("deck.pptx", [new PptxSlide("Chart", Image: "chart.png", Caption: "Sales")]);
+        var denied = await Plugin(deny: ["secrets/**"]).WritePptx("deck2.pptx", [new PptxSlide("Id", Image: "secrets/id.png")]);
+        var missing = await Plugin().WritePptx("deck3.pptx", [new PptxSlide("Gone", Image: "gone.png")]);
+        var web = await Plugin().WritePptx("deck4.pptx", [new PptxSlide("Web", Image: "https://example.com/a.png")]);
+
+        Assert.Contains("1 image(s)", ok);
+        Assert.Contains("[image: chart.png — Sales]", _asked[0].New);
+        Assert.Contains("DENIED", denied);
+        Assert.Contains("wasn't found", missing);
+        Assert.Contains("write_pptx only embeds image files", web);
+        Assert.Single(_asked);
+    }
+
+    [Fact]
     public async Task WriteXlsx_AsksWithTheRowsAsText()
     {
         List<JsonElement> row = [JsonSerializer.SerializeToElement("Total"), JsonSerializer.SerializeToElement(42)];

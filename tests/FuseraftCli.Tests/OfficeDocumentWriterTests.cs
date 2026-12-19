@@ -393,6 +393,48 @@ public sealed class OfficeDocumentWriterTests : IDisposable
     }
 
     [Fact]
+    public void Pptx_PlacesImages_BesideBullets_OrUnderTheTitle_AndReadsThemBack()
+    {
+        var images = new Dictionary<string, byte[]> { ["chart.png"] = PngHeader(1600, 900), ["logo.png"] = PngHeader(100, 100) };
+        var path = Save("pictures.pptx", s => OfficeDocumentWriter.WritePptx(s,
+        [
+            new PptxSlide("Results", ["Revenue up 18%", "Margins steady"], Image: "chart.png"),
+            new PptxSlide("Sales by month", Image: "chart.png", Caption: "Figure 1: Sales by month"),
+            new PptxSlide("Thanks", Image: "logo.png"),
+            new PptxSlide("Q3 review", Subtitle: "Board update"),
+        ], images));
+
+        using (var doc = PresentationDocument.Open(path, false))
+        {
+            AssertValid(doc);
+            var slides = doc.PresentationPart!.SlideParts.ToList();
+            Assert.Equal(2, slides.SelectMany(p => p.ImageParts).Distinct().Count());
+
+            var pics = slides.Select(p => p.Slide!.Descendants<DocumentFormat.OpenXml.Presentation.Picture>().SingleOrDefault()).ToList();
+            var beside = pics[0]!.ShapeProperties!.Transform2D!;
+            var full = pics[1]!.ShapeProperties!.Transform2D!;
+            var logo = pics[2]!.ShapeProperties!.Transform2D!;
+            Assert.True(beside.Offset!.X!.Value > 12192000 / 2 - 365760, "the picture sits in the right half beside the bullets");
+            Assert.Equal(1600200L + 91440, beside.Offset.Y!.Value);
+            Assert.True(full.Extents!.Cx!.Value > beside.Extents!.Cx!.Value);
+            Assert.Equal(1600.0 / 900, full.Extents.Cx!.Value / (double)full.Extents.Cy!.Value, 2);
+            Assert.Equal(100L * 9525, logo.Extents!.Cx!.Value);
+            Assert.Null(pics[3]);
+        }
+
+        var (text, info) = DocumentTextExtractor.Extract(path);
+        Assert.Contains("4 slide(s), 3 image(s)", info);
+        Assert.Contains("[image: Figure 1: Sales by month]", text);
+        Assert.Contains("Figure 1: Sales by month\n[image:", text.ReplaceLineEndings("\n"));
+        Assert.Contains("[image: chart]", text);
+    }
+
+    [Fact]
+    public void Pptx_AnImageItWasNotGiven_IsAnError() =>
+        Assert.Contains("wasn't found", Assert.Throws<ArgumentException>(() =>
+            OfficeDocumentWriter.WritePptx(new MemoryStream(), [new PptxSlide("T", Image: "missing.png")])).Message);
+
+    [Fact]
     public void Pptx_RejectsAnEmptyDeck() =>
         Assert.Contains("at least one slide", Assert.Throws<ArgumentException>(() => OfficeDocumentWriter.WritePptx(new MemoryStream(), [])).Message);
 
@@ -401,5 +443,6 @@ public sealed class OfficeDocumentWriterTests : IDisposable
     {
         Assert.Equal("=== Sheet: S ===\nA | 1 | ", OfficeDocumentWriter.PreviewXlsx([new XlsxSheet("S", [Row("A", 1, null)])]));
         Assert.Equal("=== Slide 1 ===\nTitle\n- one", OfficeDocumentWriter.PreviewPptx([new PptxSlide("Title", ["- one", " "])]));
+        Assert.Equal("=== Slide 1 ===\nChart\n[image: c.png — Sales]", OfficeDocumentWriter.PreviewPptx([new PptxSlide("Chart", Image: "c.png", Caption: "Sales")]));
     }
 }
