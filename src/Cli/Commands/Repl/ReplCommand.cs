@@ -14,6 +14,7 @@ using fuseraft.Core;
 using fuseraft.Infrastructure.Context;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
+using fuseraft.Core.Skills;
 using fuseraft.Core.Subagents;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.KeyStore;
@@ -694,6 +695,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         IReadOnlyList<string> agentProblems = [];
         IReadOnlyList<AgentSkill> discoveredSkills = [];
         string?         skillsCatalog   = null;
+        ReplSkillLibrary? skillLibrary  = null;
         List<AIFunction>? explorerTools = null;
         List<AIFunction> sessionDiagnosticTools = [];
         TodoPlugin?     todoPlugin      = null;
@@ -789,11 +791,13 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // run_skill_script tools all come from Microsoft.Agents.AI's AgentFileSkillsSource/
             // AgentSkillsProvider — the same classes orchestration uses — via a throwaway
             // ChatClientAgent wrapping the client just built above.
-            var skillsResult = await ReplSkillsLoader.BuildAsync(client, loggerFactory, userCfg?.Skills, cancellationToken);
-            discoveredSkills = skillsResult.Skills;
-            skillsCatalog    = skillsResult.CatalogInstructions;
-            if (skillsResult.Tools.Count > 0)
-                toolsByCategory["Skills"] = skillsResult.Tools.ToList();
+            // The library scans again when a skill folder changes, so a skill installed mid-chat is used at once.
+            skillLibrary = await ReplSkillLibrary.CreateAsync(
+                client, loggerFactory, FuseraftSkillsSources.GetDefaultSearchDirs(), userCfg?.Skills, cancellationToken);
+            discoveredSkills = skillLibrary.Skills;
+            skillsCatalog    = skillLibrary.Catalog;
+            if (skillLibrary.Tools.Count > 0)
+                toolsByCategory["Skills"] = [.. skillLibrary.Tools];
         }
 
         ReplSessionPlugin? replSessionPlugin = null;
@@ -1000,6 +1004,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         {
             JsonMode    = jsonMode,
             Skills      = discoveredSkills,
+            SkillLibrary = skillLibrary,
+            SkillsCatalogInPrompt = skillsCatalog,
+            BotMode     = botMode,
+            LoggerFactory = loggerFactory,
             Todo        = todoPlugin,
             KeyStored   = keyStored,
             NoBanner    = noBanner,
@@ -1212,9 +1220,11 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             await ReplTurn.ExtractMemoriesOnExitAsync(ctx);
         }
 
-        // Post-session skill curation (best-effort — never fails the session).
+        // Post-session skill curation (best-effort — never fails the session), after any a /clear started.
+        if (ctx.CurationTask is { } earlier)
+            await earlier;
         if (userCfg?.SkillCuration?.Enabled == true)
-            await RunSkillCurationAsync(ctx, userCfg.SkillCuration, loggerFactory, jsonMode);
+            await ReplSkillCuration.RunAsync(ctx, [.. ctx.History], ctx.SessionId, userCfg.SkillCuration, loggerFactory, report: !jsonMode);
 
         if (jsonMode)
             ReplJsonBridge.Emit(new { type = "session_end" });
@@ -1311,94 +1321,5 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             return proc.ExitCode == 0 && !string.IsNullOrEmpty(output) && output != "HEAD" ? output : null;
         }
         catch { return null; }
-    }
-
-    /// <summary>
-    /// Runs the skill curator after a REPL session ends. Converts the chat history to the
-    /// <see cref="AgentMessage"/> list the curator expects and fires a single LLM review call.
-    /// Best-effort — any exception is swallowed so it never surfaces to the user as an error.
-    /// </summary>
-    private static async Task RunSkillCurationAsync(
-        ReplSessionContext ctx,
-        SkillCurationConfig curationConfig,
-        ILoggerFactory loggerFactory,
-        bool jsonMode)
-    {
-        try
-        {
-            await ctx.Emitter.EmitAsync(EventTypes.SkillCurationStart,
-                payload: new { session = ctx.SessionId, source = "repl" });
-
-            // Convert ChatMessage history to AgentMessage list (assistant turns only).
-            var messages = ctx.History
-                .Where(m => m.Role == ChatRole.Assistant && !string.IsNullOrWhiteSpace(m.Text))
-                .Select((m, i) => new AgentMessage
-                {
-                    AgentName = AgentNames.Assistant,
-                    Content   = m.Text!,
-                    Role      = "assistant",
-                    TurnIndex = i,
-                })
-                .ToList();
-
-            // Derive a task description from the first user message in the session.
-            var taskDescription = ctx.History
-                .FirstOrDefault(m => m.Role == ChatRole.User && !ReplCommands.IsCompactedSummary(m.Text))?.Text?.Trim()
-                ?? "REPL session";
-
-            var checkpoint = new SessionCheckpoint
-            {
-                Task       = taskDescription,
-                SessionId  = ctx.SessionId,
-                ConfigPath = string.Empty,   // no YAML config in a REPL session
-            };
-
-            // Build a chat client for the curator (use configured model or fall back to session model).
-            var curatorModelCfg = curationConfig.Model is { Length: > 0 } m
-                ? ctx.Factory.Resolve(new ModelConfig { ModelId = m })
-                : ctx.ModelConfig;
-            using var curatorClient = ctx.Factory.Create(curatorModelCfg);
-
-            var curator = new SkillCurator(
-                curatorClient,
-                curationConfig,
-                evidenceStore: null,   // REPL has no EvidenceStore
-                loggerFactory.CreateLogger<SkillCurator>());
-
-            var result = await curator.RunAsync(checkpoint, messages, CancellationToken.None, source: "repl");
-
-            await ctx.Emitter.EmitAsync(EventTypes.SkillCurationComplete,
-                payload: new
-                {
-                    session       = ctx.SessionId,
-                    source        = "repl",
-                    outcome       = result.Outcome.ToString().ToLowerInvariant(),
-                    slug          = result.Slug,
-                    path          = result.Path,
-                    turns_digested = result.TurnsDigested,
-                    failure_reason = result.FailureReason,
-                });
-
-            if (!jsonMode)
-            {
-                if (result.WroteSkill)
-                    AnsiConsole.MarkupLine(
-                        $"[green]✓ Skill {(result.Outcome == SkillCurationOutcome.Updated ? "updated" : "curated")}:[/] " +
-                        $"[bold]{Markup.Escape(result.Slug!)}[/]  [dim]{Markup.Escape(result.Path!)}[/]");
-                else if (result.Outcome == SkillCurationOutcome.Failed)
-                    AnsiConsole.MarkupLine(
-                        $"[dim yellow]Skill curation failed:[/] {Markup.Escape(result.FailureReason ?? "unknown error")}");
-            }
-        }
-        catch (Exception ex)
-        {
-            // Curation is best-effort — log but never surface as an error.
-            try
-            {
-                await ctx.Emitter.EmitAsync(EventTypes.SkillCurationComplete,
-                    payload: new { session = ctx.SessionId, source = "repl", outcome = "failed", failure_reason = ex.Message });
-            }
-            catch (Exception emitEx) { loggerFactory.CreateLogger<ReplCommand>().LogWarning(emitEx, "[SkillCuration] emitter failed: {Message}", emitEx.Message); }
-        }
     }
 }

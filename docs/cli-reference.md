@@ -389,6 +389,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/replay [n\|all]` | Re-display the last `n` turns in full — your message, a one-line summary of the tools used, and the agent's rendered reply. Defaults to `repl.resumeReplayTurns` (3 if unset or 0); `all` shows every turn still in memory. This is the same view shown automatically when a session is resumed. Internal messages (self-correction nudges, plan-step summaries, `/run` results, the `/compact` summary) are left out. |
 | `/system` | Print the current system prompt |
 | `/system <prompt>` | Replace the system prompt for the rest of the session |
+| `/skills` | List the skills the chat can use, with what changed since you last looked. A skill installed, edited or removed during a chat is picked up on its own: fuseraft scans the skill folders again before each message and when a skill tool runs, and tells the model in a note after your message. `/skills reload` scans now. Added in v1.50.0. |
 | `/tools` | List the chat's tools grouped by category, with enabled/disabled status. Tools turned off one at a time are marked `(disabled)`, restricted ones `(restricted)`; any active capability restrictions are listed underneath. |
 | `/tools disable <category\|tool>` | Turn a whole category (`Shell`, `Git`, `mcp:github`, …) or one tool (`git_push`) off for this chat |
 | `/tools enable <category\|tool>` | Turn it back on. Optional plugins (`Http`, `Extended`, `Scratchpad`, …) can be turned on mid-chat this way too. A tool in a category that's off stays unavailable until the category is on. |
@@ -2379,14 +2380,23 @@ See [Skills](skills.md) for an overview of how skills work and how to write them
 Copy a skill into `~/.fuseraft/skills/` and add it to the search index.
 
 ```
-fuseraft skills add <source>
+fuseraft skills add <source> [--path <dir>] [--ref <name>]
 ```
 
 **Arguments**
 
 | Argument | Description |
 |----------|-------------|
-| `<source>` | Path to a skill directory (containing `SKILL.md`) or directly to a `SKILL.md` file. Supports `~` expansion. |
+| `<source>` | Path to a skill directory (containing `SKILL.md`) or directly to a `SKILL.md` file. Supports `~` expansion. Or a git repository URL: `https://`, `ssh://`, `git@host:path` or `file://`, on any host. Git URLs added in v1.50.0. |
+
+**Options**
+
+| Option | Description |
+|--------|-------------|
+| `--path <dir>` | For a git repository: the skill's folder in it. Needed when the repository holds more than one skill; without it, the error lists them. Added in v1.50.0. |
+| `--ref <name>` | For a git repository: the branch or tag to install from. Default: the repository's default branch. Added in v1.50.0. |
+
+From a git repository, fuseraft makes a shallow clone with the `git` on your PATH, installs the skill at the repository's root (or the only one in it, or the one `--path` names) and deletes the clone. Git never asks for a password, so a private repository needs credentials git already has, such as an SSH key or a credential helper. Symbolic links in the repository are left out, so a repository can't link to a file elsewhere on your machine and have it copied in. Plain `http://` and `git://` URLs are refused. A skill's scripts run on your machine when it's used: read a skill before you install it from a source you don't know.
 
 The slug is derived from the `name:` field in the `SKILL.md` frontmatter. If no `name:` field is present, the source directory name is used. If a skill with the same slug already exists it is updated in place — the installed copy is made to mirror the source exactly, so a file deleted or renamed at the source since the last `add` is pruned from `~/.fuseraft/skills/<slug>/` too, not just left behind, and directories left empty by that pruning are removed. The whole skill directory is copied except for a `.git` directory or `.git` file, which is never copied; pointing at a bare `SKILL.md` file copies only that file.
 
@@ -2401,7 +2411,15 @@ fuseraft skills add ~/my-skills/triage
 
 # Point directly at a SKILL.md file
 fuseraft skills add ~/my-skills/triage/SKILL.md
+
+# Install one skill from a git repository that holds several
+fuseraft skills add https://github.com/fuseraft/skills.git --path commit
+
+# Install from a tag
+fuseraft skills add git@gitlab.example.com:team/skills.git --path triage --ref v2.0.0
 ```
+
+A REPL chat that's already open picks up the new skill before its next message; there's no need to restart it.
 
 ---
 

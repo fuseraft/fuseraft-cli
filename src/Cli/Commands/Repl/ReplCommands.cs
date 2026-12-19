@@ -14,6 +14,7 @@ internal static partial class ReplCommands
             case "/clear":      return await CmdClearAsync(ctx);
             case "/system":     return CmdSystem(ctx, arg);
             case "/tools":      return await CmdToolsAsync(ctx, arg);
+            case "/skills":     return await CmdSkillsAsync(ctx, arg, cancellationToken);
             case "/paste":      return CmdPaste(ctx.JsonMode);
             case "/save":       return await CmdSaveAsync(ctx, arg);
             case "/history":    CmdHistory(ctx); return CommandResult.Continue;
@@ -138,6 +139,8 @@ internal static partial class ReplCommands
         ]),
         new("Tools & modes", [
             new("/tools", "List active tools by category"),
+            new("/skills", "List the skills this chat can use; a skill installed, edited or removed mid-chat is picked up on its own"),
+            new("/skills reload", "Scan the skill folders now"),
             new("/tools disable <category>", "Disable a tool category (FileSystem Shell Search Git Http)"),
             new("/tools enable <category>", "Re-enable a disabled tool category"),
             new("/tools restrict <plugin> <tag…>", "Allow only tools tagged with one of <tag…> for that plugin (e.g. /tools restrict Git read), using the same capability vocabulary as orchestration's AgentConfig.Capabilities"),
