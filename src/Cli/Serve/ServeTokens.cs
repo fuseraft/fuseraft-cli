@@ -11,11 +11,12 @@ namespace fuseraft.Cli.Serve;
 /// Sees the daemon's progress and asks <c>get_status</c>/<c>get_result</c>, but can't dispatch a task, so it's never
 /// asked to approve one either.
 /// </param>
-public sealed record ServeToken(string Name, bool ReadOnly);
+/// <param name="Fingerprint">A hash of the secret, so a token replaced under the same name isn't taken for the old one.</param>
+public sealed record ServeToken(string Name, bool ReadOnly, string Fingerprint);
 
 /// <summary>
-/// The bearer tokens <c>fuseraft serve</c>'s HTTP endpoints accept: <see cref="ServeHttpHost.TokenVariable"/>
-/// (named <c>default</c>, full access) and the named tokens in <c>--tokens-file</c>, one <c>name token [full|read]</c>
+/// The bearer tokens a <c>fuseraft serve</c> listener accepts: the one in its environment variable
+/// (named <c>default</c>, full access) and the named tokens in its tokens file, one <c>name token [full|read]</c>
 /// per line. The file is re-read when it changes, so a token is added, revoked or rescoped without restarting the daemon.
 /// </summary>
 public sealed partial class ServeTokens
@@ -28,13 +29,19 @@ public sealed partial class ServeTokens
 
     private readonly string? _token;
     private readonly string? _path;
+    private readonly string _option;
+    private readonly string _variable;
     private readonly Lock _lock = new();
     private IReadOnlyList<(ServeToken Token, byte[] Secret)> _fileTokens = [];
     private DateTime _loadedWriteTime;
 
     /// <summary>Throws <see cref="InvalidOperationException"/> when <paramref name="path"/> can't be used.</summary>
-    public ServeTokens(string? token, string? path)
+    /// <param name="option">The option <paramref name="path"/> came from, for messages.</param>
+    /// <param name="variable">The environment variable <paramref name="token"/> came from, for messages.</param>
+    public ServeTokens(string? token, string? path, string option = "--tokens-file", string variable = ServeHttpHost.TokenVariable)
     {
+        _option   = option;
+        _variable = variable;
         _token = string.IsNullOrEmpty(token) ? null : token;
         _path  = path;
         if (path is null) return;
@@ -42,6 +49,10 @@ public sealed partial class ServeTokens
         _loadedWriteTime = File.GetLastWriteTimeUtc(path);
     }
 
+    /// <summary>Whether callers must authenticate. A tokens file with no tokens in it lets nobody in, rather than everybody.</summary>
+    public bool Required => _token is not null || _path is not null;
+
+    /// <summary>Whether there's a token a caller could authenticate with.</summary>
     public bool Any
     {
         get
@@ -61,7 +72,7 @@ public sealed partial class ServeTokens
         ServeToken? match = null;
         // Every token is compared, so the time taken says nothing about which one nearly matched.
         if (_token is not null && CryptographicOperations.FixedTimeEquals(presented, Encoding.UTF8.GetBytes(_token)))
-            match = new ServeToken(DefaultName, ReadOnly: false);
+            match = new ServeToken(DefaultName, ReadOnly: false, Fingerprint(presented));
         IReadOnlyList<(ServeToken Token, byte[] Secret)> fileTokens;
         lock (_lock) fileTokens = _fileTokens;
         foreach (var (token, secret) in fileTokens)
@@ -71,7 +82,7 @@ public sealed partial class ServeTokens
 
     /// <summary>
     /// Whether <paramref name="token"/> is still accepted as it was: false once it's removed from the file, or its
-    /// scope changed, so a connection made under the old scope doesn't keep it.
+    /// secret or scope changed, so a connection made with the old one doesn't outlive it.
     /// </summary>
     public bool IsValid(ServeToken token)
     {
@@ -79,6 +90,15 @@ public sealed partial class ServeTokens
         Refresh();
         lock (_lock) return _fileTokens.Any(t => t.Token == token);
     }
+
+    /// <summary>Where a listener's tokens come from, for the startup banner.</summary>
+    internal static string Describe(string? token, string? path, string variable) => (string.IsNullOrEmpty(token), path) switch
+    {
+        (true, null)   => "no token",
+        (false, null)  => $"bearer token from {variable}",
+        (true, { } f)  => $"bearer tokens from {f}",
+        (false, { } f) => $"bearer tokens from {variable} and {f}",
+    };
 
     /// <summary>The token the request authenticated with; null when the daemon takes no token.</summary>
     public static ServeToken? Of(HttpContext ctx) => ctx.Items[ItemKey] as ServeToken;
@@ -123,12 +143,12 @@ public sealed partial class ServeTokens
         }
     }
 
-    private static List<(ServeToken, byte[])> Parse(string path)
+    private List<(ServeToken, byte[])> Parse(string path)
     {
-        if (!File.Exists(path)) throw new InvalidOperationException($"--tokens-file {path} doesn't exist.");
+        if (!File.Exists(path)) throw new InvalidOperationException($"{_option} {path} doesn't exist.");
         if (!OperatingSystem.IsWindows() &&
             (File.GetUnixFileMode(path) & (UnixFileMode.GroupRead | UnixFileMode.OtherRead | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
-            throw new InvalidOperationException($"--tokens-file {path} can be read by other users; run chmod 600 on it.");
+            throw new InvalidOperationException($"{_option} {path} can be read by other users; run chmod 600 on it.");
         List<(ServeToken, byte[])> tokens = [];
         var names = new HashSet<string>(StringComparer.Ordinal);
         var lineNumber = 0;
@@ -144,7 +164,7 @@ public sealed partial class ServeTokens
             if (!ValidName().IsMatch(name))
                 throw new InvalidOperationException($"{path}:{lineNumber}: a token name is 1-64 letters, digits, '-' or '_'.");
             if (name == DefaultName)
-                throw new InvalidOperationException($"{path}:{lineNumber}: '{DefaultName}' is the name of {ServeHttpHost.TokenVariable}; pick another.");
+                throw new InvalidOperationException($"{path}:{lineNumber}: '{DefaultName}' is the name of {_variable}; pick another.");
             if (!names.Add(name))
                 throw new InvalidOperationException($"{path}:{lineNumber}: the name '{name}' is already used.");
             if (secret.Length < MinFileTokenLength)
@@ -155,10 +175,13 @@ public sealed partial class ServeTokens
                 "read" => true,
                 var other => throw new InvalidOperationException($"{path}:{lineNumber}: the scope for '{name}' is 'full' or 'read', not '{other}'."),
             } : false;
-            tokens.Add((new ServeToken(name, readOnly), Encoding.UTF8.GetBytes(secret)));
+            var bytes = Encoding.UTF8.GetBytes(secret);
+            tokens.Add((new ServeToken(name, readOnly, Fingerprint(bytes)), bytes));
         }
         return tokens;
     }
+
+    private static string Fingerprint(byte[] secret) => Convert.ToHexString(SHA256.HashData(secret));
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
     private static partial Regex ValidName();

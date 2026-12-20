@@ -2194,7 +2194,8 @@ fuseraft serve [options]
 | `--auto-objective <id>` | — | Objective ID (e.g. `OBJ-0001`, from `fuseraft objective list`) whose `RemainingTasks` the daemon pulls from and runs on its own whenever idle, instead of only running tasks it's explicitly dispatched. Repeatable. |
 | `--a2a` | off | Also host the config's agents over A2A, one endpoint per agent at `/{AgentName}`, so another fuseraft team can add them as `remoteAgent` members. A call runs only that agent, under `--unattended-policy`. See [Serve — Hosting agents over A2A](serve.md#hosting-agents-over-a2a). |
 | `--a2a-port <port>` | MCP port + 1 | Port for the A2A endpoints. |
-| `--a2a-bind <address>` | `localhost` | Address the A2A endpoints listen on: `localhost`, an interface IP, or `0.0.0.0` for every interface. Anything but loopback requires the `FUSERAFT_A2A_TOKEN` environment variable; every request must then send `Authorization: Bearer <token>`. |
+| `--a2a-bind <address>` | `localhost` | Address the A2A endpoints listen on: `localhost`, an interface IP, or `0.0.0.0` for every interface. Anything but loopback requires the `FUSERAFT_A2A_TOKEN` environment variable or `--a2a-tokens-file`; every request must then send `Authorization: Bearer <token>`. |
+| `--a2a-tokens-file <file>` | — | Named bearer tokens for the A2A endpoints, in the `--tokens-file` format, so each caller gets its own and can't continue another's conversations. Re-read when it changes. Must be readable only by you (`chmod 600`). A `read` token is refused, since every A2A call runs an agent. Works alongside `FUSERAFT_A2A_TOKEN`, which is the token named `default`. Added in v1.51.0. |
 | `--a2a-agent <name>` | every local agent | Agent to host over A2A. Repeatable. An agent that is itself a `remoteAgent` can't be hosted. |
 
 Only one daemon may run per project at a time, enforced by a pidfile at `~/.fuseraft/state/{project}/serve.pid`; a second `fuseraft serve` in the same working directory refuses to start while the first is alive. `Ctrl+C` shuts the daemon down gracefully — it finishes the in-flight task (if any), then removes the pidfile and socket.
@@ -2233,6 +2234,9 @@ fuseraft serve --bind 0.0.0.0 --tls-cert serve.crt --tls-key serve.key --tokens-
 
 # Host the Tester agent for teams on other machines
 FUSERAFT_A2A_TOKEN=... fuseraft serve --a2a --a2a-bind 0.0.0.0 --a2a-agent Tester
+
+# The same, with a token per caller, so callers can't continue each other's conversations
+fuseraft serve --a2a --a2a-bind 0.0.0.0 --a2a-agent Tester --a2a-tokens-file /etc/fuseraft/a2a-tokens
 ```
 
 ```bash

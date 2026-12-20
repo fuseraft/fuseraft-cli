@@ -15,7 +15,10 @@ namespace FuseraftCli.Tests;
 /// </summary>
 public sealed class ServeA2AHostTests
 {
-    private const string Token = "s3cret-token";
+    private const string Token   = "s3cret-token";
+    private const string Alice   = "alice-token-0123456789";
+    private const string Bob     = "bob-token-0123456789ab";
+    private const string Watcher = "watcher-token-0123456789";
 
     [Theory]
     [InlineData("localhost", true)]
@@ -214,21 +217,137 @@ public sealed class ServeA2AHostTests
         Assert.Equal("pong", (await agent.RunAsync("ping")).Text);
     }
 
+    [Fact]
+    public async Task Build_TwoClientsWithTheSameContextId_EachGetTheirOwnHistory()
+    {
+        using var file = new TokensFile($"alice {Alice}", $"bob {Bob}");
+        var chat = new ReplyingChatClient("pong");
+        await using var app = await StartAsync(chat, NoGate, tokensFile: file.Path);
+
+        await SendAsync(app, Alice, "alice-1");
+        await SendAsync(app, Bob, "bob-1");
+        Assert.Equal(["bob-1"], chat.LastUserTexts);
+        await SendAsync(app, Token, "shared-1");
+        Assert.Equal(["shared-1"], chat.LastUserTexts);
+        await SendAsync(app, Alice, "alice-2");
+
+        Assert.Equal(["alice-1", "alice-2"], chat.LastUserTexts);
+    }
+
+    [Fact]
+    public async Task Build_AReusedTokenName_DoesNotInheritTheConversations()
+    {
+        using var file = new TokensFile($"alice {Alice}");
+        var chat = new ReplyingChatClient("pong");
+        await using var app = await StartAsync(chat, NoGate, token: null, tokensFile: file.Path);
+        await SendAsync(app, Alice, "from the first alice");
+
+        File.WriteAllText(file.Path, $"alice {Bob}");
+        File.SetLastWriteTimeUtc(file.Path, DateTime.UtcNow.AddSeconds(5));
+        await SendAsync(app, Bob, "from the second alice");
+
+        Assert.Equal(["from the second alice"], chat.LastUserTexts);
+    }
+
+    [Fact]
+    public async Task Build_WithoutAToken_AContextIdStillContinuesItsConversation()
+    {
+        var chat = new ReplyingChatClient("pong");
+        await using var app = await StartAsync(chat, NoGate, token: null);
+
+        await SendAsync(app, null, "one");
+        await SendAsync(app, null, "two");
+
+        Assert.Equal(["one", "two"], chat.LastUserTexts);
+    }
+
+    [Theory]
+    [InlineData(null, HttpStatusCode.Unauthorized)]
+    [InlineData("nobody-token-0123456789", HttpStatusCode.Unauthorized)]
+    [InlineData(Watcher, HttpStatusCode.Forbidden)]
+    public async Task Build_WithATokensFile_ACallerItDoesNotLetRunAgentsIsRefused(string? token, HttpStatusCode expected)
+    {
+        using var file = new TokensFile($"alice {Alice}", $"watcher {Watcher} read");
+        var chat = new ReplyingChatClient("pong");
+        await using var app = await StartAsync(chat, NoGate, token: null, tokensFile: file.Path);
+
+        Assert.Equal(expected, await SendAsync(app, token, "hi", expectSuccess: false));
+        Assert.False(chat.Called);
+    }
+
+    [Fact]
+    public async Task Build_AnEmptyTokensFileOnLoopback_LetsNobodyIn()
+    {
+        using var file = new TokensFile("# nobody yet");
+        await using var app = await StartAsync(new ReplyingChatClient("pong"), NoGate, token: null, tokensFile: file.Path);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await SendAsync(app, null, "hi", expectSuccess: false));
+    }
+
+    [Fact]
+    public void Validate_BeyondLoopback_AcceptsATokensFileWithATokenInIt()
+    {
+        using var file   = new TokensFile($"alice {Alice}");
+        using var empty  = new TokensFile("# nobody yet");
+        using var broken = new TokensFile($"default {Alice}");
+        static ServeA2AOptions With(TokensFile f) => new("0.0.0.0", 5000, null, [], TokensFile: f.Path);
+
+        Assert.Null(ServeA2AHost.Validate(With(file)));
+        Assert.Contains("--a2a-tokens-file", ServeA2AHost.Validate(With(empty)));
+        Assert.Contains(ServeA2AHost.TokenVariable, ServeA2AHost.Validate(With(broken)));
+    }
+
+    [Fact]
+    public async Task IsolationKey_IsNullWithoutAnAuthenticatedClient()
+    {
+        var http = new Microsoft.AspNetCore.Http.HttpContextAccessor();
+        var provider = new ServeA2AHost.TokenIsolationKeyProvider(http);
+
+        Assert.Null(await provider.GetIsolationKeyAsync());
+        http.HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        Assert.Null(await provider.GetIsolationKeyAsync());
+    }
+
+    private static async Task<HttpStatusCode> SendAsync(
+        Microsoft.AspNetCore.Builder.WebApplication app, string? token, string text, bool expectSuccess = true)
+    {
+        using var http = new HttpClient();
+        using var request = SendMessageRequest(BaseUrl(app) + "/Helper", "application/json", text, "shared-context");
+        if (token is not null) request.Headers.Add("Authorization", "Bearer " + token);
+        var response = await http.SendAsync(request);
+        if (expectSuccess) Assert.Contains("pong", await response.Content.ReadAsStringAsync());
+        return response.StatusCode;
+    }
+
+    private sealed class TokensFile : IDisposable
+    {
+        public string Path { get; } = System.IO.Path.GetTempFileName();
+
+        public TokensFile(params string[] lines)
+        {
+            File.WriteAllLines(Path, lines);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        public void Dispose() => File.Delete(Path);
+    }
+
     private static Task<IAsyncDisposable> NoGate(string _, CancellationToken __) => Task.FromResult<IAsyncDisposable>(new Noop());
 
-    private static HttpRequestMessage SendMessageRequest(string url, string contentType) => new(HttpMethod.Post, url)
+    private static HttpRequestMessage SendMessageRequest(
+        string url, string contentType, string text = "hi", string contextId = "c1") => new(HttpMethod.Post, url)
     {
         Content = new StringContent(
-            """{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"hi"}]}}}""",
+            $$$"""{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","contextId":"{{{contextId}}}","parts":[{"text":"{{{text}}}"}] } } }""",
             System.Text.Encoding.UTF8, contentType),
     };
 
     private static async Task<Microsoft.AspNetCore.Builder.WebApplication> StartAsync(
-        IChatClient chat, Func<string, CancellationToken, Task<IAsyncDisposable>> runGate, string? token = Token)
+        IChatClient chat, Func<string, CancellationToken, Task<IAsyncDisposable>> runGate, string? token = Token, string? tokensFile = null)
     {
         var config = Agent("Helper");
         AIAgent agent = new ChatClientAgent(chat, instructions: "help", name: config.Name);
-        var app = ServeA2AHost.Build(new ServeA2AOptions("127.0.0.1", 0, token, []), [(config, agent)], runGate);
+        var app = ServeA2AHost.Build(new ServeA2AOptions("127.0.0.1", 0, token, [], TokensFile: tokensFile), [(config, agent)], runGate);
         await app.StartAsync();
         return app;
     }
@@ -269,10 +388,12 @@ public sealed class ServeA2AHostTests
         public bool SawGateHeld { get; private set; }
 
         public bool Called { get; private set; }
+        public IReadOnlyList<string> LastUserTexts { get; private set; } = [];
 
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             Called = true;
+            LastUserTexts = [.. messages.Where(m => m.Role == ChatRole.User).Select(m => m.Text)];
             SawGateHeld = WhileRunning?.Invoke() ?? false;
             return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, reply)));
         }

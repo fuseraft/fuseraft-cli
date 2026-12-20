@@ -4,10 +4,13 @@ using Microsoft.Agents.AI;
 namespace fuseraft.Cli.Serve;
 
 #pragma warning disable MAAI001
-/// <summary>An in-memory session store that forgets a session left idle past <c>idleTimeout</c>, and the least recently used past <c>maxSessions</c>.</summary>
+/// <summary>
+/// An in-memory session store that forgets a session left idle past <c>idleTimeout</c>, and a caller's least recently
+/// used past <c>maxSessionsPerCaller</c>, so a busy caller can't push out another's.
+/// </summary>
 // MAF's InMemoryAgentSessionStore is for development and testing and never forgets anything; MAF's A2A host never
 // deletes a session either, so on a long-running serve every A2A conversation stayed in memory and loadable forever.
-internal sealed class ExpiringAgentSessionStore(TimeSpan idleTimeout, int maxSessions, TimeProvider? time = null) : AgentSessionStore
+internal sealed class ExpiringAgentSessionStore(TimeSpan idleTimeout, int maxSessionsPerCaller, TimeProvider? time = null) : AgentSessionStore
 {
     private sealed record Entry(JsonElement Session, DateTimeOffset LastUsed);
 
@@ -30,8 +33,10 @@ internal sealed class ExpiringAgentSessionStore(TimeSpan idleTimeout, int maxSes
             var now = _time.GetUtcNow();
             _sessions[key] = new Entry(serialized, now);
             RemoveExpired(now);
-            while (_sessions.Count > maxSessions)
-                _sessions.Remove(_sessions.MinBy(kv => kv.Value.LastUsed).Key);
+            var caller = CallerOf(key);
+            var sessions = _sessions.Where(kv => CallerOf(kv.Key) == caller).ToList();
+            foreach (var (oldest, _) in sessions.OrderBy(kv => kv.Value.LastUsed).Take(sessions.Count - maxSessionsPerCaller))
+                _sessions.Remove(oldest);
         }
     }
 
@@ -62,6 +67,12 @@ internal sealed class ExpiringAgentSessionStore(TimeSpan idleTimeout, int maxSes
         lock (_lock) _sessions.Remove(key);
         return default;
     }
+
+    // The partition MAF puts the IsolationKeyProvider's key in; its constant is internal.
+    internal const string CallerPartition = "isolation";
+
+    private static string? CallerOf(AgentSessionStoreKey key) =>
+        key.Partitions is { } partitions && partitions.TryGetValue(CallerPartition, out var caller) ? caller : null;
 
     private void RemoveExpired(DateTimeOffset now)
     {

@@ -143,18 +143,12 @@ public sealed class ServeHost(
 
             socketListener.Start(shutdownCts.Token);
 
-            var httpAuth = (string.IsNullOrEmpty(httpOptions.Token), httpOptions.TokensFile) switch
-            {
-                (true, null)   => "no token",
-                (false, null)  => $"bearer token from {ServeHttpHost.TokenVariable}",
-                (true, { } f)  => $"bearer tokens from {f}",
-                (false, { } f) => $"bearer tokens from {ServeHttpHost.TokenVariable} and {f}",
-            };
+            var httpAuth = ServeTokens.Describe(httpOptions.Token, httpOptions.TokensFile, ServeHttpHost.TokenVariable);
             AnsiConsole.MarkupLine($"[dim]fuseraft serve[/] — [bold]{Markup.Escape(built.Config.Name)}[/]");
             AnsiConsole.MarkupLine($"[dim]  MCP (dispatch_task/get_status/get_result) → {Markup.Escape(ServeHttpHost.LocalUrl(httpOptions, boundPort, webSocket: false, "/mcp"))}[/]");
             AnsiConsole.MarkupLine($"[dim]  Attach socket → {Markup.Escape(socketPath)}  (fuseraft attach)[/]");
             AnsiConsole.MarkupLine($"[dim]  Attach WebSocket → {Markup.Escape(ServeHttpHost.LocalUrl(httpOptions, boundPort, webSocket: true, ServeHttpHost.AttachPath))}  (fuseraft attach --url)[/]");
-            AnsiConsole.MarkupLine($"[dim]  {(httpOptions.Secure ? "HTTPS" : "HTTP")} on {Markup.Escape(httpOptions.Bind)}, {httpAuth} (--bind)[/]");
+            AnsiConsole.MarkupLine($"[dim]  {(httpOptions.Secure ? "HTTPS" : "HTTP")} on {Markup.Escape(httpOptions.Bind)}, {Markup.Escape(httpAuth)} (--bind)[/]");
             if (httpOptions.Certificate is { } cert)
                 AnsiConsole.MarkupLine($"[dim]  TLS certificate {Markup.Escape(cert.Subject)}, SHA-256 {ServeTls.Fingerprint(cert)}[/]");
             else if (!ServeA2AHost.IsLoopback(httpOptions.Bind) || a2aOptions is not null && !ServeA2AHost.IsLoopback(a2aOptions.Bind))
@@ -165,7 +159,7 @@ public sealed class ServeHost(
             else
             {
                 AnsiConsole.MarkupLine($"[dim]  A2A (RemoteAgent.Url) on {Markup.Escape(a2aOptions.Bind)}, " +
-                    $"{(string.IsNullOrEmpty(a2aOptions.Token) ? "no token" : $"bearer token from {ServeA2AHost.TokenVariable}")}:[/]");
+                    $"{Markup.Escape(ServeTokens.Describe(a2aOptions.Token, a2aOptions.TokensFile, ServeA2AHost.TokenVariable))}:[/]");
                 foreach (var url in a2aUrls)
                     AnsiConsole.MarkupLine($"[dim]    → {Markup.Escape(url)}[/]");
             }
