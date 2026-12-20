@@ -14,7 +14,7 @@ namespace fuseraft.Cli;
 public static class ApiKeyValidator
 {
     // Shared client for API-key validation probes — created once, never disposed.
-    private static readonly HttpClient _validationHttp = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient _validationHttp = new(Infrastructure.Http.KeyGatewayHandler.Wrap(new SocketsHttpHandler())) { Timeout = TimeSpan.FromSeconds(10) };
 
     /// <summary>
     /// Makes a lightweight <c>GET /models</c> call to each unique API endpoint in

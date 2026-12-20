@@ -7,14 +7,20 @@ namespace FuseraftCli.Tests;
 internal sealed class FakeContainerCli(params string[] installed) : IContainerCli
 {
     public List<(string Program, List<string> Args)> Calls { get; } = [];
+    public List<IReadOnlyDictionary<string, string>> Environments { get; } = [];
     public Func<IReadOnlyList<string>, ProcessResult?> Respond { get; set; } = _ => null;
     public Func<IReadOnlyList<string>, CancellationToken, Task>? Delay { get; set; }
 
     public bool IsInstalled(string program) => installed.Contains(program);
 
-    public async Task<ProcessResult> RunAsync(string program, IReadOnlyList<string> args, int timeoutSeconds, CancellationToken cancellationToken = default)
+    public async Task<ProcessResult> RunAsync(string program, IReadOnlyList<string> args, int timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environment = null, CancellationToken cancellationToken = default)
     {
-        lock (Calls) Calls.Add((program, [.. args]));
+        lock (Calls)
+        {
+            Calls.Add((program, [.. args]));
+            if (environment is not null) Environments.Add(environment);
+        }
         if (Delay is not null) await Delay(args, cancellationToken);
         return Respond(args) ?? Default(args);
     }
@@ -300,8 +306,8 @@ public sealed class ContainerShellTests : IDisposable
     public void Owner_labels_name_a_live_process_only_while_it_runs()
     {
         using var self = System.Diagnostics.Process.GetCurrentProcess();
-        Assert.True(ContainerShell.OwnerAlive($"{Environment.ProcessId}:{self.StartTime.ToUniversalTime().Ticks}"));
-        Assert.False(ContainerShell.OwnerAlive($"{Environment.ProcessId}:1"));
-        Assert.False(ContainerShell.OwnerAlive("garbage"));
+        Assert.True(ContainerRuntime.OwnerAlive($"{Environment.ProcessId}:{self.StartTime.ToUniversalTime().Ticks}"));
+        Assert.False(ContainerRuntime.OwnerAlive($"{Environment.ProcessId}:1"));
+        Assert.False(ContainerRuntime.OwnerAlive("garbage"));
     }
 }

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using OllamaSharp;
 using OpenAI;
 using fuseraft.Core.Models;
+using fuseraft.Infrastructure.Http;
 using fuseraft.Infrastructure.KeyStore;
 
 namespace fuseraft.Infrastructure.Chat;
@@ -505,7 +506,7 @@ public sealed class ChatClientFactory(
     internal HttpClient BuildOllamaHttpClient(Uri endpoint, (string Origin, IReadOnlyDictionary<string, string> Headers)? headers = null)
     {
         var client = headers is { } h
-            ? new HttpClient(new UserAgentHandler(new ModelHeadersHandler(h.Origin, h.Headers) { InnerHandler = new SocketsHttpHandler() }))
+            ? new HttpClient(new UserAgentHandler(new ModelHeadersHandler(h.Origin, h.Headers) { InnerHandler = KeyGatewayHandler.Wrap(new SocketsHttpHandler()) }))
                 { BaseAddress = endpoint, Timeout = _transport.RequestTimeout }
             : new HttpClient(new UserAgentHandler(new SocketsHttpHandler())) { BaseAddress = endpoint, Timeout = _transport.RequestTimeout };
         _ollamaClients.Add(client);
@@ -540,7 +541,7 @@ public sealed class ChatClientFactory(
                                 {
                                     InnerHandler = new RawReasoningCaptureHandler(eventEmitter)
                                     {
-                                        InnerHandler = new TransientRetryHandler(errorLogPath, retryLogger, transport) { InnerHandler = new SocketsHttpHandler() }
+                                        InnerHandler = new TransientRetryHandler(errorLogPath, retryLogger, transport) { InnerHandler = KeyGatewayHandler.Wrap(new SocketsHttpHandler()) }
                                     }
                                 }
                             }

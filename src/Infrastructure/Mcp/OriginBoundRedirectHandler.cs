@@ -40,7 +40,7 @@ internal sealed class OriginBoundRedirectHandler : DelegatingHandler
     /// handler never sees a redirect to follow. Defaults to a <see cref="SocketsHttpHandler"/>.
     /// </param>
     public OriginBoundRedirectHandler(IEnumerable<string> configuredHeaderNames, HttpMessageHandler? inner = null)
-        : base(inner ?? new SocketsHttpHandler { AllowAutoRedirect = false })
+        : base(inner ?? Http.KeyGatewayHandler.Wrap(new SocketsHttpHandler { AllowAutoRedirect = false }))
     {
         _protectedHeaders = new HashSet<string>(AlwaysProtected, StringComparer.OrdinalIgnoreCase);
         foreach (var name in configuredHeaderNames) _protectedHeaders.Add(name);

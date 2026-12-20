@@ -30,7 +30,7 @@ internal sealed class WebhookMemoryProvider : IMemoryProvider, IDisposable
     public WebhookMemoryProvider(WebhookMemoryConfig cfg)
     {
         _cfg = cfg;
-        _http = new HttpClient { Timeout = TimeSpan.FromSeconds(cfg.TimeoutSeconds) };
+        _http = new HttpClient(Http.KeyGatewayHandler.Wrap(new SocketsHttpHandler())) { Timeout = TimeSpan.FromSeconds(cfg.TimeoutSeconds) };
         _resolvedHeaders = ResolveHeaders(cfg.Headers);
     }
 
