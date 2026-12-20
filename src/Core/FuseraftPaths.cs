@@ -111,6 +111,14 @@ public static class FuseraftPaths
         return Path.GetFullPath(path);
     }
 
+    /// <summary>
+    /// <paramref name="path"/> with a leading <c>~</c> expanded, otherwise as it is. Only a shell does that, and not for
+    /// <c>--output=~/x</c>; written to as it is, the path makes a folder named <c>~</c> in the project.
+    /// </summary>
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(path))]
+    public static string? ExpandTilde(string? path) =>
+        path is not null && (path == "~" || path.StartsWith("~/", StringComparison.Ordinal)) ? ExpandPath(path) : path;
+
     public static string GlobalSkillsIndex              => Path.Combine(GlobalRoot, "skills", "index.db");
     public static string GlobalSkillCurationLog         => Path.Combine(GlobalRoot, "skill-curation.jsonl");
     public static string GlobalSchedule                 => Path.Combine(GlobalRoot, "schedule");

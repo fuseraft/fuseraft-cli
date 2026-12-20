@@ -93,6 +93,8 @@ All runtime artifacts are written under `.fuseraft/` in the current working dire
 
 A path-refactor (mid-2026) moved nearly all runtime session/state artifacts from project-local `.fuseraft/` into the global `~/.fuseraft/` home directory, keyed by `{project_slug}` (and `{session_id}` for session-scoped files). Only a handful of artifacts remain project-local — see below.
 
+These templates start with `~`, which only a shell expands. Code that writes to a configured or typed path must expand it first (`ExpandSessionPaths`, `ExpandProjectPaths`, or `ExpandTilde` for a path that may be relative), or it creates a folder named `~` in the project.
+
 | Path | Contents |
 |------|----------|
 | `~/.fuseraft/settings.json` | Sectioned global config: provider (model ID, endpoint URL — no secrets), sampling defaults, REPL defaults, MCP servers, telemetry default, skill curation, memory/subagent model overrides. See [CLI Reference — `fuseraft settings`](cli-reference.md#fuseraft-settings). |

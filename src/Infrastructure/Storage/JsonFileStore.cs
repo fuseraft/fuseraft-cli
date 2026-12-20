@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using fuseraft.Core;
 
 namespace fuseraft.Infrastructure.Storage;
 
@@ -18,6 +19,7 @@ internal sealed class JsonFileStore<T>(
     ILogger? logger,
     string storeName) where T : new()
 {
+    private readonly string path = FuseraftPaths.ExpandTilde(path);
     private readonly SemaphoreSlim _lock = new(1, 1);
 
     /// <summary>Loads and deserializes without acquiring the lock. Callers that need a

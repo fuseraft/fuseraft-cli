@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.ComponentModel;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -25,7 +26,7 @@ public sealed class EvalSettings : CommandSettings
 
     [CommandOption("-o|--output")]
     [Description("Write per-case results as JSONL to this file.")]
-    public string? OutputPath { get; set; }
+    public string? OutputPath { get; init => field = FuseraftPaths.ExpandTilde(value); }
 
     [CommandOption("--filter")]
     [Description("Run only cases whose id or tag contains this value (case-insensitive substring).")]

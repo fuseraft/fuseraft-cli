@@ -49,7 +49,7 @@ public sealed class SessionsSettings : CommandSettings
 
     [CommandOption("-o|--output <file>")]
     [Description("With --export: the file to write instead of stdout.")]
-    public string? Output { get; set; }
+    public string? Output { get; init => field = FuseraftPaths.ExpandTilde(value); }
 
     [CommandOption("--json")]
     [Description("Print one JSON object to stdout instead of a table (see docs/protocol.md). Listing only.")]

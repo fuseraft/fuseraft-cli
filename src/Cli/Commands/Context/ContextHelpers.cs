@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using fuseraft.Infrastructure;
 
 namespace fuseraft.Cli.Commands.Context;
@@ -8,7 +9,7 @@ internal static class ContextHelpers
     {
         var baseDir = string.IsNullOrWhiteSpace(dir)
             ? Directory.GetCurrentDirectory()
-            : Path.GetFullPath(dir);
+            : FuseraftPaths.ExpandPath(dir);
         return Path.Combine(baseDir, ContextStore.DefaultContextDir);
     }
 

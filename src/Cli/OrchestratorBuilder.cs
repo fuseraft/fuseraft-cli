@@ -594,6 +594,7 @@ public static class OrchestratorBuilder
         var auditLogPath = config.Events is { } auditEventsPath
             ? Path.Combine(Path.GetDirectoryName(auditEventsPath.Path) ?? FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalLogs, projectSlug), "audit-chain.jsonl")
             : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalAuditLog, projectSlug);
+        auditLogPath = FuseraftPaths.ExpandTilde(auditLogPath);
         var auditFileLock = new object();
 
         void PersistAuditEntry(AuditEntry entry)

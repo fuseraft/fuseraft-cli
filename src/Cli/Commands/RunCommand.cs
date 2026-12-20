@@ -40,7 +40,7 @@ public sealed class RunSettings : CommandSettings
 
     [CommandOption("-o|--output")]
     [Description("Save the full session transcript to a file.")]
-    public string? OutputPath { get; set; }
+    public string? OutputPath { get; init => field = FuseraftPaths.ExpandTilde(value); }
 
     [CommandOption("--verbose")]
     [Description("Show debug-level log output.")]
@@ -959,7 +959,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
 
         if (!string.IsNullOrWhiteSpace(checkpointConfig?.Path))
         {
-            var resolvedPath = Path.GetFullPath(checkpointConfig.Path);
+            var resolvedPath = FuseraftPaths.ExpandPath(checkpointConfig.Path);
             return new JsonSessionStore(loggerFactory.CreateLogger<JsonSessionStore>(), resolvedPath);
         }
 

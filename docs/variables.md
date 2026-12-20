@@ -69,7 +69,7 @@ fuseraft expands these at the start of every run.
 |-------|-------|
 | `{session_id}` | The run's session ID. The same ID across `--resume`. |
 | `{project_slug}` | The project's absolute path with separators replaced by `-`, e.g. `home-me-code-shop`. Keeps each project's runtime files apart under `~/.fuseraft/`. |
-| `~/` at the start of a path | Your home directory. |
+| `~/` at the start of a path | Your home directory. Also in `/save`, `--output` and `--dir`, where your shell may leave it as it is (`--output=~/run.md`). |
 | `~/.fuseraft/` | fuseraft's home: `~/.fuseraft`, or the folder in the `FUSERAFT_HOME` environment variable. |
 
 They're expanded in:
