@@ -235,8 +235,7 @@ public sealed class FileInspectorHeicTests : IDisposable
         var jpeg = Path.Combine(_dir.FullName, "out.jpg");
         File.WriteAllBytes(jpeg, PdfPageImagesTests.TinyJpeg);
         var script = Path.Combine(_dir.FullName, "heif-dec");
-        File.WriteAllText(script, $"#!/bin/sh\ncp '{jpeg}' \"$4\"\n");
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(script, $"cp '{jpeg}' \"$4\"\n");
         fuseraft.Infrastructure.Util.HeicConverter.FindTool = name => name == "heif-dec" ? script : null;
         var photo = Path.Combine(_dir.FullName, "IMG_0001.HEIC");
         File.WriteAllBytes(photo, HeicConverterTests.Heic());

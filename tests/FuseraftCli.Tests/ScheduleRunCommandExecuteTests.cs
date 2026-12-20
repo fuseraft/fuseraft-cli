@@ -123,12 +123,6 @@ public sealed class ScheduleRunCommandExecuteTests : IDisposable
     private static ScheduledJob Load(string name) => ScheduleUtil.Deserialize(File.ReadAllText(JobPath(name)))!;
 
     // A stand-in for fuseraft: a shell script that gets the job's `run <task> ...` arguments.
-    private string Script(string body)
-    {
-        var path = Path.Combine(_home, $"job-{Guid.NewGuid():N}.sh");
-        File.WriteAllText(path, "#!/bin/sh\n" + body + "\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        return path;
-    }
+    private string Script(string body) =>
+        ExecutableScript.Write(Path.Combine(_home, $"job-{Guid.NewGuid():N}.sh"), body + "\n");
 }
