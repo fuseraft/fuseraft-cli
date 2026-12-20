@@ -147,7 +147,7 @@ public sealed class BotServeCommand(ILoggerFactory loggerFactory) : AsyncCommand
 
         var app = builder.Build();
         if (ServeA2AHost.IsLoopback(http.Bind)) app.Use(ServeHttpHost.RequireLoopbackHost);
-        if (tokens.Any) app.Use(tokens.Require());
+        if (tokens.Required) app.Use(tokens.Require());
         app.UseWebSockets();
         app.Map(ServeHttpHost.AttachPath, AttachAsync);
         BotHttpEndpoints.Map(app, root, (bot, store, message, ct) =>

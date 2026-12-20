@@ -30,8 +30,13 @@ public sealed class ExpiringAgentSessionStoreTests
 
     private static AgentSessionStoreKey Key(string id) => new(id);
 
-    private static async Task SaveAsync(ExpiringAgentSessionStore store, string id) =>
-        await store.SaveSessionAsync(Agent, Key(id), await Agent.CreateSessionAsync());
+    private static AgentSessionStoreKey Key(string id, string caller) =>
+        Key(id).WithPartition(ExpiringAgentSessionStore.CallerPartition, caller);
+
+    private static Task SaveAsync(ExpiringAgentSessionStore store, string id) => SaveAsync(store, Key(id));
+
+    private static async Task SaveAsync(ExpiringAgentSessionStore store, AgentSessionStoreKey key) =>
+        await store.SaveSessionAsync(Agent, key, await Agent.CreateSessionAsync());
 
     [Fact]
     public async Task Get_ReturnsASavedSession()
@@ -88,6 +93,25 @@ public sealed class ExpiringAgentSessionStoreTests
         Assert.Null(await store.GetSessionAsync(Agent, Key("b")));
         Assert.NotNull(await store.GetSessionAsync(Agent, Key("a")));
         Assert.NotNull(await store.GetSessionAsync(Agent, Key("c")));
+    }
+
+    [Fact]
+    public async Task Save_PastACallersCap_LeavesOtherCallersSessions()
+    {
+        var time = new ManualTime();
+        var store = new ExpiringAgentSessionStore(TimeSpan.FromHours(1), 2, time);
+        await SaveAsync(store, Key("a", "alice"));
+
+        for (var i = 0; i < 5; i++)
+        {
+            time.Now += TimeSpan.FromSeconds(1);
+            await SaveAsync(store, Key($"b{i}", "bob"));
+        }
+
+        Assert.NotNull(await store.GetSessionAsync(Agent, Key("a", "alice")));
+        Assert.Null(await store.GetSessionAsync(Agent, Key("b2", "bob")));
+        Assert.NotNull(await store.GetSessionAsync(Agent, Key("b3", "bob")));
+        Assert.Equal(3, store.Count);
     }
 
     [Fact]

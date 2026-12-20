@@ -33,8 +33,8 @@ public sealed class ServeTokensTests : IAsyncLifetime
         WriteTokens($"alice {Alice}", $"bob {Bob}");
         var tokens = new ServeTokens("env-token", TokensPath);
 
-        Assert.Equal(new ServeToken("bob", false), tokens.Authenticate("Bearer " + Bob));
-        Assert.Equal(new ServeToken(ServeTokens.DefaultName, false), tokens.Authenticate("Bearer env-token"));
+        Assert.Equal("bob", tokens.Authenticate("Bearer " + Bob)?.Name);
+        Assert.Equal(ServeTokens.DefaultName, tokens.Authenticate("Bearer env-token")?.Name);
         Assert.Null(tokens.Authenticate("Bearer nope"));
         Assert.Null(tokens.Authenticate(Alice));
     }
@@ -44,12 +44,14 @@ public sealed class ServeTokensTests : IAsyncLifetime
     {
         WriteTokens($"alice {Alice}");
         var tokens = new ServeTokens(null, TokensPath);
+        var alice  = tokens.Authenticate("Bearer " + Alice)!;
+        Assert.True(tokens.IsValid(alice));
 
         WriteTokens($"bob {Bob}", later: true);
 
         Assert.Null(tokens.Authenticate("Bearer " + Alice));
         Assert.Equal("bob", tokens.Authenticate("Bearer " + Bob)?.Name);
-        Assert.False(tokens.IsValid(new ServeToken("alice", false)));
+        Assert.False(tokens.IsValid(alice));
     }
 
     [Fact]
@@ -146,6 +148,30 @@ public sealed class ServeTokensTests : IAsyncLifetime
         WriteTokens([$"alice {Alice}", $"bob {Bob} read"], later: true);
 
         Assert.True(await ClosesAsync(bob));
+    }
+
+    [Fact]
+    public async Task ReplacingATokenUnderItsName_ClosesTheOldOnesConnections()
+    {
+        WriteTokens($"alice {Alice}");
+        await StartAsync();
+        using var alice = await ConnectAsync(Alice, "web-1");
+
+        WriteTokens($"alice {Bob}", later: true);
+
+        Assert.True(await ClosesAsync(alice));
+    }
+
+    [Fact]
+    public async Task AnEmptyFileOnLoopback_LetsNobodyIn()
+    {
+        WriteTokens("# nobody yet");
+        await StartAsync();
+        using var http = new HttpClient();
+
+        var response = await http.PostAsync(_app!.Urls.First().TrimEnd('/') + "/mcp", null);
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]

@@ -67,9 +67,13 @@ public sealed class ServeSettings : CommandSettings
     public int? A2APort { get; set; }
 
     [CommandOption("--a2a-bind")]
-    [Description("Address the A2A endpoints listen on: 'localhost' (default), an interface IP, or 0.0.0.0 for every interface. Anything but loopback requires FUSERAFT_A2A_TOKEN; callers send it as 'Authorization: Bearer <token>'.")]
+    [Description("Address the A2A endpoints listen on: 'localhost' (default), an interface IP, or 0.0.0.0 for every interface. Anything but loopback requires FUSERAFT_A2A_TOKEN or --a2a-tokens-file; callers send it as 'Authorization: Bearer <token>'.")]
     [DefaultValue("localhost")]
     public string A2ABind { get; set; } = "localhost";
+
+    [CommandOption("--a2a-tokens-file")]
+    [Description("A file of named bearer tokens for the A2A endpoints, in the --tokens-file format, so each caller gets its own and can't continue another's conversations. Re-read when it changes. Must be readable only by you (chmod 600). A 'read' token is refused, since every A2A call runs an agent. Works alongside FUSERAFT_A2A_TOKEN.")]
+    public string? A2ATokensFile { get; set; }
 
     [CommandOption("--a2a-agent")]
     [Description("Agent to host over A2A. Repeatable. Defaults to every agent in the config that isn't itself a RemoteAgent.")]
@@ -106,6 +110,12 @@ public sealed class ServeCommand(ILoggerFactory loggerFactory, PluginRegistry pl
         }
         // Loaded before --work-dir changes directory, so relative paths mean what they meant on the command line.
         var tokensFile = settings.TokensFile is null ? null : Path.GetFullPath(settings.TokensFile);
+        var a2aTokensFile = settings.A2ATokensFile is null ? null : Path.GetFullPath(settings.A2ATokensFile);
+        if (a2aTokensFile is not null && !settings.A2A)
+        {
+            AnsiConsole.MarkupLine("[red]✗[/] --a2a-tokens-file needs --a2a.");
+            return 1;
+        }
         System.Security.Cryptography.X509Certificates.X509Certificate2? certificate = null;
         if (settings.TlsCert is not null)
         {
@@ -181,7 +191,7 @@ public sealed class ServeCommand(ILoggerFactory loggerFactory, PluginRegistry pl
             a2a = new ServeA2AOptions(
                 settings.A2ABind, settings.A2APort ?? httpPort + 1,
                 Environment.GetEnvironmentVariable(ServeA2AHost.TokenVariable),
-                settings.A2AAgent ?? [], certificate);
+                settings.A2AAgent ?? [], certificate, a2aTokensFile);
             // Checked before the team is built, which can take a while and start MCP servers.
             string? problem;
             try

@@ -105,7 +105,7 @@ public static class ServeHttpHost
         // own domain to 127.0.0.1 from reaching the daemon.
         if (ServeA2AHost.IsLoopback(options.Bind))
             app.Use(RequireLoopbackHost);
-        if (tokens.Any)
+        if (tokens.Required)
             app.Use(tokens.Require());
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = KeepAliveInterval, KeepAliveTimeout = KeepAliveTimeout });

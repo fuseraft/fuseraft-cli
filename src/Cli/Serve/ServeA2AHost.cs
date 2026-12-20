@@ -1,8 +1,6 @@
 using System.Net;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using System.Text;
 using A2A;
 using Microsoft.Agents.AI;
 using Microsoft.Agents.AI.Hosting;
@@ -19,10 +17,14 @@ namespace fuseraft.Cli.Serve;
 
 /// <summary>
 /// How <c>fuseraft serve --a2a</c> listens; <see cref="Token"/> comes from <see cref="ServeA2AHost.TokenVariable"/>,
-/// and with a <see cref="Certificate"/> it serves HTTPS.
+/// <see cref="TokensFile"/> from <c>--a2a-tokens-file</c>, and with a <see cref="Certificate"/> it serves HTTPS.
 /// </summary>
 public sealed record ServeA2AOptions(
-    string Bind, int Port, string? Token, IReadOnlyList<string> AgentNames, X509Certificate2? Certificate = null);
+    string Bind, int Port, string? Token, IReadOnlyList<string> AgentNames, X509Certificate2? Certificate = null, string? TokensFile = null)
+{
+    /// <summary>Throws <see cref="InvalidOperationException"/> when <see cref="TokensFile"/> can't be used.</summary>
+    public ServeTokens CreateTokens() => new(Token, TokensFile, "--a2a-tokens-file", ServeA2AHost.TokenVariable);
+}
 
 /// <summary>
 /// Hosts a <c>fuseraft serve</c> daemon's agents over A2A, one endpoint per agent at
@@ -37,8 +39,8 @@ public static class ServeA2AHost
     /// <summary>How long an A2A conversation is kept after its last call.</summary>
     public static readonly TimeSpan SessionIdleTimeout = TimeSpan.FromHours(24);
 
-    /// <summary>How many A2A conversations each hosted agent keeps; past it, the least recently used is forgotten.</summary>
-    public const int MaxSessionsPerAgent = 1000;
+    /// <summary>How many A2A conversations each hosted agent keeps per caller; past it, that caller's least recently used is forgotten.</summary>
+    public const int MaxSessionsPerCaller = 1000;
 
     /// <summary>The agents to host: every local agent, or the named ones. Throws on a name the config doesn't have, or one that is itself remote.</summary>
     public static IReadOnlyList<AgentConfig> SelectAgents(IReadOnlyList<AgentConfig> agents, IReadOnlyList<string> names)
@@ -58,13 +60,18 @@ public static class ServeA2AHost
     }
 
     /// <summary>Null when the options are usable, otherwise why not.</summary>
-    public static string? Validate(ServeA2AOptions options) =>
-        options.Port is < 1 or > 65535
-            ? $"--a2a-port must be between 1 and 65535, got {options.Port}."
-            : !IsLoopback(options.Bind) && string.IsNullOrEmpty(options.Token)
-                ? $"--a2a-bind {options.Bind} accepts connections from other machines, so callers must authenticate. " +
-                  $"Set {TokenVariable} to a secret and give callers RemoteAgent.Headers: {{ Authorization: \"Bearer <token>\" }}."
-                : null;
+    public static string? Validate(ServeA2AOptions options)
+    {
+        if (options.Port is < 1 or > 65535) return $"--a2a-port must be between 1 and 65535, got {options.Port}.";
+        ServeTokens tokens;
+        try { tokens = options.CreateTokens(); }
+        catch (InvalidOperationException ex) { return ex.Message; }
+        return !IsLoopback(options.Bind) && !tokens.Any
+            ? $"--a2a-bind {options.Bind} accepts connections from other machines, so callers must authenticate. " +
+              $"Set {TokenVariable} to a secret, or give each caller its own with --a2a-tokens-file; " +
+              "callers send it with RemoteAgent.Headers: { Authorization: \"Bearer <token>\" }."
+            : null;
+    }
 
     public static bool IsLoopback(string bind) =>
         bind.Equals("localhost", StringComparison.OrdinalIgnoreCase)
@@ -77,9 +84,16 @@ public static class ServeA2AHost
         IReadOnlyList<(AgentConfig Config, AIAgent Agent)> agents,
         Func<string, CancellationToken, Task<IAsyncDisposable>> runGate)
     {
+        var tokens = options.CreateTokens();
         var builder = WebApplication.CreateSlimBuilder([]);
         ServeTls.Listen(builder.WebHost, UrlHost(options.Bind), options.Port, options.Certificate);
         builder.Logging.ClearProviders();
+        if (tokens.Required)
+        {
+            // Once a provider is registered, MAF refuses a call it gives no key for, instead of sharing one namespace.
+            builder.Services.AddHttpContextAccessor();
+            builder.Services.AddSingleton<IsolationKeyProvider, TokenIsolationKeyProvider>();
+        }
 
         foreach (var (config, agent) in agents)
         {
@@ -87,7 +101,7 @@ public static class ServeA2AHost
             // A2A context between calls, so a caller's multi-turn conversation starts over every time.
 #pragma warning disable MAAI001
             builder.Services.AddKeyedSingleton<AgentSessionStore>(config.Name,
-                new ExpiringAgentSessionStore(SessionIdleTimeout, MaxSessionsPerAgent));
+                new ExpiringAgentSessionStore(SessionIdleTimeout, MaxSessionsPerCaller));
 #pragma warning restore MAAI001
             builder.AddA2AServer(new GatedAgent(agent, runGate));
         }
@@ -97,7 +111,7 @@ public static class ServeA2AHost
         // that rebinds its own domain to 127.0.0.1 (as ServeHttpHost does), and RefuseBrowserCalls a cross-site
         // call. They run before the forwarded headers, which such a page, being same-origin by then, could set
         // itself. With a token a page can't call at all, so a browser client that holds the token may.
-        if (string.IsNullOrEmpty(options.Token))
+        if (!tokens.Required)
         {
             app.Use(ServeHttpHost.RequireLoopbackHost);
             app.Use(RefuseBrowserCalls);
@@ -108,8 +122,11 @@ public static class ServeA2AHost
         {
             ForwardedHeaders = ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost,
         });
-        if (!string.IsNullOrEmpty(options.Token))
-            app.Use(RequireBearer(options.Token));
+        if (tokens.Required)
+        {
+            app.Use(tokens.Require());
+            app.Use(RefuseReadOnlyTokens);
+        }
 
         foreach (var (config, _) in agents)
         {
@@ -144,20 +161,15 @@ public static class ServeA2AHost
         SupportedInterfaces = [new() { Url = url, ProtocolBinding = ProtocolBindingNames.JsonRpc, ProtocolVersion = "1.0" }],
     };
 
-    internal static Func<HttpContext, RequestDelegate, Task> RequireBearer(string token)
+    // Every A2A call runs an agent, so a token that may only watch has nothing to do here.
+    private static async Task RefuseReadOnlyTokens(HttpContext ctx, RequestDelegate next)
     {
-        var expected = Encoding.UTF8.GetBytes("Bearer " + token);
-        return async (ctx, next) =>
+        if (ServeTokens.Of(ctx) is not { ReadOnly: false })
         {
-            var actual = Encoding.UTF8.GetBytes(ctx.Request.Headers.Authorization.ToString());
-            if (!CryptographicOperations.FixedTimeEquals(actual, expected))
-            {
-                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-                ctx.Response.Headers.WWWAuthenticate = "Bearer";
-                return;
-            }
-            await next(ctx);
-        };
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+        await next(ctx);
     }
 
     /// <summary>
@@ -192,6 +204,16 @@ public static class ServeA2AHost
         IPAddress.TryParse(bind.Trim('[', ']'), out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
             ? $"[{ip}]"
             : bind;
+
+    /// <summary>
+    /// Keeps each caller's conversations apart by the token it authenticated with: its name and secret, so whoever is
+    /// given a name after someone else starts with none of their conversations.
+    /// </summary>
+    internal sealed class TokenIsolationKeyProvider(IHttpContextAccessor http) : IsolationKeyProvider
+    {
+        public override ValueTask<string?> GetIsolationKeyAsync(CancellationToken cancellationToken = default) =>
+            new(http.HttpContext is { } ctx ? ServeTokens.Of(ctx) is { } token ? $"{token.Name}:{token.Fingerprint}" : null : null);
+    }
 
     // A call holds the gate for its whole run, so it never overlaps a dispatched task or another call.
     private sealed class GatedAgent(AIAgent inner, Func<string, CancellationToken, Task<IAsyncDisposable>> runGate)
