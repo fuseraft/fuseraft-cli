@@ -166,7 +166,7 @@ internal static partial class ReplCommands
     {
         var path = string.IsNullOrWhiteSpace(arg)
             ? Path.Combine(ctx.Cwd, $"repl-{ctx.SessionId}.md")
-            : arg;
+            : FuseraftPaths.ExpandTilde(arg);
         SaveTranscript(ctx, path);
         AnsiConsole.MarkupLine($"[dim]Transcript saved to[/] {Markup.Escape(path)}");
         await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/save", path });

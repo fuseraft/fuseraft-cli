@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.ComponentModel;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -10,7 +11,7 @@ public sealed class SchemaSettings : CommandSettings
 {
     [CommandOption("-o|--output <path>")]
     [Description("Write the schema to this file instead of printing it.")]
-    public string? Output { get; init; }
+    public string? Output { get; init => field = FuseraftPaths.ExpandTilde(value); }
 }
 
 /// <summary>Prints the JSON Schema for team files.</summary>

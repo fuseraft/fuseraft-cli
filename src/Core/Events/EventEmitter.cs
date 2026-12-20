@@ -41,7 +41,7 @@ public sealed class EventEmitter : IDisposable
 
     public EventEmitter(string path, ILogger<EventEmitter>? logger = null)
     {
-        _path   = path;
+        _path   = FuseraftPaths.ExpandTilde(path);
         _logger = logger;
     }
 

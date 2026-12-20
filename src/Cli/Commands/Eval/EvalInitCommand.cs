@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.ComponentModel;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -8,7 +9,7 @@ public sealed class EvalInitSettings : CommandSettings
 {
     [CommandArgument(0, "[output]")]
     [Description("Path to write the generated suite (default: .fuseraft/evals/suite.yaml).")]
-    public string? OutputPath { get; set; }
+    public string? OutputPath { get; init => field = FuseraftPaths.ExpandTilde(value); }
 
     [CommandOption("-n|--name")]
     [Description("Name of the eval suite.")]

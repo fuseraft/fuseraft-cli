@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.ComponentModel;
 using fuseraft.Cli.Protocol;
 using fuseraft.Cli.Templates;
@@ -11,7 +12,7 @@ public sealed class InitSettings : CommandSettings
 {
     [CommandArgument(0, "[output]")]
     [Description("Path to write the generated team file (default: .fuseraft/config/orchestration.yaml).")]
-    public string? OutputPath { get; set; }
+    public string? OutputPath { get; init => field = FuseraftPaths.ExpandTilde(value); }
 
     [CommandOption("-t|--template")]
     [Description("Template name (see --list-templates), or the path to a template folder or a team file.")]
