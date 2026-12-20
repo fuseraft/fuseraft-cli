@@ -92,21 +92,8 @@ public sealed class SecretToolKeyStoreTests
         finally { dir.Delete(recursive: true); }
     }
 
-    // Written by a child sh, not this process: a write handle here could be inherited by a process another test
-    // forks at that moment, and running the script would fail with "Text file busy" until that child execs.
-    private static string FakeSecretTool(DirectoryInfo dir, string body)
-    {
-        var script = Path.Combine(dir.FullName, "secret-tool");
-        var psi = new System.Diagnostics.ProcessStartInfo("/bin/sh") { RedirectStandardInput = true };
-        foreach (var arg in new[] { "-c", "cat > \"$1\" && chmod 700 \"$1\"", "sh", script })
-            psi.ArgumentList.Add(arg);
-        using var writer = System.Diagnostics.Process.Start(psi)!;
-        writer.StandardInput.Write("#!/bin/sh\n" + body);
-        writer.StandardInput.Close();
-        writer.WaitForExit();
-        Assert.Equal(0, writer.ExitCode);
-        return script;
-    }
+    private static string FakeSecretTool(DirectoryInfo dir, string body) =>
+        ExecutableScript.Write(Path.Combine(dir.FullName, "secret-tool"), body);
 
     private static bool Running(string script) =>
         Directory.EnumerateDirectories("/proc").Any(d =>

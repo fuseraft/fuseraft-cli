@@ -39,8 +39,7 @@ public sealed class HeicConverterTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
         var script = Path.Combine(_dir.FullName, "heif-dec");
         var seen = Path.Combine(_dir.FullName, "seen.txt");
-        File.WriteAllText(script, $"#!/bin/sh\necho \"$3\" > '{seen}'\nprintf 'JPEGDATA' > \"$4\"\n");
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(script, $"echo \"$3\" > '{seen}'\nprintf 'JPEGDATA' > \"$4\"\n");
         HeicConverter.FindTool = name => name == "heif-dec" ? script : null;
 
         var (jpeg, problem) = HeicConverter.ToJpeg(Heic());
@@ -55,8 +54,7 @@ public sealed class HeicConverterTests : IDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var failing = Path.Combine(_dir.FullName, "heif-dec");
-        File.WriteAllText(failing, "#!/bin/sh\necho 'no decoder for this file' >&2\nexit 3\n");
-        File.SetUnixFileMode(failing, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        ExecutableScript.Write(failing, "echo 'no decoder for this file' >&2\nexit 3\n");
         HeicConverter.FindTool = name => name is "heif-dec" or "heif-convert" ? failing : null;
 
         var (jpeg, problem) = HeicConverter.ToJpeg(Heic());
