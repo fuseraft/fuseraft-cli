@@ -20,7 +20,8 @@ namespace fuseraft.Cli.Serve;
 /// <see cref="TokensFile"/> from <c>--a2a-tokens-file</c>, and with a <see cref="Certificate"/> it serves HTTPS.
 /// </summary>
 public sealed record ServeA2AOptions(
-    string Bind, int Port, string? Token, IReadOnlyList<string> AgentNames, X509Certificate2? Certificate = null, string? TokensFile = null)
+    string Bind, int Port, string? Token, IReadOnlyList<string> AgentNames, X509Certificate2? Certificate = null, string? TokensFile = null,
+    ServeA2AIsolation? Isolation = null)
 {
     /// <summary>Throws <see cref="InvalidOperationException"/> when <see cref="TokensFile"/> can't be used.</summary>
     public ServeTokens CreateTokens() => new(Token, TokensFile, "--a2a-tokens-file", ServeA2AHost.TokenVariable);
@@ -66,6 +67,8 @@ public static class ServeA2AHost
         ServeTokens tokens;
         try { tokens = options.CreateTokens(); }
         catch (InvalidOperationException ex) { return ex.Message; }
+        if (options.Isolation is not null && !tokens.Required)
+            return $"--a2a-isolate tells callers apart by their tokens. Give each its own with --a2a-tokens-file, or set {TokenVariable}.";
         return !IsLoopback(options.Bind) && !tokens.Any
             ? $"--a2a-bind {options.Bind} accepts connections from other machines, so callers must authenticate. " +
               $"Set {TokenVariable} to a secret, or give each caller its own with --a2a-tokens-file; " +
@@ -82,29 +85,25 @@ public static class ServeA2AHost
     public static WebApplication Build(
         ServeA2AOptions options,
         IReadOnlyList<(AgentConfig Config, AIAgent Agent)> agents,
-        Func<string, CancellationToken, Task<IAsyncDisposable>> runGate)
+        Func<string, CancellationToken, Task<IAsyncDisposable>> runGate) =>
+        Build(options, options.CreateTokens(), [.. agents.Select(a => a.Config)],
+            (builder, tokens) => Host(builder, tokens, agents, runGate),
+            (app, config, path) => app.MapA2AJsonRpc(config.Name, path));
+
+    /// <summary>The same endpoints with each caller's calls run in its own container, by <paramref name="callers"/>.</summary>
+    internal static WebApplication Build(
+        ServeA2AOptions options, ServeTokens tokens, IReadOnlyList<AgentConfig> agents, ServeA2ACallers callers) =>
+        Build(options, tokens, agents, (_, _) => { },
+            (app, config, path) => app.MapPost(path, (HttpContext ctx) => callers.ForwardAsync(ctx, config.Name)));
+
+    private static WebApplication Build(
+        ServeA2AOptions options, ServeTokens tokens, IReadOnlyList<AgentConfig> agents,
+        Action<WebApplicationBuilder, ServeTokens> host, Action<WebApplication, AgentConfig, string> map)
     {
-        var tokens = options.CreateTokens();
         var builder = WebApplication.CreateSlimBuilder([]);
         ServeTls.Listen(builder.WebHost, UrlHost(options.Bind), options.Port, options.Certificate);
         builder.Logging.ClearProviders();
-        if (tokens.Required)
-        {
-            // Once a provider is registered, MAF refuses a call it gives no key for, instead of sharing one namespace.
-            builder.Services.AddHttpContextAccessor();
-            builder.Services.AddSingleton<IsolationKeyProvider, TokenIsolationKeyProvider>();
-        }
-
-        foreach (var (config, agent) in agents)
-        {
-            // The session store is [Experimental] (MAAI001); without one the server forgets each
-            // A2A context between calls, so a caller's multi-turn conversation starts over every time.
-#pragma warning disable MAAI001
-            builder.Services.AddKeyedSingleton<AgentSessionStore>(config.Name,
-                new ExpiringAgentSessionStore(SessionIdleTimeout, MaxSessionsPerCaller));
-#pragma warning restore MAAI001
-            builder.AddA2AServer(new GatedAgent(agent, runGate));
-        }
+        host(builder, tokens);
 
         var app = builder.Build();
         // With no token (loopback only, see Validate), nothing else stops a web page: the Host check refuses one
@@ -128,10 +127,10 @@ public static class ServeA2AHost
             app.Use(RefuseReadOnlyTokens);
         }
 
-        foreach (var (config, _) in agents)
+        foreach (var config in agents)
         {
             var path = "/" + Uri.EscapeDataString(config.Name);
-            app.MapA2AJsonRpc(config.Name, path);
+            map(app, config, path);
             // Built per request so the card names the address the caller actually reached —
             // a bind of 0.0.0.0 says nothing about which of the machine's names that was.
             app.MapGet(path + "/.well-known/agent-card.json", (HttpContext ctx) =>
@@ -139,6 +138,29 @@ public static class ServeA2AHost
                     A2A.A2AJsonUtilities.DefaultOptions));
         }
         return app;
+    }
+
+    private static void Host(
+        WebApplicationBuilder builder, ServeTokens tokens, IReadOnlyList<(AgentConfig Config, AIAgent Agent)> agents,
+        Func<string, CancellationToken, Task<IAsyncDisposable>> runGate)
+    {
+        if (tokens.Required)
+        {
+            // Once a provider is registered, MAF refuses a call it gives no key for, instead of sharing one namespace.
+            builder.Services.AddHttpContextAccessor();
+            builder.Services.AddSingleton<IsolationKeyProvider, TokenIsolationKeyProvider>();
+        }
+
+        foreach (var (config, agent) in agents)
+        {
+            // The session store is [Experimental] (MAAI001); without one the server forgets each
+            // A2A context between calls, so a caller's multi-turn conversation starts over every time.
+#pragma warning disable MAAI001
+            builder.Services.AddKeyedSingleton<AgentSessionStore>(config.Name,
+                new ExpiringAgentSessionStore(SessionIdleTimeout, MaxSessionsPerCaller));
+#pragma warning restore MAAI001
+            builder.AddA2AServer(new GatedAgent(agent, runGate));
+        }
     }
 
     /// <summary>The <c>RemoteAgent.Url</c> a caller on this machine would use for an agent.</summary>

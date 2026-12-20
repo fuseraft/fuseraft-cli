@@ -223,6 +223,40 @@ docs-team     81be...07
 
 Conversations belong to the token: the same context ID under another token is another conversation. The daemon re-reads the file when it changes, so a deleted line stops working on the next call. Replacing a token starts its caller's conversations over, even under the same name, so a reused name never hands one caller's conversations to another. `FUSERAFT_A2A_TOKEN` still works alongside the file, as the token named `default`. A token marked `read` gets 403, since every A2A call runs an agent. With a file, every call needs a token even on `localhost`. The 1,000-conversation limit counts each caller separately, so a busy one can't push out another's. Added in v1.51.0.
 
+### A container per caller
+
+Tokens keep callers' conversations apart, but their agents still work in the same folder. For callers who mustn't see each other's work, or yours, add `--a2a-isolate`:
+
+```bash
+fuseraft serve --a2a --a2a-bind 0.0.0.0 --a2a-tokens-file /etc/fuseraft/a2a-tokens --a2a-isolate
+```
+
+A caller's first call starts a container for it, with podman or docker, and its calls run there. Callers' calls no longer wait for each other or for the daemon's own tasks.
+
+- **What it works on.** A clone of the project's current branch, as committed when the container started. Uncommitted and ignored files aren't in it, nor are other branches.
+- **What it changes.** Only its clone. Nothing comes back to your project by itself. The daemon prints where the clones are kept (`~/.fuseraft/state/<project>/a2a-callers/<name>-<id>/work`); take a caller's commits with `git fetch <that folder> <branch>`, then review them. **Don't run git inside that folder**: the caller's agents can write its git configuration, which can name programs for git to run.
+- **When it's refreshed.** A container that starts again takes your new commits, unless the caller has commits of its own or uncommitted edits to the project's files.
+- **What else it can see.** Copies of the team file and the agent files it names, as they were when the daemon started, and your default model from the global settings.
+- **Keys stay out of it.** The container gets a made-up placeholder for each key the team uses. fuseraft sends a request that carries one to the daemon, which puts the real key in and forwards it, and takes the key out of the reply if the server repeats it. It does so only for the address and header the team file uses that key for, and a model's key only for calls to the team's models. The daemon lists where each key may go when it starts, and logs a request it refuses.
+- **Keys can still be used.** A caller's agents can make calls with a placeholder that the team could make, at your cost: any request to the team's models, or to an MCP server or API under its address. They can't take the key elsewhere or use it once the container stops. Give the team keys with a spending limit, and only the access it needs.
+- **Network.** The container has one, since the agents call their models from it. It can reach what this machine can reach on the network.
+- **When it stops.** When its token is removed or replaced, even during a call; after 24 hours without a call; and when the daemon stops. The clone stays until you delete it.
+
+`--a2a-image` chooses the image. It needs `git` and whatever your project builds with. Without it, the image is the one your dev container file names, or a general one with no language toolchains. fuseraft itself needn't be in the image.
+
+It needs a Linux host, a git repository with a commit, and a token for each caller. A model served from this same machine can't be used, since `localhost` in a container is the container and podman's containers share this machine's address too. Keys saved in the OS keychain and model headers from your settings aren't used: name a key's variable with `apiKeyEnvVar`.
+
+Some teams can't be served this way, because a key of theirs would have to be in the container. The daemon refuses to start with:
+
+- a key written in the team file instead of named by its variable
+- a `stdio` MCP server whose `env` uses a variable, since the server runs in the container: run it elsewhere as an `http` server
+- an MCP server with `oauth`
+- a key in a URL instead of a header
+
+Values that aren't marked as keys are yours to check: agent instructions and committed files are copied as they are. Added in v1.51.0.
+
+### Where it listens
+
 The endpoints listen on `localhost` unless `--a2a-bind` says otherwise. Binding beyond loopback requires `FUSERAFT_A2A_TOKEN` or `--a2a-tokens-file`; every request, including the agent card, must then carry `Authorization: Bearer <token>`. The endpoints speak plain HTTP, so across an untrusted network put a TLS proxy in front (cards then name the address the proxy forwards, via `X-Forwarded-Proto`/`X-Forwarded-Host` from a proxy on the same machine, which is the address a caller's `remoteAgent` card check expects) or use an SSH tunnel. A proxy needs the token too: without one, the endpoints answer only requests whose `Host` is `localhost`, `127.0.0.1` or `[::1]`, and refuse calls from browsers. `--a2a-agent <name>` (repeatable) hosts only the named agents, and `--a2a-port` changes the port (default: the MCP port + 1).
 
 See [Security — `fuseraft serve` trust model](security.md#fuseraft-serve-trust-model) for what the token does and doesn't protect.
@@ -231,7 +265,7 @@ See [Security — `fuseraft serve` trust model](security.md#fuseraft-serve-trust
 
 ## Not yet supported
 
-One daemon serves one working directory — there's no multi-tenant mode for several projects behind a single process. Results of MCP-dispatched tasks that finished before a restart aren't kept, so `get_result` for one returns unknown afterwards; its session history still has the outcome. The A2A endpoints host individual agents, not the whole team as one agent, and don't stream. `--socket` is Unix-domain only; there's no Windows named-pipe equivalent yet, so on Windows attach over `--url`. Browser clients can't attach directly, since they can't send the token and an `Origin` header is refused.
+One daemon serves one working directory — there's no multi-tenant mode for several projects behind a single process. `--a2a-isolate` gives A2A callers a clone each, of that one project. Results of MCP-dispatched tasks that finished before a restart aren't kept, so `get_result` for one returns unknown afterwards; its session history still has the outcome. The A2A endpoints host individual agents, not the whole team as one agent, and don't stream. `--socket` is Unix-domain only; there's no Windows named-pipe equivalent yet, so on Windows attach over `--url`. Browser clients can't attach directly, since they can't send the token and an `Origin` header is refused.
 
 ---
 

@@ -68,6 +68,7 @@ public sealed class ServeHost(
         OrchestratorBuildResult? built = null;
         WebApplication? mcpApp = null;
         WebApplication? a2aApp = null;
+        ServeA2ACallers? a2aCallers = null;
         ServeSocketListener? socketListener = null;
         fuseraft.Cli.Telemetry.FuseraftTelemetry? telemetry = null;
         using var shutdownCts = new CancellationTokenSource();
@@ -128,7 +129,22 @@ public sealed class ServeHost(
             var boundPort = new Uri(mcpApp.Urls.First()).Port;
 
             string[] a2aUrls = [];
-            if (a2aOptions is not null)
+            if (a2aOptions is { Isolation: { } isolation })
+            {
+                var agents = ServeA2AHost.SelectAgents(built.Config.Agents, a2aOptions.AgentNames);
+                var tokens = a2aOptions.CreateTokens();
+                var user   = UserConfigStore.Load().Config;
+                var workspace = await ServeA2AWorkspace.CreateAsync(configPath,
+                    OrchestratorConfigLoader.ApplyGlobalDefaults(OrchestratorConfigLoader.LoadConfig(configPath), user), user, Directory.GetCurrentDirectory());
+                a2aCallers = await ServeA2ACallers.CreateAsync(workspace, isolation, tokens, [.. agents.Select(a => a.Name)],
+                    Path.Combine(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalState, projectSlug), "a2a-callers"), unattendedAllow, _logger,
+                    notice => AnsiConsole.MarkupLine($"[dim]  {Markup.Escape(notice)}[/]"));
+                a2aApp = ServeA2AHost.Build(a2aOptions, tokens, agents, a2aCallers);
+                await a2aApp.StartAsync(shutdownCts.Token);
+                var a2aPort = new Uri(a2aApp.Urls.First()).Port;
+                a2aUrls = [.. agents.Select(a => ServeA2AHost.AgentUrl(a2aOptions, a.Name, a2aPort))];
+            }
+            else if (a2aOptions is not null)
             {
                 var hosted = ServeA2AHost.SelectAgents(built.Config.Agents, a2aOptions.AgentNames)
                     .Select(cfg => (cfg, built.AgentFactory!.Create(cfg, built.Config.ContextBudget)))
@@ -162,6 +178,14 @@ public sealed class ServeHost(
                     $"{Markup.Escape(ServeTokens.Describe(a2aOptions.Token, a2aOptions.TokensFile, ServeA2AHost.TokenVariable))}:[/]");
                 foreach (var url in a2aUrls)
                     AnsiConsole.MarkupLine($"[dim]    → {Markup.Escape(url)}[/]");
+                if (a2aCallers is not null)
+                {
+                    AnsiConsole.MarkupLine($"[dim]    Each caller in its own {a2aCallers.Runtime} container of {Markup.Escape(a2aCallers.Image)}, with its clone under {Markup.Escape(a2aCallers.Root)}[/]");
+                    foreach (var rule in a2aCallers.Keys.Rules)
+                        AnsiConsole.MarkupLine($"[dim]    {Markup.Escape(rule.Variable)} stays in this daemon, and goes only to {Markup.Escape(rule.Address.GetLeftPart(UriPartial.Path))}[/]");
+                    if (a2aCallers.Keys.Plain.Count > 0)
+                        AnsiConsole.MarkupLine($"[dim]    Callers' containers get, as they are: {Markup.Escape(string.Join(", ", a2aCallers.Keys.Plain))}[/]");
+                }
             }
             AnsiConsole.MarkupLine($"[dim]  Unattended mutating actions: {(unattendedAllow ? "allowed" : "denied")} (--unattended-policy)[/]");
             AnsiConsole.MarkupLine(autoObjectiveIds.Count > 0
@@ -191,6 +215,8 @@ public sealed class ServeHost(
                 await TryCleanupAsync(() => mcpApp.StopAsync(stopTimeout.Token));
                 await TryCleanupAsync(() => mcpApp.DisposeAsync().AsTask());
             }
+            // The containers first: a call in one would otherwise hold the web host's shutdown until it ends.
+            if (a2aCallers is not null) await TryCleanupAsync(() => a2aCallers.DisposeAsync().AsTask());
             if (a2aApp is not null) await TryCleanupAsync(() => a2aApp.DisposeAsync().AsTask());
             if (built is not null)
             {

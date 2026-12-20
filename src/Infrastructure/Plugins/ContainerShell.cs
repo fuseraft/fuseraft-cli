@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Runtime.InteropServices;
 using fuseraft.Core;
 using fuseraft.Core.Models.Config;
 
@@ -10,7 +9,8 @@ internal interface IContainerCli
 {
     bool IsInstalled(string program);
 
-    Task<ProcessResult> RunAsync(string program, IReadOnlyList<string> args, int timeoutSeconds, CancellationToken cancellationToken = default);
+    Task<ProcessResult> RunAsync(string program, IReadOnlyList<string> args, int timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environment = null, CancellationToken cancellationToken = default);
 }
 
 internal sealed class ProcessContainerCli : IContainerCli
@@ -20,8 +20,9 @@ internal sealed class ProcessContainerCli : IContainerCli
             .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Any(dir => File.Exists(Path.Combine(dir, program)));
 
-    public Task<ProcessResult> RunAsync(string program, IReadOnlyList<string> args, int timeoutSeconds, CancellationToken cancellationToken = default) =>
-        ProcessHelper.RunAsync(program, args, timeoutSeconds: timeoutSeconds, cancellationToken: cancellationToken);
+    public Task<ProcessResult> RunAsync(string program, IReadOnlyList<string> args, int timeoutSeconds,
+        IReadOnlyDictionary<string, string>? environment = null, CancellationToken cancellationToken = default) =>
+        ProcessHelper.RunAsync(program, args, timeoutSeconds: timeoutSeconds, extraEnvironment: environment, cancellationToken: cancellationToken);
 }
 
 /// <summary>The shell container couldn't run a command; the message says why and what to do.</summary>
@@ -38,10 +39,8 @@ public enum ContainerShellStatus { NotStarted, Starting, Running, Failed, Stoppe
 public sealed class ContainerShell : IDisposable
 {
     internal const string SandboxLabel = "fuseraft.sandbox";
-    internal const string OwnerLabel   = "fuseraft.owner";
     internal const string Home         = "/tmp/fuseraft-home";
     private  const string JobDir       = "/tmp/fuseraft-jobs";
-    private  const int    PullTimeoutSeconds = 1800;
 
     // Records the command's PID under its tag: killing `podman exec` on the host leaves the command running in the
     // container, so a timeout or Ctrl+C stops it from inside (KillTree).
@@ -69,7 +68,7 @@ public sealed class ContainerShell : IDisposable
     private readonly ConcurrentDictionary<string, byte> _foreground = new();
     private Task<bool>? _start;
     private IReadOnlyList<string> _mounted = [];
-    private bool _podman;
+    private ContainerRuntime? _runtime;
     private int _disposed;
 
     /// <param name="workspace">The folder mounted read-write, and where commands run by default.</param>
@@ -90,8 +89,7 @@ public sealed class ContainerShell : IDisposable
         Workspace   = Path.GetFullPath(workspace);
         (Image, ImageReason, GeneralImage) = SandboxImages.Choose(_config.Image, Workspace);
         SharedTempDir = FuseraftPaths.NewTempDir();
-        using (var self = System.Diagnostics.Process.GetCurrentProcess())
-            _owner = $"{Environment.ProcessId}:{self.StartTime.ToUniversalTime().Ticks}";
+        _owner = ContainerRuntime.CurrentOwner();
         ProcessHelper.KillingRunning += OnKillingRunning;
     }
 
@@ -112,7 +110,7 @@ public sealed class ContainerShell : IDisposable
     /// <summary>A host folder mounted at the same path, for files both the tools and the commands use (scripts, probes).</summary>
     public string SharedTempDir { get; }
 
-    public string? Runtime { get; private set; }
+    public string? Runtime => _runtime?.Program;
     public string? Name { get; private set; }
     public ContainerShellStatus Status { get; private set; } = ContainerShellStatus.NotStarted;
     public string? Error { get; private set; }
@@ -169,7 +167,7 @@ public sealed class ContainerShell : IDisposable
         _foreground[tag] = 0;
         try
         {
-            var result = await _cli.RunAsync(exec.Program, exec.Args, timeoutSeconds, cancellationToken);
+            var result = await _cli.RunAsync(exec.Program, exec.Args, timeoutSeconds, cancellationToken: cancellationToken);
             // -1 is a timeout (or a client that never started): the command may still be running inside.
             if (result.ExitCode == -1) await KillAsync(tag);
             return result;
@@ -224,13 +222,14 @@ public sealed class ContainerShell : IDisposable
         Status = ContainerShellStatus.Starting;
         try
         {
-            if (previous is not null && Runtime is { } running)
-                await _cli.RunAsync(running, RemoveArgs(running, _podman, previous), 30);
+            if (previous is not null && _runtime is not null)
+                await _runtime.RemoveAsync(previous);
             else
             {
-                Runtime = await PickRuntimeAsync();
-                await ReapAsync(Runtime);
-                await EnsureImageAsync(Runtime);
+                _runtime = await ContainerRuntime.PickAsync(_cli, _config.Runtime);
+                await _runtime.ReapAsync(SandboxLabel);
+                await _runtime.EnsureImageAsync(Image, () =>
+                    _notify?.Invoke($"Pulling {Image} for the shell container. The first pull can take a few minutes."));
                 if (GeneralImage)
                     _notify?.Invoke($"The shell container runs {Image}, a general image without language toolchains ({ImageReason}). For your project's tools, {ChooseImageHint}.");
             }
@@ -242,18 +241,18 @@ public sealed class ContainerShell : IDisposable
                     throw new ContainerSandboxException($"The folder {path} can't be mounted: its path has a comma or a colon.");
 
             var name = $"fuseraft-sandbox-{Guid.NewGuid():N}"[..29];
-            var run = await _cli.RunAsync(Runtime, RunArgs(name, Image, Network, await UserArgsAsync(Runtime), [.. mounts, SharedTempDir], env, Workspace, _owner), 120);
+            var run = await _runtime.RunAsync(RunArgs(name, Image, Network, await _runtime.UserArgsAsync(), [.. mounts, SharedTempDir], env, Workspace, _owner), 120);
             if (run.ExitCode != 0)
-                throw new ContainerSandboxException($"{Runtime} couldn't start {Image}: {Tail(run.Stderr)}");
+                throw new ContainerSandboxException($"{Runtime} couldn't start {Image}: {ContainerRuntime.Tail(run.Stderr)}");
             Name = name;
             _mounted = mounts;
 
-            var setup = await _cli.RunAsync(Runtime, ["exec", name, "sh", "-c", $"mkdir -p {Home} {JobDir}; command -v bash"], 60);
+            var setup = await _runtime.RunAsync(["exec", name, "sh", "-c", $"mkdir -p {Home} {JobDir}; command -v bash"], 60);
             Shell = setup.ExitCode == 0 && setup.Stdout.Trim().Length > 0 ? "bash" : "sh";
 
             if (Volatile.Read(ref _disposed) == 1)
             {
-                await _cli.RunAsync(Runtime, RemoveArgs(Runtime, _podman, name), 30);
+                await _runtime.RemoveAsync(name);
                 Status = ContainerShellStatus.Stopped;
                 return false;
             }
@@ -268,83 +267,12 @@ public sealed class ContainerShell : IDisposable
         }
     }
 
-    private async Task<string> PickRuntimeAsync()
-    {
-        string runtime;
-        if (!string.IsNullOrWhiteSpace(_config.Runtime))
-        {
-            runtime = _config.Runtime.Trim();
-            if (runtime is not ("podman" or "docker"))
-                throw new ContainerSandboxException($"The container runtime must be podman or docker, not '{runtime}'.");
-            if (!_cli.IsInstalled(runtime))
-                throw new ContainerSandboxException($"{runtime} isn't installed or isn't on PATH.");
-        }
-        else if (_cli.IsInstalled("podman")) runtime = "podman";
-        else if (_cli.IsInstalled("docker")) runtime = "docker";
-        else throw new ContainerSandboxException("Neither podman nor docker is installed. Install one, or turn the shell container off.");
-
-        // Fedora's `docker` is often podman underneath, which needs podman's user mapping.
-        _podman = runtime == "podman" ||
-                  (await _cli.RunAsync(runtime, ["--version"], 15)).Stdout.Contains("podman", StringComparison.OrdinalIgnoreCase);
-        return runtime;
-    }
-
-    // Files the commands create must belong to the user, not to root or a subordinate ID.
-    private async Task<IReadOnlyList<string>> UserArgsAsync(string runtime)
-    {
-        var uid = GetUid();
-        if (uid == 0) return [];
-        if (_podman) return ["--userns=keep-id"];
-        var info = await _cli.RunAsync(runtime, ["info", "--format", "{{json .SecurityOptions}}"], 20);
-        return info.Stdout.Contains("rootless", StringComparison.OrdinalIgnoreCase) ? [] : ["--user", $"{uid}:{GetGid()}"];
-    }
-
-    private async Task EnsureImageAsync(string runtime)
-    {
-        if ((await _cli.RunAsync(runtime, ["image", "inspect", "--format", "{{.Id}}", Image], 30)).ExitCode == 0) return;
-
-        _notify?.Invoke($"Pulling {Image} for the shell container. The first pull can take a few minutes.");
-        var pull = await _cli.RunAsync(runtime, ["pull", Image], PullTimeoutSeconds);
-        if (pull.ExitCode != 0)
-            throw new ContainerSandboxException($"Couldn't pull {Image}: {Tail(pull.Stderr)} Check the image name, and that this machine can reach its registry.");
-    }
-
-    // Containers whose fuseraft process is gone: a session that crashed or was killed never removed its own.
-    private async Task ReapAsync(string runtime)
-    {
-        try
-        {
-            var ps = await _cli.RunAsync(runtime, ["ps", "-a", "--filter", $"label={SandboxLabel}", "--format", "{{.Names}}"], 20);
-            var names = Lines(ps.Stdout);
-            if (ps.ExitCode != 0 || names.Count == 0) return;
-
-            var owners = Lines((await _cli.RunAsync(runtime,
-                ["inspect", "--format", $"{{{{index .Config.Labels \"{OwnerLabel}\"}}}}", .. names], 20)).Stdout);
-            for (var i = 0; i < names.Count && i < owners.Count; i++)
-                if (!OwnerAlive(owners[i]))
-                    await _cli.RunAsync(runtime, RemoveArgs(runtime, _podman, names[i]), 30);
-        }
-        catch (Exception) { /* best effort: a leftover container is only wasted memory */ }
-    }
-
-    internal static bool OwnerAlive(string owner)
-    {
-        var parts = owner.Trim().Split(':');
-        if (parts.Length != 2 || !int.TryParse(parts[0], out var pid) || !long.TryParse(parts[1], out var ticks)) return false;
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return process.StartTime.ToUniversalTime().Ticks == ticks;
-        }
-        catch (Exception) { return false; }
-    }
-
     internal static List<string> RunArgs(string name, string image, bool network, IReadOnlyList<string> userArgs,
         IReadOnlyList<string> mounts, IReadOnlyDictionary<string, string> env, string workdir, string owner)
     {
         // label=disable instead of relabelling (:z), which would rewrite the SELinux labels on the user's own files.
         List<string> args = ["run", "-d", "--rm", "--init", "--name", name,
-            "--label", $"{SandboxLabel}=1", "--label", $"{OwnerLabel}={owner}",
+            "--label", $"{SandboxLabel}=1", "--label", $"{ContainerRuntime.OwnerLabel}={owner}",
             "--security-opt", "label=disable"];
         if (!network) args.AddRange(["--network", "none"]);
         args.AddRange(userArgs);
@@ -363,9 +291,6 @@ public sealed class ContainerShell : IDisposable
         return args;
     }
 
-    private static List<string> RemoveArgs(string runtime, bool podman, string name) =>
-        podman && runtime == "podman" ? ["rm", "-f", "-t", "0", name] : ["rm", "-f", name];
-
     // The workspace and each extra root, minus any inside another: the outer mount already covers it.
     private IReadOnlyList<string> Roots()
     {
@@ -378,15 +303,6 @@ public sealed class ContainerShell : IDisposable
     internal static bool IsUnder(string path, string root) =>
         path == root || root == "/" || path.StartsWith(root.TrimEnd('/') + "/", StringComparison.Ordinal);
 
-    private static List<string> Lines(string text) =>
-        [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
-
-    private static string Tail(string text)
-    {
-        var trimmed = text.Trim();
-        return trimmed.Length <= 400 ? trimmed : "…" + trimmed[^400..];
-    }
-
     private void OnKillingRunning()
     {
         foreach (var tag in _foreground.Keys) _ = KillAsync(tag);
@@ -396,18 +312,12 @@ public sealed class ContainerShell : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         ProcessHelper.KillingRunning -= OnKillingRunning;
-        if (Runtime is { } runtime && Name is { } name)
+        if (_runtime is { } runtime && Name is { } name)
         {
-            try { _cli.RunAsync(runtime, RemoveArgs(runtime, _podman, name), 30).GetAwaiter().GetResult(); }
+            try { runtime.RemoveAsync(name).GetAwaiter().GetResult(); }
             catch (Exception) { /* reaped by the next session */ }
         }
         Status = ContainerShellStatus.Stopped;
         try { Directory.Delete(SharedTempDir, recursive: true); } catch (Exception) { /* best effort */ }
     }
-
-    [DllImport("libc", EntryPoint = "getuid")]
-    private static extern uint GetUid();
-
-    [DllImport("libc", EntryPoint = "getgid")]
-    private static extern uint GetGid();
 }

@@ -75,6 +75,14 @@ public sealed class ServeSettings : CommandSettings
     [Description("A file of named bearer tokens for the A2A endpoints, in the --tokens-file format, so each caller gets its own and can't continue another's conversations. Re-read when it changes. Must be readable only by you (chmod 600). A 'read' token is refused, since every A2A call runs an agent. Works alongside FUSERAFT_A2A_TOKEN.")]
     public string? A2ATokensFile { get; set; }
 
+    [CommandOption("--a2a-isolate")]
+    [Description("Run each A2A caller's agents in a container of its own (podman or docker, Linux only), with its own clone of the project's current branch and its own fuseraft home folder, so callers can't see each other's files or yours. What a caller's agents change stays in its clone. Needs a token per caller (--a2a-tokens-file).")]
+    public bool A2AIsolate { get; set; }
+
+    [CommandOption("--a2a-image")]
+    [Description("The image --a2a-isolate runs callers in. It needs git and whatever the project builds with. Default: the project's dev container image, else a general one without language toolchains.")]
+    public string? A2AImage { get; set; }
+
     [CommandOption("--a2a-agent")]
     [Description("Agent to host over A2A. Repeatable. Defaults to every agent in the config that isn't itself a RemoteAgent.")]
     public string[]? A2AAgent { get; set; }
@@ -114,6 +122,11 @@ public sealed class ServeCommand(ILoggerFactory loggerFactory, PluginRegistry pl
         if (a2aTokensFile is not null && !settings.A2A)
         {
             AnsiConsole.MarkupLine("[red]✗[/] --a2a-tokens-file needs --a2a.");
+            return 1;
+        }
+        if (settings.A2AIsolate && !settings.A2A || settings.A2AImage is not null && !settings.A2AIsolate)
+        {
+            AnsiConsole.MarkupLine(settings.A2AIsolate ? "[red]✗[/] --a2a-isolate needs --a2a." : "[red]✗[/] --a2a-image needs --a2a-isolate.");
             return 1;
         }
         System.Security.Cryptography.X509Certificates.X509Certificate2? certificate = null;
@@ -191,7 +204,8 @@ public sealed class ServeCommand(ILoggerFactory loggerFactory, PluginRegistry pl
             a2a = new ServeA2AOptions(
                 settings.A2ABind, settings.A2APort ?? httpPort + 1,
                 Environment.GetEnvironmentVariable(ServeA2AHost.TokenVariable),
-                settings.A2AAgent ?? [], certificate, a2aTokensFile);
+                settings.A2AAgent ?? [], certificate, a2aTokensFile,
+                settings.A2AIsolate ? new ServeA2AIsolation(settings.A2AImage) : null);
             // Checked before the team is built, which can take a while and start MCP servers.
             string? problem;
             try

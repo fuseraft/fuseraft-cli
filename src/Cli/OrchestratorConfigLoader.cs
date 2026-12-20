@@ -55,6 +55,8 @@ public static class OrchestratorConfigLoader
         // about the token.
         if (sessionId is { Length: > 0 })
             config = InterpolateSessionId(config, sessionId, projectSlug);
+        else
+            config = ExpandLogPaths(config, projectSlug);
 
         // --no-replan: drop every edge that leads back to the Start step, so a run never
         // returns to planning. Useful in CI, where a replan loop would just burn tokens.
@@ -247,6 +249,23 @@ public static class OrchestratorConfigLoader
         {
             Security    = expandedSecurity,
             ApiProfiles = expandedProfiles,
+        };
+    }
+
+    /// <summary>
+    /// Where a run with no session of its own (a <c>fuseraft serve</c> daemon) keeps the logs it opens once: unexpanded,
+    /// their default paths would create a folder named <c>~</c> in the project.
+    /// </summary>
+    private static OrchestrationConfig ExpandLogPaths(OrchestrationConfig config, string projectSlug)
+    {
+        string E(string s) => FuseraftPaths.ExpandSessionPaths(s, "default", projectSlug);
+
+        return config with
+        {
+            Validation     = config.Validation is { ChangeLogPath: { } log } v ? v with { ChangeLogPath = E(log) } : config.Validation,
+            ChangeTracking = config.ChangeTracking is { } ct ? ct with { Path = E(ct.Path), IntentLogPath = E(ct.ResolveIntentLogPath()) } : null,
+            Events         = config.Events is { } ev ? ev with { Path = E(ev.Path) } : null,
+            EvidenceStore  = config.EvidenceStore is { } es ? es with { Path = E(es.Path) } : null,
         };
     }
 

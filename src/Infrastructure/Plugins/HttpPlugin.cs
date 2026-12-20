@@ -36,7 +36,7 @@ public sealed class HttpPlugin : IDisposable
             ConnectCallback = CreateSsrfSafeConnectCallback(static () => false),
             AllowAutoRedirect = false,   // HttpPlugin follows redirects itself — see SendFollowingRedirectsAsync
         };
-        var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+        var client = new HttpClient(Http.KeyGatewayHandler.Wrap(handler)) { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentHandler.Value);
         return client;
     }
