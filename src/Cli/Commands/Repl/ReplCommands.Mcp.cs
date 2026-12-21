@@ -31,12 +31,14 @@ internal static partial class ReplCommands
             "logout" => await CmdMcpLogoutAsync(ctx, rest),
             "log"    => CmdMcpLog(ctx, rest),
             "reconnect" => await CmdMcpReconnectAsync(ctx, rest, cancellationToken),
+            "enable"  => await CmdMcpSwitchAsync(ctx, rest, on: true, cancellationToken),
+            "disable" => await CmdMcpSwitchAsync(ctx, rest, on: false, cancellationToken),
             _        => Unknown(),
         };
 
         CommandResult Unknown()
         {
-            AnsiConsole.MarkupLine("[yellow]Usage:[/] /mcp | /mcp add [[--session-only]] | /mcp remove <name> | /mcp reconnect <name> | /mcp login <name> | /mcp logout <name> | /mcp log <name>");
+            AnsiConsole.MarkupLine("[yellow]Usage:[/] /mcp | /mcp add [[--session-only]] | /mcp remove <name> | /mcp reconnect <name> | /mcp enable|disable <name> | /mcp login <name> | /mcp logout <name> | /mcp log <name>");
             return CommandResult.Continue;
         }
     }
@@ -72,9 +74,11 @@ internal static partial class ReplCommands
             .Where(kv => kv.Key.StartsWith(McpCategoryPrefix, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
+        var off = ReplMcpServerStore.Load().Where(s => !s.IsEnabled).ToList();
         if (servers.Count == 0)
         {
             AnsiConsole.MarkupLine("[dim]No MCP servers connected. Use /mcp add to connect one.[/]");
+            ListOff(off);
             return CommandResult.Continue;
         }
 
@@ -90,7 +94,76 @@ internal static partial class ReplCommands
             foreach (var t in tools)
                 AnsiConsole.MarkupLine($"    [dim]·[/] {Markup.Escape(t.Name)}");
         }
+        ListOff(off);
         return CommandResult.Continue;
+    }
+
+    private static void ListOff(List<McpServerConfig> off)
+    {
+        foreach (var server in off)
+            AnsiConsole.MarkupLine($"  [bold]{Markup.Escape(server.Name)}[/] [dim]off — /mcp enable {Markup.Escape(server.Name)}[/]");
+    }
+
+    private static async Task<CommandResult> CmdMcpSwitchAsync(ReplSessionContext ctx, string name, bool on, CancellationToken cancellationToken)
+    {
+        name = name.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            AnsiConsole.MarkupLine($"[yellow]Usage:[/] /mcp {(on ? "enable" : "disable")} <name>");
+            return CommandResult.Continue;
+        }
+        var saved = ReplMcpServerStore.Load();
+        var index = saved.FindIndex(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            AnsiConsole.MarkupLine(IsProjectOnly(ctx, name) || IsManagedOnly(name)
+                ? $"[yellow]'{Markup.Escape(name)}' isn't one of your saved servers,[/] [dim]so it can't be switched here: it comes from {(IsProjectOnly(ctx, name) ? "this project" : "whatever launched fuseraft")}.[/]"
+                : $"[yellow]No saved MCP server named '{Markup.Escape(name)}'.[/] [dim]Use /mcp add to configure one.[/]");
+            return CommandResult.Continue;
+        }
+        if (saved[index].IsEnabled == on && ctx.ToolsByCategory.ContainsKey($"{McpCategoryPrefix}{saved[index].Name}") == on)
+        {
+            AnsiConsole.MarkupLine($"[dim]'{Markup.Escape(saved[index].Name)}' is already {(on ? "on" : "off")}.[/]");
+            return CommandResult.Continue;
+        }
+        saved[index] = saved[index] with { Enabled = on ? null : false };
+        ReplMcpServerStore.Save(saved);
+        if (ctx.UserCfg is { } live) live.McpServers = saved;
+        AnsiConsole.MarkupLine($"[green]{Markup.Escape(await ApplyMcpSettingsAsync(ctx, saved[index].Name, cancellationToken))}[/]");
+        return CommandResult.Continue;
+    }
+
+    /// <summary>
+    /// Brings a saved server's connection in line with its saved settings: off disconnects it, on connects it again with
+    /// its tool lists and limits. Says what happened. The tools change from the next turn.
+    /// </summary>
+    internal static async Task<string> ApplyMcpSettingsAsync(ReplSessionContext ctx, string name, CancellationToken cancellationToken)
+    {
+        var config = ReplMcpServerStore.Load().FirstOrDefault(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (config is null) return $"No saved MCP server named '{name}'.";
+        var category = $"{McpCategoryPrefix}{config.Name}";
+        if (ctx.ToolsByCategory.Remove(category))
+        {
+            ctx.ChatOptions = ctx.BuildChatOptions();
+            ReplToolState.EmitIfBridged(ctx);
+        }
+        try { if (ctx.McpManager is not null) await ctx.McpManager.RemoveAsync(config.Name); }
+        catch { /* best-effort: it's being replaced or turned off */ }
+        if (!config.IsEnabled) return $"Turned '{config.Name}' off; it won't start until it's turned on again.";
+
+        try
+        {
+            ctx.McpManager ??= new McpSessionManager();
+            WarnUnsetEnvTokens(config);
+            var (_, connectedTools) = await ctx.McpManager.ConnectSingleAsync(config, cancellationToken);
+            WarnUnknownToolNames(config.Name, ctx.McpManager);
+            ActivateMcpTools(ctx, category, [.. connectedTools]);
+            return $"Connected '{config.Name}' — {connectedTools.Count} tool(s) available.";
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            return $"Couldn't connect '{config.Name}': {ex.Message}";
+        }
     }
 
     // Came from whatever launched fuseraft (FUSERAFT_MCP_SERVERS), with no saved server of the name standing in front of it.
@@ -203,6 +276,7 @@ internal static partial class ReplCommands
             ctx.McpManager ??= new McpSessionManager();
             WarnUnsetEnvTokens(config);
             var (_, connectedTools) = await ctx.McpManager.ConnectSingleAsync(config, cancellationToken);
+            WarnUnknownToolNames(config.Name, ctx.McpManager);
             tools = connectedTools.ToList();
         }
         catch (Exception ex)
@@ -239,7 +313,7 @@ internal static partial class ReplCommands
             ctx.ApproveToolAction?.Invoke($"MCP {server}"));
         // Wrapped like the tools registered at startup, so an oversized result is offloaded here too.
         ctx.ToolsByCategory[category] = ctx.ToolArtifactStore is { } store
-            ? [.. gated.Select(t => ReplSessionContext.WrapTool(t, ctx.Emitter, store))]
+            ? [.. gated.Select(t => ReplSessionContext.WrapTool(t, ctx.Emitter, store, ctx.Hooks))]
             : gated;
 
         var activeTools = ctx.GetRequestTools();
@@ -252,6 +326,14 @@ internal static partial class ReplCommands
 
     // Says which ${ENV_VAR} tokens a server is about to start with as empty, before it's connected, so a server that
     // then refuses to work without its secret isn't a mystery.
+    internal static void WarnUnknownToolNames(string server, McpSessionManager manager)
+    {
+        if (manager.UnknownToolNames(server) is { Count: > 0 } unknown)
+            AnsiConsole.MarkupLine(
+                $"[yellow]⚠ '{Markup.Escape(server)}' has no tool named {Markup.Escape(string.Join(", ", unknown))},[/] " +
+                "[dim]which its enabledTools or disabledTools name. /mcp lists the tools it offers.[/]");
+    }
+
     internal static void WarnUnsetEnvTokens(McpServerConfig config)
     {
         foreach (var (setting, variable) in McpSessionManager.UnsetEnvTokens(config))
@@ -311,6 +393,7 @@ internal static partial class ReplCommands
             ctx.McpManager ??= new McpSessionManager();
             WarnUnsetEnvTokens(config);
             var (_, connectedTools) = await ctx.McpManager.ConnectSingleAsync(config, cancellationToken);
+            WarnUnknownToolNames(config.Name, ctx.McpManager);
             tools = connectedTools.ToList();
         }
         catch (Exception ex)
@@ -362,6 +445,7 @@ internal static partial class ReplCommands
             ctx.McpManager ??= new McpSessionManager();
             WarnUnsetEnvTokens(config);
             var (_, connectedTools) = await ctx.McpManager.ConnectSingleAsync(config, cancellationToken);
+            WarnUnknownToolNames(config.Name, ctx.McpManager);
             tools = connectedTools.ToList();
         }
         catch (Exception ex)

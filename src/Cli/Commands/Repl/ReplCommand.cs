@@ -574,6 +574,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             : Console.IsInputRedirected
                 ? new NonInteractiveHumanApprovalService()
                 : new ConsoleHumanApprovalService();
+        var nonInteractive = approvalService is NonInteractiveHumanApprovalService;
+        var hookedApproval = new HookedApprovalService(approvalService);
+        approvalService = hookedApproval;
         // Loaded once and reused below for both ShellPlugin and FileSystemPlugin so a single
         // Security block in .fuseraft/config/orchestration.yaml governs both surfaces.
         // DefaultSecurityPolicy is merged in unconditionally (not just when that file exists)
@@ -655,7 +658,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             includedRoots:  includedRoots,
             blockCredentialFiles: security.DenyCredentialFiles,
             denyPatterns:   fsDenyPatterns,
-            container:      shellContainer);
+            container:      shellContainer,
+            environmentPolicy: ShellPolicyFrom(userCfg?.Shell));
 
         // Same y/N gate as ShellPlugin's approveCommand above, generalized to the mutating
         // FileSystem/Git/Http tools — see IHumanApprovalService.PromptToolActionAsync.
@@ -703,6 +707,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         McpSessionManager? mcpManager          = null;
         var cwd              = Directory.GetCurrentDirectory();
         var sessionId        = snapshot?.SessionId ?? StringHelpers.NewSessionId();
+        var hooks = ReplHooks.From(userCfg?.Hooks, cwd, sessionId, text =>
+        {
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text });
+            else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(text)}[/]");
+        });
+        hookedApproval.Hooks = hooks;
         var toolArtifactsDir = Path.Combine(cwd, FuseraftPaths.ExpandSessionId(FuseraftPaths.LocalSessionToolArtifacts, sessionId));
         List<AIFunction>? fsFunctions    = null;
         List<AIFunction>? shellFunctions = null;
@@ -724,6 +734,25 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             toolsByCategory["Todo"]       = PluginRegistry.GetFunctionsFromObject(todoPlugin).ToList();
             if (approvalService.CanAskQuestions)
                 toolsByCategory["Ask"]    = PluginRegistry.GetFunctionsFromObject(new AskPlugin(approvalService)).ToList();
+            // A settings change outlasts the chat, and some loosen a protection: the user approves each one, even with approvals
+            // off. The non-interactive service would approve it unseen, so there the tools aren't offered.
+            if (!nonInteractive)
+                toolsByCategory["Settings"] = PluginRegistry.GetFunctionsFromObject(new SettingsPlugin(
+                    ApprovalScope.Guard(detail => BotChat(new("tool_action", "Settings", "settings_set", detail), async () =>
+                        await approvalService.PromptToolActionAsync("Settings", "settings_set", detail, ApprovalOffer.None)
+                            is ApprovalAnswer.Yes or ApprovalAnswer.Always)),
+                    changes =>
+                    {
+                        if (ctxForStdin?.UserCfg is not { } live) return;
+                        foreach (var (key, value) in changes) SettingsSetCommand.Apply(live, key, value);
+                    },
+                    ProjectSettings.IsGlobalFile(cwd) ? null : cwd,
+                    async keys => ctxForStdin is { } live
+                        ? await ReplProjectLive.ApplyAsync(live, cwd, settings.Yolo, keys)
+                        : new HashSet<string>(),
+                    async server => ctxForStdin is { } live
+                        ? await ReplCommands.ApplyMcpSettingsAsync(live, server, CancellationToken.None)
+                        : "")).ToList();
 
             explorerTools = fsFunctions.Where(f => ExplorerToolSets.FileSystemRead.Contains(f.Name))
                 .Concat(toolsByCategory["Search"])
@@ -855,7 +884,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 }
                 else mcpServers.Add(server);
             }
-            foreach (var server in mcpServers)
+            foreach (var server in mcpServers.Where(s => s.IsEnabled))
             {
                 try
                 {
@@ -864,6 +893,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                     mcpManager ??= new McpSessionManager();
                     ReplCommands.WarnUnsetEnvTokens(server);
                     var (_, mcpTools) = await mcpManager.ConnectSingleAsync(server, cancellationToken);
+                    ReplCommands.WarnUnknownToolNames(server.Name, mcpManager);
                     var manager = mcpManager;
                     toolsByCategory[$"mcp:{server.Name}"] = ReplMcpApproval.Gate(server.Name,
                         ReplMcpFailures.Wrap(server.Name, mcpTools, () => manager.IsRunning(server.Name)),
@@ -889,6 +919,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // completions — the historical "54-tool" concern from commit cf897d2 did not reproduce.
         if (explorerTools is not null)
         {
+            // Subagents get the user's tool hooks too, so /delegate can't step around a preToolUse hook.
+            if (hooks is not null) explorerTools = hooks.Wrap(explorerTools);
             // Delegate gets exactly the write-capable tool set the parent REPL agent itself has
             // (Core, plus Extended if the user opted in) — never more. It never receives the
             // Subagent category, so it cannot recursively call subagent_delegate.
@@ -911,6 +943,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             var subagentModelCfg = !string.IsNullOrEmpty(subagentModel)
                 ? ReplFactory.ResolveOverrideModel(factory, modelConfig, subagentModel, userCfg?.Subagent?.Provider, userCfg?.Subagent?.Endpoint, userCfg?.Subagent?.ApiKeyEnvVar)
                 : modelConfig;
+            if (userCfg?.Subagent?.ReasoningEffort is { Length: > 0 } subagentEffort)
+                subagentModelCfg = subagentModelCfg with { ReasoningEffort = subagentEffort };
 
             // User-defined agents (.fuseraft/agents/*.md, .agents/agents/*.md, and the user-level
             // equivalents). Loaded here rather than lazily so the model's tool list — which enumerates
@@ -927,13 +961,14 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 exploreTimeoutMinutes:  userCfg?.Subagent?.ExploreTimeoutMinutes  ?? 0,
                 locateTimeoutMinutes:   userCfg?.Subagent?.LocateTimeoutMinutes   ?? 0,
                 delegateTimeoutMinutes: userCfg?.Subagent?.DelegateTimeoutMinutes ?? 0,
-                delegateTools:    delegateTools,
+                maxParallelExplores:    userCfg?.Subagent?.MaxParallelExplores ?? 0,
+                delegateTools:    hooks?.Wrap(delegateTools) ?? delegateTools,
                 diagnosticTools:  sessionDiagnosticTools,
                 customAgents:     agentLoad.Definitions,
                 customAgentClientFactory: model => ReplFactory.BuildClient(
                     factory.Resolve(new ModelConfig { ModelId = model }), factory,
                     explorerTools.Count > 0, adaptiveTrimTracker, emitter, tools: explorerTools));
-            toolsByCategory["Subagent"] = PluginRegistry.GetFunctionsFromObject(subagent).ToList();
+            toolsByCategory["Subagent"] = subagent.GetFunctions().ToList();
             if (subagent.BuildRunAgentTool() is { } runAgentTool)
                 toolsByCategory["Subagent"].Add(runAgentTool);
             agentProblems = [.. agentLoad.Problems, .. subagent.CustomAgentProblems];
@@ -943,7 +978,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var toolArtifactStore = new ToolResultArtifactStore(toolArtifactsDir, emitter);
         foreach (var key in toolsByCategory.Keys.ToList())
             toolsByCategory[key] = toolsByCategory[key]
-                .Select(f => ReplSessionContext.WrapTool(f, emitter, toolArtifactStore))
+                .Select(f => ReplSessionContext.WrapTool(f, emitter, toolArtifactStore, hooks))
                 .ToList();
 
         // Recompute now that Subagent and the optional plugins are registered, counting only what the saved
@@ -975,11 +1010,18 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             .AddToolGuidance(initialTools.Count, profile)
             .AddOsEnvironment()
             .AddIncludedRoots(includedRoots.Snapshot())
-            .AddProjectInstructions(cwd)
+            .AddProjectInstructions(cwd, userCfg?.Instructions)
             .AddSkills(skillsCatalog)
             .AddMemory(memoryBlock)
             .AddSessionInfo(sessionId, startedAt, initialTools.Count, activePlugins)
             .Build();
+
+        if (!jsonMode && hooks is not null)
+            AnsiConsole.MarkupLine($"[dim]{Markup.Escape(hooks.Summary())}[/]");
+        if (!jsonMode && userCfg?.Repl?.SaveChats == false)
+            AnsiConsole.MarkupLine("[dim]This chat won't be saved (repl.saveChats is off): no resume, and its files are deleted when it ends.[/]");
+        if (userCfg?.Repl?.KeepChatsDays is { } keepDays)
+            _ = Task.Run(() => ReplChats.DeleteOlderThanAsync(DateTime.UtcNow.AddDays(-keepDays), keep: sessionId));
 
         if (!jsonMode && !noBanner)
         {
@@ -1013,6 +1055,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             NoBanner    = noBanner,
             MemoryCount = memoryEntries.Count,
             McpManager  = mcpManager,
+            Hooks       = hooks,
             StdinPump   = stdinPump,
             AgentProblems = agentProblems,
             FileWriteStats = fileWriteStats,
@@ -1226,13 +1269,21 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         if (userCfg?.SkillCuration?.Enabled == true)
             await ReplSkillCuration.RunAsync(ctx, [.. ctx.History], ctx.SessionId, userCfg.SkillCuration, loggerFactory, report: !jsonMode);
 
+        // Last, after everything that might still write to the chat's log or folder.
+        if (!ctx.SaveChats)
+            foreach (var id in ctx.UsedSessionIds)
+                ReplChats.DeleteFiles(id, cwd);
+
         if (jsonMode)
             ReplJsonBridge.Emit(new { type = "session_end" });
         else
         {
             AnsiConsole.MarkupLine("[dim]Session ended.[/]");
-            AnsiConsole.MarkupLine(
-                $"[dim]Resume with:[/] fuseraft --resume {Markup.Escape(ctx.SessionId)}");
+            if (ctx.SaveChats)
+                AnsiConsole.MarkupLine(
+                    $"[dim]Resume with:[/] fuseraft --resume {Markup.Escape(ctx.SessionId)}");
+            else
+                AnsiConsole.MarkupLine("[dim]Nothing was saved (repl.saveChats is off).[/]");
         }
         return 0;
     }
@@ -1322,4 +1373,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         }
         catch { return null; }
     }
+
+    /// <summary>The shell commands' environment policy from <c>shell.*</c>; null when they inherit everything.</summary>
+    internal static ShellEnvironmentPolicy? ShellPolicyFrom(ShellConfig? shell) =>
+        shell is null || shell.IsEmpty ? null : new ShellEnvironmentPolicy(
+            coreOnly:       string.Equals(shell.InheritEnv, ShellConfig.InheritCore, StringComparison.OrdinalIgnoreCase),
+            exclude:        shell.ExcludeEnv,
+            excludeSecrets: shell.ExcludeSecretEnv == true);
+
 }

@@ -9,6 +9,7 @@ using fuseraft.Core.Models.Config;
 using fuseraft.Core.Subagents;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Context;
+using fuseraft.Infrastructure.Plugins;
 using fuseraft.Infrastructure.Storage;
 
 namespace fuseraft.Cli.Commands;
@@ -84,89 +85,130 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(error)}");
             return 1;
         }
-        if (ProjectSettings.IsGlobalFile(cwd))
-            return Fail($"{ProjectSettings.FileName} here is your global settings file. Run without --project, or from the project's directory.");
-        var (before, problems) = ProjectSettings.Load(cwd);
-        if (problems.Count > 0 && File.Exists(Path.Combine(cwd, ProjectSettings.FileName)))
-            return Fail($"{problems[0]} Fix the file first.");
+        if (ProjectFileProblem(cwd) is { } fileError) return Fail(fileError);
+        var (before, _) = ProjectSettings.Load(cwd);
+        var (after, kind, error) = ChangeProjectSetting(before, key, value);
+        if (error is not null) return Fail(error);
 
+        var used = SaveProjectSettings(cwd, before, after!);
         var clear = string.IsNullOrEmpty(value);
-        ProjectSettings after;
-        string kind;
-        if (SettingsCatalog.HeaderName(key) is { } name)
-        {
-            if (!clear && ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
-            var headers = new Dictionary<string, string>(before.Headers, StringComparer.OrdinalIgnoreCase);
-            if (clear) headers.Remove(name); else headers[name] = value;
-            (after, kind) = (before with { Headers = headers }, "text");
-        }
-        else switch (key.ToLowerInvariant())
-        {
-            case "provider.modelid":
-                if (!clear && ProjectSettings.CheckModel(value) is { } modelError) return Fail(modelError);
-                (after, kind) = (before with { ModelId = clear ? null : value.Trim() }, "text");
-                break;
-            case "repl.safemode":
-                if (!clear && !bool.TryParse(value, out _)) return Fail("repl.safeMode takes true or false.");
-                (after, kind) = (before with { SafeMode = !clear && bool.Parse(value) }, "bool");
-                break;
-            case "repl.sandbox":
-                if (!clear && value is not ("container" or "path")) return Fail("A project's repl.sandbox can only be container (or path, to remove it).");
-                (after, kind) = (before with { Sandbox = value == "container" ? "container" : null }, "choice");
-                break;
-            case "repl.disabledtools":
-                (after, kind) = (before with { DisabledTools = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
-                break;
-            case "subagent.model":
-            case "memory.model":
-                if (!clear && ProjectSettings.CheckModel(value, key) is { } sideModelError) return Fail(sideModelError);
-                (after, kind) = (key.StartsWith("subagent", StringComparison.OrdinalIgnoreCase)
-                    ? before with { SubagentModel = clear ? null : value.Trim() }
-                    : before with { MemoryModel = clear ? null : value.Trim() }, "text");
-                break;
-            case "repl.maxturninputtokens":
-                if (!clear && (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cap) || cap <= 0))
-                    return Fail("repl.maxTurnInputTokens must be a positive whole number.");
-                (after, kind) = (before with { MaxTurnInputTokens = clear ? null : int.Parse(value, CultureInfo.InvariantCulture) }, "integer");
-                break;
-            case "repl.approvalpolicy":
-                if (!clear && (value.Length > 2000 || value.Any(c => char.IsControl(c) && c != '\n')))
-                    return Fail("repl.approvalPolicy is longer than 2000 characters, or has a control character in it.");
-                (after, kind) = (before with { ApprovalPolicy = clear ? null : value.Trim() }, "text");
-                break;
-            case "repl.plugins":
-                (after, kind) = (before with { Plugins = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list");
-                break;
-            case "security.filesystemdeny":
-            case "security.shelldeny":
-                List<string> patterns = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
-                (after, kind) = (key.Equals("security.shellDeny", StringComparison.OrdinalIgnoreCase)
-                    ? before with { ShellDeny = patterns }
-                    : before with { FileSystemDeny = patterns }, "list");
-                break;
-            case "security.denycredentialfiles":
-                if (!clear && !bool.TryParse(value, out _)) return Fail("security.denyCredentialFiles takes true or false.");
-                (after, kind) = (before with { DenyCredentialFiles = clear || bool.Parse(value) }, "bool");
-                break;
-            default:
-                return Fail($"--project sets only {ProjectSettings.Keys} ({SettingsCatalog.HeaderPrefix}<name> for a header).");
-        }
-
-        // Your own edit to a file you'd approved (or that needed none) stays approved; one you hadn't still needs you to look.
-        var yours = !before.NeedsApproval || ProjectApprovals.IsApproved(before);
-        after.Save(cwd);
-        if (yours && after.NeedsApproval) ProjectApprovals.Approve(cwd, after);
-
         if (json)
             return WireProtocol.WriteItem(new WireSetting(key, kind, "A setting for this project only.",
                 clear ? null : value, null, null, null, null, true));
         var shown = clear ? "[dim](removed)[/]" : Markup.Escape(value);
         AnsiConsole.MarkupLine($"[green]✓[/] {Markup.Escape(key)} = {shown}  [dim](saved to {Markup.Escape(ProjectSettings.FileName)})[/]");
-        if (!yours && after.NeedsApproval)
+        if (!used)
             AnsiConsole.MarkupLine("[yellow]![/] This project's settings aren't approved, so the ones that need approval aren't used. Review them with [bold]fuseraft settings trust[/].");
         return 0;
+    }
+
+    /// <summary>Why <paramref name="cwd"/>'s project settings file can't be changed, or null when it can.</summary>
+    internal static string? ProjectFileProblem(string cwd)
+    {
+        if (ProjectSettings.IsGlobalFile(cwd))
+            return $"{ProjectSettings.FileName} here is your global settings file. Run without --project, or from the project's directory.";
+        var (_, problems) = ProjectSettings.Load(cwd);
+        return problems.Count > 0 && File.Exists(Path.Combine(cwd, ProjectSettings.FileName)) ? $"{problems[0]} Fix the file first." : null;
+    }
+
+    /// <summary>
+    /// Saves <paramref name="after"/> over <paramref name="before"/>; whether the settings that wait for approval are used.
+    /// Your own edit to a file you'd approved (or that needed none) stays approved; one you hadn't still needs you to look.
+    /// </summary>
+    internal static bool SaveProjectSettings(string cwd, ProjectSettings before, ProjectSettings after)
+    {
+        var yours = !before.NeedsApproval || ProjectApprovals.IsApproved(before);
+        after.Save(cwd);
+        if (yours && after.NeedsApproval) ProjectApprovals.Approve(cwd, after);
+        return yours || !after.NeedsApproval;
+    }
+
+    /// <summary>A project setting's value as text, or null when unset; null too for a key a project can't hold.</summary>
+    internal static string? ReadProjectSetting(ProjectSettings s, string key)
+    {
+        static string? List(List<string> items) => items.Count > 0 ? string.Join(",", items) : null;
+        if (SettingsCatalog.HeaderName(key) is { } name) return s.Headers.GetValueOrDefault(name);
+        return key.ToLowerInvariant() switch
+        {
+            "provider.modelid"             => s.ModelId,
+            "repl.safemode"                => s.SafeMode ? "true" : "false",
+            "repl.sandbox"                 => s.Sandbox ?? "path",
+            "repl.disabledtools"           => List(s.DisabledTools),
+            "subagent.model"               => s.SubagentModel,
+            "memory.model"                 => s.MemoryModel,
+            "repl.maxturninputtokens"      => s.MaxTurnInputTokens?.ToString(CultureInfo.InvariantCulture),
+            "repl.approvalpolicy"          => s.ApprovalPolicy,
+            "repl.plugins"                 => List(s.Plugins),
+            "security.filesystemdeny"      => List(s.FileSystemDeny),
+            "security.shelldeny"           => List(s.ShellDeny),
+            "security.denycredentialfiles" => s.DenyCredentialFiles ? "true" : "false",
+            _                              => null,
+        };
+    }
+
+    /// <summary>Every key a project's file takes, without the header ones (<c>provider.headers.&lt;name&gt;</c>).</summary>
+    internal static readonly IReadOnlyList<string> ProjectKeys =
+    [
+        "provider.modelId", "repl.safeMode", "repl.sandbox", "repl.disabledTools", "repl.maxTurnInputTokens", "repl.approvalPolicy",
+        "repl.plugins", "subagent.model", "memory.model", "security.fileSystemDeny", "security.shellDeny", "security.denyCredentialFiles",
+    ];
+
+    /// <summary><paramref name="before"/> with <paramref name="key"/> set to <paramref name="value"/>, or why it can't be.</summary>
+    internal static (ProjectSettings? After, string Kind, string? Error) ChangeProjectSetting(ProjectSettings before, string key, string value)
+    {
+        static (ProjectSettings?, string, string?) Fail(string error) => (null, "", error);
+        key = key.Trim();
+        var clear = string.IsNullOrEmpty(value);
+        if (SettingsCatalog.HeaderName(key) is { } name)
+        {
+            if (!clear && ModelHeaders.Check(name, value, allowVariables: false) is { } error) return Fail(error);
+            var headers = new Dictionary<string, string>(before.Headers, StringComparer.OrdinalIgnoreCase);
+            if (clear) headers.Remove(name); else headers[name] = value;
+            return (before with { Headers = headers }, "text", null);
+        }
+        switch (key.ToLowerInvariant())
+        {
+            case "provider.modelid":
+                if (!clear && ProjectSettings.CheckModel(value) is { } modelError) return Fail(modelError);
+                return (before with { ModelId = clear ? null : value.Trim() }, "text", null);
+            case "repl.safemode":
+                if (!clear && !bool.TryParse(value, out _)) return Fail("repl.safeMode takes true or false.");
+                return (before with { SafeMode = !clear && bool.Parse(value) }, "bool", null);
+            case "repl.sandbox":
+                if (!clear && value is not ("container" or "path")) return Fail("A project's repl.sandbox can only be container (or path, to remove it).");
+                return (before with { Sandbox = value == "container" ? "container" : null }, "choice", null);
+            case "repl.disabledtools":
+                return (before with { DisabledTools = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list", null);
+            case "subagent.model":
+            case "memory.model":
+                if (!clear && ProjectSettings.CheckModel(value, key) is { } sideModelError) return Fail(sideModelError);
+                return (key.StartsWith("subagent", StringComparison.OrdinalIgnoreCase)
+                    ? before with { SubagentModel = clear ? null : value.Trim() }
+                    : before with { MemoryModel = clear ? null : value.Trim() }, "text", null);
+            case "repl.maxturninputtokens":
+                if (!clear && (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cap) || cap <= 0))
+                    return Fail("repl.maxTurnInputTokens must be a positive whole number.");
+                return (before with { MaxTurnInputTokens = clear ? null : int.Parse(value, CultureInfo.InvariantCulture) }, "integer", null);
+            case "repl.approvalpolicy":
+                if (!clear && (value.Length > 2000 || value.Any(c => char.IsControl(c) && c != '\n')))
+                    return Fail("repl.approvalPolicy is longer than 2000 characters, or has a control character in it.");
+                return (before with { ApprovalPolicy = clear ? null : value.Trim() }, "text", null);
+            case "repl.plugins":
+                return (before with { Plugins = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)] }, "list", null);
+            case "security.filesystemdeny":
+            case "security.shelldeny":
+                List<string> patterns = [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct()];
+                return (key.Equals("security.shellDeny", StringComparison.OrdinalIgnoreCase)
+                    ? before with { ShellDeny = patterns }
+                    : before with { FileSystemDeny = patterns }, "list", null);
+            case "security.denycredentialfiles":
+                if (!clear && !bool.TryParse(value, out _)) return Fail("security.denyCredentialFiles takes true or false.");
+                return (before with { DenyCredentialFiles = clear || bool.Parse(value) }, "bool", null);
+            default:
+                return Fail($"--project sets only {ProjectSettings.Keys} ({SettingsCatalog.HeaderPrefix}<name> for a header).");
+        }
     }
 
     /// <summary>Sets <paramref name="key"/> on <paramref name="config"/>; the error to show, or null once it's set.</summary>
@@ -181,6 +223,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         }
         if (CheckTyped(info, value) is { } typeError)
             return typeError;
+        if (SettingsCatalog.McpKey(key) is { } mcp)
+            return ApplyMcp(config, mcp.Server, mcp.Field, value);
 
         return key.ToLowerInvariant() switch
         {
@@ -192,6 +236,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "provider.streamidletimeoutseconds" => AssignIntRange(v => config.StreamIdleTimeoutSeconds = v, value, TransportOptions.MinStreamIdleTimeoutSeconds, TransportOptions.MaxStreamIdleTimeoutSeconds),
             "provider.maxretries"      => AssignIntRange(v => config.MaxRetries = v, value, 0, TransportOptions.MaxRetriesLimit),
             "provider.ollamacontextlength" => AssignIntRange(v => config.OllamaContextLength = v, value, TransportOptions.MinOllamaContextLength, TransportOptions.MaxOllamaContextLength),
+
+            "provider.reasoningeffort" => CheckEffort(value) ?? Assign(() => config.ReasoningEffort = Blank(value)?.Trim().ToLowerInvariant()),
 
             "sampling.temperature"     => AssignNullableDouble(v => config.Sampling.Temperature = v, value),
             "sampling.topp"            => AssignNullableDouble(v => config.Sampling.TopP = v, value),
@@ -205,6 +251,9 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 : "repl.dock must be top or bottom.",
             "repl.bell"                => AssignBool(v => config.Repl.Bell = v, value),
             "repl.margin"              => AssignIntRange(v => config.Repl.Margin = v, value, 0, fuseraft.Cli.Tui.ReplTui.MaxMargin),
+            "repl.showreasoning"       => AssignBool(v => config.Repl.ShowReasoning = v, value),
+            "repl.savechats"           => AssignBool(v => config.Repl.SaveChats = v ? null : false, value),
+            "repl.keepchatsdays"       => AssignIntRange(v => config.Repl.KeepChatsDays = v, value, 1, 3650),
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
             "repl.approvalpolicy"      => Assign(() => config.Repl.ApprovalPolicy =
                 string.IsNullOrWhiteSpace(value) || value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? null : value.Trim()),
@@ -239,6 +288,21 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList()),
 
+            "shell.inheritenv"         => Assign(() => UpdateShell(config, s => s with { InheritEnv = Blank(value)?.Trim().ToLowerInvariant() is { } v && v != ShellConfig.InheritAll ? v : null })),
+            "shell.excludeenv"         => Assign(() => UpdateShell(config, s => s with { ExcludeEnv = SplitList(value) is { Count: > 0 } l ? l : null })),
+            "shell.excludesecretenv"   => AssignBool(v => UpdateShell(config, s => s with { ExcludeSecretEnv = v ? true : null }), value),
+
+            "goal.maxiterations"       => AssignIntRange(v => UpdateGoal(config, g => g with { MaxIterations = v }), value, 1, ReplGoal.MaxMaxIterations),
+            "goal.maxtokenbudget"      => AssignIntRange(v => UpdateGoal(config, g => g with { MaxTokenBudget = v }), value, 1_000, int.MaxValue),
+            "goal.judgemodel"          => Assign(() => UpdateGoal(config, g => g with { JudgeModel = Blank(value)?.Trim() })),
+            "instructions.filenames"   => SplitList(value).Select(InstructionsConfig.FileNameProblem).FirstOrDefault(p => p is not null)
+                                          ?? Assign(() => UpdateInstructions(config, i => i with
+                                             {
+                                                 FileNames = SplitList(value) is { Count: > 0 } names && !(names.Count == 1 && names[0] == InstructionsConfig.DefaultFileName) ? names : null,
+                                             })),
+            "instructions.maxbytes"    => AssignIntRange(v => UpdateInstructions(config, i => i with { MaxBytes = v }), value, 1024, 1_048_576),
+            "instructions.text"        => Assign(() => UpdateInstructions(config, i => i with { Text = Blank(value)?.Trim() })),
+
             "telemetry.otlpendpoint"   => Assign(() => config.Telemetry = string.IsNullOrWhiteSpace(value)
                 ? null
                 : (config.Telemetry ?? new TelemetryConfig()) with { OtlpEndpoint = value }),
@@ -264,6 +328,8 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "subagent.apikeyenvvar"    => Assign(() => UpdateSubagent(config, m => m with { ApiKeyEnvVar = Blank(value) })),
             "subagent.exploremaxiterations"  => AssignIterationCap(v => UpdateSubagent(config, m => m with { ExploreMaxIterations = v }), value),
             "subagent.delegatemaxiterations" => AssignIterationCap(v => UpdateSubagent(config, m => m with { DelegateMaxIterations = v }), value),
+            "subagent.reasoningeffort"        => CheckEffort(value) ?? Assign(() => UpdateSubagent(config, m => m with { ReasoningEffort = Blank(value)?.Trim().ToLowerInvariant() })),
+            "subagent.maxparallelexplores"    => AssignIntRange(v => UpdateSubagent(config, m => m with { MaxParallelExplores = v }), value, 1, SubagentPlugin.MaxParallelExploresLimit),
             "subagent.exploretimeoutminutes"  => AssignIntRange(v => UpdateSubagent(config, m => m with { ExploreTimeoutMinutes = v }), value, 1, SubagentConfig.MaxTimeoutMinutes),
             "subagent.locatetimeoutminutes"   => AssignIntRange(v => UpdateSubagent(config, m => m with { LocateTimeoutMinutes = v }), value, 1, SubagentConfig.MaxTimeoutMinutes),
             "subagent.delegatetimeoutminutes" => AssignIntRange(v => UpdateSubagent(config, m => m with { DelegateTimeoutMinutes = v }), value, 1, SubagentConfig.MaxTimeoutMinutes),
@@ -333,6 +399,62 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
         var updated = update(c.Memory ?? new MemoryExtractionConfig());
         c.Memory = updated.IsEmpty ? null : updated;
     }
+
+    private static void UpdateShell(UserConfig c, Func<ShellConfig, ShellConfig> update)
+    {
+        var updated = update(c.Shell ?? new ShellConfig());
+        c.Shell = updated.IsEmpty ? null : updated;
+    }
+
+    private static void UpdateGoal(UserConfig c, Func<GoalConfig, GoalConfig> update)
+    {
+        var updated = update(c.Goal ?? new GoalConfig());
+        c.Goal = updated.IsEmpty ? null : updated;
+    }
+
+    private static string? ApplyMcp(UserConfig config, string name, string field, string value)
+    {
+        var index = config.McpServers.FindIndex(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+            return $"No saved MCP server named '{name}'. A server added with /mcp add, or in mcpServers in settings.json, can be changed.";
+        var server = config.McpServers[index];
+        if (field == "enabled" && !bool.TryParse(value.Trim(), out _))
+            return $"Expected true/false, got '{value}'.";
+        string? error = null;
+        server = field switch
+        {
+            "enabled"       => server with { Enabled = bool.Parse(value.Trim()) ? null : false },
+            "enabledTools"  => server with { EnabledTools  = string.IsNullOrWhiteSpace(value) ? null : SplitList(value) },
+            "disabledTools" => server with { DisabledTools = string.IsNullOrWhiteSpace(value) ? null : SplitList(value) },
+            "startupTimeoutSeconds" => server with { StartupTimeoutSeconds = Seconds(value) },
+            _               => server with { ToolTimeoutSeconds = Seconds(value) },
+        };
+        if (error is not null) return error;
+        config.McpServers[index] = server;
+        return null;
+
+        int? Seconds(string raw)
+        {
+            int? result = null;
+            error = AssignIntRange(v => result = v, raw, 1, McpServerConfig.MaxTimeoutSeconds);
+            return result;
+        }
+    }
+
+    private static void UpdateInstructions(UserConfig c, Func<InstructionsConfig, InstructionsConfig> update)
+    {
+        var updated = update(c.Instructions ?? new InstructionsConfig());
+        c.Instructions = updated.IsEmpty ? null : updated;
+    }
+
+    private static List<string> SplitList(string value) =>
+        [.. value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    // Which efforts a model takes is the provider's business, so only the shape is checked, as /reasoning does.
+    private static string? CheckEffort(string value) =>
+        string.IsNullOrWhiteSpace(value) || System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), "^[A-Za-z][A-Za-z0-9_-]{0,31}$")
+            ? null
+            : $"Expected one word such as low, medium, high or xhigh, got '{value}'.";
 
     private static void UpdateSubagent(UserConfig c, Func<SubagentConfig, SubagentConfig> update)
     {

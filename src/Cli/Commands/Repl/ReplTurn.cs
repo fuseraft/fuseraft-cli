@@ -857,6 +857,7 @@ internal static class ReplTurn
 
     internal static async Task SaveSnapshotAsync(ReplSessionContext ctx)
     {
+        if (!ctx.SaveChats) return;
         await SnapshotGate.WaitAsync();
         try
         {
@@ -1419,6 +1420,7 @@ internal static class ReplTurn
             is_correction     = isCorrectionTurn,
         });
         await ContextTurnEnd.RecordAsync(ctx.AdaptiveTrimTracker, ctx.Emitter, agent: null, turn: ctx.TurnIndex);
+        ctx.Hooks?.TurnEnded(ctx.TurnIndex, originalInput ?? input, responseText);
 
         if (ctx.PendingSave && responseText.Length > 0)
         {
@@ -2063,7 +2065,7 @@ internal static class ReplTurn
                 }
                 if (sawUsageThisChunk) usageRounds++;
 
-                if ((screen is not null || bridge) && !capturePlan)
+                if ((screen is not null || bridge) && !capturePlan && ctx.UserCfg?.Repl?.ShowReasoning != false)
                     foreach (var reasoning in chunk.Contents.OfType<TextReasoningContent>())
                         if (reasoning.Text.Length > 0)
                         {

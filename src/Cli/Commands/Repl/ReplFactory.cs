@@ -18,6 +18,12 @@ internal static class ReplFactory
     /// <param name="connection">This session's <c>--provider</c>/<c>--endpoint</c>, which win over the config's.</param>
     internal static ModelConfig BuildModelConfig(string modelId, UserConfig? userCfg, string? reasoningEffort = null,
         ConnectionOverride? connection = null) =>
+        BuildModelConfigCore(modelId, userCfg, reasoningEffort ?? NullIfBlank(userCfg?.ReasoningEffort), connection);
+
+    private static string? NullIfBlank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+    private static ModelConfig BuildModelConfigCore(string modelId, UserConfig? userCfg, string? reasoningEffort,
+        ConnectionOverride? connection) =>
         // The config names xAI's own API, which can't serve --model claude-…: that model goes to its own vendor, with its own key.
         connection is null && userCfg is not null && MovesVendor(userCfg, modelId)
             ? new() { ModelId = modelId, ReasoningEffort = reasoningEffort }

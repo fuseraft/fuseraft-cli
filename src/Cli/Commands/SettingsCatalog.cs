@@ -4,6 +4,7 @@ using fuseraft.Core.Models.Config;
 using fuseraft.Core.Subagents;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Context;
+using fuseraft.Infrastructure.Plugins;
 
 namespace fuseraft.Cli.Commands;
 
@@ -43,6 +44,10 @@ public static class SettingsCatalog
             "Context window in tokens (num_ctx) to ask an Ollama server for. Leave empty to use the model's own num_ctx, else its trained window up to 32768.",
             c => Int(c.OllamaContextLength), Min: TransportOptions.MinOllamaContextLength, Max: TransportOptions.MaxOllamaContextLength),
 
+        new("provider.reasoningEffort", SettingKind.Text,
+            "Reasoning effort every chat starts with, e.g. low, medium, high or xhigh; which ones a model takes depends on its provider. /reasoning changes it for one chat. Empty leaves it to the provider.",
+            c => Blank(c.ReasoningEffort)),
+
         new("sampling.temperature",     SettingKind.Number,  "Sampling temperature. Unset uses the provider's default.", c => Num(c.Sampling.Temperature), Min: 0, Max: 2),
         new("sampling.topP",            SettingKind.Number,  "Nucleus sampling cutoff. Unset uses the provider's default.", c => Num(c.Sampling.TopP), Min: 0, Max: 1),
         new("sampling.seed",            SettingKind.Integer, "Sampling seed, for providers that support one.", c => Long(c.Sampling.Seed)),
@@ -54,6 +59,10 @@ public static class SettingsCatalog
         new("repl.margin", SettingKind.Integer, "Blank columns the full-screen terminal REPL leaves at each side of the conversation and prompt. 0 uses the full width.",
             c => Int(c.Repl.Margin), "2", 0, Max: fuseraft.Cli.Tui.ReplTui.MaxMargin),
         new("repl.bell",  SettingKind.Bool, "Ring the terminal bell when a turn ends or a question waits while you're away.", c => Bool(c.Repl.Bell), "true"),
+        new("repl.saveChats", SettingKind.Bool, "Save chats so they can be resumed and listed. Off: nothing is kept; each chat's files are deleted when it ends.", c => Bool(c.Repl.SaveChats), "true"),
+        new("repl.keepChatsDays", SettingKind.Integer, "Delete saved chats, with their logs and tool output, once unused this many days; checked when the REPL starts. Empty keeps them.",
+            c => Int(c.Repl.KeepChatsDays), null, 1, 3650),
+        new("repl.showReasoning", SettingKind.Bool, "Show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel.", c => Bool(c.Repl.ShowReasoning), "true"),
         new("repl.autoTitle", SettingKind.Bool, "Name each chat from its first exchange, using memory.model if set.", c => Bool(c.Repl.AutoTitle), "true"),
         new("repl.approvalPolicy", SettingKind.Text, "With approvals on, a rule in plain words (\"read-only is fine, and writes under ./out\"), or smart for a built-in one: a small model lets through the calls it allows and asks for the rest. Empty or off: every call asks.",
             c => c.Repl.ApprovalPolicy, "off"),
@@ -97,6 +106,29 @@ public static class SettingsCatalog
             "Tools every chat starts with off, comma-separated: whole categories (Shell, mcp:github) or single tools (git_push). fuseraft settings tools lists them.",
             c => c.Repl.DisabledTools.Count > 0 ? string.Join(",", c.Repl.DisabledTools) : null),
 
+        new("shell.inheritEnv", SettingKind.Choice,
+            "Which of this machine's environment variables shell commands get: all, or core (only PATH, HOME, locale and temp folders, so no API keys or tokens). Variables set with shell_set_env always get through. Doesn't apply to the container sandbox, whose commands get only those.",
+            c => c.Shell?.InheritEnv, ShellConfig.InheritAll, Choices: [ShellConfig.InheritAll, ShellConfig.InheritCore]),
+        new("shell.excludeEnv", SettingKind.List,
+            "Environment variables shell commands never get, comma-separated case-insensitive globs, e.g. AWS_*,*_TOKEN.",
+            c => c.Shell?.ExcludeEnv is { Count: > 0 } e ? string.Join(",", e) : null),
+        new("shell.excludeSecretEnv", SettingKind.Bool,
+            "Leave every variable named like a secret (KEY, TOKEN, SECRET, PASSWORD, …) out of shell commands' environment. Tools that read a token from the environment, such as gh with GITHUB_TOKEN, then need it set another way.",
+            c => Bool(c.Shell?.ExcludeSecretEnv), "false"),
+
+        new("goal.maxIterations", SettingKind.Integer, "Audits a /goal gets when --max isn't given.",
+            c => Int(c.Goal?.MaxIterations), Int(ReplGoal.DefaultMaxIterations), 1, ReplGoal.MaxMaxIterations),
+        new("goal.maxTokenBudget", SettingKind.Integer, "Input and output tokens a /goal's turns may use before it stops. Empty sets no limit.",
+            c => Int(c.Goal?.MaxTokenBudget), Min: 1_000, Max: int.MaxValue),
+        new("goal.judgeModel", SettingKind.Text, "Model that audits whether a /goal is met, e.g. a cheaper one, on the chat's connection unless its name says another provider. Empty uses the chat's model.",
+            c => c.Goal?.JudgeModel),
+        new("instructions.fileNames", SettingKind.List, "Instruction files to read in each folder from the repository's root down to the launch folder, first found wins, e.g. AGENTS.md,CLAUDE.md. Relative .md paths only.",
+            c => c.Instructions?.FileNames is { Count: > 0 } names ? string.Join(",", names) : null, InstructionsConfig.DefaultFileName),
+        new("instructions.maxBytes", SettingKind.Integer, "Most bytes of project instruction files a chat reads in all; the rest is cut. Empty reads them whole.",
+            c => Int(c.Instructions?.MaxBytes), null, 1024, 1_048_576),
+        new("instructions.text", SettingKind.Text, "Your own standing instructions, added to every chat, e.g. 'Use British spelling.' Also read: ~/.fuseraft/AGENTS.md.",
+            c => Blank(c.Instructions?.Text)),
+
         new("telemetry.otlpEndpoint", SettingKind.Text, "OTLP endpoint to send traces to. Empty turns telemetry off.", c => c.Telemetry?.OtlpEndpoint),
         new("telemetry.serviceName",  SettingKind.Text, "Service name on exported traces. Needs telemetry.otlpEndpoint.", c => c.Telemetry?.ServiceName),
 
@@ -122,6 +154,10 @@ public static class SettingsCatalog
         new("subagent.apiKeyEnvVar", SettingKind.Text, "Environment variable holding the API key for subagent.model.", c => c.Subagent?.ApiKeyEnvVar),
         new("subagent.exploreMaxIterations",  SettingKind.Integer, "Round cap for /explore.",  c => Int(c.Subagent?.ExploreMaxIterations),  "20", 1, SubagentDefinitionLoader.MaxIterationsCeiling),
         new("subagent.delegateMaxIterations", SettingKind.Integer, "Round cap for /delegate.", c => Int(c.Subagent?.DelegateMaxIterations), "40", 1, SubagentDefinitionLoader.MaxIterationsCeiling),
+        new("subagent.reasoningEffort", SettingKind.Text, "Reasoning effort for /explore, /locate, /delegate and their tools. Empty uses the chat's when they run on its model.",
+            c => c.Subagent?.ReasoningEffort),
+        new("subagent.maxParallelExplores", SettingKind.Integer, "Most explorations one subagent_explore_many call runs at once. Each is its own model loop, so a high number spends tokens and rate limit fast.",
+            c => Int(c.Subagent?.MaxParallelExplores), Int(SubagentPlugin.DefaultParallelExplores), 1, SubagentPlugin.MaxParallelExploresLimit),
         new("subagent.exploreTimeoutMinutes",  SettingKind.Integer, "Time limit for /explore, in minutes.",  c => Int(c.Subagent?.ExploreTimeoutMinutes),  "8",  1, SubagentConfig.MaxTimeoutMinutes),
         new("subagent.locateTimeoutMinutes",   SettingKind.Integer, "Time limit for /locate, in minutes.",   c => Int(c.Subagent?.LocateTimeoutMinutes),   "2",  1, SubagentConfig.MaxTimeoutMinutes),
         new("subagent.delegateTimeoutMinutes", SettingKind.Integer, "Time limit for /delegate, in minutes.", c => Int(c.Subagent?.DelegateTimeoutMinutes), "15", 1, SubagentConfig.MaxTimeoutMinutes),
@@ -135,6 +171,8 @@ public static class SettingsCatalog
         key = key.Trim();
         if (HeaderName(key) is { } name)
             return Header(name);
+        if (McpKey(key) is { } mcp)
+            return McpSetting(mcp.Server, mcp.Field);
         return All.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
     }
 
@@ -150,9 +188,42 @@ public static class SettingsCatalog
             $"The {name} header, sent with every request to provider.endpoint. ${{VAR}} reads an environment variable. \"\" removes it.",
             c => c.Headers.GetValueOrDefault(name));
 
-    /// <summary>Every setting with the headers <paramref name="config"/> sets, for listing.</summary>
+    /// <summary>The prefix of a saved MCP server's settings: <c>mcp.github.enabled</c>.</summary>
+    public const string McpPrefix = "mcp.";
+
+    /// <summary>The fields an MCP server's settings take, in listing order.</summary>
+    public static readonly IReadOnlyList<string> McpFields = ["enabled", "enabledTools", "disabledTools", "startupTimeoutSeconds", "toolTimeoutSeconds"];
+
+    /// <summary>The server and field an <c>mcp.&lt;server&gt;.&lt;field&gt;</c> key names, or null for any other key.</summary>
+    public static (string Server, string Field)? McpKey(string key)
+    {
+        if (!key.StartsWith(McpPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        var dot = key.LastIndexOf('.');
+        if (dot <= McpPrefix.Length) return null;
+        var field = McpFields.FirstOrDefault(f => f.Equals(key[(dot + 1)..], StringComparison.OrdinalIgnoreCase));
+        return field is null ? null : (key[McpPrefix.Length..dot], field);
+    }
+
+    /// <summary>The setting for one field of one saved MCP server: any server, so it's not in <see cref="All"/>.</summary>
+    public static SettingInfo McpSetting(string server, string field)
+    {
+        McpServerConfig? Of(UserConfig c) => c.McpServers.FirstOrDefault(s => s.Name.Equals(server, StringComparison.OrdinalIgnoreCase));
+        static string? List(List<string>? items) => items is { Count: > 0 } ? string.Join(",", items) : null;
+        var key = McpPrefix + server + "." + field;
+        return field switch
+        {
+            "enabled" => new(key, SettingKind.Bool, $"Whether the {server} MCP server starts and offers its tools.", c => Bool(Of(c)?.Enabled), "true"),
+            "enabledTools" => new(key, SettingKind.List, $"Only these {server} tools are offered, by the server's names; \"\" offers them all.", c => List(Of(c)?.EnabledTools)),
+            "disabledTools" => new(key, SettingKind.List, $"{server} tools that are never offered, by the server's names.", c => List(Of(c)?.DisabledTools)),
+            "startupTimeoutSeconds" => new(key, SettingKind.Integer, $"Seconds {server} gets to start.", c => Int(Of(c)?.StartupTimeoutSeconds), "60", 1, McpServerConfig.MaxTimeoutSeconds),
+            _ => new(key, SettingKind.Integer, $"Seconds one {server} tool call may take; \"\" for no limit.", c => Int(Of(c)?.ToolTimeoutSeconds), null, 1, McpServerConfig.MaxTimeoutSeconds),
+        };
+    }
+
+    /// <summary>Every setting with the headers and saved MCP servers <paramref name="config"/> has, for listing.</summary>
     public static IEnumerable<SettingInfo> AllFor(UserConfig config) =>
-        All.Concat(config.Headers.Keys.Order(StringComparer.OrdinalIgnoreCase).Select(Header));
+        All.Concat(config.Headers.Keys.Order(StringComparer.OrdinalIgnoreCase).Select(Header))
+           .Concat(config.McpServers.SelectMany(s => McpFields.Select(f => McpSetting(s.Name, f))));
 
     static string? Blank(string? v) => string.IsNullOrEmpty(v) ? null : v;
     static string? Int(int? v) => v?.ToString(CultureInfo.InvariantCulture);

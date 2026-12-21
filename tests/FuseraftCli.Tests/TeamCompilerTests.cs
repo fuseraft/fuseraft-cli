@@ -99,6 +99,21 @@ public class TeamCompilerTests : IDisposable
 
     private TeamConfigException Fails(string yaml) => Assert.Throws<TeamConfigException>(() => Compile(yaml));
 
+
+    [Fact]
+    public void McpServerStartupTimeout_OutOfRange_IsALoadError()
+    {
+        var error = Fails(Minimal + """
+
+            McpServers:
+              - Name: docs
+                Command: docs-mcp
+                StartupTimeoutSeconds: 0
+            """);
+
+        Assert.Contains("startupTimeoutSeconds must be", error.Message);
+    }
+
     [Fact]
     public void Minimal_CompilesToStateMachineWithEndState()
     {

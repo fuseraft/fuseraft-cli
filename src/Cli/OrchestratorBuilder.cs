@@ -313,6 +313,13 @@ public static class OrchestratorBuilder
         var wanted = ManagedMcpServers.ReferencedBy(managed, config.McpServers, config.Agents.SelectMany(a => a.Plugins));
         foreach (var server in wanted)
         {
+            if (!server.IsEnabled)
+            {
+                pluginRegistry.RegisterAIFunctions(server.Name, []);
+                logger.LogWarning("Global MCP server '{Name}' is turned off (mcp.{Name}.enabled). Agents that list it run without its tools.",
+                    server.Name, server.Name);
+                continue;
+            }
             try
             {
                 var (_, tools) = await mcpManager.ConnectSingleAsync(server, cancellationToken);

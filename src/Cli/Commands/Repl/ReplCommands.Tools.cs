@@ -257,6 +257,21 @@ internal static partial class ReplCommands
     // internal (not private): also invoked from ReplCommand.ExecuteAsync at startup when
     // UserConfig.Repl.SafeModeDefault is set, so a default engages the same real category-
     // disable logic rather than just flipping the SafeMode bool.
+    /// <summary>Turns safe mode on without printing anything, for <c>/safe-mode on</c> and a project setting applied mid-chat.</summary>
+    internal static async Task EnableSafeModeAsync(ReplSessionContext ctx)
+    {
+        if (ctx.SafeMode) return;
+        // Snapshot prior category disables so /safe-mode off can restore them. CapabilityRestrictions are intentionally
+        // not touched: a prior `/tools restrict Git read` (etc.) stays in place under safe mode and after it.
+        ctx.PreSafeDisabled = new HashSet<string>(ctx.DisabledCategories, StringComparer.OrdinalIgnoreCase);
+        foreach (var c in SafeModeCategories.Where(c => ctx.ToolsByCategory.ContainsKey(c)))
+            ctx.DisabledCategories.Add(c);
+        ctx.SafeMode    = true;
+        ctx.ChatOptions = ctx.BuildChatOptions();
+        await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/safe-mode on" });
+        ReplToolState.EmitIfBridged(ctx);
+    }
+
     internal static async Task<CommandResult> CmdSafeModeAsync(ReplSessionContext ctx, string arg)
     {
         if (string.IsNullOrEmpty(arg))
@@ -276,20 +291,10 @@ internal static partial class ReplCommands
             }
             else
             {
-                // Snapshot prior category disables so /safe-mode off can restore them.
-                // CapabilityRestrictions are intentionally not touched — a prior
-                // `/tools restrict Git read` (etc.) stays in place under safe mode and
-                // remains after safe mode is turned off.
-                ctx.PreSafeDisabled = new HashSet<string>(ctx.DisabledCategories, StringComparer.OrdinalIgnoreCase);
-                foreach (var c in SafeModeCategories.Where(c => ctx.ToolsByCategory.ContainsKey(c)))
-                    ctx.DisabledCategories.Add(c);
-                ctx.SafeMode    = true;
-                ctx.ChatOptions = ctx.BuildChatOptions();
+                await EnableSafeModeAsync(ctx);
                 AnsiConsole.MarkupLine(
                     "[dim]Safe mode[/] [green]on[/][dim]: Shell, Git, Http tools blocked " +
                     "(by owning plugin, including any in the Extended bucket), and MCP tools their server doesn't mark read-only.[/]");
-                await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/safe-mode on" });
-                ReplToolState.EmitIfBridged(ctx);
             }
         }
         else if (arg.Equals("off", StringComparison.OrdinalIgnoreCase))

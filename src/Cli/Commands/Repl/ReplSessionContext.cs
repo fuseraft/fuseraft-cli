@@ -57,7 +57,18 @@ internal sealed class ReplSessionContext
 {
     // Immutable deps
     public readonly string              Cwd;
-    public string                       SessionId  { get; set; }
+    public string SessionId
+    {
+        get => _sessionId;
+        set { _sessionId = value; UsedSessionIds.Add(value); }
+    }
+    private string _sessionId = string.Empty;
+
+    /// <summary>Every chat this process has been, so an unsaved one's files can all be deleted when it ends.</summary>
+    public HashSet<string> UsedSessionIds { get; } = [];
+
+    /// <summary>Whether chats are saved (<c>repl.saveChats</c>); off, nothing is kept.</summary>
+    public bool SaveChats => UserCfg?.Repl?.SaveChats != false;
     public readonly string              EventsPath;
     public readonly EventEmitter        Emitter;
     public readonly MemoryStore         MemoryStore;
@@ -101,6 +112,9 @@ internal sealed class ReplSessionContext
     // disposed once, on REPL exit — see ReplCommand.cs.
     public McpSessionManager? McpManager { get; set; }
 
+    /// <summary>The user's hooks, run around tool calls and turns; null when none are set.</summary>
+    public ReplHooks? Hooks { get; init; }
+
     // HITL approval for a plugin's actions, by plugin name — what an MCP server's tools are put behind when
     // /mcp add or /mcp login connects one mid-session (see ReplMcpApproval).
     public Func<string, Func<string, string, Task<bool>>>? ApproveToolAction { get; set; }
@@ -126,8 +140,8 @@ internal sealed class ReplSessionContext
     /// events with the raw result, then <see cref="ToolResultOffloadFilter"/> (outer) replaces an oversized result with a
     /// compact stub and emits artifact_created when it does.
     /// </summary>
-    internal static AIFunction WrapTool(AIFunction tool, EventEmitter emitter, fuseraft.Infrastructure.Tools.ToolResultArtifactStore store) =>
-        new ToolResultOffloadFilter(new ToolResultLoggingFilter(tool, emitter), store);
+    internal static AIFunction WrapTool(AIFunction tool, EventEmitter emitter, fuseraft.Infrastructure.Tools.ToolResultArtifactStore store, ReplHooks? hooks = null) =>
+        new ToolResultOffloadFilter(new ToolResultLoggingFilter(hooks?.Wrap(tool) ?? tool, emitter), store);
 
     // Mutable provider state (may be replaced by /provider setup)
     private string _modelId = string.Empty;
@@ -174,12 +188,12 @@ internal sealed class ReplSessionContext
     // Optional plugins --plugins turned on for this run: /tools reset keeps them on, as the chat started with them.
     public IReadOnlySet<string> FlagPlugins { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
     // The project's repl.disabledTools: chats here start with them off, /tools reset keeps them off, /tools save leaves them out.
-    public IReadOnlyList<string> ProjectDisabledTools { get; init; } = [];
+    public IReadOnlyList<string> ProjectDisabledTools { get; set; } = [];
     // The project's approved repl.plugins: on like --plugins, but /tools save leaves them out.
     public IReadOnlyList<string> ProjectPlugins { get; init; } = [];
     // The project's repl.maxTurnInputTokens, which only lowers the user's cap, and its approved memory.model.
-    public int? ProjectMaxTurnInputTokens { get; init; }
-    public string? ProjectMemoryModel { get; init; }
+    public int? ProjectMaxTurnInputTokens { get; set; }
+    public string? ProjectMemoryModel { get; set; }
     // The project's approved mcpServers, for /mcp to say where one came from and to reconnect it.
     public IReadOnlyList<McpServerConfig> ProjectMcpServers { get; init; } = [];
     public ChatOptions? ChatOptions;

@@ -43,6 +43,18 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("autoTitle")]
     public bool? AutoTitle { get; set; }
 
+    /// <summary>Whether the full-screen REPL and the VS Code panel show the model's reasoning as it streams; on unless false.</summary>
+    [JsonPropertyName("showReasoning")]
+    public bool? ShowReasoning { get; set; }
+
+    /// <summary>Whether chats are saved for resuming and the chat list; false deletes each chat's files when it ends.</summary>
+    [JsonPropertyName("saveChats")]
+    public bool? SaveChats { get; set; }
+
+    /// <summary>Saved chats last used more than this many days ago are deleted when the REPL starts; null keeps them.</summary>
+    [JsonPropertyName("keepChatsDays")]
+    public int? KeepChatsDays { get; set; }
+
     /// <summary>
     /// With approvals on, a rule in plain words a small model judges each call against before asking
     /// ("read-only is fine, and writes under ./out"), or <c>smart</c> for a built-in one. Null or <c>off</c>: every call asks.

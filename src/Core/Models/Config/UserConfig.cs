@@ -37,6 +37,10 @@ public sealed class UserConfig
     [JsonPropertyName("headers")]
     public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Reasoning effort every chat starts with (<c>/reasoning</c> changes it for one chat). Null leaves it to the provider.</summary>
+    [JsonPropertyName("reasoningEffort")]
+    public string? ReasoningEffort { get; set; }
+
     [JsonPropertyName("skillCuration")]
     public SkillCurationConfig? SkillCuration { get; set; }
 
@@ -59,6 +63,22 @@ public sealed class UserConfig
     /// <summary>Model override for the REPL's Explore/Locate/Delegate subagents.</summary>
     [JsonPropertyName("subagent")]
     public SubagentConfig? Subagent { get; set; }
+
+    /// <summary>Which environment variables the REPL's shell commands inherit.</summary>
+    [JsonPropertyName("shell")]
+    public ShellConfig? Shell { get; set; }
+
+    /// <summary>Defaults for the REPL's <c>/goal</c> loop.</summary>
+    [JsonPropertyName("goal")]
+    public GoalConfig? Goal { get; set; }
+
+    /// <summary>Which instruction files chats read, and the user's own standing instructions.</summary>
+    [JsonPropertyName("instructions")]
+    public InstructionsConfig? Instructions { get; set; }
+
+    /// <summary>Programs the REPL runs around tool calls and turns.</summary>
+    [JsonPropertyName("hooks")]
+    public HooksConfig? Hooks { get; set; }
 
     /// <summary>Persisted default sampling parameters for new REPL sessions.</summary>
     [JsonPropertyName("sampling")]

@@ -13,7 +13,9 @@ public sealed class SettingsCatalogTests
         SettingKind.Integer => ((long)(s.Min ?? 1)).ToString(CultureInfo.InvariantCulture),
         SettingKind.Number  => (s.Min ?? 0.5).ToString(CultureInfo.InvariantCulture),
         SettingKind.Choice  => s.Choices![^1],
+        SettingKind.List when s.Key == "instructions.fileNames" => "CLAUDE.md",
         SettingKind.List    => "Scratchpad,Http",
+        _ when s.Key.EndsWith("reasoningEffort", StringComparison.Ordinal) => "high",
         _                   => "http://localhost:4317",
     };
 

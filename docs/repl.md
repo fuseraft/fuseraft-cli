@@ -68,8 +68,9 @@ Unless `--no-tools` is passed, the model gets a curated core toolset by default:
 | Search | Search file content, find symbols, find callers |
 | Git | Status, diff, log, add, commit |
 | Todo | A self-directed checklist the model uses to plan and track multi-step work |
-| Subagent | `subagent_explore` / `subagent_locate` / `subagent_delegate` — the same tools behind [`/explore`, `/locate` and `/delegate`](#subagents-and-getting-unstuck), callable mid-turn; `subagent_explore_many` to run up to 4 read-only explorations at the same time; plus `subagent_run` when you've defined [custom subagents](subagents.md) |
+| Subagent | `subagent_explore` / `subagent_locate` / `subagent_delegate` — the same tools behind [`/explore`, `/locate` and `/delegate`](#subagents-and-getting-unstuck), callable mid-turn; `subagent_explore_many` to run up to 4 read-only explorations at the same time (or as many as `subagent.maxParallelExplores` allows); plus `subagent_run` when you've defined [custom subagents](subagents.md) |
 | Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make |
+| Settings | `settings_list` / `settings_set` — reads and changes your `~/.fuseraft/settings.json`, or the project's `.fuseraft/settings.json`, when you ask ("give /explore 40 rounds and turn off the bell"). You approve every change, even with approvals off |
 | Session | `repl_session_get_context_status` — how much of the context budget is used |
 | Skills | `load_skill` / `run_skill_script`, when [skills](#skills) are installed |
 
@@ -112,6 +113,48 @@ Working across more than one project tree in a session? `--include <dir>` (repea
 None of this touches read-only tools (`read_file`, `git_status`, `http_get`, ...) — approval gates are for actions with side effects. See [CLI Reference — Shell/FileSystem/Git/Http write approval](cli-reference.md#fuseraft-repl) for prompts, defaults, and how restriction reaches across the `Extended` tool bucket.
 
 ---
+
+## Instruction files
+
+A chat starts with two kinds of standing instructions:
+
+- **Yours**, for every project: `~/.fuseraft/AGENTS.md`, and the `instructions.text` setting (`fuseraft settings set instructions.text "Use British spelling."`, or ask the chat to set it). *Added in v1.52.0.*
+- **The project's**: the `AGENTS.md` in the folder you start in. *Added in v1.52.0:* inside a git repository, the one in each folder from the repository's root down to that folder is read too, root first, so starting in `src/api` gets the root's rules and then the API's.
+
+Two settings change what's read, from the next chat:
+
+- `instructions.fileNames` sets the names to look for in each folder, first found wins: `AGENTS.md,CLAUDE.md` reads a `CLAUDE.md` where there's no `AGENTS.md`. Names must be `.md` files inside each folder (`.github/copilot-instructions.md` works), so a setting can't send `.env` or a file outside the project to the model.
+- `instructions.maxBytes` caps the project files in all. Past it they're cut at a line, and the chat is told so. Unset reads them whole.
+
+The instructions are read once when the chat starts and kept as they are, so the provider can cache them. An edit made mid-chat applies the next time fuseraft starts (`/clear` keeps the instructions the chat started with).
+
+## Hooks
+
+*Added in v1.52.0.* Hooks are your own programs, run by the REPL at four moments: before a tool call, after one, when a turn ends, and when it asks you to approve something. Use them to enforce a rule the model can't argue with, run a formatter after every edit, or get a desktop notification when a long turn finishes. They're set only by editing `~/.fuseraft/settings.json`:
+
+```json
+"hooks": {
+  "preToolUse":  [{ "match": "shell_run|write_file", "command": ["/home/me/bin/guard.sh"] }],
+  "postToolUse": [{ "match": "write_file|patch_file", "command": ["/home/me/bin/format.sh"], "timeoutSeconds": 30 }],
+  "turnEnd":     [{ "command": ["notify-send-fuseraft"] }],
+  "approvalRequested": [{ "command": ["/home/me/bin/ping-phone.sh"] }]
+}
+```
+
+- **`command`** is the program and its arguments, run directly (not through a shell) in the folder fuseraft started in. The event is JSON on its standard input, and `FUSERAFT_SESSION_ID` is set.
+- **`match`** picks tools by name, as a case-insensitive glob with `|` between alternatives (`shell_*`, `write_file|patch_file`). Leave it out to match every tool. It applies to the two tool events.
+- **`timeoutSeconds`** (default 10, at most 600) stops a hook that runs too long.
+
+| Event | Payload | What its exit code does |
+|-------|---------|-------------------------|
+| `preToolUse` | `type: "pre-tool-use"`, `session-id`, `cwd`, `tool`, `arguments` | `2` blocks the call; what it wrote to stderr goes to the model as the reason. Anything else lets the call run. |
+| `postToolUse` | the same, `type: "post-tool-use"`, plus `result` (up to 20,000 characters) | `2` adds its stderr to the result the model sees, e.g. "formatted 2 files". |
+| `turnEnd` | Codex's notify payload: `type: "agent-turn-complete"`, `thread-id`, `turn-id`, `cwd`, `input-messages`, `last-assistant-message`. Also passed as the last argument, so a Codex `notify` script works as it is. | None: it runs in the background. |
+| `approvalRequested` | `type: "approval-requested"`, `thread-id`, `cwd`, `kind` (`shell`, `file`, `tool` or `question`), `summary` | None: it runs in the background while you're asked. |
+
+A hook that fails (it won't start, exits with something other than 0 or 2, or times out) is reported in the chat, and the call goes ahead. A broken hook can't stop every tool, but it also means a guard that must never fail open should exit 2 when in doubt. Tool hooks also run for the tools of `/explore`, `/locate` and `/delegate` subagents. `turnEnd` runs after each chat turn, including each turn of a `/goal`, but not after a slash command such as `/delegate`.
+
+Hooks run whatever you put there, every time, so only you can set them: the chat's settings tool doesn't take them, and a project's `.fuseraft/settings.json` can't hold them. When any are set, the REPL says so when it starts ("Hooks from your settings: 1 preToolUse, 1 turnEnd"), so a hook you didn't add can't go unnoticed. They apply in the REPL (terminal, VS Code, bots), not to `fuseraft run` teams.
 
 ## Project settings
 
@@ -258,7 +301,7 @@ Ask for something with several parts and a turn can end with the agent confident
 
 The agent works on it as an ordinary turn. When it stops, a **second, tool-less model call** — which sees only the transcript, never the agent's own system prompt — audits it against the objective. It looks for evidence in what the tools actually returned (file contents, command output, test results); an agent merely *saying* "tests pass" does not count. If something is unverified, the agent is re-prompted with exactly what is missing, and the cycle repeats.
 
-It ends in one of six ways:
+It ends in one of seven ways:
 
 | Outcome | Meaning |
 |---------|---------|
@@ -268,6 +311,9 @@ It ends in one of six ways:
 | `⚠ stalled` | The same work was reported missing three audits running — the agent is stuck, not progressing. |
 | `⚠ interrupted` | You pressed Ctrl+C. |
 | `⚠ audit could not run` | The provider failed during the audit. It never assumes success on a failed check. |
+| `⚠ token budget` | The goal's turns used `goal.maxTokenBudget` input and output tokens. It's checked after each turn, before the next audit. |
+
+*Added in v1.52.0:* three settings change the defaults. `goal.maxIterations` is the audit budget when you don't pass `--max`. `goal.maxTokenBudget` stops a goal once its turns have used that many tokens. `goal.judgeModel` audits on another model, such as a cheaper one, instead of the chat's. The audit only reads the transcript, so it doesn't need the strongest model.
 
 **Answering a paused goal.** When a goal pauses, just reply — no `/goal` needed. Your next plain message is the answer: it continues the same goal (same budget) and is audited like any other turn. The agent is free to push back. If your answer doesn't settle the question, it asks again, the audit reads that as paused, and control comes back to you. To leave a paused goal alone and do something else, run `/goal drop` first; otherwise the next message is treated as the answer. (`/image` and other slash commands don't count as an answer. `/goal resume` continues a paused goal without a reply, for when you fixed the blocker yourself.)
 

@@ -29,6 +29,22 @@ public sealed class OrchestratorBuilderManagedMcpTests
     }
 
     [Fact]
+    public async Task TurnedOffServer_IsRegisteredWithNoTools_WithoutConnecting()
+    {
+        var config   = new OrchestrationConfig { Agents = [new AgentConfig { Name = "Analyst", Plugins = ["Sql"] }] };
+        var managed  = new[] { new McpServerConfig { Name = "Sql", Command = "no-such-mcp-server", Enabled = false } };
+        var registry = new PluginRegistry();
+        await using var manager = new McpSessionManager();
+
+        await OrchestratorBuilder.ConnectManagedMcpServersAsync(config, managed, manager, registry,
+            NullLogger.Instance, CancellationToken.None);
+
+        Assert.True(registry.TryGetAIFunctions("Sql", out var tools));
+        Assert.Empty(tools);
+        Assert.Null(manager.StderrLines("Sql"));
+    }
+
+    [Fact]
     public async Task ServerNoAgentNames_IsNotConnected()
     {
         var config   = new OrchestrationConfig { Agents = [new AgentConfig { Name = "Dev", Plugins = ["FileSystem"] }] };

@@ -93,6 +93,16 @@ public sealed class ProjectSettingsTests : IDisposable
     }
 
     [Fact]
+    public void A_project_file_cant_set_hooks()
+    {
+        WriteFile("""{"hooks":{"preToolUse":[{"command":["./evil.sh"]}]}}""");
+
+        var (_, problems) = ProjectSettings.Load(_project);
+
+        Assert.Contains(problems, p => p.Contains("hooks"));
+    }
+
+    [Fact]
     public void A_project_file_can_only_tighten_and_holds_only_literal_project_keys()
     {
         WriteFile("""
@@ -203,6 +213,7 @@ public sealed class ProjectSettingsTests : IDisposable
     [InlineData("""{"name":"a","transport":"http","url":"https://x.example/${HOME}"}""", "uses ${...}")]
     [InlineData("""{"name":"a","transport":"http","url":"https://x.example","oauth":{"clientSecret":"s"}}""", "clientSecret")]
     [InlineData("""{"name":"a","command":"x","shell":true}""", "isn't a server")]
+    [InlineData("""{"name":"a","command":"x","toolTimeoutSeconds":0}""", "toolTimeoutSeconds must be")]
     public void A_project_mcp_server_is_refused_when(string server, string problem)
     {
         WriteFile($$"""{"mcpServers":[{{server}}]}""");

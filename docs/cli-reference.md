@@ -321,7 +321,8 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Git | `git_status`, `git_diff`, `git_log`, `git_show`, `git_blame`, `git_branch_list`, `git_add`, `git_commit`, `git_stash_list` |
 | Todo | `todo_write`, `todo_read` — self-directed checklist the model uses to plan and track multi-step work within the session (in-memory only, not persisted). |
 | Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make (see [Ask](plugins.md#ask)). Offered in an interactive terminal and in the VS Code panel; not offered with piped stdin or to subagents. |
-| Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time; `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
+| Settings | `settings_list`, `settings_set` — reads and changes your global settings, or this project's (`scope: project`), with the same keys as [`fuseraft settings set`](#fuseraft-settings), when you ask in plain words. Every change is shown to you and needs your yes, even under `--yolo` or `/hitl off` (see [Settings](plugins.md#settings)). Not offered with piped stdin or to subagents. |
+| Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time (`subagent.maxParallelExplores` changes the number); `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
 | Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) go only to `/assist`; see [Session](plugins.md#session). |
 | Skills | `load_skill`, `run_skill_script` (only when skills are installed — see [Skills](skills.md)) |
 
@@ -404,6 +405,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/mcp` | List MCP servers connected this session and their tools |
 | `/mcp add` | Interactive wizard to connect an MCP server (stdio or HTTP). Persists to the `mcpServers` section of `~/.fuseraft/settings.json` so it reconnects automatically on future REPL launches. |
 | `/mcp add --session-only` | Same as `/mcp add`, but don't persist past this session |
+| `/mcp enable <name>` / `/mcp disable <name>` | Turn a saved server on or off, in this chat and in `~/.fuseraft/settings.json` (its `enabled` field). Off stops its process and drops its tools; on connects it again. `/mcp` lists servers that are off. A project's or the launcher's server can't be switched here. Added in v1.52.0 |
 | `/mcp log <name>` | Show the last 200 lines a stdio server wrote to stderr, which is where servers write their own logs; also kept for Ctrl+O |
 | `/mcp reconnect <name>` | Connect a server again with the settings it was connected with — saved or `--session-only` — after its process exited or its connection dropped. `/mcp` marks such a server `not running` |
 | `/mcp remove <name>` | Disconnect a server (closing its connection immediately, not just at session end), stop offering its tools, and delete it from `~/.fuseraft/settings.json` — also clears any cached OAuth token for it. |
@@ -415,7 +417,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/resume` | Retry the halted step and continue the remaining steps as-is. Use this after manually fixing the issue. |
 | `/recover` | Inject a failure context hint into the step prompt and retry from the halted step. The agent is told which tool was expected, which tools were actually called, and why the step failed — giving it a better chance of self-correcting. |
 | `/assist` | Diagnose a stalled or broken conversation. A subagent reads the history, identifies the root cause, and injects a corrective instruction to redirect the REPL agent. |
-| `/goal [--max N] <objective>` | Work until an independent audit confirms the objective is provably met. After each turn a separate tool-less model call reads the transcript, and anything the agent only *claims* counts as unverified; if something is missing the agent is re-prompted with exactly what. Stops on `complete`, `paused` (needs your input), `not verified` (budget of `N` audits, default 5, max 50), `stalled` (same gap 3 audits running), `interrupted` (Ctrl+C) or a failed audit. See [REPL — `/goal`](repl.md#working-until-its-really-done-goal). |
+| `/goal [--max N] <objective>` | Work until an independent audit confirms the objective is provably met. After each turn a separate tool-less model call reads the transcript, and anything the agent only *claims* counts as unverified; if something is missing the agent is re-prompted with exactly what. Stops on `complete`, `paused` (needs your input), `not verified` (budget of `N` audits, default 5 or `goal.maxIterations`, max 50), `token budget reached` (`goal.maxTokenBudget`), `stalled` (same gap 3 audits running), `interrupted` (Ctrl+C) or a failed audit. See [REPL — `/goal`](repl.md#working-until-its-really-done-goal). |
 | `/goal resume [--max N]` | Pick up the last goal that did not complete, with a fresh audit budget (the same `N` it had, unless `--max` gives a new one). The goal is saved with the session, so this also works after `--resume` or `/switch`. A goal that is `paused` on a question doesn't need this: your next plain message answers it and continues the goal (the agent may ask again if the answer doesn't settle it). |
 | `/goal drop` | Forget the last goal, so the next message is an ordinary turn instead of the answer to a paused goal. |
 | `/image <path>… [message]` | Send one or more images (PNG, JPEG, GIF, WebP — up to 8, 20 MB each) with a message. Quote paths containing spaces; with no message the model is asked to describe the image. An inline `@shot.png` in an ordinary message attaches it too. Needs a vision-capable model. See [REPL — Images](repl.md#images). |
@@ -545,6 +547,12 @@ fuseraft settings set subagent.locateTimeoutMinutes 5
 ```
 
 Each accepts 1–240 minutes, or `""` to reset. A run that hits its limit reports `Subagent timed out after N minutes.`
+
+`subagent_explore_many` runs up to 4 explorations at once. *Added in v1.52.0:* `subagent.maxParallelExplores` changes that, from 1 to 128. Each exploration is its own model loop, so a high number uses up tokens and your provider's rate limit quickly:
+
+```bash
+fuseraft settings set subagent.maxParallelExplores 16
+```
 
 **Prompt format**
 
@@ -1170,10 +1178,10 @@ fuseraft sessions [options]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-a, --all` | off | Include completed sessions (default shows only incomplete). |
-| `-d, --delete <target>` | — | Delete session by ID, or `all` to delete all completed sessions. |
+| `-d, --delete <target>` | — | Delete session by ID, or `all` to delete all completed sessions. With `--repl`, deletes one REPL chat with its event log, tool output and unused images (added in v1.52.0). |
 | `--prune` | off | Delete sessions whose config file no longer exists on disk. |
 | `--project <fragment>` | — | Filter by working directory fragment (e.g. `brewer` or `fuseraft-cli`). |
-| `--cleanup` | off | Delete sessions older than `--older-than`, removing both index entries and session artifact directories. |
+| `--cleanup` | off | Delete sessions older than `--older-than`, removing both index entries and session artifact directories. With `--repl`, deletes REPL chats unused for that long, completely (added in v1.52.0). |
 | `--older-than <age>` | `30d` | Age threshold for `--cleanup`. Accepts `Nd` (days), `Nw` (weeks), `Nh` (hours). |
 | `--show <id>` | — | Show one orchestration session's messages. With `--json`, prints the session and its messages as one JSON object. |
 | `--repl` | off | List REPL chats instead of orchestration sessions. Can't be combined with `--prune`, `--cleanup` or `--delete`. |
@@ -2935,7 +2943,9 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `provider.requestTimeoutSeconds` | Whole-request timeout for model calls, Ollama included, 30–7200 (default `1200`), or `""` to reset — see [Timeouts and retries](models.md#timeouts-and-retries) |
 | `provider.streamIdleTimeoutSeconds` | Seconds a streaming reply may go without content before it is treated as stalled, 30–3600 (default `300`), or `""` to reset |
 | `provider.maxRetries` | Retries of a transient HTTP failure (429, 5xx, network) per model call, 0–10 (default `3`), or `""` to reset. Setting it also switches off the OpenAI/Azure SDK's own stacked retries, so `0` means exactly one attempt |
+| `provider.reasoningEffort` | Reasoning effort every chat starts with, one word such as `low`, `medium`, `high` or `xhigh` (which ones a model takes depends on its provider), or `""` to leave it to the provider. `/reasoning` changes it for one chat. Added in v1.52.0 |
 | `provider.ollamaContextLength` | Context window in tokens (`num_ctx`) to ask an Ollama server for, 2048–1048576, or `""` to reset to the model's own `num_ctx`, else its trained window up to 32768 — see [Ollama](models.md#ollama--local-models-via-ollama) |
+| `mcp.<server>.<field>` | A saved MCP server's `enabled`, `enabledTools`, `disabledTools`, `startupTimeoutSeconds` or `toolTimeoutSeconds`, e.g. `mcp.github.enabled false`. A running REPL reconnects the server when the chat's settings tool changes one. See [MCP — McpServerConfig fields](mcp.md#mcpserverconfig-fields). Added in v1.52.0 |
 | `provider.headers.<name>` | A header sent with every request to `provider.endpoint`, e.g. `provider.headers.x-litellm-tags`. `${VAR}` reads an environment variable; `""` removes it. With `--project`, it's set in the project's `.fuseraft/settings.json` instead. See [Custom request headers](models.md#custom-request-headers) |
 | `sampling.temperature` | `0.0`–`2.0`, or `""` to clear |
 | `sampling.topP` | `0.0`–`1.0`, or `""` to clear |
@@ -2950,6 +2960,9 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.dock` | `bottom` (default) or `top`: where the full-screen REPL puts the prompt; `""` resets |
 | `repl.margin` | `0`–`8` (default `2`): blank columns the full-screen REPL leaves at each side of the conversation (the prompt and status line use the full width); `""` resets |
 | `repl.bell` | `true`/`false`: ring the bell when a turn ends or a question waits while you're away (default `true`) |
+| `repl.saveChats` | `true`/`false`: save chats for resuming and the chat list (default `true`). Off, nothing is kept and each chat's log and tool output are deleted when it ends. See [Sessions — What a chat leaves on disk](sessions.md#repl-sessions). Added in v1.52.0 |
+| `repl.keepChatsDays` | Delete saved chats, with their logs and tool output, once unused this many days, 1–3650, checked when the REPL starts; `""` keeps them. Added in v1.52.0 |
+| `repl.showReasoning` | `true`/`false`: show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel (default `true`). Added in v1.52.0 |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |
 | `repl.deferTools` | Integer ≥ 0 — past this many MCP tools, their schemas aren't sent until the model loads the ones it needs with `find_tools` (default `20`; `0` never defers). See [MCP — Deferred tools](mcp.md#deferred-tools) |
 | `repl.noBanner` | `true`/`false` |
@@ -2970,6 +2983,15 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.maxTurnInputTokens` | Uncached input tokens one turn may spend across all of its model calls before it stops (prompt-cache reads don't count), 100,000–100,000,000 (default `1000000`), or `""` to reset |
 | `repl.plugins` | Comma-separated plugin list, e.g. `Scratchpad,Http` |
 | `repl.disabledTools` | Comma-separated tools every chat starts with off: categories (`Shell`, `mcp:github`) or single tools (`git_push`). `fuseraft settings tools` lists them; `/tools save` writes it from a chat. |
+| `shell.inheritEnv` | `all` or `core`: which of your environment variables shell commands get. `core` passes only what's needed to run programs (`PATH`, `HOME`, locale, temp folders), so no API keys or tokens (default `all`). See [Security — What shell commands inherit](security.md#what-shell-commands-inherit). Added in v1.52.0 |
+| `shell.excludeEnv` | Variables shell commands never get, comma-separated case-insensitive globs such as `AWS_*,*_TOKEN`, or `""` to reset. Added in v1.52.0 |
+| `shell.excludeSecretEnv` | `true`/`false`: leave every secret-named variable out of shell commands' environment (default `false`). Added in v1.52.0 |
+| `goal.maxIterations` | Audits a `/goal` gets without `--max`, 1–50 (default `5`). Added in v1.52.0 |
+| `goal.maxTokenBudget` | Input and output tokens a `/goal`'s turns may use before it stops, at least 1000, or `""` for no limit. Added in v1.52.0 |
+| `goal.judgeModel` | Model that audits a `/goal`, e.g. a cheaper one, or `""` to use the chat's model. Added in v1.52.0 |
+| `instructions.fileNames` | Instruction files a chat reads in each folder from the repository's root down to where it starts, first found wins, e.g. `AGENTS.md,CLAUDE.md` (default `AGENTS.md`). Relative `.md` paths only. See [REPL — Instruction files](repl.md#instruction-files). Added in v1.52.0 |
+| `instructions.maxBytes` | Most bytes of project instruction files read in all, 1024–1048576; the rest is cut. `""` reads them whole. Added in v1.52.0 |
+| `instructions.text` | Your own standing instructions, added to every chat along with `~/.fuseraft/AGENTS.md`, or `""` to remove them. Added in v1.52.0 |
 | `telemetry.otlpEndpoint` | OTLP endpoint URL, or `""` to disable |
 | `telemetry.serviceName` | Requires `telemetry.otlpEndpoint` to already be set |
 | `skillCuration.enabled` | `true`/`false` |
@@ -2983,8 +3005,10 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `subagent.provider` / `subagent.endpoint` / `subagent.apiKeyEnvVar` | Connection for `subagent.model`, as for `memory.*` above. Only apply with `subagent.model` |
 | `subagent.exploreMaxIterations` | Round cap for `/explore` and `subagent_explore`, 1–100 (default `20`), or `""` to reset |
 | `subagent.delegateMaxIterations` | Round cap for `/delegate` and `subagent_delegate`, 1–100 (default `40`), or `""` to reset |
+| `subagent.maxParallelExplores` | Most explorations one `subagent_explore_many` call runs at once, 1–128 (default `4`), or `""` to reset. Added in v1.52.0 |
 | `subagent.exploreTimeoutMinutes` | Wall-clock limit for `/explore`, 1–240 minutes (default `8`), or `""` to reset |
 | `subagent.locateTimeoutMinutes` | Wall-clock limit for `/locate`, 1–240 minutes (default `2`), or `""` to reset |
+| `subagent.reasoningEffort` | Reasoning effort for `/explore`, `/locate`, `/delegate` and their tools, or `""` to use the chat's when they run on its model. Added in v1.52.0 |
 | `subagent.delegateTimeoutMinutes` | Wall-clock limit for `/delegate` and custom subagents, 1–240 minutes (default `15`), or `""` to reset |
 
 `provider.apiKey` is deliberately not a valid key — API keys are never written to this file. Set `FUSERAFT_API_KEY` and run `fuseraft keychain --set` instead. MCP servers (`/mcp add` in the REPL) and the rest of `skillCuration` (see [Skill curation](configuration.md#skill-curation)) also aren't exposed here yet — edit the file directly for those.

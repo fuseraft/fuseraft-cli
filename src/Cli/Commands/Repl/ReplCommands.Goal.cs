@@ -5,7 +5,7 @@ using Spectre.Console;
 namespace fuseraft.Cli.Commands.Repl;
 
 /// <summary>How a <c>/goal</c> run ended — kept on the session so <c>/goal resume</c> knows what to pick up.</summary>
-internal enum GoalEnd { Complete, Capped, Stalled, Blocked, Interrupted, JudgeFailed }
+internal enum GoalEnd { Complete, Capped, Stalled, Blocked, Interrupted, JudgeFailed, BudgetReached }
 
 /// <summary>The most recent finished <c>/goal</c> run: enough to report on it and to resume it.</summary>
 internal sealed record GoalRecord(
@@ -43,7 +43,7 @@ internal static partial class ReplCommands
         "Usage: /goal [--max N] <objective>   — work until an independent audit confirms the objective is met\n" +
         "       /goal resume [--max N]        — pick up the last goal that did not finish\n" +
         "       /goal drop                    — forget the last goal (a paused goal otherwise continues with your next message)\n" +
-        $"Default budget is {ReplGoal.DefaultMaxIterations} audits.";
+        $"Default budget is {ReplGoal.DefaultMaxIterations} audits, or goal.maxIterations if set.";
 
     private static async Task<CommandResult> CmdGoalAsync(
         ReplSessionContext ctx, string arg, CancellationToken cancellationToken)
@@ -73,6 +73,9 @@ internal static partial class ReplCommands
                 GoalSay(ctx, "No goal to drop.", "dim");
             return CommandResult.Continue;
         }
+
+        if (!maxGiven && ctx.UserCfg?.Goal?.MaxIterations is >= 1 and <= ReplGoal.MaxMaxIterations and var configured)
+            maxIterations = configured;
 
         string objective, firstMessage;
         if (rest.Equals("resume", StringComparison.OrdinalIgnoreCase))
@@ -153,6 +156,8 @@ internal static partial class ReplCommands
         ctx.LastGoal = new GoalRecord(goal.Objective, GoalEnd.Interrupted, 0, null, goal.MaxIterations);
 
         var message = firstMessage;
+        var budget  = ctx.UserCfg?.Goal?.MaxTokenBudget;
+        var tokensAtStart = ctx.CumulativeInputTokens + ctx.CumulativeOutputTokens;
         GoalEnd end;
         while (true)
         {
@@ -162,6 +167,12 @@ internal static partial class ReplCommands
             attachments = null;
             await ReplTurn.SaveSnapshotAsync(ctx);
             if (!turnOk) { end = GoalEnd.Interrupted; break; }
+            // Checked before the audit, which would spend more on a goal that's out of budget.
+            if (budget is { } limit && ctx.CumulativeInputTokens + ctx.CumulativeOutputTokens - tokensAtStart >= limit)
+            {
+                end = GoalEnd.BudgetReached;
+                break;
+            }
 
             var verdict = await AuditGoalAsync(ctx, goal, cancellationToken);
             if (verdict is null) { end = GoalEnd.JudgeFailed; break; }
@@ -228,7 +239,7 @@ internal static partial class ReplCommands
             _                => ("yellow", "⚠"),
         };
         GoalSay(ctx, $"{glyph} Goal {DescribeGoalEnd(record)}", colour);
-        if (end is GoalEnd.Capped or GoalEnd.Stalled or GoalEnd.Interrupted or GoalEnd.JudgeFailed)
+        if (end is GoalEnd.Capped or GoalEnd.Stalled or GoalEnd.Interrupted or GoalEnd.JudgeFailed or GoalEnd.BudgetReached)
             GoalSay(ctx, "Run /goal resume to keep going.", "dim");
         else if (record.AwaitsReply)
             GoalSay(ctx, "Reply to continue, /goal resume to continue without replying, or /goal drop to abandon it.", "dim");
@@ -263,7 +274,7 @@ internal static partial class ReplCommands
 
         try
         {
-            var verdict = await ReplGoal.JudgeAsync(ctx.Client, goal.Objective, ctx.History, reqCts.Token);
+            var verdict = await ReplGoal.JudgeAsync(JudgeClient(ctx), goal.Objective, ctx.History, reqCts.Token);
             await StopSpinner();
             return verdict;
         }
@@ -295,6 +306,21 @@ internal static partial class ReplCommands
         GoalSay(ctx, $"  Unfinished goal: {goal.Objective} — {DescribeGoalEnd(goal)} {next}", goal.AwaitsReply ? "cyan" : "yellow");
     }
 
+    /// <summary>The client that audits a goal: on <c>goal.judgeModel</c> when set, else the chat's own.</summary>
+    internal static IChatClient JudgeClient(ReplSessionContext ctx)
+    {
+        if (ctx.UserCfg?.Goal?.JudgeModel is not { Length: > 0 } model) return ctx.Client;
+        try
+        {
+            return ctx.Factory.Create(ReplFactory.ResolveOverrideModel(ctx.Factory, ctx.ModelConfig, model, null, null, null));
+        }
+        catch (Exception ex)
+        {
+            GoalSay(ctx, $"goal.judgeModel {model} can't be used ({ex.Message}); auditing with the chat's model.", "yellow");
+            return ctx.Client;
+        }
+    }
+
     internal static string DescribeGoalEnd(GoalRecord r)
     {
         var audits = $"{r.Audits} audit{(r.Audits == 1 ? "" : "s")}";
@@ -307,6 +333,7 @@ internal static partial class ReplCommands
             GoalEnd.Blocked     => $"paused — the agent needs your input. {missing}",
             GoalEnd.Interrupted => r.Audits == 0 ? "interrupted before the first audit." : $"interrupted after {audits}.",
             GoalEnd.JudgeFailed => $"stopped — the audit could not run ({audits} completed).",
+            GoalEnd.BudgetReached => $"stopped — it used its token budget (goal.maxTokenBudget) after {audits}.",
             _                   => r.End.ToString(),
         };
     }

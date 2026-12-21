@@ -92,6 +92,9 @@ public static class TeamCompiler
             throw new TeamConfigException("team: give the team a name, e.g. 'team: DevTeam'.");
         if (team.Agents.Count == 0)
             throw new TeamConfigException("agents: declare at least one agent.");
+        foreach (var server in team.McpServers ?? [])
+            if (server.LimitProblem() is { } limitProblem)
+                throw new TeamConfigException($"mcpServers: {limitProblem}");
         foreach (var name in team.Agents.Keys)
             if (name.Equals(EndState, StringComparison.OrdinalIgnoreCase))
                 throw new TeamConfigException("agents.end: 'end' is reserved for the edge that finishes a run; rename the agent.");

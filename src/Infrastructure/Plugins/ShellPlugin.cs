@@ -122,6 +122,16 @@ public sealed class ShellPlugin : IDisposable
     private readonly bool _ownsContainer;
     // set_env's variables when commands run in the container: they go to each command, not to this process.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _containerEnv = new(StringComparer.Ordinal);
+
+    // Variables set with set_env reach commands whatever the policy says: the model chose their values itself.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _setNames = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ShellEnvironmentPolicy? _environmentPolicy;
+
+    // A container's commands get only the variables set with set_env, so the policy applies to this machine's commands.
+    private IDisposable ShapedEnvironment() =>
+        ProcessHelper.ShapeEnvironment(_environmentPolicy is { InheritsEverything: false } policy
+            ? env => policy.Apply(env, [.. _setNames.Keys])
+            : null);
     private readonly object _tempDirLock = new();
     private string? _sessionTempDir;
 
@@ -195,6 +205,7 @@ public sealed class ShellPlugin : IDisposable
             UseShellExecute        = false,
             CreateNoWindow         = true,
         };
+        ProcessHelper.ApplyEnvironmentShape(startInfo);
         ProcessHelper.PreferUtf8(startInfo);
         return startInfo;
     }
@@ -299,8 +310,10 @@ public sealed class ShellPlugin : IDisposable
 
     /// <param name="container">Runs every command in this container instead of on this machine.</param>
     /// <param name="ownsContainer">Whether disposing the plugin removes the container; false when the caller shares it.</param>
-    public ShellPlugin(string? sandboxRoot = null, Func<string, Task<bool>>? approveCommand = null, ShellPolicy? shellPolicy = null, IEventSink? eventSink = null, IncludedRootsState? includedRoots = null, bool blockCredentialFiles = true, IReadOnlyList<string>? denyPatterns = null, ContainerShell? container = null, bool ownsContainer = true)
+    public ShellPlugin(string? sandboxRoot = null, Func<string, Task<bool>>? approveCommand = null, ShellPolicy? shellPolicy = null, IEventSink? eventSink = null, IncludedRootsState? includedRoots = null, bool blockCredentialFiles = true, IReadOnlyList<string>? denyPatterns = null, ContainerShell? container = null, bool ownsContainer = true,
+        ShellEnvironmentPolicy? environmentPolicy = null)
     {
+        _environmentPolicy = environmentPolicy;
         _container = container;
         _ownsContainer = ownsContainer;
         if (container is not null) container.JobsRunning = () => _jobs.Values.Any(j => j.IsRunning);
@@ -367,10 +380,13 @@ public sealed class ShellPlugin : IDisposable
     /// Runs <paramref name="program"/> where this plugin runs commands: in its container, or here. For sibling plugins
     /// (<c>Probe</c>) that start processes on its behalf, after <see cref="VetAsync"/>.
     /// </summary>
-    internal Task<ProcessResult> RunProgramAsync(string program, IReadOnlyList<string> args, string? workingDirectory, int timeoutSeconds, CancellationToken cancellationToken = default) =>
-        _container is not null
-            ? _container.RunProgramAsync(program, args, workingDirectory, timeoutSeconds, _containerEnv, cancellationToken)
-            : ProcessHelper.RunAsync(program, args, workingDirectory, timeoutSeconds, cancellationToken: cancellationToken);
+    internal async Task<ProcessResult> RunProgramAsync(string program, IReadOnlyList<string> args, string? workingDirectory, int timeoutSeconds, CancellationToken cancellationToken = default)
+    {
+        if (_container is not null)
+            return await _container.RunProgramAsync(program, args, workingDirectory, timeoutSeconds, _containerEnv, cancellationToken);
+        using var shaped = ShapedEnvironment();
+        return await ProcessHelper.RunAsync(program, args, workingDirectory, timeoutSeconds, cancellationToken: cancellationToken);
+    }
 
     /// <summary>A new temp file path that the commands can read too: in the container's shared folder when there is one.</summary>
     internal string NewSharedTempFile(string prefix, string extension) =>
@@ -389,6 +405,7 @@ public sealed class ShellPlugin : IDisposable
         [Description(ShellParamDescription)] string? shell = null,
         CancellationToken cancellationToken = default)
     {
+        using var shaped = ShapedEnvironment();
         timeoutSeconds = EffectiveTimeout(timeoutSeconds, 60);
 
         // LLM outputs sometimes carry HTML entity encoding (e.g. &amp;&amp; instead of &&).
@@ -543,6 +560,7 @@ public sealed class ShellPlugin : IDisposable
         [Description(ShellParamDescription)] string? shell = null,
         CancellationToken cancellationToken = default)
     {
+        using var shaped = ShapedEnvironment();
         timeoutSeconds = EffectiveTimeout(timeoutSeconds, 120);
 
         var shellDenial = ResolveShellArg(shell, out var shellChoice);
@@ -621,6 +639,8 @@ public sealed class ShellPlugin : IDisposable
     {
         if (_container is not null && !_containerEnv.ContainsKey(name))
             return PluginResult.Info($"{name} isn't set with set_env. Commands run in a container, so this machine's variables don't apply; run `printenv {name}` to see the container's.");
+        if (_container is null && _environmentPolicy is { } policy && !policy.Allows(name) && !_setNames.ContainsKey(name))
+            return PluginResult.Info($"Commands don't see {name}: the user's shell settings leave it out of their environment.");
         var value = (_container is not null ? _containerEnv[name] : Environment.GetEnvironmentVariable(name)) ?? string.Empty;
         return value.Length > 0 && EnvSecretMasker.IsSensitiveName(name)
             ? EnvSecretMasker.Placeholder
@@ -651,11 +671,13 @@ public sealed class ShellPlugin : IDisposable
         var target = EnvironmentVariableTarget.Process;
         if (string.IsNullOrEmpty(value))
         {
+            _setNames.TryRemove(name, out _);
             Environment.SetEnvironmentVariable(name, null, target);
             return PluginResult.Ok($"Cleared environment variable '{name}'.");
         }
 
         Environment.SetEnvironmentVariable(name, value, target);
+        _setNames[name] = 0;
         return PluginResult.Ok($"Set {name}={value}");
     }
 
@@ -705,6 +727,7 @@ public sealed class ShellPlugin : IDisposable
         [Description("Working directory.")] string? workingDirectory = null,
         [Description(ShellParamDescription)] string? shell = null)
     {
+        using var shaped = ShapedEnvironment();
         command = HtmlEntityArtifacts.DecodeOutsideQuotes(command);
 
         var shellDenial = ResolveShellArg(shell, out var shellChoice);
