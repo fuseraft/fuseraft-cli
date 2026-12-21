@@ -587,6 +587,18 @@ All log output (console, `~/.fuseraft/logs/app.log`, and any debug sidecar file)
 
 This means even if a provider error response or debug trace contains an API key, it is stripped before reaching any log sink. No configuration is required — masking is always active.
 
+### What shell commands inherit
+
+*Added in v1.52.0.* Masking hides a secret in what a command *returns*, but the command itself still has the variable: `curl -H "x-api-key: $ANTHROPIC_API_KEY" https://example.com` sends it without the value ever showing up in a result. To keep variables away from the agent's commands altogether, narrow what they inherit in `~/.fuseraft/settings.json`:
+
+```bash
+fuseraft settings set shell.excludeSecretEnv true      # drop every secret-named variable (the names below)
+fuseraft settings set shell.excludeEnv "AWS_*,STRIPE_*" # drop these too, as case-insensitive globs
+fuseraft settings set shell.inheritEnv core             # or pass only PATH, HOME, locale and temp folders
+```
+
+These apply to `shell_run`, `shell_run_script` and background jobs in the REPL. `shell_get_env` says when a variable is left out, so the model doesn't assume a command can use it. A variable the agent sets with `shell_set_env` always gets through, since it chose the value itself. Commands in the [container sandbox](shell-container.md) get only those anyway. The default is to inherit everything, as before, because tools such as `gh` read their token from the environment: with `excludeSecretEnv` on, give them the token another way (`gh auth login`). Git, MCP servers and skill scripts aren't covered.
+
 ### Secret values in tool output
 
 Shell children inherit fuseraft's environment, so `env`, `printenv`, `echo $GITHUB_TOKEN`, or a verbose CLI would otherwise hand a live credential to the model — and from there to the provider request and the saved session log. To prevent that, the values of **secret-looking environment variables** are replaced with `<secret-hidden>` in everything the Shell, Git, and Probe plugins return (`shell_run`, `shell_run_script`, `shell_get_job_status`, `shell_get_job_output`, every `git_*` result, and every `probe_*` result) and in `http_*` response bodies, and `shell_get_env` returns `<secret-hidden>` for such a variable instead of its value.

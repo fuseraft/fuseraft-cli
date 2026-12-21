@@ -36,6 +36,13 @@ fuseraft-cli supports the [Model Context Protocol (MCP)](https://modelcontextpro
 | `headers` | object | `{}` | **http only.** Extra HTTP headers sent with every request — e.g. a static API key or bearer token. Values support `${ENV_VAR}` tokens. |
 | `transportMode` | string | `"auto"` | **http only.** `"auto"`, `"streamable-http"`, or `"sse"`. Pin this for a server that only implements one, or when auto-detection is unreliable behind a proxy. |
 | `oAuth` | object | — | **http only.** Enables interactive OAuth 2.1 login. See [OAuth login](#oauth-login) below. |
+| `enabled` | bool | `true` | `false` keeps the server configured without starting it. An agent that lists it runs without its tools. Added in v1.52.0. |
+| `enabledTools` | array | — | Only these of the server's tools are offered, by the server's own tool names (case doesn't matter). Added in v1.52.0. |
+| `disabledTools` | array | — | The server's tools that are never offered, applied after `enabledTools`. Added in v1.52.0. |
+| `startupTimeoutSeconds` | integer | `60` | Seconds the server gets to start and finish the handshake, 1–3600. A first OAuth login gets at least 5 minutes. Added in v1.52.0. |
+| `toolTimeoutSeconds` | integer | — | Seconds one tool call may take, 1–3600. A call that runs longer is abandoned, and the model gets an error saying so. Unset means no limit. Added in v1.52.0. |
+
+A name in `enabledTools` or `disabledTools` that the server has no tool for is reported when it connects (a warning in the REPL, a log line in a run), since it's usually a typo. In the REPL, `/mcp disable <name>` and `/mcp enable <name>` switch a saved server off and on, and the settings tool changes these fields as `mcp.<server>.<field>`, for example `mcp.github.disabledTools`.
 
 ---
 

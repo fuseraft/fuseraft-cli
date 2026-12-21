@@ -57,10 +57,19 @@ public record SubagentConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? DelegateTimeoutMinutes { get; init; }
 
+    /// <summary>Most explorations one <c>subagent_explore_many</c> call runs at once. Null uses the built-in default of 4.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxParallelExplores { get; init; }
+
+    /// <summary>Reasoning effort for subagent runs. Null uses the chat's when they run on its model, else the provider's default.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReasoningEffort { get; init; }
+
     /// <summary>True when no field is set, so the whole section can be dropped from the config file.</summary>
     [JsonIgnore]
     public bool IsEmpty => string.IsNullOrWhiteSpace(Model) && string.IsNullOrWhiteSpace(Provider)
         && string.IsNullOrWhiteSpace(Endpoint) && string.IsNullOrWhiteSpace(ApiKeyEnvVar)
         && ExploreMaxIterations is null && DelegateMaxIterations is null
-        && ExploreTimeoutMinutes is null && LocateTimeoutMinutes is null && DelegateTimeoutMinutes is null;
+        && ExploreTimeoutMinutes is null && LocateTimeoutMinutes is null && DelegateTimeoutMinutes is null
+        && MaxParallelExplores is null && string.IsNullOrWhiteSpace(ReasoningEffort);
 }

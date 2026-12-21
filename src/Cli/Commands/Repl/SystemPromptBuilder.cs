@@ -1,4 +1,5 @@
 using fuseraft.Core;
+using fuseraft.Core.Models.Config;
 using fuseraft.Infrastructure.Plugins;
 
 namespace fuseraft.Cli.Commands.Repl;
@@ -142,13 +143,10 @@ internal sealed class SystemPromptBuilder
         return this;
     }
 
-    /// <summary>
-    /// Reads <c>AGENTS.md</c> from <paramref name="cwd"/> and appends it as project instructions.
-    /// No-op when the file is absent or empty.
-    /// </summary>
-    internal SystemPromptBuilder AddProjectInstructions(string cwd)
+    /// <summary>Appends the user's and the project's instructions (see <see cref="ProjectInstructions"/>); no-op when there are none.</summary>
+    internal SystemPromptBuilder AddProjectInstructions(string cwd, InstructionsConfig? config = null)
     {
-        var block = ReadAgentsMd(cwd);
+        var block = ProjectInstructions.Block(cwd, config);
         if (block is not null)
             _sb.Append($"\n\n{block}");
         return this;
@@ -221,18 +219,4 @@ internal sealed class SystemPromptBuilder
     }
 
     internal string Build() => _sb.ToString();
-
-    private static string? ReadAgentsMd(string cwd)
-    {
-        var path = Path.Combine(cwd, "AGENTS.md");
-        if (!File.Exists(path)) return null;
-        try
-        {
-            var content = File.ReadAllText(path).Trim();
-            return string.IsNullOrEmpty(content)
-                ? null
-                : $"# Project instructions (from AGENTS.md)\n\n{content}";
-        }
-        catch { return null; }
-    }
 }

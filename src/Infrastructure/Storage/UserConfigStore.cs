@@ -82,6 +82,7 @@ public static class UserConfigStore
                         MaxRetries               = onDisk.Provider?.MaxRetries,
                         OllamaContextLength      = onDisk.Provider?.OllamaContextLength,
                         Headers                  = new(onDisk.Provider?.Headers ?? [], StringComparer.OrdinalIgnoreCase),
+                        ReasoningEffort          = onDisk.Provider?.ReasoningEffort,
                         Sampling      = onDisk.Sampling      ?? new SamplingDefaultsConfig(),
                         Repl          = onDisk.Repl          ?? new ReplDefaultsConfig(),
                         McpServers    = onDisk.McpServers    ?? [],
@@ -92,6 +93,10 @@ public static class UserConfigStore
                         Context       = onDisk.Context,
                         Memory        = onDisk.Memory,
                         Subagent      = onDisk.Subagent,
+                        Shell         = onDisk.Shell,
+                        Goal          = onDisk.Goal,
+                        Instructions  = onDisk.Instructions,
+                        Hooks         = onDisk.Hooks,
                     };
                     onDiskApiKey = null;
                 }
@@ -167,6 +172,7 @@ public static class UserConfigStore
                 MaxRetries               = config.MaxRetries,
                 OllamaContextLength      = config.OllamaContextLength,
                 Headers                  = config.Headers.Count > 0 ? new(config.Headers) : null,
+                ReasoningEffort          = string.IsNullOrWhiteSpace(config.ReasoningEffort) ? null : config.ReasoningEffort,
             },
             Sampling      = config.Sampling,
             Repl          = config.Repl,
@@ -178,6 +184,10 @@ public static class UserConfigStore
             Context       = config.Context,
             Memory        = config.Memory,
             Subagent      = config.Subagent,
+            Shell         = config.Shell,
+            Goal          = config.Goal,
+            Instructions  = config.Instructions,
+            Hooks         = config.Hooks,
         };
         File.WriteAllText(ConfigPath, JsonSerializer.Serialize(onDisk, JsonOptions));
     }
@@ -221,6 +231,22 @@ public static class UserConfigStore
 
         [JsonPropertyName("subagent")]
         public SubagentConfig? Subagent { get; set; }
+
+        [JsonPropertyName("shell")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ShellConfig? Shell { get; set; }
+
+        [JsonPropertyName("goal")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public GoalConfig? Goal { get; set; }
+
+        [JsonPropertyName("instructions")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public InstructionsConfig? Instructions { get; set; }
+
+        [JsonPropertyName("hooks")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public HooksConfig? Hooks { get; set; }
     }
 
     private sealed class ProviderSection
@@ -256,6 +282,10 @@ public static class UserConfigStore
         [JsonPropertyName("headers")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<string, string>? Headers { get; set; }
+
+        [JsonPropertyName("reasoningEffort")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? ReasoningEffort { get; set; }
     }
 
     // Mirrors the pre-sectioning flat file exactly. Used only to migrate an existing config on

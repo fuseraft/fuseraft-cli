@@ -98,6 +98,27 @@ public sealed class SubagentPluginExploreManyTests : IDisposable
         Assert.StartsWith("Give between 1 and 4", await plugin.ExploreManyAsync(["1", "2", "3", "4", "5"]));
     }
 
+    [Fact]
+    public async Task ConfiguredLimit_TakesThatManyQueries_AndSaysSoInTheDescription()
+    {
+        var plugin = new SubagentPlugin(new ScriptedClient(), explorerTools: [], maxParallelExplores: 6);
+
+        Assert.StartsWith("Give between 1 and 6", await plugin.ExploreManyAsync(["1", "2", "3", "4", "5", "6", "7"]));
+        var tool = plugin.GetFunctions().Single(f => f.Name == SubagentPlugin.ExploreManyToolName);
+        Assert.Contains("up to 6", tool.Description);
+        Assert.DoesNotContain("up to 4", tool.Description);
+    }
+
+    [Fact]
+    public async Task RunsSixAtOnce_WhenTheLimitAllows()
+    {
+        var plugin = new SubagentPlugin(new RendezvousClient(expected: 6), explorerTools: [], maxParallelExplores: 6);
+
+        var result = await plugin.ExploreManyAsync(["a", "b", "c", "d", "e", "f"]);
+
+        Assert.Contains("## Exploration 6", result);
+    }
+
     /// <summary>Answers each run with a report on its query, but only once every expected run is in flight.</summary>
     private sealed class RendezvousClient(int expected) : IChatClient
     {

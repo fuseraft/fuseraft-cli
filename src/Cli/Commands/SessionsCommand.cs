@@ -40,7 +40,7 @@ public sealed class SessionsSettings : CommandSettings
     public string? Show { get; set; }
 
     [CommandOption("--repl")]
-    [Description("List REPL chats instead of orchestration sessions.")]
+    [Description("Work on REPL chats instead of orchestration sessions: list them, or with --delete or --cleanup, delete them completely.")]
     public bool Repl { get; set; }
 
     [CommandOption("--export <id>")]
@@ -101,10 +101,32 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
 
         if (settings.Repl)
         {
-            if (settings.Prune || settings.Cleanup || settings.Delete is not null)
+            if (settings.Prune)
             {
-                AnsiConsole.MarkupLine("[red]✗ --repl only lists chats; it can't be combined with --prune, --cleanup, or --delete.[/]");
+                AnsiConsole.MarkupLine("[red]✗ --repl can't be combined with --prune; use --cleanup --older-than or --delete.[/]");
                 return 1;
+            }
+            if (settings.Delete is { } chatId)
+            {
+                if (!Repl.ReplChats.IsValidId(chatId))
+                {
+                    AnsiConsole.MarkupLine($"[red]✗ '{Markup.Escape(chatId)}' isn't a chat ID.[/]");
+                    return 1;
+                }
+                if (!await Repl.ReplChats.DeleteAsync(chatId))
+                {
+                    AnsiConsole.MarkupLine($"[yellow]No saved chat {Markup.Escape(chatId)}.[/]");
+                    return 1;
+                }
+                AnsiConsole.MarkupLine($"[green]✓ Deleted chat {Markup.Escape(chatId)}[/] [dim]with its log, tool output and unused images.[/]");
+                return 0;
+            }
+            if (settings.Cleanup)
+            {
+                var chatAge = ParseAge(settings.OlderThan);
+                var count = await Repl.ReplChats.DeleteOlderThanAsync(DateTime.UtcNow - chatAge);
+                AnsiConsole.MarkupLine($"[green]✓ Deleted {count} chat(s) unused for {FormatAge(chatAge)}.[/]");
+                return 0;
             }
             return await ListReplAsync(settings, cancellationToken);
         }

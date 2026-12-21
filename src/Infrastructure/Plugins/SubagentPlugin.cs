@@ -58,7 +58,8 @@ public sealed class SubagentPlugin(
     int delegateMaxToolCalls = 0,
     double exploreTimeoutMinutes = 0,
     double locateTimeoutMinutes = 0,
-    double delegateTimeoutMinutes = 0)
+    double delegateTimeoutMinutes = 0,
+    int maxParallelExplores = 0)
 {
     // Session-introspection tools (current session metadata, saved-session list, event/log
     // file reads) withheld from the REPL agent's own default tool set — they let a caller
@@ -185,8 +186,29 @@ public sealed class SubagentPlugin(
         return text;
     }
 
-    /// <summary>At most this many explorations run at once in <see cref="ExploreManyAsync"/>.</summary>
-    public const int MaxParallelExplores = 4;
+    /// <summary>Explorations <see cref="ExploreManyAsync"/> runs at once unless <c>subagent.maxParallelExplores</c> says otherwise.</summary>
+    public const int DefaultParallelExplores = 4;
+
+    /// <summary>The highest <c>subagent.maxParallelExplores</c> takes.</summary>
+    public const int MaxParallelExploresLimit = 128;
+
+    /// <summary>Tool name <see cref="ExploreManyAsync"/> is exposed under.</summary>
+    public const string ExploreManyToolName = "subagent_explore_many";
+
+    private readonly int _maxParallelExplores = maxParallelExplores > 0
+        ? Math.Min(maxParallelExplores, MaxParallelExploresLimit)
+        : DefaultParallelExplores;
+
+    /// <summary>The plugin's tools, with <c>subagent_explore_many</c> described with this session's limit.</summary>
+    public IReadOnlyList<AIFunction> GetFunctions() =>
+        [.. PluginRegistry.GetFunctionsFromObject(this).Select(f => f.Name == ExploreManyToolName && _maxParallelExplores != DefaultParallelExplores
+            ? new LimitDescribedFunction(f, f.Description.Replace($"up to {DefaultParallelExplores}", $"up to {_maxParallelExplores}", StringComparison.Ordinal))
+            : f)];
+
+    private sealed class LimitDescribedFunction(AIFunction inner, string description) : DelegatingAIFunction(inner)
+    {
+        public override string Description => description;
+    }
 
     private const string ParallelExploreNote = """
 
@@ -204,8 +226,8 @@ public sealed class SubagentPlugin(
         string format = "prose",
         CancellationToken cancellationToken = default)
     {
-        if (queries is not { Length: > 0 and <= MaxParallelExplores })
-            return $"Give between 1 and {MaxParallelExplores} queries; got {queries?.Length ?? 0}.";
+        if (queries is not { Length: > 0 } || queries.Length > _maxParallelExplores)
+            return $"Give between 1 and {_maxParallelExplores} queries; got {queries?.Length ?? 0}.";
 
         // Strictly read-only: the explorer set minus the tools that can mutate (shell_run). Prompts are
         // refused per branch (ApprovalScope), so parallel loops never stack y/N prompts or widen the sandbox.

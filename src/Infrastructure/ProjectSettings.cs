@@ -236,6 +236,7 @@ public sealed partial record ProjectSettings
         if (stdio && string.IsNullOrWhiteSpace(server.Command)) return $"{server.Name}: a stdio server needs a command.";
         if (!stdio && (!Uri.TryCreate(server.Url, UriKind.Absolute, out var url) || url.Scheme is not ("https" or "http")))
             return $"{server.Name}: an http server needs an http or https url.";
+        if (server.LimitProblem() is { } limitProblem) return limitProblem;
         if (server.OAuth?.ClientSecret is not null)
             return $"{server.Name}: oauth.clientSecret can't be in a project file, which is committed.";
         string?[] values = [server.Command, server.Url, server.WorkingDirectory, .. server.Args, .. server.Env.Values, .. server.Headers.Values];

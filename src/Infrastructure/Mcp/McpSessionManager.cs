@@ -34,6 +34,7 @@ public sealed class McpSessionManager : IAsyncDisposable
     // What each stdio server has written to stderr lately — where servers put their logs, which would
     // otherwise be lost, though their errors often point to them.
     private readonly Dictionary<string, Queue<string>> _stderr = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyList<string>> _unknownTools = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>How many of a server's latest stderr lines are kept.</summary>
     public const int KeptStderrLines = 200;
@@ -64,18 +65,26 @@ public sealed class McpSessionManager : IAsyncDisposable
             if (string.IsNullOrWhiteSpace(server.Name))
                 throw new InvalidOperationException(
                     "Each MCP server entry must have a non-empty Name.");
+            if (!server.IsEnabled)
+            {
+                // Registered empty, so an agent that lists it still builds.
+                registry.RegisterAIFunctions(server.Name, []);
+                _logger?.LogWarning("MCP server '{Name}' is turned off (enabled: false); agents that list it run without its tools.", server.Name);
+                continue;
+            }
 
             _logger?.LogInformation("Connecting to MCP server '{Name}' via {Transport}…",
                 server.Name, server.Transport);
 
             var client = await ConnectAsync(server, cancellationToken);
             _clients[server.Name] = client;
+            _configs[server.Name] = server;
 
             var tools = await client.ListToolsAsync(cancellationToken: cancellationToken);
+            var aiFunctions = Offer(server, tools);
             _logger?.LogInformation("MCP server '{Name}' registered {Count} tool(s).",
-                server.Name, tools.Count);
+                server.Name, aiFunctions.Count);
 
-            var aiFunctions = tools.Cast<AIFunction>().ToList();
             registry.RegisterAIFunctions(server.Name, aiFunctions);
         }
     }
@@ -102,10 +111,53 @@ public sealed class McpSessionManager : IAsyncDisposable
         _configs[server.Name] = server;
 
         var tools = await client.ListToolsAsync(cancellationToken: cancellationToken);
+        var offered = Offer(server, tools);
         _logger?.LogInformation("MCP server '{Name}' registered {Count} tool(s).",
-            server.Name, tools.Count);
+            server.Name, offered.Count);
 
-        return (client, tools.Cast<AIFunction>().ToList());
+        return (client, offered);
+    }
+
+    /// <summary>The names in a connected server's tool lists that it has no tool for, so a typo can be pointed out.</summary>
+    public IReadOnlyList<string> UnknownToolNames(string name) => _unknownTools.GetValueOrDefault(name) ?? [];
+
+    private List<AIFunction> Offer(McpServerConfig server, IList<McpClientTool> tools)
+    {
+        var unknown = UnknownToolNames(server, tools);
+        _unknownTools[server.Name] = unknown;
+        if (unknown.Count > 0)
+            _logger?.LogWarning("MCP server '{Name}' has no tool named {Tools}, which its tool lists name.", server.Name, string.Join(", ", unknown));
+        return Offered(server, tools);
+    }
+
+    /// <summary>The tools <paramref name="server"/>'s tool lists let through, each held to its tool timeout.</summary>
+    public static List<AIFunction> Offered(McpServerConfig server, IEnumerable<AIFunction> tools) =>
+        [.. tools.Where(t => server.Offers(t.Name))
+                 .Select(t => server.ToolTimeoutSeconds is { } seconds ? new TimedTool(t, server.Name, TimeSpan.FromSeconds(seconds)) : t)];
+
+    /// <summary>The names in <paramref name="server"/>'s tool lists that none of its <paramref name="tools"/> has.</summary>
+    public static IReadOnlyList<string> UnknownToolNames(McpServerConfig server, IEnumerable<AIFunction> tools)
+    {
+        var names = tools.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. (server.EnabledTools ?? []).Concat(server.DisabledTools ?? []).Where(n => !names.Contains(n)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private sealed class TimedTool(AIFunction inner, string server, TimeSpan limit) : DelegatingAIFunction(inner)
+    {
+        protected override async ValueTask<object?> InvokeCoreAsync(AIFunctionArguments arguments, CancellationToken cancellationToken)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(limit);
+            try
+            {
+                return await base.InvokeCoreAsync(arguments, timeout.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return $"[ERROR] MCP tool '{Name}' on '{server}' didn't answer within {limit.TotalSeconds:0} s (its toolTimeoutSeconds), so it was abandoned. " +
+                       "Don't retry it with the same input; try something smaller or tell the user.";
+            }
+        }
     }
 
     /// <summary>
@@ -188,6 +240,9 @@ public sealed class McpSessionManager : IAsyncDisposable
 
     private async Task<McpClient> ConnectAsync(McpServerConfig server, CancellationToken ct)
     {
+        if (server.LimitProblem() is { } limitProblem)
+            throw new InvalidOperationException(limitProblem);
+        var startup = server.StartupTimeoutSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : (TimeSpan?)null;
         if (server.Transport.Equals("http", StringComparison.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(server.Url))
@@ -227,6 +282,8 @@ public sealed class McpSessionManager : IAsyncDisposable
                 // connection would otherwise fail with a spurious timeout before the user finishes.
                 clientOptions.InitializationTimeout = TimeSpan.FromMinutes(5);
             }
+            if (startup is { } httpStartup && (server.OAuth is null || httpStartup > clientOptions.InitializationTimeout))
+                clientOptions.InitializationTimeout = httpStartup;
 
             // The SDK's own HttpClient follows redirects with the configured headers attached; this
             // one drops them when a redirect leaves the configured origin.
@@ -256,6 +313,7 @@ public sealed class McpSessionManager : IAsyncDisposable
             };
             var transport     = new StdioClientTransport(options, _loggerFactory);
             var clientOptions = new McpClientOptions();
+            if (startup is { } stdioStartup) clientOptions.InitializationTimeout = stdioStartup;
             // A server that exits as it starts can deadlock the SDK's first write to its stdin: .NET's
             // SafePipeHandle.CreatePipeSocket waits on itself when the pipe is closed during that write,
             // synchronously, before any await. Run on the thread pool, the connect can't freeze the caller,

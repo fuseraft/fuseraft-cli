@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace fuseraft.Core.Models.Config;
 
 /// <summary>
@@ -74,6 +76,44 @@ public record McpServerConfig
     /// that don't require OAuth, or that use a static <see cref="Headers"/> token instead.
     /// </summary>
     public McpOAuthConfig? OAuth { get; init; }
+
+    /// <summary>False keeps the server configured without starting it or offering its tools; unset means on.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Enabled { get; init; }
+
+    /// <summary>When set, only these of the server's tools are offered, by the server's own names.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? EnabledTools { get; init; }
+
+    /// <summary>The server's tools that are never offered, by the server's own names.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? DisabledTools { get; init; }
+
+    /// <summary>Seconds the server gets to start and answer the handshake; unset uses the default of 60 (5 minutes for an OAuth login).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? StartupTimeoutSeconds { get; init; }
+
+    /// <summary>Seconds one tool call may take before it's abandoned with an error; unset means no limit.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ToolTimeoutSeconds { get; init; }
+
+    /// <summary>Longest <see cref="StartupTimeoutSeconds"/> or <see cref="ToolTimeoutSeconds"/> allowed.</summary>
+    public const int MaxTimeoutSeconds = 3600;
+
+    /// <summary>Whether the server is started; only an explicit <c>enabled: false</c> turns it off.</summary>
+    [JsonIgnore]
+    public bool IsEnabled => Enabled != false;
+
+    /// <summary>Whether the server's tool named <paramref name="tool"/> is offered under the tool lists.</summary>
+    public bool Offers(string tool) =>
+        (EnabledTools is null || EnabledTools.Contains(tool, StringComparer.OrdinalIgnoreCase))
+        && DisabledTools?.Contains(tool, StringComparer.OrdinalIgnoreCase) != true;
+
+    /// <summary>What's wrong with this server's limits, or null.</summary>
+    public string? LimitProblem() =>
+        StartupTimeoutSeconds is < 1 or > MaxTimeoutSeconds ? $"MCP server '{Name}': startupTimeoutSeconds must be from 1 to {MaxTimeoutSeconds}."
+        : ToolTimeoutSeconds is < 1 or > MaxTimeoutSeconds ? $"MCP server '{Name}': toolTimeoutSeconds must be from 1 to {MaxTimeoutSeconds}."
+        : null;
 }
 
 /// <summary>

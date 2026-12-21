@@ -294,6 +294,42 @@
               }
             },
             "additionalProperties": false
+          },
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "enabledTools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "disabledTools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "startupTimeoutSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "toolTimeoutSeconds": {
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "additionalProperties": false

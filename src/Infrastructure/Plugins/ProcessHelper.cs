@@ -31,6 +31,25 @@ internal static class ProcessHelper
     /// <summary>Raised by <see cref="KillRunning"/> before it kills anything.</summary>
     internal static event Action? KillingRunning;
 
+    private static readonly AsyncLocal<Action<IDictionary<string, string?>>?> EnvironmentShape = new();
+
+    /// <summary>Has every process this async flow starts have its environment shaped by <paramref name="shape"/>, until disposed.</summary>
+    internal static IDisposable ShapeEnvironment(Action<IDictionary<string, string?>>? shape)
+    {
+        var previous = EnvironmentShape.Value;
+        EnvironmentShape.Value = shape;
+        return new RestoreShape(previous);
+    }
+
+    private sealed class RestoreShape(Action<IDictionary<string, string?>>? previous) : IDisposable
+    {
+        public void Dispose() => EnvironmentShape.Value = previous;
+    }
+
+    // Runs before PreferUtf8 and any variables the caller adds, which the shape mustn't take away.
+    internal static void ApplyEnvironmentShape(System.Diagnostics.ProcessStartInfo startInfo) =>
+        EnvironmentShape.Value?.Invoke(startInfo.Environment);
+
     private static readonly System.Text.Encoding Utf8NoBom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>
@@ -108,6 +127,7 @@ internal static class ProcessHelper
             startInfo.Arguments = arguments ?? string.Empty;
         }
 
+        ApplyEnvironmentShape(startInfo);
         PreferUtf8(startInfo);
 
         using var process = new System.Diagnostics.Process { StartInfo = startInfo };

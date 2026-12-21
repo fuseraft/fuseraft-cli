@@ -190,6 +190,9 @@ public sealed record ReplSessionSnapshot
         return results;
     }
 
+    /// <summary>Where the chat <paramref name="sessionId"/> is saved.</summary>
+    public static string PathFor(string sessionId) => SnapshotPath(sessionId);
+
     private static string SnapshotPath(string sessionId) =>
         Path.Combine(FuseraftPaths.GlobalReplSessions, $"repl-{sessionId}.json");
 }

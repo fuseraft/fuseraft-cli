@@ -400,6 +400,25 @@ In the terminal the question shows as a picker: move with ↑/↓ and press Ente
 
 ---
 
+## Settings
+
+*Added in v1.52.0.* Lets the model read and change your global settings (`~/.fuseraft/settings.json`) when you ask in plain words: "use the light theme, give /explore 40 rounds and turn off auto-titles". It takes the same keys and values as [`fuseraft settings set`](cli-reference.md#fuseraft-settings), checked the same way. REPL only; never given to subagents, and not offered when stdin is piped, where no one can approve.
+
+Hooks (`hooks`) can't be set this way: they run programs, so only you set them, by editing the file. Every change needs your approval, even with `/hitl off` or `--yolo`, because it lasts beyond the chat. The prompt lists each key with its old and new value, and marks the ones that loosen a protection or change where requests go (`repl.yolo`, `repl.approvalPolicy`, `repl.sandbox`, `provider.endpoint`, headers, `telemetry.otlpEndpoint`, …). There's no "always" answer. API keys can't be set this way, and a header's value is never shown to the model.
+
+Settings the chat reads as it goes (compaction, turn limits, `repl.contextBudget`, `repl.autoTitle`, `memory.*`, `goal.*`) apply at once. So do a saved MCP server's `mcp.<server>.*` keys ("turn off my github MCP server", "hide its delete_repo tool"): the server is reconnected, or stopped, and its tools change from the next turn. Turning a server on or offering more of its tools is marked in the prompt; turning one off or hiding a tool isn't. The rest (provider, theme, sandbox, subagent settings, plugins, …) apply the next time fuseraft starts, and the tool tells the model which is which.
+
+With `scope: project`, both tools work on the project's `.fuseraft/settings.json` in the folder the chat started in instead, with the same keys and rules as [`fuseraft settings set --project`](repl.md#project-settings). The prompt names the project file and marks the keys that wait for approval of the file. Approving an edit to a file you'd already approved, or one that needed no approval, keeps it approved, as your own `settings set --project` does. An edit to a file you haven't approved leaves it unapproved until you run `fuseraft settings trust`. In your home folder there's no project scope, because there the project file is your global one.
+
+Four project keys also apply to the running chat, from its next turn: `repl.safeMode` turned on (unless the chat started with `--yolo`), tools newly added to `repl.disabledTools`, `repl.maxTurnInputTokens`, and `memory.model` once the file is approved. Turning project safe mode off, or taking a tool off `repl.disabledTools`, leaves the current chat as it is: `/safe-mode off` and `/tools enable` are still yours to run. The rest (`provider.modelId`, headers, `repl.sandbox`, the `security.*` deny lists, `repl.approvalPolicy`, `repl.plugins`, `subagent.model`) apply the next time fuseraft starts in the folder, because they're fixed when the chat's tools and connection are set up, and a half-applied deny list would be worse than one that clearly waits. The tool tells the model which keys applied.
+
+| Function | Parameters | Description |
+|----------|-----------|-------------|
+| `settings_list` | `filter`, `scope` (both optional) | Each setting with its current value, default, allowed values and description. |
+| `settings_set` | `changesJson`, `scope` (`global` by default, or `project`) | A JSON object of key to value, e.g. `{"repl.theme":"light"}`; `""` resets a key. Every key is checked before you're asked. If any is wrong, nothing is saved. |
+
+---
+
 ## Compaction
 
 Lets an agent request a history compaction flush on demand — the same path as the automatic
@@ -456,7 +475,7 @@ tools: [Subagent]
 | Tool | Parameters | Description |
 |------|-----------|-------------|
 | `subagent_explore` | `query`, `format` | Multi-hop exploration. Returns a prose summary (≤600 words) or a bulleted file list depending on `format`. Up to 20 rounds by default. |
-| `subagent_explore_many` | `queries`, `format` | Runs up to 4 explorations **at the same time**, one per query, and returns every report in order. Strictly read-only (no `shell_run`), and anything that would need a HITL approval — including a sandbox-escape grant — is refused instead of asked, so parallel runs never stack prompts or widen the sandbox. Their `subagent_*` events carry `run` and `label` (`explore 1`, `explore 2`, …). |
+| `subagent_explore_many` | `queries`, `format` | Runs up to 4 explorations **at the same time** (`subagent.maxParallelExplores` sets the number in the REPL, 1–128), one per query, and returns every report in order. Strictly read-only (no `shell_run`), and anything that would need a HITL approval — including a sandbox-escape grant — is refused instead of asked, so parallel runs never stack prompts or widen the sandbox. Their `subagent_*` events carry `run` and `label` (`explore 1`, `explore 2`, …). |
 | `subagent_locate` | `target` | Single-target lookup. Finds where a symbol, type, method, interface, or file is defined. Returns `path:line — description`. Capped at 5 rounds and 512 output tokens — much cheaper than explore for targeted lookups. |
 
 **`format` values for `subagent_explore`:**
