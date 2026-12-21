@@ -134,7 +134,9 @@ public sealed class ReplGoalSettingsTests : IDisposable
         var ctx = NewContext(new ScriptedClient([], []));
         Assert.Same(ctx.Client, ReplCommands.JudgeClient(ctx));
 
-        ctx.UserCfg = new UserConfig { Goal = new GoalConfig { JudgeModel = "claude-haiku-4-5" } };
+        // A local connection the judge inherits, so no API key is needed wherever the test runs.
+        ctx.ModelConfig = new() { ModelId = "test-model", Provider = "ollama", Endpoint = "http://127.0.0.1:11434" };
+        ctx.UserCfg = new UserConfig { Goal = new GoalConfig { JudgeModel = "llama3.2" } };
         Assert.NotSame(ctx.Client, ReplCommands.JudgeClient(ctx));
     }
 }
