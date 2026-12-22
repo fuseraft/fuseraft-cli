@@ -48,6 +48,8 @@ Read, write, and navigate the local filesystem.
 
 Execute shell commands and scripts.
 
+Commands never reach fuseraft's terminal. Their input is closed, and on Linux each runs in a session of its own, so a program that asks on the terminal itself (ssh asking to trust a host, git or sudo asking for a password) fails at once instead of drawing over the REPL and waiting. Git is told not to prompt on every platform (`GIT_TERMINAL_PROMPT=0`, unless you've set it). Added in v1.53.0.
+
 | Function | Parameters | Description |
 |----------|-----------|-------------|
 | `shell_run` | `command`, `workingDirectory` (optional), `timeoutSeconds` (default 60), `quiet` (default false), `shell` (optional, Windows) | Run a shell command. Supports pipes, redirects, and chained commands. Captures stdout, stderr, and exit code. Pass `quiet: true` to get `OK` back on success instead of full output (e.g. scaffolding, `dotnet restore`, environment setup) — full output and exit code are still returned on failure regardless of `quiet`. |
@@ -83,6 +85,8 @@ The system prompt tells the model about `shell` on Windows.
 ## Git
 
 Read and write a Git repository.
+
+**GitHub sign-in.** When the [GitHub CLI](https://cli.github.com) is logged in to github.com, git commands that the Git and Shell tools run use its login for `https://github.com` remotes (`gh auth git-credential`), in place of any other credential helper for github.com. It's passed to git in the command's environment, so your git config isn't changed, and the token goes from `gh` to git without passing through fuseraft. A push or pull that's still refused for credentials says what to check. Set `FUSERAFT_GH_CREDENTIALS=0` to turn this off. Added in v1.53.0.
 
 **Read operations**
 
@@ -196,7 +200,7 @@ Search file contents and locate symbols. Files protected by a [FileSystem deny r
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
-| `search_content` | `query`, `directory` (default `"."`), `filePattern` (default `"*"`), `maxResults` (default 100), `caseSensitive` (default false) | Search file contents by regex or plain text (like grep). |
+| `search_content` | `query`, `directory` (default `"."`), `filePattern` (default `"*"`), `maxResults` (default 100), `caseSensitive` (default false) | Search file contents by regex or plain text (like grep). `filePattern` takes `*` and `?`, braces (`*.{cs,md}`) and a comma list (`*.cs,*.md`), searched in every folder below. A filter that matches no file says so, rather than reporting no matches. |
 | `search_symbol` | `symbol`, `directory` (default `"."`), `extension` (default `""`), `maxResults` (default 50) | Find symbol definitions (class, function, interface, variable, etc.) using language-agnostic patterns. Results are automatically recorded as `SymbolDefinition` nodes in the evidence graph when `EvidenceStore` is configured. |
 | `search_callers` | `symbol`, `directory` (default `"."`), `extension` (default `""`), `maxResults` (default 100) | Find call sites and usages of a symbol: invocations, constructor calls, type annotations, and inheritance declarations. Excludes definition lines so results contain only references. Results are automatically recorded as `SymbolReference` nodes in the evidence graph when `EvidenceStore` is configured; `TargetFile` is resolved from any existing `SymbolDefinition` nodes for the same symbol. |
 

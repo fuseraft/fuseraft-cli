@@ -375,4 +375,17 @@ public sealed class GitPluginTests : IDisposable
 
         Assert.DoesNotContain("[DENIED]", result);
     }
+
+    [Theory]
+    [InlineData("remote: Invalid username or token. Password authentication is not supported for Git operations.", "HTTPS credentials")]
+    [InlineData("fatal: could not read Username for 'https://github.com': terminal prompts disabled", "gh auth status")]
+    [InlineData("Host key verification failed.\nfatal: Could not read from remote repository.", "known_hosts")]
+    [InlineData("! [rejected] main -> main (fetch first)", null)]
+    public void A_push_refused_for_credentials_says_what_to_do(string stderr, string? hint)
+    {
+        var failed = GitPlugin.AuthHint(new ProcessResult("", stderr, 128));
+        if (hint is null) Assert.Equal("", failed);
+        else Assert.Contains(hint, failed);
+        Assert.Equal("", GitPlugin.AuthHint(new ProcessResult("", stderr, 0)));
+    }
 }

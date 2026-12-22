@@ -357,7 +357,25 @@ public sealed class GitPlugin
         if (!string.IsNullOrWhiteSpace(remote)) args.Add(remote);
         if (!string.IsNullOrWhiteSpace(branch)) args.Add(branch);
         var result = await ProcessHelper.RunAsync("git", args, resolved, timeoutSeconds: 120);
-        return result.ToPluginOutput();
+        return result.ToPluginOutput() + AuthHint(result);
+    }
+
+    /// <summary>What to do about a push or pull the remote refused for credentials, which git's own message doesn't say.</summary>
+    internal static string AuthHint(ProcessResult result)
+    {
+        if (result.Succeeded) return "";
+        var text = result.Stderr + "\n" + result.Stdout;
+        string[] https = ["Invalid username or token", "Authentication failed", "could not read Username", "terminal prompts disabled",
+                          "Password authentication is not supported"];
+        string[] ssh = ["Host key verification failed", "Permission denied (publickey"];
+        if (https.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase)))
+            return "\n[HINT] The remote refused git's HTTPS credentials. For github.com, a logged-in GitHub CLI is used when there is one: " +
+                   "check `gh auth status`, and ask the user to run `gh auth login` if it isn't logged in. Don't retry with other credentials or " +
+                   "another protocol on your own; nobody can answer a prompt here.";
+        if (ssh.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase)))
+            return "\n[HINT] SSH couldn't authenticate: the host isn't trusted yet (known_hosts) or no key is accepted. Nobody can answer " +
+                   "ssh's questions here, so ask the user to connect once themselves (`ssh -T git@github.com`), or use the HTTPS remote.";
+        return "";
     }
 
     [Description("Pull changes from a remote.")]
@@ -376,7 +394,7 @@ public sealed class GitPlugin
         if (!string.IsNullOrWhiteSpace(remote)) args.Add(remote);
         if (!string.IsNullOrWhiteSpace(branch)) args.Add(branch);
         var result = await ProcessHelper.RunAsync("git", args, resolved, timeoutSeconds: 120);
-        return result.ToPluginOutput();
+        return result.ToPluginOutput() + AuthHint(result);
     }
 
     [Description("Stash working-tree changes.")]

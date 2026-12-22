@@ -327,4 +327,54 @@ public class SearchPluginTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData("*.cs", new[] { "*.cs" })]
+    [InlineData("*.{cs,md}", new[] { "*.cs", "*.md" })]
+    [InlineData("*.cs, *.md", new[] { "*.cs", "*.md" })]
+    [InlineData("**/*.{cs,md,txt}", new[] { "*.cs", "*.md", "*.txt" })]
+    [InlineData("{src,test}*.{a,b}", new[] { "src*.a", "src*.b", "test*.a", "test*.b" })]
+    [InlineData("*.{cs", new[] { "*.{cs" })]
+    [InlineData("", new[] { "*" })]
+    [InlineData("**", new[] { "*" })]
+    public void ExpandFilePattern_TurnsBracesAndCommasIntoPatterns(string filter, string[] expected) =>
+        Assert.Equal(expected, SearchPlugin.ExpandFilePattern(filter));
+
+    [Fact]
+    public void SearchContent_BraceFilter_FindsMatchesInEveryListedExtension()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "src"));
+            File.WriteAllText(Path.Combine(dir, "src", "Prompt.cs"), "// already specific enough to act on directly\n");
+            File.WriteAllText(Path.Combine(dir, "README.md"), "already specific enough to act on directly\n");
+            File.WriteAllText(Path.Combine(dir, "notes.txt"), "already specific enough to act on directly\n");
+
+            var result = new SearchPlugin().SearchContent("already specific enough", dir, filePattern: "*.{cs,md}");
+
+            Assert.Contains("2 match(es) in 2 file(s)", result);
+            Assert.Contains("Prompt.cs", result);
+            Assert.DoesNotContain("notes.txt", result);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void SearchContent_AFilterThatMatchesNoFile_SaysSoInsteadOfNoMatches()
+    {
+        var dir = CreateTempDir();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "a.cs"), "needle\n");
+
+            var noFiles = new SearchPlugin().SearchContent("needle", dir, filePattern: "*.py");
+            var noMatch = new SearchPlugin().SearchContent("haystack", dir, filePattern: "*.cs");
+
+            Assert.Contains("match the file filter '*.py'", noFiles);
+            Assert.DoesNotContain("No matches found", noFiles);
+            Assert.Contains("No matches found", noMatch);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }

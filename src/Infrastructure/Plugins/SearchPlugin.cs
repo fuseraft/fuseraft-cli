@@ -141,8 +141,59 @@ public sealed class SearchPlugin
         if (!Directory.Exists(resolved))
             return null;
 
-        return Directory.EnumerateFiles(resolved, filePattern, SearchOption.AllDirectories)
-            .Where(f => !IsSkipped(f, resolved) && !LeadsSomewhereForbidden(f, includedRoots, realDirs));
+        var patterns = ExpandFilePattern(filePattern);
+        var files = patterns.Count == 1
+            ? Directory.EnumerateFiles(resolved, patterns[0], SearchOption.AllDirectories)
+            : patterns.SelectMany(p => Directory.EnumerateFiles(resolved, p, SearchOption.AllDirectories)).Distinct(StringComparer.Ordinal);
+        return files.Where(f => !IsSkipped(f, resolved) && !LeadsSomewhereForbidden(f, includedRoots, realDirs));
+    }
+
+    /// <summary>
+    /// The patterns a file filter stands for. <c>Directory.EnumerateFiles</c> knows only <c>*</c> and <c>?</c>, so
+    /// <c>*.{cs,md}</c> would match a file literally named that, which is no file: braces and commas
+    /// (<c>*.cs,*.md</c>) become one pattern each, and a leading <c>**/</c> is dropped, since every search is recursive.
+    /// </summary>
+    internal static IReadOnlyList<string> ExpandFilePattern(string filePattern)
+    {
+        var result = new List<string>();
+        foreach (var part in SplitTopLevel(string.IsNullOrWhiteSpace(filePattern) ? "*" : filePattern.Trim()))
+            Expand(part.Trim());
+        return result.Count == 0 ? ["*"] : result.Distinct(StringComparer.Ordinal).ToList();
+
+        void Expand(string pattern)
+        {
+            while (pattern.StartsWith("**/", StringComparison.Ordinal) || pattern.StartsWith("**\\", StringComparison.Ordinal)) pattern = pattern[3..];
+            if (pattern.Length == 0) return;
+            var open = pattern.IndexOf('{');
+            var close = open < 0 ? -1 : MatchingBrace(pattern, open);
+            if (close < 0)
+            {
+                result.Add(pattern == "**" ? "*" : pattern);
+                return;
+            }
+            foreach (var choice in SplitTopLevel(pattern[(open + 1)..close]))
+                Expand(pattern[..open] + choice + pattern[(close + 1)..]);
+        }
+
+        static int MatchingBrace(string s, int open)
+        {
+            for (int i = open + 1, depth = 1; i < s.Length; i++)
+                if (s[i] == '{') depth++;
+                else if (s[i] == '}' && --depth == 0) return i;
+            return -1;
+        }
+
+        static IEnumerable<string> SplitTopLevel(string s)
+        {
+            var start = 0;
+            for (int i = 0, depth = 0; i < s.Length; i++)
+            {
+                if (s[i] == '{') depth++;
+                else if (s[i] == '}') depth--;
+                else if (s[i] == ',' && depth == 0) { yield return s[start..i]; start = i + 1; }
+            }
+            yield return s[start..];
+        }
     }
 
     // Content search
@@ -151,7 +202,7 @@ public sealed class SearchPlugin
     public string SearchContent(
         [Description("Text or regex to search for.")] string query,
         [Description("Root directory, or a single file.")] string directory = ".",
-        [Description("File filter, e.g. '*.cs'.")] string filePattern = "*",
+        [Description("File filter, e.g. '*.cs', '*.{cs,md}' or '*.cs,*.md'.")] string filePattern = "*",
         [Description("Max matching lines.")] int maxResults = 100,
         [Description("Case-sensitive search.")] bool caseSensitive = false)
     {
@@ -186,10 +237,12 @@ public sealed class SearchPlugin
         int totalMatches = 0;
         int filesWithMatches = 0;
         int skippedFiles = 0;
+        int searchedFiles = 0;
 
         foreach (var file in targets)
         {
             if (totalMatches >= scanLimit) break;
+            searchedFiles++;
 
             if (!TryReadLines(file, out var lines)) { skippedFiles++; continue; }  // skip unreadable/binary files
 
@@ -220,6 +273,10 @@ public sealed class SearchPlugin
                     full.AppendLine(match.Text);
             }
         }
+
+        if (searchedFiles == 0 && ExpandFilePattern(filePattern) is not ["*"])
+            return PluginResult.Info($"No files under {resolved} match the file filter '{filePattern}', so nothing was searched. " +
+                                     "Use '*' for every file, or a filter such as '*.cs', '*.{cs,md}' or '*.cs,*.md'.");
 
         if (totalMatches == 0)
         {
