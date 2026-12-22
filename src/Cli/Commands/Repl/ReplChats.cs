@@ -5,7 +5,7 @@ using fuseraft.Core.Models.Session;
 
 namespace fuseraft.Cli.Commands.Repl;
 
-/// <summary>Deletes what a saved REPL chat leaves on disk: its snapshot, session folder, event log, and images no other chat uses.</summary>
+/// <summary>Deletes what a saved REPL chat leaves on disk: its snapshot, session folder, event log, reasoning, and images no other chat uses.</summary>
 internal static partial class ReplChats
 {
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
@@ -45,15 +45,22 @@ internal static partial class ReplChats
             var id = Path.GetFileNameWithoutExtension(log);
             if (id != keep && !File.Exists(ReplSessionSnapshot.PathFor(id))) TryDelete(log);
         }
+        // So does reasoning whose snapshot is gone.
+        if (Directory.Exists(ReplReasoningStore.Root))
+            foreach (var file in Directory.EnumerateFiles(ReplReasoningStore.Root, "repl-*.jsonl").Where(f => File.GetLastWriteTimeUtc(f) < cutoff))
+            {
+                var id = Path.GetFileNameWithoutExtension(file)["repl-".Length..];
+                if (id != keep && !File.Exists(ReplSessionSnapshot.PathFor(id))) ReplReasoningStore.Delete(id);
+            }
         if (deleted > 0) SweepImages();
         return deleted;
     }
 
-    /// <summary>Deletes a chat's session folder and event log, leaving its snapshot; true when there was anything to delete.</summary>
+    /// <summary>Deletes a chat's session folder, event log and reasoning, leaving its snapshot; true when there was anything to delete.</summary>
     public static bool DeleteFiles(string sessionId, string? cwd)
     {
         if (!IsValidId(sessionId)) return false;
-        var any = false;
+        var any = ReplReasoningStore.Delete(sessionId);
         var slugs = cwd is not null ? [FuseraftPaths.ProjectSlug(cwd)] : ProjectSlugs();
         foreach (var slug in slugs)
         {

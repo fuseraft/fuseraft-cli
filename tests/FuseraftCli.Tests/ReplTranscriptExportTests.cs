@@ -1,4 +1,5 @@
 using fuseraft.Cli.Commands.Repl;
+using fuseraft.Core.Models.Session;
 using Microsoft.Extensions.AI;
 
 namespace FuseraftCli.Tests;
@@ -166,5 +167,33 @@ public sealed class ReplTranscriptExportTests
     {
         Assert.StartsWith("# Check VLC plays H.264\n", ReplTranscriptExport.Render([], "m", "id", "/w", Saved, "Check VLC\nplays H.264").ReplaceLineEndings("\n"));
         Assert.StartsWith("# fuseraft REPL transcript\n", ReplTranscriptExport.Render([], "m", "id", "/w", Saved, "  ").ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void Reasoning_in_the_history_is_quoted_before_the_reply_it_led_to()
+    {
+        var md = Render(
+            new(ChatRole.User, "why?"),
+            new(ChatRole.Assistant, [new TextReasoningContent("First, think.\nThen answer."), new TextContent("Because.")])).ReplaceLineEndings("\n");
+
+        Assert.Contains("## Assistant\n\n_Reasoning:_\n\n> First, think.\n> Then answer.\n\nBecause.", md);
+    }
+
+    [Fact]
+    public void Kept_reasoning_reaches_a_resumed_chat_by_its_anchor()
+    {
+        var call = Call("c1", "shell_run", "Looking.");
+        var reply = new ChatMessage(ChatRole.Assistant, "Done.");
+        var kept = new Dictionary<string, ReplReasoningEntry>
+        {
+            [ReplReasoningStore.AnchorOf(call)!]  = new() { Anchor = "call:c1", Text = "Need a shell." },
+            [ReplReasoningStore.AnchorOf(reply)!] = new() { Anchor = "x", Redacted = true },
+        };
+
+        var md = ReplTranscriptExport.Render([new(ChatRole.User, "go"), call, Result("c1", "ok"), reply], "m", "s", "/w", Saved, reasoning: kept)
+            .ReplaceLineEndings("\n");
+
+        Assert.Contains("_Reasoning:_\n\n> Need a shell.\n\nLooking.", md);
+        Assert.Contains("_Reasoning: redacted by the provider._\n\nDone.", md);
     }
 }

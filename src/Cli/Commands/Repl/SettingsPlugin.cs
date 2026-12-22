@@ -26,7 +26,7 @@ public sealed class SettingsPlugin(
         "repl.contextBudget", "repl.autoTitle", "repl.autoCompact", "repl.autoCompactThreshold", "repl.compactPreserveTailRatio",
         "repl.maxConsecutiveToolFailures", "repl.maxStreamRetries", "repl.maxTodoNudges", "repl.maxTurnInputTokens",
         "repl.resumeReplayTurns", "memory.model", "memory.provider", "memory.endpoint", "memory.apiKeyEnvVar",
-        "repl.showReasoning", "goal.maxIterations", "goal.maxTokenBudget", "goal.judgeModel",
+        "repl.showReasoning", "repl.persistReasoning", "goal.maxIterations", "goal.maxTokenBudget", "goal.judgeModel",
     };
 
     // Loosen a protection, or change where requests, keys or traces go: the approval prompt says so.

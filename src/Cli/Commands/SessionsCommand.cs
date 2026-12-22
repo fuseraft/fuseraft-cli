@@ -118,7 +118,7 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
                     AnsiConsole.MarkupLine($"[yellow]No saved chat {Markup.Escape(chatId)}.[/]");
                     return 1;
                 }
-                AnsiConsole.MarkupLine($"[green]✓ Deleted chat {Markup.Escape(chatId)}[/] [dim]with its log, tool output and unused images.[/]");
+                AnsiConsole.MarkupLine($"[green]✓ Deleted chat {Markup.Escape(chatId)}[/] [dim]with its log, tool output, reasoning and unused images.[/]");
                 return 0;
             }
             if (settings.Cleanup)
@@ -326,7 +326,7 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             return 1;
         }
         var markdown = Repl.ReplTranscriptExport.Render(chat.RestoreHistory(), chat.ModelId, chat.SessionId, chat.Cwd, DateTimeOffset.Now,
-            chat.Title ?? chat.AutoTitle);
+            chat.Title ?? chat.AutoTitle, ReplReasoningStore.Load(chat.SessionId));
         if (output is not null)
         {
             Repl.ReplTranscriptExport.Save(output, markdown);

@@ -7,13 +7,15 @@ description: "REPL sessions (fuseraft repl) are automatically saved after every 
 
 REPL sessions (`fuseraft repl`) are automatically saved after every user turn to `~/.fuseraft/repl-sessions/repl-<id>.json`. No configuration is needed — every session is resumable by default.
 
-**What a chat leaves on disk, and how to get rid of it** (*added in v1.52.0*). Besides that snapshot, a chat writes an event log with every message and tool result (`~/.fuseraft/logs/<project>/repl_events/<id>.jsonl`) and a folder of tool output and undo copies (`~/.fuseraft/sessions/<project>/<id>/`). These hold whatever the chat read, so three settings control how long they stay:
+**What a chat leaves on disk, and how to get rid of it** (*added in v1.52.0*). Besides that snapshot, a chat writes an event log with every message and tool result (`~/.fuseraft/logs/<project>/repl_events/<id>.jsonl`) a folder of tool output and undo copies (`~/.fuseraft/sessions/<project>/<id>/`), and the model's reasoning (`~/.fuseraft/repl-sessions/reasoning/repl-<id>.jsonl`, *added in v1.53.0*). These hold whatever the chat read, so three settings control how long they stay:
 
-- `fuseraft sessions --repl --delete <id>` deletes one chat completely: snapshot, log, folder, and any image no other chat uses.
+- `fuseraft sessions --repl --delete <id>` deletes one chat completely: snapshot, log, folder, reasoning, and any image no other chat uses.
 - `repl.keepChatsDays 30` deletes, when the REPL starts, every chat unused for 30 days, along with old logs of chats that were never saved. `fuseraft sessions --repl --cleanup --older-than 2w` does the same once.
 - `repl.saveChats false` saves nothing: no snapshot, so no resume and no entry in the chat list, and the chat's log and folder are deleted when it ends. The REPL says so when it starts. Saved memories (`memory.autoSave`) and files the agent wrote in your project are separate and stay. If fuseraft is killed mid-chat, the log stays until `repl.keepChatsDays` clears it.
 
 Images attached to a message (`/image`, `@shot.png`) are not embedded in this file. It stores a short reference, and the bytes live once — content-addressed by SHA-256, so the same screenshot re-attached or carried through a fork is one file — under `~/.fuseraft/repl-sessions/images/`. If that folder is cleared, the message still restores, with the image replaced by `[image no longer available: <name>]`.
+
+The model's reasoning (thinking) isn't in this file either (*added in v1.53.0*). After each turn, the reasoning of each reply is added to `~/.fuseraft/repl-sessions/reasoning/repl-<id>.jsonl` (owner-only), one JSON line per reply, tied to it by its first tool call's id or a hash of its text. `/save` and `fuseraft sessions --repl --export` quote it before the reply it led to, after the REPL has exited and after a resume. It is never sent back to the model: a resumed chat sends the same requests whether the file exists or not. Thinking a provider redacted is noted as redacted, without its encrypted data. A fork gets a copy. `fuseraft settings set repl.persistReasoning false` stops writing it; the audit chain keeps only a hash either way.
 
 **Starting and resuming**
 

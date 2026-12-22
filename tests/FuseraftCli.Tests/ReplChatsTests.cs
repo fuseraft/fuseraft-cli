@@ -48,6 +48,8 @@ public sealed class ReplChatsTests : IDisposable
         File.WriteAllText(Log(id), "{\"type\":\"user_message\"}\n");
         Directory.CreateDirectory(ReplImageStore.Root);
         foreach (var image in images) File.WriteAllText(Path.Combine(ReplImageStore.Root, image), "png");
+        Directory.CreateDirectory(ReplReasoningStore.Root);
+        File.WriteAllText(ReplReasoningStore.PathFor(id), "{\"anchor\":\"call:c1\",\"text\":\"secret thought\"}\n");
     }
 
     [Fact]
@@ -61,6 +63,8 @@ public sealed class ReplChatsTests : IDisposable
         Assert.False(File.Exists(ReplSessionSnapshot.PathFor("chat1")));
         Assert.False(Directory.Exists(Folder("chat1")));
         Assert.False(File.Exists(Log("chat1")));
+        Assert.False(File.Exists(ReplReasoningStore.PathFor("chat1")));
+        Assert.True(File.Exists(ReplReasoningStore.PathFor("chat2")));
         Assert.False(File.Exists(Path.Combine(ReplImageStore.Root, OwnImage)));
         Assert.True(File.Exists(Path.Combine(ReplImageStore.Root, SharedImage)));
         Assert.True(File.Exists(Log("chat2")));
@@ -90,6 +94,8 @@ public sealed class ReplChatsTests : IDisposable
         Assert.Equal(1, deleted);
         Assert.False(File.Exists(ReplSessionSnapshot.PathFor("old")));
         Assert.False(File.Exists(Log("old")));
+        Assert.False(File.Exists(ReplReasoningStore.PathFor("old")));
+        Assert.True(File.Exists(ReplReasoningStore.PathFor("current")));
         Assert.True(File.Exists(ReplSessionSnapshot.PathFor("current")));
         Assert.True(File.Exists(ReplSessionSnapshot.PathFor("recent")));
     }
@@ -104,6 +110,18 @@ public sealed class ReplChatsTests : IDisposable
         await ReplChats.DeleteOlderThanAsync(DateTime.UtcNow.AddDays(-30));
 
         Assert.False(File.Exists(Log("unsaved")));
+    }
+
+    [Fact]
+    public async Task DeleteOlderThan_AlsoClearsOldReasoningOfChatsThatWereNeverSaved()
+    {
+        Directory.CreateDirectory(ReplReasoningStore.Root);
+        File.WriteAllText(ReplReasoningStore.PathFor("unsaved"), "{}");
+        File.SetLastWriteTimeUtc(ReplReasoningStore.PathFor("unsaved"), DateTime.UtcNow.AddDays(-40));
+
+        await ReplChats.DeleteOlderThanAsync(DateTime.UtcNow.AddDays(-30));
+
+        Assert.False(File.Exists(ReplReasoningStore.PathFor("unsaved")));
     }
 
     [Fact]

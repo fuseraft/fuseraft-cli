@@ -427,7 +427,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/memory delete <name>` | Delete a stored memory by name |
 | `/memory save` | Extract memories from the current session and save them now (also runs automatically on `/exit` when `memory.autoSave` is on) |
 | `/paste` | Enter multi-line paste mode; type `.done` on its own line to finish. The full-screen REPL takes a multi-line paste in its prompt directly, so there it only says so |
-| `/save` | Save a Markdown transcript to `repl-<sessionId>.md` in the current directory: every message, and every tool call with its arguments and the start of its result (the first 20 lines or 2,000 characters; arguments are cut only past 100 lines or 10,000 characters, and each cut says how much it shows). Messages fuseraft sent the model on its own are labelled; the system prompt is left out |
+| `/save` | Save a Markdown transcript to `repl-<sessionId>.md` in the current directory: every message, and every tool call with its arguments and the start of its result (the first 20 lines or 2,000 characters; arguments are cut only past 100 lines or 10,000 characters, and each cut says how much it shows). Messages fuseraft sent the model on its own are labelled; the system prompt is left out. The model's reasoning, when the chat kept it, is quoted before the reply it led to (*added in v1.53.0*) |
 | `/save <file>` | Save the transcript to a specific file. `~/` at the start is your home directory. |
 | `/last` | Print the last reply again. |
 | `/snapshot` | Write a full debug snapshot of the current session state — metadata, active modes, context stats, tool inventory, plan state, and full message history — to a timestamped JSON file in `/tmp/fuseraft/`. Prints the file path on completion. |
@@ -1178,7 +1178,7 @@ fuseraft sessions [options]
 | Flag | Default | Description |
 |------|---------|-------------|
 | `-a, --all` | off | Include completed sessions (default shows only incomplete). |
-| `-d, --delete <target>` | — | Delete session by ID, or `all` to delete all completed sessions. With `--repl`, deletes one REPL chat with its event log, tool output and unused images (added in v1.52.0). |
+| `-d, --delete <target>` | — | Delete session by ID, or `all` to delete all completed sessions. With `--repl`, deletes one REPL chat with its event log, tool output, reasoning and unused images (added in v1.52.0; reasoning since v1.53.0). |
 | `--prune` | off | Delete sessions whose config file no longer exists on disk. |
 | `--project <fragment>` | — | Filter by working directory fragment (e.g. `brewer` or `fuseraft-cli`). |
 | `--cleanup` | off | Delete sessions older than `--older-than`, removing both index entries and session artifact directories. With `--repl`, deletes REPL chats unused for that long, completely (added in v1.52.0). |
@@ -2963,6 +2963,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.saveChats` | `true`/`false`: save chats for resuming and the chat list (default `true`). Off, nothing is kept and each chat's log and tool output are deleted when it ends. See [Sessions — What a chat leaves on disk](sessions.md#repl-sessions). Added in v1.52.0 |
 | `repl.keepChatsDays` | Delete saved chats, with their logs and tool output, once unused this many days, 1–3650, checked when the REPL starts; `""` keeps them. Added in v1.52.0 |
 | `repl.showReasoning` | `true`/`false`: show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel (default `true`). Added in v1.52.0 |
+| `repl.persistReasoning` | `true`/`false`: keep the model's reasoning with each saved chat, in `~/.fuseraft/repl-sessions/reasoning/`, so `/save` and `sessions --repl --export` show it after the REPL exits. It is never sent back to the model (default `true`). See [Sessions](sessions.md#repl-sessions). Added in v1.53.0 |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |
 | `repl.deferTools` | Integer ≥ 0 — past this many MCP tools, their schemas aren't sent until the model loads the ones it needs with `find_tools` (default `20`; `0` never defers). See [MCP — Deferred tools](mcp.md#deferred-tools) |
 | `repl.noBanner` | `true`/`false` |

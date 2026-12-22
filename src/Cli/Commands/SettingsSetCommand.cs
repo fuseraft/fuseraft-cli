@@ -252,6 +252,7 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "repl.bell"                => AssignBool(v => config.Repl.Bell = v, value),
             "repl.margin"              => AssignIntRange(v => config.Repl.Margin = v, value, 0, fuseraft.Cli.Tui.ReplTui.MaxMargin),
             "repl.showreasoning"       => AssignBool(v => config.Repl.ShowReasoning = v, value),
+            "repl.persistreasoning"    => AssignBool(v => config.Repl.PersistReasoning = v, value),
             "repl.savechats"           => AssignBool(v => config.Repl.SaveChats = v ? null : false, value),
             "repl.keepchatsdays"       => AssignIntRange(v => config.Repl.KeepChatsDays = v, value, 1, 3650),
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
