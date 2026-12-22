@@ -173,7 +173,8 @@ A REPL chat.
 | `approvers` | object | `approvals.approvers`: each `ask` rule that names approvers, mapped to the user names and roles who may approve it. Empty when none do. Since 1.41.0. |
 | `workspace` | string | `shared` or `worktree`. |
 | `timeZone` | string | |
-| `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay}`. |
+| `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay, maxTeamMinutes}`. `maxTeamMinutes` since 1.53.0. |
+| `teams` | object[] | `{name, path}`: the team files it may run with `bot_run_team`. Since 1.53.0. |
 | `enablement` | string | `enabled`, `notEnabled` (never enabled by this user) or `changed` (its model, tools, approvals, triggers, workspace or budget changed since). Only an enabled bot wakes. |
 | `tokensToday` | int | Tokens its wakes used today, in the bot's time zone. |
 | `paused` | bool | |
@@ -204,6 +205,7 @@ A REPL chat.
 | `denied` | string[] | The calls its approvals denied. |
 | `filesChanged` | string[] | |
 | `error` | string \| null | |
+| `teamRuns` | object[] | The team runs the wake started (since 1.53.0): `{team, task, startedAt, endedAt, sessionId, outcome, turns, inputTokens, outputTokens, report, denied[], eventsPath, error}`. `outcome` is `running`, `complete`, `failed`, `timedOut`, `overBudget` or `interrupted`. The run's `inputTokens` and `outputTokens` include them. `eventsPath` holds the team run's `run --bridge` events, one a line. |
 
 ### BotInboxItem
 
@@ -416,6 +418,7 @@ Input is `approval_response` and `interrupt`; `user_input` isn't read. An interr
 |-------|--------|-------------|
 | `approval_request` | `kind` plus fields per kind (below) | `approval_response` |
 | `question` | `question`, `options[]`, `allowOther` | `question_response` |
+| `team_run_request` | `team`, `task` | `team_run_response` with `text`, the tool's result. Only sent by a bot's wake (`repl --bot`, with `FUSERAFT_BOT_RUN` set) when the bot calls `bot_run_team`; the wake that started the REPL answers it. Since 1.53.0. |
 
 `approval_request` kinds:
 

@@ -167,4 +167,19 @@ public sealed class ReplStdinPumpTests
     [InlineData("""{"type":"user_input","text":"/tools","quiet":"yes"}""", false)]
     public void ParseMessage_ReadsQuiet(string line, bool quiet) =>
         Assert.Equal(quiet, ReplStdinPump.ParseMessage(line).Quiet);
+
+    [Fact]
+    public async Task ATeamRunResponse_AnswersTheTeamRunRequest_AndOtherInputWaits()
+    {
+        var asked = 0;
+        var pump = new ReplStdinPump(new StringReader(string.Join('\n',
+            """{"type":"user_input","text":"later"}""",
+            """{"type":"team_run_response","text":"Team swe: complete"}""")), () => null);
+        var response = pump.ReadTeamRunResponseAsync(CancellationToken.None, () => asked++);
+        pump.Start();
+
+        Assert.Equal("Team swe: complete", await response);
+        Assert.Equal(1, asked);
+        Assert.Equal("later", (await pump.ReadMessageAsync())!.Text);
+    }
 }

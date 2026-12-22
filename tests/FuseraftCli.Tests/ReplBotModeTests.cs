@@ -170,4 +170,45 @@ public sealed class ReplBotModeTests : IDisposable
         mode.Store.UpdateState(s => s.Grants.Add("shell: npm test"));
         Assert.Contains("`npm test`", mode.PromptBlock());
     }
+
+    private void TeamFile()
+    {
+        var path = Path.Combine(_home.Project, ".fuseraft", "config", "swe.yaml");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, "team: {}\n");
+    }
+
+    [Fact]
+    public async Task Bot_run_team_is_offered_only_in_a_wake_of_a_bot_with_teams()
+    {
+        TeamFile();
+        _home.Bot("tidy", "teams: [.fuseraft/config/swe.yaml]");
+        var asked = new List<(string, string)>();
+        Func<string, string, CancellationToken, Task<string?>> host = (team, task, _) => { asked.Add((team, task)); return Task.FromResult<string?>("Team swe: complete"); };
+
+        Assert.DoesNotContain(Load("tidy").ToolCategories(host).First().Tools, t => t.Name == "bot_run_team");
+        Assert.DoesNotContain("bot_run_team", Load("tidy").PromptBlock());
+
+        var original = Environment.GetEnvironmentVariable(ReplBotMode.RunIdEnvVar);
+        Environment.SetEnvironmentVariable(ReplBotMode.RunIdEnvVar, "r1");
+        try
+        {
+            var mode = Load("tidy");
+            Assert.Contains("Your teams, which you run with bot_run_team: swe.", mode.PromptBlock());
+            Assert.DoesNotContain(mode.ToolCategories().First().Tools, t => t.Name == "bot_run_team");
+            var tool = mode.ToolCategories(host).First().Tools.Single(t => t.Name == "bot_run_team");
+
+            var unknown = await tool.InvokeAsync(new AIFunctionArguments { ["team"] = "nope", ["task"] = "x" });
+            Assert.Contains("No team named 'nope'", unknown?.ToString());
+            Assert.Empty(asked);
+
+            var ran = await tool.InvokeAsync(new AIFunctionArguments { ["team"] = "swe", ["task"] = "  Fix it  " });
+            Assert.Contains("Team swe: complete", ran?.ToString());
+            Assert.Equal(("swe", "Fix it"), Assert.Single(asked));
+
+            _home.Bot("plain");
+            Assert.DoesNotContain(Load("plain").ToolCategories(host).First().Tools, t => t.Name == "bot_run_team");
+        }
+        finally { Environment.SetEnvironmentVariable(ReplBotMode.RunIdEnvVar, original); }
+    }
 }

@@ -113,9 +113,10 @@ internal static class ReplConsole
         catch (OperationCanceledException) { }
     }
 
+    // Not on redirected output: there it's a pipe, often a JSON bridge (`run --bridge`), whose next line it would corrupt.
     internal static void ClearSpinnerLine()
     {
-        if (ReplInput.Screen is null)
+        if (ReplInput.Screen is null && !Console.IsOutputRedirected)
             Console.Write("\r\x1b[2K");
     }
 

@@ -198,4 +198,56 @@ public sealed class BotDefinitionTests
         Assert.False(Assert.Single(load.Bots).Personal);
         Assert.Contains("rename this personal one", Assert.Single(load.Problems));
     }
+
+    [Fact]
+    public void Teams_are_read_from_the_project_and_their_content_is_part_of_the_fingerprint()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "fuseraft-bot-teams-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var config = Path.Combine(root, ".fuseraft", "config");
+            Directory.CreateDirectory(Path.Combine(config, "agents"));
+            File.WriteAllText(Path.Combine(config, "swe.yaml"), "team:\n  agents:\n    Builder: agents/builder.md\n");
+            File.WriteAllText(Path.Combine(config, "agents", "builder.md"), "---\nmodel: a\n---\nBuild.\n");
+            var path = Path.Combine(root, ".fuseraft", "bots", "medic.md");
+            const string fm = "description: d\ngoal: g\nteams: [.fuseraft/config/swe.yaml]\nbudget: { maxTeamMinutes: 45 }";
+
+            var (bot, problems) = Parse(fm, path: path);
+            Assert.Empty(problems);
+            var team = Assert.Single(bot!.Teams);
+            Assert.Equal(("swe", Path.Combine(config, "swe.yaml")), (team.Name, team.Path));
+            Assert.Equal(45, bot.Budget.MaxTeamMinutes);
+            Assert.Same(team, bot.FindTeam("SWE"));
+            Assert.Same(team, bot.FindTeam(".fuseraft/config/swe.yaml"));
+
+            var before = bot.Fingerprint();
+            File.WriteAllText(Path.Combine(config, "agents", "builder.md"), "---\nmodel: b\n---\nBuild.\n");
+            var agentEdited = Parse(fm, path: path).Bot!.Fingerprint();
+            File.AppendAllText(Path.Combine(config, "swe.yaml"), "  mcpServers: {}\n");
+            var teamEdited = Parse(fm, path: path).Bot!.Fingerprint();
+            Assert.Equal(3, new[] { before, agentEdited, teamEdited }.Distinct().Count());
+        }
+        finally { BotTestHome.Delete(root); }
+    }
+
+    [Theory]
+    [InlineData("teams: swe.yaml", "'teams' must be a list")]
+    [InlineData("teams: [swe.md]", "must be a team file")]
+    [InlineData("teams: [a/swe.yaml, b/swe.yml]", "two team files are named 'swe'")]
+    [InlineData("budget: { maxTeamMinutes: 30 }", "applies only to a bot with teams")]
+    [InlineData("teams: [x.yaml]\nbudget: { maxTeamMinutes: 0 }", "budget.maxTeamMinutes '0'")]
+    public void Malformed_teams_are_errors(string fm, string error)
+    {
+        var (bot, problems) = Parse($"description: d\ngoal: g\n{fm}", path: "/elsewhere/medic.md");
+        Assert.Null(bot);
+        Assert.Contains(problems, p => p.Contains(error));
+    }
+
+    [Fact]
+    public void A_team_file_that_isnt_there_is_an_error()
+    {
+        var (bot, problems) = Parse("description: d\ngoal: g\nteams: [.fuseraft/config/nope.yaml]", path: "/nowhere-at-all/.fuseraft/bots/medic.md");
+        Assert.Null(bot);
+        Assert.Contains(problems, p => p.Contains("doesn't exist"));
+    }
 }
