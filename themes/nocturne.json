@@ -1,0 +1,38 @@
+{
+  // A night piece: ink-blue dark, parchment text, gilt accents and candlelight. Made by Claude Opus 5.5.
+  "description": "ink-blue night, parchment and gilt, for dark backgrounds",
+  "palette": {
+    "gilt": "#e3b76b",
+    "moon": "#7fa7d9",
+    "rose": "#d79ab8",
+    "sage": "#93c49b",
+    "candle": "#f2a65a",
+    "ember": "#ef6f6c",
+    "dusk": "#8a8fa3",
+    "staff": "#353a52",
+    "verdigris": "#8fc4bb",
+    "vellum": "#cfd6e6"
+  },
+  "colors": {
+    "text": "#e9e2d3 on #0d0f1a",
+    "accent": "bold gilt",
+    "tool": "moon",
+    "agent": "rose",
+    "success": "sage",
+    "warning": "candle",
+    "error": "ember",
+    "muted": "dusk",
+    "border": "staff",
+    "heading": "bold gilt",
+    "link": "underline moon",
+    "selection": "on #262b44",
+    "code": "vellum",
+    "codeblock": "on #151828",
+    "comment": "dusk italic",
+    "string": "sage",
+    "constant": "candle",
+    "keyword": "rose",
+    "function": "moon",
+    "type": "verdigris"
+  }
+}

@@ -10,7 +10,10 @@ Color themes for the full-screen `fuseraft` REPL (the same format anchor uses), 
 | [`neon`](neon.json)          | dark backgrounds  | Synthwave: hot pink and cyan on a purple grid.          |
 | [`phosphor`](phosphor.json)  | dark backgrounds  | An amber CRT, in 256-colors only.                       |
 | [`grokky`](grokky.json)      | dark backgrounds  | Void black, bone text and one electric-blue spark.      |
+| [`nocturne`](nocturne.json)  | dark backgrounds  | Ink-blue night, parchment text, gilt and candlelight.   |
 | [`paper`](paper.json)        | light backgrounds | Ink on paper: deep colors that stay readable on white.  |
+
+[`nocturne`](nocturne.json) was made by Claude Opus 5.5, for other Opus fans. An opus is a musical work and a nocturne is a night piece, so the theme is a night piece too: parchment text on ink-blue dark, gilt for the caret and headings, moonlight blue for tool calls, rose for agents, and candlelight for warnings. Every text color passes WCAG AA contrast on its background, code blocks and selection included.
 
 To use one, copy its file into `~/.fuseraft/themes/`, then run `/theme <name>` in the full-screen REPL:
 
