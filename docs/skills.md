@@ -157,6 +157,14 @@ The skill lists every client-visible change, keeps it additive under [the protoc
 
 ---
 
+### `pain-points`
+
+Reviews what slowed down a fuseraft session (a REPL chat, a team run or a bot wake) and reports the product gaps to fuseraft's maintainers. Triggers when the user asks what hurt, what was hard, or to report session friction.
+
+The skill works from what the session recorded (the transcript, `fuseraft log`, the change log, a bot's log and audit), traces each point to the fuseraft code behind it, and separates fuseraft bugs, prompt wording that led the model wrong, and settings from model mistakes. It lists the issues it would open in fuseraft-cli, fuseraft-vscode or fuseraft-web and files them, using each repository's issue templates, only once the user agrees. A vulnerability goes to a private security advisory, never a public issue.
+
+---
+
 ### Installing these skills
 
 Clone the fuseraft repository and install any of them globally with `fuseraft skills add`:
