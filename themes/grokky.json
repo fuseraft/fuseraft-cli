@@ -1,6 +1,6 @@
 {
   // Void black, bone text, and one electric spark. Cool and high-contrast, not warm.
-  "description": "grok-4.7's own theme: void black and one electric spark",
+  "description": "Void black, bone text and one electric-blue spark",
   "palette": {
     "spark": "#8eb6ff",
     "signal": "#4ec8ff",
