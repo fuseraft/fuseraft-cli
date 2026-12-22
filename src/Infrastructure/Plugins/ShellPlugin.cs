@@ -212,6 +212,7 @@ public sealed class ShellPlugin : IDisposable
 
     private static System.Diagnostics.Process LaunchBackgroundProcess(System.Diagnostics.ProcessStartInfo startInfo)
     {
+        ProcessHelper.DetachFromTerminal(startInfo);
         var process = new System.Diagnostics.Process { StartInfo = startInfo };
         process.Start();
         process.StandardInput.Close();
