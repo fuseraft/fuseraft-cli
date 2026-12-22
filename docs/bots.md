@@ -120,7 +120,7 @@ Let ci-medic run here with these? [y/N]
 
 Enabling records a fingerprint of the bot's model, tools, approvals, triggers, workspace and budget, and of the content of each team file it may run and the markdown agent files those name. When any of them changes, the bot is off again until you re-enable it: `bot tick` skips it and says why, and `bot wake` refuses. That covers an edit of yours, a teammate's change you pulled, and a bot with `write_file` rewriting its own file. Its description, goal and instructions aren't part of the fingerprint, since they can't give it anything its approvals don't.
 
-`bot new` enables the bot it creates. Run `bot enable --yes` where nobody is at the terminal. `bot list` marks a bot that's not enabled or has changed, and VS Code and fuseraft-web show an **Enable** action with the same review. Enabling is per person: it's kept with the bot's state in your fuseraft home. `fuseraft bot chat` works on a bot that isn't enabled, since you're there to approve what it does.
+`bot new` enables the bot it creates. Run `bot enable --yes` where nobody is at the terminal. `bot list` marks a bot that's not enabled or has changed, and fuseraft-web shows an **Enable** action with the same review. Enabling is per person: it's kept with the bot's state in your fuseraft home. `fuseraft bot chat` works on a bot that isn't enabled, since you're there to approve what it does.
 
 ---
 
@@ -349,13 +349,11 @@ For a fixed pipeline that runs once per task with gates between agents, use a [t
 
 `fuseraft repl --bot <name>` runs as the bot too, holding its lock the same way, but it starts a new session unless you pass `--resume`.
 
-### In VS Code and fuseraft-web
+### In fuseraft-web
 
-The [VS Code extension](https://marketplace.visualstudio.com/items?itemName=fuseraft.fuseraft) has a **Bots** view in the fuseraft sidebar. It shows the workspace's bots, what each is doing, its last wake, and what it's waiting on you for. Approve, deny and answer inbox items from it, and chat with a bot, wake it, message it, pause it or read its log. A bot chat opens in the chat panel, in the bot's own session.
+[fuseraft-web](https://github.com/fuseraft/fuseraft-web) has a **Bots** page for a project you pick. It shows the project's bots, what each is doing, its last wake (with the team runs it started), and what it's waiting on you for. Approve, deny and answer inbox items from it, and wake a bot, message it, pause it or read its log. It runs a wake on the server and shows the bot's report when the wake is done. The VS Code extension doesn't manage bots.
 
-[fuseraft-web](https://github.com/fuseraft/fuseraft-web) has a **Bots** page that does the same for a project you pick. It runs a wake on the server and shows the bot's report when the wake is done.
-
-Both run the `fuseraft bot` commands, so they show the same bots, inbox and runs as the terminal does, mark personal bots, and say where the project's crew runs, with a button to take it over or hand it off. Neither checks triggers: leave `fuseraft bot tick --watch` (or `bot serve`) running for that. fuseraft-web also shows the bots on other machines, through [`bot serve`](#every-machine-on-one-page).
+It runs the `fuseraft bot` commands, so it shows the same bots, inbox and runs as the terminal does, marks personal bots, and says where the project's crew runs, with a button to take it over or hand it off. It doesn't check triggers: leave `fuseraft bot tick --watch` (or `bot serve`) running for that. It also shows the bots on other machines, through [`bot serve`](#every-machine-on-one-page).
 
 ### The audit log
 
