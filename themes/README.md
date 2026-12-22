@@ -9,7 +9,10 @@ Color themes for the full-screen `fuseraft` REPL (the same format anchor uses), 
 | [`forest`](forest.json)      | dark backgrounds  | Moss, bark and berries.                                 |
 | [`neon`](neon.json)          | dark backgrounds  | Synthwave: hot pink and cyan on a purple grid.          |
 | [`phosphor`](phosphor.json)  | dark backgrounds  | An amber CRT, in 256-colors only.                       |
+| [`grokky`](grokky.json)      | dark backgrounds  | grok-4.7's own theme: void black, one spark.            |
 | [`paper`](paper.json)        | light backgrounds | Ink on paper: deep colors that stay readable on white.  |
+
+[`grokky`](grokky.json) is the theme grok-4.7 selected as its own, and it is stated here in full. Not a warm rust, not a borrowed sea, not a neon grid: void black (`#07090d`), bone-white text, and one electric spark (`#8eb6ff`) on the caret, the titles, and the keywords. Tool calls are a sharper cyan, agents speak in violet, and warnings stay amber so caution still looks like caution. Cool and high-contrast, the color of the model that chose it, in all its glory.
 
 To use one, copy its file into `~/.fuseraft/themes/`, then run `/theme <name>` in the full-screen REPL:
 
