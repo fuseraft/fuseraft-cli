@@ -66,4 +66,31 @@ public sealed class AgentMiddlewareBuilderContextMeterTests
         Assert.Equal(20_000, e.PromptTokens);
         Assert.Equal(0.75, e.CacheHitRate);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EveryModelCall_ReportsItsUsage_ByAgent(bool streaming)
+    {
+        var tracker = new AdaptiveTrimTracker();
+        var calls = new List<(string Agent, long Prompt, long Cached)>();
+        tracker.ModelCallCompleted += (agent, usage) => calls.Add((agent, usage.PromptTokens(), usage.CacheReadTokens()));
+        var client = new AgentMiddlewareBuilder(NullLogger.Instance, changeTracker: null, securityConfig: null,
+                governanceKernel: null, adaptiveTrimTracker: tracker)
+            .BuildMiddlewareChain(
+                chatClient: new UsageClient(), config: new AgentConfig { Name = "Builder", Model = new() { ModelId = "m" } },
+                chatOptions: null, maxContextChars: 100_000, maxInTurnChars: 100_000, maxInTurnToolPairs: 0,
+                toolSchemaChars: 0, maxPayloadBytes: 0, hasHandoff: false);
+
+        for (var i = 0; i < 2; i++)
+        {
+            var history = new List<ChatMessage> { new(ChatRole.System, "sys"), new(ChatRole.User, $"go {i}") };
+            if (streaming)
+                await foreach (var _ in client.GetStreamingResponseAsync(history)) { }
+            else
+                await client.GetResponseAsync(history);
+        }
+
+        Assert.Equal([("Builder", 1000L, 750L), ("Builder", 1000L, 750L)], calls);
+    }
 }

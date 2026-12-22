@@ -556,4 +556,30 @@ public sealed class BotWakerTests : IDisposable
         spent.Resume();
         Assert.True(timeout.IsCancellationRequested);
     }
+
+    [Fact]
+    public async Task A_team_runs_usage_stops_it_inside_a_turn_and_isnt_counted_twice()
+    {
+        var (bot, _) = TeamBot("budget: { maxTokens: 10000 }");
+        var repl  = TeamRepl();
+        var child = TeamChild(
+            [
+                new { type = "ready", sessionId = "team0001" },
+                new { type = "usage", agent = "Builder", inputTokens = 4_000, outputTokens = 100, cachedInputTokens = 0 },
+                new { type = "usage", agent = "Builder", inputTokens = 6_000, outputTokens = 100, cachedInputTokens = 0 },
+            ],
+            onInterrupt: _ =>
+            [
+                AgentTurn("Builder", "Stopped.", 10_000, 200),
+                new { type = "result", sessionId = "team0001", succeeded = false, errorMessage = "cancelled", inputTokens = 10_000, outputTokens = 200 },
+            ]);
+        var (waker, _) = TeamWaker(repl, child);
+
+        var run = await Wake(waker, bot);
+
+        var team = Assert.Single(run!.TeamRuns);
+        Assert.Equal(BotOutcomes.OverBudget, team.Outcome);
+        Assert.Equal((1, 10_200L), (team.Turns, team.InputTokens + team.OutputTokens));
+        Assert.Single(child.Written, w => (string?)w["type"] == "interrupt");
+    }
 }

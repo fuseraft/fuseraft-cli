@@ -314,7 +314,7 @@ budget:
 The bot calls `bot_run_team` with the team's name (`swe`) and a task. The wake runs `fuseraft run --bridge` on the team file in the bot's workspace and waits for it to finish. The team run is held to the bot's limits:
 
 - **Approvals.** Every shell command, file write and other mutating tool call the team's agents make is answered by the bot's approvals, exactly as the bot's own calls are: `allow` lets it through, `ask` and anything not allowed are denied and go to the inbox, `deny` is refused. The team file's own `security` still applies on top, so the narrower of the two wins. A flow edge with `approve: true` is denied, since nobody is there to approve it.
-- **Tokens.** The team's tokens count against the wake's `maxTokens` and the day's `maxTokensPerDay`. The wake checks after each agent turn. A team run that reaches the budget is stopped, and so is the wake.
+- **Tokens.** The team's tokens count against the wake's `maxTokens` and the day's `maxTokensPerDay`. The wake checks after each model call. A team run that reaches the budget is stopped, and so is the wake.
 - **Time.** A team run has its own limit, `maxTeamMinutes`. The wake's `maxMinutes` clock stops while a team runs, so the bot still has time to read the report.
 - **Evidence.** Each team run is logged with the wake: the team, the task, how it ended, its turns, tokens, denials, last message and session id (resumable with `fuseraft run --resume <id> -c <team file>`). Every event the run sent (turns, gate corrections, approvals and their answers, the result) is kept in `runs/<run>/team-<n>.jsonl` in the bot's state folder. `bot log --json` shows them as `teamRuns`.
 

@@ -15,6 +15,7 @@ using fuseraft.Core;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
+using fuseraft.Infrastructure.Chat;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
 
@@ -607,6 +608,16 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
                 ReplJsonBridge.Emit(new { type = "tool_calling", agent, tool, argsSummary });
             orchestrator.TokenBudgetWarning += (agent, inputTokens, warnThreshold) =>
                 ReplJsonBridge.Emit(new { type = "token_budget_warning", agent, inputTokens, warnThreshold });
+            // Per model call, so a host can hold the run to a token budget inside one long turn (bot wakes do).
+            adaptiveTrimTracker.ModelCallCompleted += (agent, usage) => ReplJsonBridge.Emit(new
+            {
+                type              = "usage",
+                agent,
+                // The whole prompt, cached part included: Anthropic's own input count leaves the cache out.
+                inputTokens       = usage.PromptTokens(),
+                outputTokens      = usage.OutputTokenCount ?? 0,
+                cachedInputTokens = usage.CacheReadTokens(),
+            });
         }
 
         // Run the session
