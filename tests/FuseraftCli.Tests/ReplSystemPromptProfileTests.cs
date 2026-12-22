@@ -39,4 +39,15 @@ public sealed class ReplSystemPromptProfileTests
 
         Assert.Equal("Be a pirate.", prompt);
     }
+
+    [Fact]
+    public void Coding_AsksWhichThingWasMeant_InsteadOfExploringOrDelegatingToGuess()
+    {
+        var prompt = Prompt(null);
+
+        Assert.Contains("could reasonably mean several different things", prompt);
+        Assert.Contains("this machine or the desktop session as well as this project", prompt);
+        Assert.Contains("a subagent can't ask them", prompt);
+        Assert.DoesNotContain("this machine or the desktop session as well as this project", Prompt("work"));
+    }
 }
