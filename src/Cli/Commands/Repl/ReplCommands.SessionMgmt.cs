@@ -65,6 +65,7 @@ internal static partial class ReplCommands
         try
         {
             await ReplSessionSnapshot.SaveAsync(snapshot, cancellationToken);
+            ReplReasoningStore.Copy(ctx.SessionId, forkId);
         }
         catch (Exception ex)
         {

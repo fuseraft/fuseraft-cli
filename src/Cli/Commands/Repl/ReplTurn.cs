@@ -888,6 +888,8 @@ internal static class ReplTurn
                 profile:         ctx.Profile);
             await ReplSessionSnapshot.SaveAsync(snap);
             ctx.TitleUnsaved = false;
+            if (ctx.UserCfg?.Repl?.PersistReasoning != false)
+                ReplReasoningStore.Record(ctx.SessionId, ctx.ModelId, ctx.History);
         }
         catch { }
         finally { SnapshotGate.Release(); }

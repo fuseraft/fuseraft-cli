@@ -174,7 +174,8 @@ internal static partial class ReplCommands
     }
 
     private static void SaveTranscript(ReplSessionContext ctx, string path) =>
-        ReplTranscriptExport.Save(path, ReplTranscriptExport.Render(ctx.History, ctx.ModelId, ctx.SessionId, ctx.Cwd, DateTimeOffset.Now, ctx.Title ?? ctx.AutoTitle));
+        ReplTranscriptExport.Save(path, ReplTranscriptExport.Render(ctx.History, ctx.ModelId, ctx.SessionId, ctx.Cwd, DateTimeOffset.Now, ctx.Title ?? ctx.AutoTitle,
+            ReplReasoningStore.Load(ctx.SessionId)));
 
     // -------------------------------------------------------------------------
     // /history

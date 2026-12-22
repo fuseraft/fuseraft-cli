@@ -47,6 +47,10 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("showReasoning")]
     public bool? ShowReasoning { get; set; }
 
+    /// <summary>Whether a saved chat keeps the model's reasoning text, so /save and exports show it after the REPL exits; on unless false.</summary>
+    [JsonPropertyName("persistReasoning")]
+    public bool? PersistReasoning { get; set; }
+
     /// <summary>Whether chats are saved for resuming and the chat list; false deletes each chat's files when it ends.</summary>
     [JsonPropertyName("saveChats")]
     public bool? SaveChats { get; set; }

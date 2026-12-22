@@ -1,6 +1,7 @@
 using System.Text;
 using fuseraft.Cli.Tui;
 using fuseraft.Core.Images;
+using fuseraft.Core.Models.Session;
 using fuseraft.Infrastructure.Mcp;
 using Microsoft.Extensions.AI;
 
@@ -22,7 +23,7 @@ internal static class ReplTranscriptExport
 
     /// <summary>The transcript of <paramref name="history"/>, without the system prompt, headed by the chat's title when it has one.</summary>
     internal static string Render(IReadOnlyList<ChatMessage> history, string modelId, string sessionId, string cwd, DateTimeOffset saved,
-        string? title = null)
+        string? title = null, IReadOnlyDictionary<string, ReplReasoningEntry>? reasoning = null)
     {
         var sb = new StringBuilder();
         var heading = title?.ReplaceLineEndings(" ").Trim();
@@ -34,7 +35,7 @@ internal static class ReplTranscriptExport
         sb.AppendLine($"Each tool call shows the arguments it was called with and what it returned. A result longer than {ResultLimit.Lines} " +
                       $"lines or {ResultLimit.Chars:N0} characters shows its start, and says how much of it that is; so do arguments " +
                       $"over {ArgumentLimit.Lines} lines or {ArgumentLimit.Chars:N0} characters. Messages fuseraft sent to the model " +
-                      "on its own are marked as such.");
+                      "on its own are marked as such. The model's reasoning, where it was kept, is quoted before what it led to.");
 
         var results = new Dictionary<string, FunctionResultContent>();
         foreach (var result in history.SelectMany(m => m.Contents.OfType<FunctionResultContent>()))
@@ -99,9 +100,16 @@ internal static class ReplTranscriptExport
         {
             var text = ReplTurn.SanitizeAssistantResponse(message.Text ?? "", out _).Trim();
             var calls = message.Contents.OfType<FunctionCallContent>().ToList();
-            if (text.Length == 0 && calls.Count == 0)
+            var thought = ReplReasoningStore.ReasoningOf(message)
+                          ?? (reasoning is not null && ReplReasoningStore.AnchorOf(message) is { } anchor
+                              && reasoning.TryGetValue(anchor, out var kept) ? (kept.Text, kept.Redacted) : null);
+            if (text.Length == 0 && calls.Count == 0 && thought is null)
                 return;
             Section("Assistant");
+            if (thought is { Text: { Length: > 0 } thinking })
+                sb.AppendLine().AppendLine("_Reasoning:_").AppendLine().AppendLine(Quote(thinking));
+            else if (thought is { Redacted: true })
+                sb.AppendLine().AppendLine("_Reasoning: redacted by the provider._");
             if (text.Length > 0)
                 sb.AppendLine().AppendLine(text);
             foreach (var call in calls)

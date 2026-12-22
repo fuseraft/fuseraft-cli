@@ -99,4 +99,10 @@ public sealed class SettingsSetParityTests : IDisposable
     {
         Assert.False(SetAndReload(("repl.showReasoning", "false")).Repl.ShowReasoning);
     }
+
+    [Fact]
+    public void PersistReasoning_IsSaved()
+    {
+        Assert.False(SetAndReload(("repl.persistReasoning", "false")).Repl.PersistReasoning);
+    }
 }
