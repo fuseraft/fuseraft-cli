@@ -9,6 +9,7 @@ Color themes for the full-screen `fuseraft` REPL (the same format anchor uses), 
 | [`forest`](forest.json)      | dark backgrounds  | Moss, bark and berries.                                 |
 | [`neon`](neon.json)          | dark backgrounds  | Synthwave: hot pink and cyan on a purple grid.          |
 | [`phosphor`](phosphor.json)  | dark backgrounds  | An amber CRT, in 256-colors only.                       |
+| [`grokky`](grokky.json)      | dark backgrounds  | Void black, bone text and one electric-blue spark.      |
 | [`paper`](paper.json)        | light backgrounds | Ink on paper: deep colors that stay readable on white.  |
 
 To use one, copy its file into `~/.fuseraft/themes/`, then run `/theme <name>` in the full-screen REPL:

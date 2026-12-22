@@ -1,0 +1,38 @@
+{
+  // Void black, bone text, and one electric spark. Cool and high-contrast, not warm.
+  "description": "Void black, bone text and one electric-blue spark",
+  "palette": {
+    "spark": "#8eb6ff",
+    "signal": "#4ec8ff",
+    "violet": "#b9a6f2",
+    "mint": "#62d0a8",
+    "amber": "#e8b84a",
+    "flare": "#ff6d6d",
+    "ash": "#93a0b3",
+    "steel": "#4d5c74",
+    "bone": "#e8eef6",
+    "ice": "#c9d7ea"
+  },
+  "colors": {
+    "text": "#e8eef6 on #07090d",
+    "accent": "bold spark",
+    "tool": "signal",
+    "agent": "violet",
+    "success": "mint",
+    "warning": "amber",
+    "error": "flare",
+    "muted": "ash",
+    "border": "steel",
+    "heading": "bold spark",
+    "link": "underline signal",
+    "selection": "on #243044",
+    "code": "ice",
+    "codeblock": "on #121824",
+    "comment": "ash italic",
+    "string": "mint",
+    "constant": "amber",
+    "keyword": "spark",
+    "function": "signal",
+    "type": "violet"
+  }
+}
