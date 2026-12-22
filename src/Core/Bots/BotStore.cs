@@ -105,6 +105,31 @@ public sealed class BotRun
     public List<string> Denied { get; set; } = [];
     public List<string> FilesChanged { get; set; } = [];
     public string? Error { get; set; }
+
+    /// <summary>The team runs this wake started with <c>bot_run_team</c>, in order.</summary>
+    public List<BotTeamRun> TeamRuns { get; set; } = [];
+}
+
+/// <summary>One team run inside a wake: what it was asked, how it ended, what it spent, and where its events are kept.</summary>
+public sealed class BotTeamRun
+{
+    public string Team { get; set; } = string.Empty;
+    public string Task { get; set; } = string.Empty;
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    /// <summary>The team session, resumable with <c>fuseraft run --resume</c>.</summary>
+    public string? SessionId { get; set; }
+    /// <summary><c>running</c>, <c>complete</c>, <c>failed</c>, <c>timedOut</c>, <c>overBudget</c> or <c>interrupted</c>.</summary>
+    public string Outcome { get; set; } = BotOutcomes.Running;
+    public int Turns { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    /// <summary>The last agent's final message.</summary>
+    public string? Report { get; set; }
+    public List<string> Denied { get; set; } = [];
+    /// <summary>The run's bridge events, one JSON object a line: every turn, gate correction, approval and the result.</summary>
+    public string? EventsPath { get; set; }
+    public string? Error { get; set; }
 }
 
 public enum BotEnablement { Enabled, NotEnabled, Changed }
@@ -169,6 +194,9 @@ public sealed class BotStore
     public string InboxPath => Path.Combine(Root, "inbox.json");
     public string MailDir   => Path.Combine(Root, "mail");
     public string LockPath  => Path.Combine(Root, "wake.lock");
+
+    /// <summary>Where the events of a wake's <paramref name="index"/>th team run (from 1) are kept.</summary>
+    public string TeamEventsPath(string runId, int index) => Path.Combine(Root, "runs", runId, $"team-{index}.jsonl");
     private string MutexPath => Path.Combine(Root, "state.lock");
 
     public BotState LoadState() => Read<BotState>(StatePath) ?? new BotState();

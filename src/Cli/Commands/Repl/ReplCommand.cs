@@ -908,7 +908,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         }
 
         if (botMode is not null && !settings.NoTools)
-            foreach (var (category, tools) in botMode.ToolCategories())
+            foreach (var (category, tools) in botMode.ToolCategories(stdinPump is null ? null : (team, task, ct) =>
+                         stdinPump.ReadTeamRunResponseAsync(ct, () => ReplJsonBridge.Emit(new { type = "team_run_request", team, task }))))
                 toolsByCategory[category] = [.. tools];
 
         // Built before the wrap loop below so subagent_explore/subagent_locate/subagent_delegate

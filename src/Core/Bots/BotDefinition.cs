@@ -50,7 +50,18 @@ public static class BotEvents
 public sealed record BotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay)
 {
     public static readonly BotBudget Default = new(24, 5, 30, 6_000_000, 30_000_000);
+
+    /// <summary>Wall-clock minutes one team run may take. The wake's own clock stops while a team runs.</summary>
+    public int MaxTeamMinutes { get; init; } = DefaultTeamMinutes;
+
+    public const int DefaultTeamMinutes = 120;
 }
+
+/// <summary>A team file a bot may run with <c>bot_run_team</c>.</summary>
+/// <param name="Name">What the bot calls it: the file name without its extension.</param>
+/// <param name="Path">The team file's full path, in the project the bot file belongs to.</param>
+/// <param name="Digest">A hash of the team file and the markdown agent files it names; null when it couldn't be read.</param>
+public sealed record BotTeam(string Name, string Path, string? Digest);
 
 /// <summary>
 /// A bot: a long-lived agent with a goal, things that wake it, its own memory and a budget. Defined
@@ -87,13 +98,25 @@ public sealed record BotDefinition(
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
 
+    /// <summary><c>teams:</c> the team files the bot may run. Their content is part of what a person enables.</summary>
+    public IReadOnlyList<BotTeam> Teams { get; init; } = [];
+
+    /// <summary>The team <paramref name="name"/> names: its name, or its path as written or in full.</summary>
+    public BotTeam? FindTeam(string name)
+    {
+        var n = name.Trim().Replace('\\', '/');
+        while (n.StartsWith("./", StringComparison.Ordinal)) n = n[2..];
+        return Teams.FirstOrDefault(t => t.Name.Equals(n, StringComparison.OrdinalIgnoreCase))
+            ?? Teams.FirstOrDefault(t => n.Length > 0 && t.Path.Replace('\\', '/').EndsWith("/" + n.TrimStart('/'), StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Who may approve <paramref name="request"/>: the approvers of the first ask rule covering it; empty means anyone.</summary>
     public IReadOnlyList<string> ApproversFor(BotApprovalRequest? request) =>
         request is not null && BotPolicy.FirstAsk(this, request) is { } rule && Approvers.TryGetValue(rule, out var who) ? who : [];
 
     /// <summary>
-    /// What a person agrees to when they enable the bot: its model, tools, approvals, triggers, workspace and budget.
-    /// A change to any of them (an edit, a pull, the bot rewriting its own file) turns the bot off until it is enabled
+    /// What a person agrees to when they enable the bot: its model, tools, approvals, triggers, workspace, budget, and the
+    /// team files it may run, content included (a team file starts MCP servers and picks models). A change to any of them (an edit, a pull, the bot rewriting its own file) turns the bot off until it is enabled
     /// again. Its description, goal and instructions aren't part of it: they can't give it anything its approvals don't.
     /// </summary>
     public string Fingerprint()
@@ -108,7 +131,8 @@ public sealed record BotDefinition(
                 (Approvers.Count == 0 ? "" : "|approvers:" + Sorted(Approvers.Select(kv => $"{kv.Key.Trim()}={Sorted(kv.Value)}"))),
             Sorted(Triggers.Select(t => $"{t.Key}|{t.Message}")),
             Workspace.ToString(),
-            $"{Budget.MaxWakesPerDay}/{Budget.MaxAudits}/{Budget.MaxMinutes}/{Budget.MaxTokens}/{Budget.MaxTokensPerDay}");
+            $"{Budget.MaxWakesPerDay}/{Budget.MaxAudits}/{Budget.MaxMinutes}/{Budget.MaxTokens}/{Budget.MaxTokensPerDay}" +
+                (Teams.Count == 0 ? "" : $"|teams:{Sorted(Teams.Select(t => $"{t.Path}={t.Digest ?? "(unreadable)"}"))}|teamMinutes:{Budget.MaxTeamMinutes}"));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
     }
 }
@@ -128,7 +152,7 @@ public static class BotDefinitionLoader
     private static readonly HashSet<string> KnownFields = new(StringComparer.OrdinalIgnoreCase)
     {
         "name", "description", "model", "tools", "goal", "triggers", "approvals", "budget", "workspace",
-        "timezone",
+        "timezone", "teams",
     };
 
     private static readonly HashSet<string> TriggerFields = new(StringComparer.OrdinalIgnoreCase)
@@ -136,7 +160,7 @@ public static class BotDefinitionLoader
         "cron", "event", "message", "branch", "label",
     };
 
-    private static readonly string[] BudgetFields = ["maxWakesPerDay", "maxAudits", "maxMinutes", "maxTokens", "maxTokensPerDay"];
+    private static readonly string[] BudgetFields = ["maxWakesPerDay", "maxAudits", "maxMinutes", "maxTokens", "maxTokensPerDay", "maxTeamMinutes"];
 
     /// <summary>Where a project's bot files live: committed, shared with everyone who clones it.</summary>
     public static string Directory(string projectRoot) => Path.Combine(projectRoot, ".fuseraft", "bots");
@@ -164,7 +188,7 @@ public static class BotDefinitionLoader
                          .OrderBy(f => f, StringComparer.Ordinal))
             {
                 var fileProblems = new List<string>();
-                if (TryLoad(file, out var bot, fileProblems) && bot is not null)
+                if (TryLoad(file, out var bot, fileProblems, projectRoot) && bot is not null)
                 {
                     if (bots.FirstOrDefault(b => b.Name == bot.Name) is { } other)
                         problems.Add(personal && !other.Personal
@@ -193,7 +217,7 @@ public static class BotDefinitionLoader
         throw new InvalidOperationException($"No bot named '{name}' in {Directory(projectRoot)} (bots: {known}).");
     }
 
-    public static bool TryLoad(string path, out BotDefinition? bot, List<string> problems)
+    public static bool TryLoad(string path, out BotDefinition? bot, List<string> problems, string? projectRoot = null)
     {
         bot = null;
         try
@@ -203,7 +227,7 @@ public static class BotDefinitionLoader
                 problems.Add($"{path}: larger than {MaxFileBytes / 1024} KB");
                 return false;
             }
-            return TryParse(path, File.ReadAllText(path), out bot, problems);
+            return TryParse(path, File.ReadAllText(path), out bot, problems, projectRoot);
         }
         catch (IOException ex)
         {
@@ -212,8 +236,11 @@ public static class BotDefinitionLoader
         }
     }
 
-    /// <summary>Parses one bot file. Every problem is an error: on any, returns false.</summary>
-    public static bool TryParse(string path, string content, out BotDefinition? bot, List<string> problems)
+    /// <summary>
+    /// Parses one bot file. Every problem is an error: on any, returns false. <paramref name="projectRoot"/> is where
+    /// <c>teams:</c> paths are read from; without it, a project bot's root is found from its path.
+    /// </summary>
+    public static bool TryParse(string path, string content, out BotDefinition? bot, List<string> problems, string? projectRoot = null)
     {
         bot = null;
         var errors = new List<string>();
@@ -272,6 +299,9 @@ public static class BotDefinitionLoader
         var triggers  = ParseTriggers(fm, Error);
         var (allow, deny, ask, approvers) = ParseApprovals(fm, Error);
         var budget    = ParseBudget(fm, Error);
+        var teams     = ParseTeams(fm, projectRoot ?? RootOf(path), Error);
+        if (teams.Count == 0 && budget.MaxTeamMinutes != BotBudget.DefaultTeamMinutes)
+            Error("budget.maxTeamMinutes applies only to a bot with teams");
         var workspace = BotWorkspace.Shared;
         if (Scalar(fm, "workspace") is { } ws)
         {
@@ -295,7 +325,7 @@ public static class BotDefinitionLoader
             Budget:     budget,
             Workspace:  workspace,
             TimeZone:   timeZone,
-            SourcePath: path) { Deny = deny, Ask = ask, Approvers = approvers };
+            SourcePath: path) { Deny = deny, Ask = ask, Approvers = approvers, Teams = teams };
         return true;
     }
 
@@ -455,7 +485,93 @@ public static class BotDefinitionLoader
             (int)Read("maxWakesPerDay", d.MaxWakesPerDay, 1, 1440),
             (int)Read("maxAudits",      d.MaxAudits,      1, 50),
             (int)Read("maxMinutes",     d.MaxMinutes,     1, 24 * 60),
-            perWake, perDay);
+            perWake, perDay) { MaxTeamMinutes = (int)Read("maxTeamMinutes", BotBudget.DefaultTeamMinutes, 1, 24 * 60) };
+    }
+
+    // <root>/.fuseraft/bots/<bot>.md: a project bot. A personal bot's root isn't in its path.
+    private static string? RootOf(string botPath)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(botPath));
+        if (dir is null || !Path.GetFileName(dir).Equals("bots", StringComparison.Ordinal)) return null;
+        var dotFuseraft = Path.GetDirectoryName(dir);
+        return dotFuseraft is not null && Path.GetFileName(dotFuseraft).Equals(".fuseraft", StringComparison.Ordinal)
+            ? Path.GetDirectoryName(dotFuseraft) : null;
+    }
+
+    private static List<BotTeam> ParseTeams(Dictionary<string, object?> fm, string? projectRoot, Action<string> error)
+    {
+        var result = new List<BotTeam>();
+        if (!fm.TryGetValue("teams", out var raw) || raw is null) return result;
+        if (raw is not IEnumerable<object> || raw is string)
+        {
+            error("'teams' must be a list of team files, e.g. 'teams: [.fuseraft/config/swe.yaml]'");
+            return result;
+        }
+        foreach (var entry in ToList(raw))
+        {
+            if (Path.GetExtension(entry).ToLowerInvariant() is not (".yaml" or ".yml" or ".json"))
+            {
+                error($"teams: '{entry}' must be a team file (.yaml, .yml or .json)");
+                continue;
+            }
+            var name = Path.GetFileNameWithoutExtension(entry);
+            if (result.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                error($"teams: two team files are named '{name}'; a bot names a team by its file name");
+                continue;
+            }
+            if (projectRoot is null)
+            {
+                result.Add(new BotTeam(name, entry, null));
+                continue;
+            }
+            var full = Path.GetFullPath(Path.Combine(projectRoot, FuseraftPaths.ExpandTilde(entry)));
+            if (!File.Exists(full))
+            {
+                error($"teams: '{entry}' doesn't exist (paths are read from {projectRoot})");
+                continue;
+            }
+            result.Add(new BotTeam(name, full, TeamDigest(full)));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// A hash of a team file and the markdown agent files it names (<c>Reviewer: agents/reviewer.md</c>), so a change to
+    /// any of them turns the bot off. Null when the team file can't be read.
+    /// </summary>
+    internal static string? TeamDigest(string teamPath)
+    {
+        try
+        {
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+            var text = File.ReadAllText(teamPath);
+            sha.AppendData(System.Text.Encoding.UTF8.GetBytes(text));
+            var dir = Path.GetDirectoryName(teamPath)!;
+            foreach (var file in AgentFiles(text).Order(StringComparer.Ordinal))
+            {
+                var full = Path.GetFullPath(Path.Combine(dir, file));
+                sha.AppendData(System.Text.Encoding.UTF8.GetBytes($"\u0000{file}\u0000"));
+                if (File.Exists(full)) sha.AppendData(File.ReadAllBytes(full));
+            }
+            return Convert.ToHexString(sha.GetHashAndReset())[..16].ToLowerInvariant();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static IEnumerable<string> AgentFiles(string teamText)
+    {
+        object? root;
+        try { root = new DeserializerBuilder().Build().Deserialize<object?>(teamText); }
+        catch (Exception) { yield break; }
+        if (Get(root, "team") is not { } team || Get(team, "agents") is not IDictionary<object, object?> agents) yield break;
+        foreach (var value in agents.Values)
+            if (value is string s && s.Trim().EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+                yield return s.Trim();
+
+        static object? Get(object? map, string key) => map is IDictionary<object, object?> d
+            ? d.FirstOrDefault(kv => key.Equals(kv.Key?.ToString(), StringComparison.OrdinalIgnoreCase)).Value
+            : null;
     }
 
     private static List<string>? ParseList(Dictionary<string, object?> fm, string key, bool nullWhenMissing)

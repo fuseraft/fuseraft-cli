@@ -190,6 +190,7 @@ public sealed class BotShowCommand : Command<BotNameSettings>
         if (bot.Ask.Count > 0)  AnsiConsole.MarkupLine($"  asks       {Markup.Escape(BotCli.AskRules(bot))} [dim](a person, every time)[/]");
         if (bot.Deny.Count > 0) AnsiConsole.MarkupLine($"  refused    {Markup.Escape(string.Join(", ", bot.Deny))}");
         AnsiConsole.MarkupLine($"  workspace  {wire.Workspace}");
+        foreach (var t in bot.Teams) AnsiConsole.MarkupLine($"  runs team  {Markup.Escape(t.Name)} [dim]{Markup.Escape(t.Path)} (up to {bot.Budget.MaxTeamMinutes} min)[/]");
         AnsiConsole.MarkupLine($"  budget     {BotCli.BudgetLine(bot.Budget)} [dim]({wire.WakesToday} wakes and {wire.TokensToday:N0} tokens used today)[/]");
         foreach (var t in wire.Triggers)
             AnsiConsole.MarkupLine($"  wakes on   {Markup.Escape(t.Description)}{(t.Next is { } n ? $" [dim](next {n.ToLocalTime():yyyy-MM-dd HH:mm})[/]" : "")}");

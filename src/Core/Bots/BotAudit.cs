@@ -19,6 +19,8 @@ public static class BotAuditEvents
     public const string Paused   = "paused";
     public const string Resumed  = "resumed";
     public const string Message  = "message";
+    public const string TeamRun    = "teamRun";
+    public const string TeamRunEnd = "teamRunEnd";
 }
 
 /// <summary>One decision or event in a bot's audit log.</summary>

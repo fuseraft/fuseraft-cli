@@ -31,7 +31,8 @@ public sealed record WireBot(
     bool Personal,
     IReadOnlyList<string> Deny,
     IReadOnlyList<string> Ask,
-    IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers)
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers,
+    IReadOnlyList<WireBotTeam> Teams)
 {
     internal static string EnablementName(BotEnablement e) => e switch
     {
@@ -52,7 +53,8 @@ public sealed record WireBot(
             [.. bot.Allow.Concat(state.Grants).Distinct(StringComparer.OrdinalIgnoreCase)],
             bot.Workspace == BotWorkspace.Worktree ? "worktree" : "shared",
             bot.TimeZone.Id,
-            new WireBotBudget(bot.Budget.MaxWakesPerDay, bot.Budget.MaxAudits, bot.Budget.MaxMinutes, bot.Budget.MaxTokens, bot.Budget.MaxTokensPerDay),
+            new WireBotBudget(bot.Budget.MaxWakesPerDay, bot.Budget.MaxAudits, bot.Budget.MaxMinutes, bot.Budget.MaxTokens, bot.Budget.MaxTokensPerDay,
+                bot.Budget.MaxTeamMinutes),
             state.Paused,
             store.WakeLockHolder(),
             state.Day == today ? state.WakesToday : 0,
@@ -69,14 +71,18 @@ public sealed record WireBot(
             bot.Personal,
             bot.Deny,
             bot.Ask,
-            bot.Approvers);
+            bot.Approvers,
+            [.. bot.Teams.Select(t => new WireBotTeam(t.Name, t.Path))]);
     }
 }
 
 public sealed record WireBotTrigger(
     string Kind, string? Cron, string? Event, string? Branch, string? Label, string? Message, string Description, DateTimeOffset? Next);
 
-public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay);
+public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay, int MaxTeamMinutes);
+
+/// <summary>A team file a bot may run (<c>teams:</c>).</summary>
+public sealed record WireBotTeam(string Name, string Path);
 
 /// <summary>An inbox item with the bot it belongs to, as <c>bot inbox --json</c> prints it.</summary>
 public sealed record WireBotInboxItem(

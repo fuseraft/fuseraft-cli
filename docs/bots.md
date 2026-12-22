@@ -68,7 +68,8 @@ Ask a person (bot_ask_person) before anything you can't undo.
 | `approvals.ask` | no | Calls a person approves every time, even where `allow` covers them. See [Asking every time, and refusing](#asking-every-time-and-refusing). |
 | `approvals.deny` | no | Calls refused outright: nobody is asked and no answer allows them. |
 | `approvals.approvers` | no | Who may approve each `ask` rule, for a shared crew host to enforce. See [Who approves](#who-approves). |
-| `budget` | no | `maxWakesPerDay` (default 24), `maxTokensPerDay` (default 30,000,000), and per wake `maxMinutes` (default 30), `maxTokens` (default 6,000,000) and `maxAudits` (default 5). Tokens count input, cached input included, and output. `maxTokensPerDay` can't be less than `maxTokens`; when only `maxTokens` is raised above the default day, the day is raised to match. Underscores are allowed (`6_000_000`). |
+| `budget` | no | `maxWakesPerDay` (default 24), `maxTokensPerDay` (default 30,000,000), and per wake `maxMinutes` (default 30), `maxTokens` (default 6,000,000) and `maxAudits` (default 5). With `teams`, `maxTeamMinutes` (default 120) limits each team run (added in v1.53.0). Tokens count input, cached input included, and output. `maxTokensPerDay` can't be less than `maxTokens`; when only `maxTokens` is raised above the default day, the day is raised to match. Underscores are allowed (`6_000_000`). |
+| `teams` | no | Team files it may run with `bot_run_team`, as paths from the project root: `teams: [.fuseraft/config/swe.yaml]`. Each is named by its file name. See [Running a team](#running-a-team). Added in v1.53.0. |
 | `workspace` | no | `shared` (default): the bot works in the checkout. `worktree`: it gets its own git worktree on branch `bots/<name>`. See [Workspaces](#workspaces). |
 | `timezone` | no | The time zone its cron triggers and day budget use. An IANA name, or `UTC`. Default: the machine's. |
 
@@ -117,7 +118,7 @@ ci-medic /work/app/.fuseraft/bots/ci-medic.md
 Let ci-medic run here with these? [y/N]
 ```
 
-Enabling records a fingerprint of the bot's model, tools, approvals, triggers, workspace and budget. When any of them changes, the bot is off again until you re-enable it: `bot tick` skips it and says why, and `bot wake` refuses. That covers an edit of yours, a teammate's change you pulled, and a bot with `write_file` rewriting its own file. Its description, goal and instructions aren't part of the fingerprint, since they can't give it anything its approvals don't.
+Enabling records a fingerprint of the bot's model, tools, approvals, triggers, workspace and budget, and of the content of each team file it may run and the markdown agent files those name. When any of them changes, the bot is off again until you re-enable it: `bot tick` skips it and says why, and `bot wake` refuses. That covers an edit of yours, a teammate's change you pulled, and a bot with `write_file` rewriting its own file. Its description, goal and instructions aren't part of the fingerprint, since they can't give it anything its approvals don't.
 
 `bot new` enables the bot it creates. Run `bot enable --yes` where nobody is at the terminal. `bot list` marks a bot that's not enabled or has changed, and VS Code and fuseraft-web show an **Enable** action with the same review. Enabling is per person: it's kept with the bot's state in your fuseraft home. `fuseraft bot chat` works on a bot that isn't enabled, since you're there to approve what it does.
 
@@ -296,6 +297,32 @@ With `workspace: shared` the bot works in your checkout, alongside you. Use it f
 With `workspace: worktree` the bot gets its own [git worktree](https://git-scm.com/docs/git-worktree) on branch `bots/<name>`, created at its first wake. It changes and commits there. You review its branch, or it opens a pull request if you allow it `shell: gh pr create`. Your checkout is never touched. `fuseraft bot rm` removes the worktree if it has no uncommitted changes, and keeps it otherwise.
 
 A wake's commits name the bot as their author (`ci-medic (fuseraft bot) <ci-medic@bots.fuseraft.invalid>`), so its work is easy to tell from yours in `git log`. The committer is whoever git is configured as. On a machine with no git identity, such as a server or a container, the bot is the committer too, so its commits don't fail.
+
+---
+
+## Running a team
+
+A bot can hand work to a [team](configuration.md): a flow such as plan → build → test → review, whose gates decide when the work is done. List the team files it may run, and in a wake it gets the `bot_run_team` tool:
+
+```yaml
+teams: [.fuseraft/config/swe.yaml]
+budget:
+  maxTokens: 8_000_000
+  maxTeamMinutes: 90
+```
+
+The bot calls `bot_run_team` with the team's name (`swe`) and a task. The wake runs `fuseraft run --bridge` on the team file in the bot's workspace and waits for it to finish. The team run is held to the bot's limits:
+
+- **Approvals.** Every shell command, file write and other mutating tool call the team's agents make is answered by the bot's approvals, exactly as the bot's own calls are: `allow` lets it through, `ask` and anything not allowed are denied and go to the inbox, `deny` is refused. The team file's own `security` still applies on top, so the narrower of the two wins. A flow edge with `approve: true` is denied, since nobody is there to approve it.
+- **Tokens.** The team's tokens count against the wake's `maxTokens` and the day's `maxTokensPerDay`. The wake checks after each agent turn. A team run that reaches the budget is stopped, and so is the wake.
+- **Time.** A team run has its own limit, `maxTeamMinutes`. The wake's `maxMinutes` clock stops while a team runs, so the bot still has time to read the report.
+- **Evidence.** Each team run is logged with the wake: the team, the task, how it ended, its turns, tokens, denials, last message and session id (resumable with `fuseraft run --resume <id> -c <team file>`). Every event the run sent (turns, gate corrections, approvals and their answers, the result) is kept in `runs/<run>/team-<n>.jsonl` in the bot's state folder. `bot log --json` shows them as `teamRuns`.
+
+The tool tells the bot how the team run ended, what was denied, and the team's last message.
+
+A team file the bot runs is part of what you enable: it chooses models and can start MCP servers. Changing it, or one of the agent files it names, turns the bot off until you enable it again. The wake also checks this before each team run, so a team file changed during a wake (by the bot, say) doesn't run.
+
+A team run can't run in a shell container yet. In a wake started with `--sandbox container`, `bot_run_team` is refused rather than run outside the container. `bot chat` doesn't offer it, since only a wake holds a team to the bot's budget.
 
 ---
 

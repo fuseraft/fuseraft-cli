@@ -136,7 +136,7 @@ public sealed class ReplStdinPump
         catch (JsonException) { return null; }
     }
 
-    // "approval_response" or "question_response" for an answer line; null for anything else.
+    // "approval_response", "question_response" or "team_run_response" for an answer line; null for anything else.
     private static string? AnswerType(string line)
     {
         try
@@ -144,7 +144,7 @@ public sealed class ReplStdinPump
             using var doc = JsonDocument.Parse(line);
             return doc.RootElement.ValueKind == JsonValueKind.Object &&
                    doc.RootElement.TryGetProperty("type", out var t) &&
-                   t.GetString() is "approval_response" or "question_response" ? t.GetString() : null;
+                   t.GetString() is "approval_response" or "question_response" or "team_run_response" ? t.GetString() : null;
         }
         catch (JsonException) { return null; }
     }
@@ -299,6 +299,21 @@ public sealed class ReplStdinPump
     /// </summary>
     internal async Task<string?> ReadQuestionResponseAsync(CancellationToken ct, Action? ask = null) =>
         await ReadAnswerAsync("question_response", ask, ct) is { } line ? ExtractQuestionAnswer(line) : null;
+
+    /// <summary>
+    /// Asks the host to run a team with <paramref name="ask"/> (a <c>team_run_request</c>) and blocks for its
+    /// <c>team_run_response</c>, whose <c>text</c> is the tool's result. Null when the turn was stopped or input closed.
+    /// </summary>
+    internal async Task<string?> ReadTeamRunResponseAsync(CancellationToken ct, Action? ask = null)
+    {
+        if (await ReadAnswerAsync("team_run_response", ask, ct) is not { Length: > 0 } line) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            return doc.RootElement.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+        }
+        catch (JsonException) { return null; }
+    }
 
     internal static string? ExtractQuestionAnswer(string line)
     {

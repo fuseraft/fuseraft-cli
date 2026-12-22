@@ -367,6 +367,7 @@ public sealed class BotEnableCommand : Command<BotEnableSettings>
             foreach (var t in b.Triggers) AnsiConsole.MarkupLine($"  wakes on   {Markup.Escape(t.Describe())}");
             if (b.Triggers.Count == 0) AnsiConsole.MarkupLine("  wakes on   [dim]only bot wake[/]");
             AnsiConsole.MarkupLine($"  workspace  {(b.Workspace == BotWorkspace.Worktree ? "its own worktree" : "this checkout")}");
+            foreach (var t in b.Teams) AnsiConsole.MarkupLine($"  runs team  {Markup.Escape(t.Name)} [dim]{Markup.Escape(t.Path)} (up to {b.Budget.MaxTeamMinutes} min, under these approvals)[/]");
             AnsiConsole.MarkupLine($"  budget     {BotCli.BudgetLine(b.Budget)}");
             if (BotCli.AnyCodeWarning(b) is { } anyCode) AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(anyCode)}[/]");
             if (BotCli.ExposureWarning(b) is { } exposure) AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(exposure)}[/]");
