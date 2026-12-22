@@ -73,7 +73,7 @@
          used by `fuseraft serve` to expose fuseraft itself as an MCP server. -->
     <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <!-- Terminal.Gui pulls System.Text.Json 11.0.0 (CVE-2026-128145, CVE-2026-136570); drop once it brings 11.0.1 or later. -->
     <PackageReference Include="System.Text.Json" Version="11.0.1" />
 
