@@ -610,7 +610,15 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
                 waker._wakeTokens = run.InputTokens + run.OutputTokens;
             }
 
+            async Task StopIfOverAsync()
+            {
+                if (waker._wakeTokens < waker._tokenAllowance) return;
+                waker._overBudget = true;
+                await StopAsync(BotOutcomes.OverBudget);
+            }
+
             var sawResult = false;
+            var sawUsage  = false;
             while (true)
             {
                 string? line;
@@ -644,18 +652,21 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
                     case "question":
                         await child.WriteLineAsync("""{"type":"question_response","answer":null}""");
                         break;
+                    case "usage":
+                        // Per model call (since 1.53.0), so the budget holds inside one long turn; agent_message is the fallback.
+                        sawUsage = true;
+                        Count(Long(evt, "inputTokens"), Long(evt, "outputTokens"));
+                        await StopIfOverAsync();
+                        break;
                     case "agent_message" when evt["message"] is JsonObject m:
                         if (Str(m, "agentName") != "Orchestrator")
                         {
                             entry.Turns++;
                             if (Str(m, "content") is { Length: > 0 } content) entry.Report = content.Trim();
                         }
+                        if (sawUsage) break;
                         Count(Long(m, "inputTokens"), Long(m, "outputTokens"));
-                        if (waker._wakeTokens >= waker._tokenAllowance)
-                        {
-                            waker._overBudget = true;
-                            await StopAsync(BotOutcomes.OverBudget);
-                        }
+                        await StopIfOverAsync();
                         break;
                     case "result":
                         sawResult = true;

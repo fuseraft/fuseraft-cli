@@ -29,6 +29,18 @@ public sealed class AdaptiveTrimTracker(TimeProvider? time = null)
     /// <summary>What the person pinned to or dropped from the context.</summary>
     public fuseraft.Infrastructure.Context.ContextPins Pins { get; } = new();
 
+    /// <summary>
+    /// One model call's usage, by agent, as soon as the provider reports it: lets a host hold a run to a token budget
+    /// inside one long turn (<c>run --bridge</c> sends it as <c>usage</c>).
+    /// </summary>
+    public event Action<string, Microsoft.Extensions.AI.UsageDetails>? ModelCallCompleted;
+
+    internal void RecordModelCall(string agent, Microsoft.Extensions.AI.UsageDetails? usage)
+    {
+        if (usage is null || ModelCallCompleted is not { } handler) return;
+        try { handler(agent, usage); } catch (Exception) { }
+    }
+
     /// <summary>The last request an agent's model accepted, for a compaction summary to start from.</summary>
     public LastRequests LastRequests { get; } = new();
 

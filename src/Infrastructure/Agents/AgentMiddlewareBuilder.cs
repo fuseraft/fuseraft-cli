@@ -170,6 +170,7 @@ internal sealed class AgentMiddlewareBuilder(
                             if (attempt == 0) meter?.ObserveSent(MeterKey(run), ctx, change.Cause);
                             var response = await inner.GetResponseAsync(ctx, merged, ct);
                             RecordSent(run, inner, ctx, merged, response.Usage.CacheReadTokens());
+                            adaptiveTrimTracker?.RecordModelCall(config.Name, response.Usage);
                             meter?.ObserveUsage(response.Usage.PromptTokens(), response.Usage.CacheReadTokens(), response.Usage.CacheWriteTokens(),
                                 attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);
                             calibration.Record(
@@ -424,6 +425,7 @@ internal sealed class AgentMiddlewareBuilder(
                         yield return enumerator.Current;
                     }
                     RecordSent(run, inner, ctxMsgs, merged, usage.CacheReadTokens());
+                    adaptiveTrimTracker?.RecordModelCall(config.Name, usage);
                     calibration.Record(AgentContextCompactionFilters.EstimateTotalChars(ctxMsgs) + toolSchemaChars, usage.PromptTokens());
                     meter?.ObserveUsage(usage.PromptTokens(), usage.CacheReadTokens(), usage.CacheWriteTokens(),
                         attempt == 0 ? MeterKey(run) : null, config.Model.ModelId);

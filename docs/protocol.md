@@ -405,6 +405,7 @@ There are no request IDs. A response is simply the next matching line on stdin, 
 | `agent_starting` | `agent` | |
 | `tool_calling` | `agent`, `tool`, `argsSummary` | |
 | `token_budget_warning` | `agent`, `inputTokens`, `warnThreshold` | |
+| `usage` | `agent`, `inputTokens`, `outputTokens`, `cachedInputTokens` | One model call's tokens, as the REPL's `usage`: `inputTokens` is the whole prompt, the cached part included. Lets a host hold a run to a budget inside one long turn. Since 1.53.0. |
 | `agent_message` | `message` ([AgentMessage](#agentmessage)), `elapsedMs` | One completed turn. Messages with `agentName: "Orchestrator"` are routing corrections; most UIs hide them. |
 | `result` | `sessionId`, `task`, `config`, `succeeded`, `errorMessage`, `exitCode`, `turns`, `elapsedSeconds`, `inputTokens`, `outputTokens` | The last event. The process exits with `exitCode`. A run that fails before it starts sends only `result`, with `sessionId` null. |
 
