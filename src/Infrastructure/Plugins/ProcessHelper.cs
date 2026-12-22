@@ -50,6 +50,42 @@ internal static class ProcessHelper
     internal static void ApplyEnvironmentShape(System.Diagnostics.ProcessStartInfo startInfo) =>
         EnvironmentShape.Value?.Invoke(startInfo.Environment);
 
+    // util-linux's setsid: on Linux a command started through it has no controlling terminal. Not on macOS or Windows.
+    private static readonly Lazy<string?> SetsidPath = new(() =>
+        OperatingSystem.IsLinux() ? new[] { "/usr/bin/setsid", "/bin/setsid" }.FirstOrDefault(File.Exists) : null);
+
+    /// <summary>
+    /// Keeps a command away from fuseraft's terminal. Redirecting stdin isn't enough: ssh asks to trust a host, and git or
+    /// sudo ask for a password, by opening <c>/dev/tty</c> itself, which draws over the full-screen REPL and waits on an
+    /// answer the model can't give. In a session of its own (Linux) the command has no terminal and fails at once; git is
+    /// also told not to prompt, everywhere, unless the user set <c>GIT_TERMINAL_PROMPT</c>. Call after the arguments are set.
+    /// </summary>
+    internal static void DetachFromTerminal(System.Diagnostics.ProcessStartInfo startInfo) =>
+        DetachFromTerminal(startInfo, SetsidPath.Value);
+
+    internal static void DetachFromTerminal(System.Diagnostics.ProcessStartInfo startInfo, string? setsid)
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_TERMINAL_PROMPT")) && !startInfo.Environment.ContainsKey("GIT_TERMINAL_PROMPT"))
+            startInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        if (setsid is null) return;
+
+        // --wait: if setsid has to fork, it still waits and passes on the command's exit code.
+        var exe = startInfo.FileName;
+        startInfo.FileName = setsid;
+        if (startInfo.ArgumentList.Count > 0 || string.IsNullOrEmpty(startInfo.Arguments))
+        {
+            startInfo.ArgumentList.Insert(0, "--wait");
+            startInfo.ArgumentList.Insert(1, exe);
+        }
+        else
+        {
+            startInfo.Arguments = $"--wait {QuoteForArguments(exe)} {startInfo.Arguments}";
+        }
+    }
+
+    private static string QuoteForArguments(string s) =>
+        s.Length > 0 && !s.Any(c => char.IsWhiteSpace(c) || c is '"' or '\\') ? s : "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
     private static readonly System.Text.Encoding Utf8NoBom = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
     /// <summary>
@@ -137,6 +173,7 @@ internal static class ProcessHelper
             foreach (var (key, value) in extraEnvironment)
                 process.StartInfo.Environment[key] = value;
         }
+        DetachFromTerminal(startInfo);
 
         try
         {
