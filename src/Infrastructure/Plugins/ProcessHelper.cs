@@ -174,6 +174,7 @@ internal static class ProcessHelper
                 process.StartInfo.Environment[key] = value;
         }
         DetachFromTerminal(startInfo);
+        GitHubCliCredentials.Apply(startInfo);
 
         try
         {
