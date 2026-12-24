@@ -316,7 +316,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 
 | Plugin | Tools |
 |--------|-------|
-| FileSystem | `read_file`, `write_file`, `patch_file`, `get_file_summary`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `create_directory`, `delete_file`, `move_file` |
+| FileSystem | `read_file`, `write_file`, `patch_file`, `edit_notebook` (cells of a `.ipynb`; added in v1.54.0), `get_file_summary`, `list_files`, `grep_file`, `get_file_info`, `inspect_file`, `create_directory`, `delete_file`, `move_file` |
 | Shell | `shell_run`, `shell_run_script`, `shell_get_env`, `shell_set_env`, `shell_which`, `shell_get_working_directory` |
 | Search | `search_content`, `search_symbol`, `search_callers` |
 | Git | `git_status`, `git_diff`, `git_log`, `git_show`, `git_blame`, `git_branch_list`, `git_add`, `git_commit`, `git_stash_list` |
@@ -324,6 +324,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make (see [Ask](plugins.md#ask)). Offered in an interactive terminal and in the VS Code panel; not offered with piped stdin or to subagents. |
 | Settings | `settings_list`, `settings_set` — reads and changes your global settings, or this project's (`scope: project`), with the same keys as [`fuseraft settings set`](#fuseraft-settings), when you ask in plain words. Every change is shown to you and needs your yes, even under `--yolo` or `/hitl off` (see [Settings](plugins.md#settings)). Not offered with piped stdin or to subagents. |
 | Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time (`subagent.maxParallelExplores` changes the number); `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
+| WebSearch | `web_search`, when a search backend is available: a Brave or Tavily key, a SearXNG server, or the search a Claude model has on the Anthropic API (see [WebSearch](plugins.md#websearch) and `webSearch.provider`). Added in v1.54.0. |
 | Lsp | `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_diagnostics` from the language servers in `lsp.servers`; offered only when that names one (see [Lsp](plugins.md#lsp)). Added in v1.54.0. |
 | Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) go only to `/assist`; see [Session](plugins.md#session). |
 | Skills | `load_skill`, `run_skill_script` (only when skills are installed — see [Skills](skills.md)) |
@@ -386,6 +387,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/conversation` | List all turns in memory with 1-based turn numbers and a one-line preview of each user message and assistant response. Use this to find the right turn number before running `/rewind`. |
 | `/rewind <n>` | Keep turns 1…n and discard all later turns. Turn count is the number of User messages currently in memory. Clamps safely — passing a number larger than the current turn count is a no-op. |
 | `/rewind -<n>` | Step back n turns from the current position (relative rewind). `/rewind -1` drops the last turn; `/rewind -99` clamps to 0 and clears all turns. |
+| `/retry` | Resend your last message, for when the reply was poor |
 | `/clear` | Start a new chat, as New Chat does in VS Code. The current chat is saved first and stays in `/sessions` and the VS Code Chats list — `/switch <id>` (or Continue on the new chat's start screen in VS Code) goes back to it. The new chat has a new session ID, an empty history (the system prompt is kept), no title, an empty todo list and plan, and fresh token counts. Also clears the terminal and redraws the startup banner, unless `--no-banner` was passed at launch (in which case it just prints a confirmation line). |
 | `/compact` | Ask the model to summarise everything older than a recent verbatim tail into a handoff document, then replace history with `[system, summary, ...recent turns]`. The system prompt, tools/skills catalog, and the most recent turns (~20% of the context budget by default — `repl.compactPreserveTailRatio` — kept as whole turn-groups) are preserved as-is; only the older portion is folded into the summary. Declines with a message rather than mutating history if there's nothing old enough to summarise, or if the result wouldn't actually be smaller. Facts the assistant stated without a backing tool call are tombstoned as `[UNVERIFIED ASSUMPTION: ...]` rather than carried forward as established facts. Use this when context is filling up but you want to continue in the same session. The same logic fires automatically at 75% of the context budget (`repl.autoCompactThreshold`) unless disabled — see "Compacting a session" below. |
 | `/compact <focus>` | Same as `/compact`, but passes a focus hint to the model so the summary is tailored toward the next task (e.g. `/compact fix the auth bug next`) |
@@ -449,6 +451,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/locate <symbol>` | Run a subagent symbol lookup and return a `path:line` result. Faster and more targeted than `/explore` for single-symbol lookups. |
 | `/agents` | List your [user-defined subagents](subagents.md) (Markdown files in `.fuseraft/agents/` or `.agents/agents/`) with scope, model and tools, plus any problems found loading them. |
 | `/agent <name> <task>` | Run one of your subagents directly on a task and show its report. The model can also call them itself through the `subagent_run` tool. |
+| `/run <task>`, `/run <file>` | Give the task (or a task read from a file) to a team with `fuseraft run`, and add the result to this chat as context. Asks which team file when there are several |
 | `/safe-mode` | Show current safe mode status |
 | `/safe-mode on` | Block Shell, Git, and Http tools by owning plugin (including those in the Extended bucket), and MCP tools their server doesn't mark read-only (`readOnlyHint`) |
 | `/safe-mode off` | Restore tool categories to their state before safe mode was enabled |
@@ -1206,11 +1209,11 @@ The `json` summary:
   "files": [{ "change": "A", "path": "b.txt" }],
   "denied": ["shell_run: rm a.txt"],
   "approve": "edits",
-  "usage": { "inputTokens": 19139, "outputTokens": 113, "cachedInputTokens": 10496 }
+  "usage": { "inputTokens": 19139, "outputTokens": 113, "cachedInputTokens": 10496, "costUsd": 0.034212 }
 }
 ```
 
-`denied` lists each action `--approve` refused; the model is told it was refused and carries on. `sessionId` is null when `repl.saveChats` is off.
+`usage.costUsd` is the run's cost at list prices, or null when the model has no price (see **Prices** under [`fuseraft settings set`](#fuseraft-settings-set)). `denied` lists each action `--approve` refused; the model is told it was refused and carries on. `sessionId` is null when `repl.saveChats` is off.
 
 **Exit codes:** `0` the turn finished; `1` it failed (a provider error, a cancelled turn, a setup problem); `2` the command line was wrong (an unknown `--output` or `--approve`, no task).
 
@@ -1243,11 +1246,13 @@ fuseraft doctor --json       # {"ok": …, "checks": [{"name", "level", "detail"
 
 | Check | What it looks at |
 |---|---|
+| fuseraft | the version, .NET runtime and OS (for bug reports) |
 | Settings, Home folder | `settings.json` parses; the fuseraft folder (or `FUSERAFT_HOME`) is writable |
 | Keychain, Model, API key | an OS keychain exists; a model is set; a key is stored, in the named variable, or not needed (a local model). The key itself is never printed |
 | Endpoint | `GET /v1/models` with your key and headers: accepted, rejected (401/403), unreachable, or another answer (a warning: some gateways don't serve the list) |
 | git, Shell, Container sandbox, OS sandbox | the programs the tools run are on `PATH`; the container runtime when `repl.sandbox` is `container`, `bwrap` (or `sandbox-exec`) when it's `os` |
 | Hooks, MCP servers | each hook's program and each stdio server's command exist; servers aren't started |
+| LSP *languages*, Browser | each server in `lsp.servers` is on `PATH`; a Chrome for the Browser tools is found, or `browser.executable` names one that's missing (a failure) |
 | Project instructions, Custom commands, Prices | what this folder adds, any problems loading your commands, and whether your model has a price |
 
 The exit code is 1 when a check fails (`✗`), 0 otherwise; warnings (`!`) don't fail it.
@@ -3079,11 +3084,14 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.persistReasoning` | `true`/`false`: keep the model's reasoning with each saved chat, in `~/.fuseraft/repl-sessions/reasoning/`, so `/save` and `sessions --repl --export` show it after the REPL exits. It is never sent back to the model (default `true`). See [Sessions](sessions.md#repl-sessions). Added in v1.53.0 |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |
 | `repl.deferTools` | Integer ≥ 0 — past this many MCP tools, their schemas aren't sent until the model loads the ones it needs with `find_tools` (default `20`; `0` never defers). See [MCP — Deferred tools](mcp.md#deferred-tools) |
+| `repl.editorMode` | `emacs` (default) or `vim`: how the full-screen prompt edits; Esc goes to vim's normal mode. Keys can be rebound in `~/.fuseraft/keybindings.json`. See [Keys and vim mode](repl.md#keys-and-vim-mode). Added in v1.54.0 |
+| `repl.outputStyle` | The output style new chats start with: `default`, `concise`, `explanatory`, `learning`, or one of yours in `~/.fuseraft/styles/<name>.md`; `/style` switches the current chat. Added in v1.54.0 |
+| `repl.statusLine` | A command that prints your own status line, its words comma-separated (`sh,-c,~/bin/status.sh`); it reads the status as JSON on stdin. `""` goes back to the built-in line. See [Your own status line](repl.md#your-own-status-line). Added in v1.54.0 |
 | `repl.noBanner` | `true`/`false` |
 | `repl.verbose` | `true`/`false` |
 | `repl.safeMode` | `true`/`false` — engage `/safe-mode` at startup |
 | `repl.yolo` | `true`/`false` — start every session as if `--yolo` were passed: HITL off, no filesystem/shell/git sandbox, `repl.safeMode` ignored (default `false`). Like the other REPL defaults it can't be turned off for one launch from the command line; run `fuseraft settings set repl.yolo false` instead |
-| `repl.sandbox` | `path`/`container` — where shell commands run, as `--sandbox` (default `path`). `--sandbox path` overrides a `container` default for one launch. See [Shell in a Container](shell-container.md) |
+| `repl.sandbox` | `path`/`os`/`container` — where shell commands run, as `--sandbox` (default `path`; `os` added in v1.54.0). `--sandbox path` overrides a `container` or `os` default for one launch. See [Shell in a Container](shell-container.md) |
 | `repl.sandboxImage` | Image for the shell container (default: the image in `.devcontainer/devcontainer.json`, else a general image without language toolchains) |
 | `repl.sandboxNetwork` | `true`/`false` — give the shell container a network (default `false`) |
 | `repl.sandboxRuntime` | `podman`/`docker` — container runtime (default: podman if installed, else docker) |
@@ -3099,6 +3107,9 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.disabledTools` | Comma-separated tools every chat starts with off: categories (`Shell`, `mcp:github`) or single tools (`git_push`). `fuseraft settings tools` lists them; `/tools save` writes it from a chat. |
 | `webSearch.provider` | Where `web_search` searches: `auto` (default), `brave` (needs `BRAVE_API_KEY`), `tavily` (needs `TAVILY_API_KEY`), `searxng` (needs `webSearch.url`), `anthropic` (an Anthropic model's own search) or `off`. See [Plugins — WebSearch](plugins.md#websearch). Added in v1.54.0 |
 | `webSearch.url` | A SearXNG server's base URL for `web_search`, e.g. `http://localhost:8888`. Added in v1.54.0 |
+| `browser.allowLocalhost` | `true`/`false`: let the Browser tools load pages from this machine (`localhost`, `127.0.0.1`, `::1`), to test a dev server; other private addresses stay blocked (default `false`). Added in v1.54.0 |
+| `browser.executable` | The Chrome, Chromium or Edge the Browser tools run, or `""` to find one on `PATH`, in the usual install folders or Playwright's cache. Added in v1.54.0 |
+| `browser.headed` | `true`/`false`: show the browser window instead of running headless (default `false`). Added in v1.54.0 |
 | `shell.inheritEnv` | `all` or `core`: which of your environment variables shell commands get. `core` passes only what's needed to run programs (`PATH`, `HOME`, locale, temp folders), so no API keys or tokens (default `all`). See [Security — What shell commands inherit](security.md#what-shell-commands-inherit). Added in v1.52.0 |
 | `shell.excludeEnv` | Variables shell commands never get, comma-separated case-insensitive globs such as `AWS_*,*_TOKEN`, or `""` to reset. Added in v1.52.0 |
 | `shell.excludeSecretEnv` | `true`/`false`: leave every secret-named variable out of shell commands' environment (default `false`). Added in v1.52.0 |

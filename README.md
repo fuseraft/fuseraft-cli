@@ -58,7 +58,8 @@ No config file needed: a setup wizard picks a provider and model on first run, a
 - **Safe by default.** Commands, file writes and git changes ask first, with a diff for every edit, and the agent is confined to the directory you started in. `--yolo` turns both off.
 - **Sessions you can come back to.** Every chat is saved; `/sessions` resumes one, `/fork` branches one, `/rewind` and `/undo` step back.
 - **Plans, sub-agents and goals.** `/plan` and `/execute` for multi-step work, sub-agents for exploring the codebase, `/goal` to keep going until a goal is met.
-- **Memory, skills and MCP.** It remembers what it learns across chats, loads portable skill packages, and connects to MCP servers (`/mcp add`).
+- **Memory, skills and MCP.** It remembers what it learns across chats, loads portable skill packages, and connects to MCP servers (`/mcp add`). `fuseraft extensions add` installs a team's bundle of skills, commands and servers from a git URL.
+- **Scripts and CI.** `fuseraft exec "fix the failing test"` runs one task and exits, with `--approve` deciding what may run unasked and `-o json` for pipelines. `fuseraft doctor` checks a setup.
 - **Switch models mid-chat** with `/model`; `/help` lists every command.
 
 More in the [REPL guide](https://fuseraft.ai/fuseraft-cli/repl/).

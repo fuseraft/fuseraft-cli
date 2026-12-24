@@ -22,9 +22,10 @@ fuseraft repl --sandbox container --sandbox-image mcr.microsoft.com/dotnet/sdk:1
 ```
 
 - **Writes** go only to the project, `--include` folders and temp. Everything else is read-only (`touch ~/x` fails with "Read-only file system"). On Linux, `/tmp` is the command's own.
-- **Secrets are hidden**: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.config/gh`, browser profiles and keyrings, plus `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials` and fuseraft's own key and settings. On Linux the session bus is hidden too; on macOS, the keychain service is. Without them a command can't ask for stored keys.
+- **Secrets are hidden**: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.password-store`, browser profiles and keyrings, plus `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials` and fuseraft's own key and settings. On Linux the session bus is hidden too; on macOS, the keychain service is. Without them a command can't ask for stored keys.
 - **No network** unless you add `--sandbox-network` (or `repl.sandboxNetwork`).
 - Your tools, compilers and package caches are all there, read-only, so a build that doesn't need the network works as it does outside.
+- A command is stopped when it times out or you cancel the turn. If fuseraft itself is killed, a command that's still running carries on, as it would without the sandbox.
 
 It covers the same tools as the container (the next table) and is a second layer on top of the path sandbox, not a replacement for approvals. On Linux it needs the `bubblewrap` package; `fuseraft repl --sandbox os` says so if it's missing. It isn't available on Windows.
 
