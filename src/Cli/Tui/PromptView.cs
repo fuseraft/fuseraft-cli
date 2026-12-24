@@ -30,6 +30,49 @@ internal sealed class PromptView : Editor
 
     public PromptCompletion? Completion { get; set; }
 
+    /// <summary>The keys for the prompt's actions.</summary>
+    public PromptKeyBindings Keys { get; set; } = PromptKeyBindings.Default;
+
+    /// <summary>Vim's normal and insert modes, when <c>repl.editorMode</c> is vim; null otherwise.</summary>
+    public VimEngine? Vim { get; set; }
+
+    /// <summary>Esc: hides the suggestions, else (in vim mode) goes to normal mode.</summary>
+    public void Escape()
+    {
+        if (Suggestions.Count > 0 || Vim is null) { Dismiss(); return; }
+        var caret = CaretOffset;
+        Vim.Escape(Text, ref caret);
+        CaretOffset = caret;
+    }
+
+    // A key as vim's engine names it: a printable character, "enter" or "backspace"; null for any other.
+    static string? VimKey(Key key) =>
+        key.KeyCode == KeyCode.Enter ? "enter"
+        : key.KeyCode == KeyCode.Backspace ? "backspace"
+        : !key.IsCtrl && !key.IsAlt && key.AsRune.Value is >= ' ' and < char.MaxValue and var rune ? ((char)rune).ToString()
+        : null;
+
+    bool VimNormal(Key key)
+    {
+        // Arrows, Home/End and the like keep working in normal mode.
+        if (VimKey(key) is not { } name) return base.OnKeyDown(key);
+        var text = Text;
+        var caret = CaretOffset;
+        var result = Vim!.Key(name, ref text, ref caret);
+        if (text != Text) Text = text;
+        CaretOffset = Math.Clamp(caret, 0, Text.Length);
+        switch (result)
+        {
+            case VimEngine.Result.Submit:
+                return Handle(new Key(KeyCode.Enter), forceSubmit: true);
+            case VimEngine.Result.HistoryPrevious when _index > 0:
+                return Recall(_index - 1);
+            case VimEngine.Result.HistoryNext when _index < _history.Count:
+                return Recall(_index + 1);
+        }
+        return true;
+    }
+
     /// <summary>On ↑ in an empty prompt: the last message queued during the turn, taken back to edit, or null.</summary>
     public Func<string?>? Unqueue { get; set; }
 
@@ -102,26 +145,26 @@ internal sealed class PromptView : Editor
             Suggest();
         if (Suggestions.Count > 0)
         {
-            if (key == Key.CursorUp || key == Key.CursorDown)
+            if (key == Key.CursorUp || key == Key.CursorDown || Keys.Is("historyPrevious", key.KeyCode) || Keys.Is("historyNext", key.KeyCode))
             {
-                Selected = (Selected + (key == Key.CursorUp ? -1 : 1) + Suggestions.Count) % Suggestions.Count;
+                Selected = (Selected + (key == Key.CursorUp || Keys.Is("historyPrevious", key.KeyCode) ? -1 : 1) + Suggestions.Count) % Suggestions.Count;
                 SuggestionsChanged?.Invoke();
                 return true;
             }
-            if (key == Key.Tab || key.KeyCode == KeyCode.Enter)
+            if (Keys.Is("acceptSuggestion", key.KeyCode))
             {
                 Accept();
                 return true;
             }
         }
-        var handled = Handle(key);
+        var handled = Vim is { Current: VimEngine.Mode.Normal } ? VimNormal(key) : Handle(key);
         Suggest(); // the caret may have moved without the text changing
         return handled;
     }
 
-    bool Handle(Key key)
+    bool Handle(Key key, bool forceSubmit = false)
     {
-        if (key.KeyCode == KeyCode.Enter)
+        if (forceSubmit || Keys.Is("submit", key.KeyCode))
         {
             var text = Text.Trim();
             Text = "";
@@ -132,28 +175,26 @@ internal sealed class PromptView : Editor
         }
         if (Document is not { } document)
             return base.OnKeyDown(key);
-        // Alt+Enter often arrives as Ctrl+Alt+M, since Enter is a carriage return; Ctrl+J, a line feed, as Ctrl+Enter.
-        if (key.KeyCode is (KeyCode.Enter | KeyCode.ShiftMask) or (KeyCode.Enter | KeyCode.AltMask) or (KeyCode.M | KeyCode.CtrlMask | KeyCode.AltMask)
-            or (KeyCode.Enter | KeyCode.CtrlMask) or (KeyCode.J | KeyCode.CtrlMask))
+        if (Keys.Is("newline", key.KeyCode))
         {
             Insert("\n");
             return true;
         }
         var line = document.GetLineByOffset(CaretOffset).LineNumber;
-        if (key.KeyCode == (KeyCode.U | KeyCode.CtrlMask))
+        if (Keys.Is("clearLine", key.KeyCode))
         {
             var start = document.GetLineByOffset(CaretOffset).Offset;
             document.Remove(start, CaretOffset - start);
             return true;
         }
-        if (key == Key.CursorUp && Text.Length == 0 && Unqueue?.Invoke() is { } queued)
+        if (Keys.Is("historyPrevious", key.KeyCode) && Text.Length == 0 && Unqueue?.Invoke() is { } queued)
         {
             Replace(queued);
             return true;
         }
-        if (key == Key.CursorUp && line == 1 && _index > 0)
+        if (Keys.Is("historyPrevious", key.KeyCode) && line == 1 && _index > 0)
             return Recall(_index - 1);
-        if (key == Key.CursorDown && line == document.LineCount && _index < _history.Count)
+        if (Keys.Is("historyNext", key.KeyCode) && line == document.LineCount && _index < _history.Count)
             return Recall(_index + 1);
         return base.OnKeyDown(key);
     }
@@ -204,7 +245,7 @@ internal sealed class PromptCompletion
         {
             var space = typed.IndexOf(' ');
             if (space < 0)
-                return (0, [.. ReplLineReader.SlashCommands
+                return (0, [.. ReplCommands.AllCommandNames
                     .Where(c => c.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && c != typed)
                     .Select(c => new Suggestion(c, ReplCommands.Describe(c)))]);
             var rest = typed[(space + 1)..];

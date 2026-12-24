@@ -118,7 +118,7 @@ public sealed class SandboxEnforcementFilter
     // These functions create, modify, or remove paths and must stay within the sandbox root.
     private static readonly HashSet<string> SandboxedExtendedWriteFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "patch_file", "create_directory", "delete_directory", "set_permissions",
+        "patch_file", "edit_notebook", "create_directory", "delete_directory", "set_permissions",
         "copy_file", "move_file",
     };
 
@@ -138,7 +138,7 @@ public sealed class SandboxEnforcementFilter
     // copy_file/move_file are included because they create/overwrite files at their destination;
     // the InspectFileSystem loop applies the envelope to the destination arg only for mixed ops.
     private static readonly string[] EnvelopedFunctions =
-        ["write_file", "patch_file", "delete_file", "copy_file", "move_file"];
+        ["write_file", "patch_file", "edit_notebook", "delete_file", "copy_file", "move_file"];
 
     // Functions whose path content is protected by Read globs (actual file content is returned).
     private static readonly HashSet<string> ContentReadFsFunctions = new(StringComparer.OrdinalIgnoreCase)
@@ -156,7 +156,7 @@ public sealed class SandboxEnforcementFilter
     // Functions that write to user-specified paths.
     private static readonly HashSet<string> WriteOnlyFsFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        "write_file", "patch_file", "delete_file", "create_directory",
+        "write_file", "patch_file", "edit_notebook", "delete_file", "create_directory",
         "delete_directory", "set_permissions",
     };
 

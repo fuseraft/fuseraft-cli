@@ -110,7 +110,9 @@ internal sealed class AnthropicPromptCachingChatClient(AnthropicClient client, s
             // Anthropic.SDK's own ToolCalls keeps one slot that each tool_use block overwrites, so of several calls
             // in a reply only the last arrived: a patch sent with the test run to check it never happened. Blocks
             // stream one after another, so each call is built from its own block and sent when the block ends.
-            if (response.ContentBlock is { Type: "tool_use" } block)
+            // Of Anthropic's own tools only the search is kept: its result comes back as a block, while the code it runs
+            // to filter results doesn't, and a call left without a result breaks the next request on another provider.
+            if (response.ContentBlock is { Type: "tool_use" } or { Type: "server_tool_use", Name: "web_search" } && response.ContentBlock is { } block)
                 tool = new PendingToolCall(block.Id ?? string.Empty, block.Name ?? string.Empty);
             if (tool is not null && !string.IsNullOrEmpty(response.Delta?.PartialJson))
                 tool.Arguments.Append(response.Delta.PartialJson);
@@ -119,6 +121,10 @@ internal sealed class AnthropicPromptCachingChatClient(AnthropicClient client, s
                 update.Contents.Add(tool.ToContent());
                 tool = null;
             }
+            // A search Anthropic ran itself: kept as a call and its result, so the history shows what was searched and
+            // found. Without it a later turn sees an answer with no evidence behind it.
+            if (response.ContentBlock is { Type: "web_search_tool_result" } searched)
+                update.Contents.Add(AnthropicServerTools.SearchResult(searched.ToolUseId ?? string.Empty, searched.Content, searched.IsError == true));
 
             yield return update;
         }
@@ -134,7 +140,11 @@ internal sealed class AnthropicPromptCachingChatClient(AnthropicClient client, s
         public FunctionCallContent ToContent() => new(id, name,
             Arguments.Length > 0
                 ? JsonSerializer.Deserialize<Dictionary<string, object?>>(Arguments.ToString())
-                : new Dictionary<string, object?>());
+                : new Dictionary<string, object?>())
+        {
+            // Anthropic ran it already: nothing here may call it again.
+            InformationalOnly = AnthropicServerTools.IsServerCall(id),
+        };
     }
 
     // Converts the abstract message list into native MessageParameters, turns on the SDK's

@@ -144,7 +144,7 @@ internal static partial class ReplCommands
 
         try
         {
-            var (_, inputTok, outputTok) = await ctx.Subagent.RunAgentStreamingAsync(name, task,
+            var (report, inputTok, outputTok) = await ctx.Subagent.RunAgentStreamingAsync(name, task,
                 async chunk =>
                 {
                     if (!headerPrinted)
@@ -160,6 +160,7 @@ internal static partial class ReplCommands
                 },
                 cancellationToken);
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
+            ctx.Hooks?.SubagentStopped(name, task, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
 
             await StopSpinner();

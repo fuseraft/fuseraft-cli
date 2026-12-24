@@ -39,6 +39,7 @@ public static class FuseraftSkillsSources
             Path.Combine(cwd,  ".agents",   "skills"),
             fuseraft.Core.FuseraftPaths.GlobalSkills,
             Path.Combine(home, ".agents",   "skills"),
+            .. fuseraft.Core.Extensions.ExtensionStore.SkillDirs(),
         ];
 
         return [.. dirs.Select(Path.GetFullPath).Distinct()];

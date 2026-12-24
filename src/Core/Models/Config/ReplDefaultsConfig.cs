@@ -66,6 +66,16 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("approvalPolicy")]
     public string? ApprovalPolicy { get; set; }
 
+    /// <summary>How the full-screen prompt edits: <c>emacs</c> (the default keys) or <c>vim</c> (normal and insert modes).</summary>
+    [JsonPropertyName("editorMode")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EditorMode { get; set; }
+
+    /// <summary>The output style new chats start with (<c>/style</c> lists them). Empty: <c>default</c>.</summary>
+    [JsonPropertyName("outputStyle")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OutputStyle { get; set; }
+
     /// <summary>
     /// MCP tools past this many are deferred: their schemas aren't sent until the model loads them with
     /// <c>find_tools</c>. Null uses the default (20); 0 never defers.
@@ -86,6 +96,11 @@ public sealed class ReplDefaultsConfig
     /// <summary>Start every session as if <c>--yolo</c> were passed: HITL off and no filesystem/shell/git sandbox.</summary>
     [JsonPropertyName("yolo")]
     public bool Yolo { get; set; }
+
+    /// <summary>A command that prints your own status line; it reads the status as JSON on stdin. Empty: the built-in line.</summary>
+    [JsonPropertyName("statusLine")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? StatusLine { get; set; }
 
     /// <summary>Where shell commands run: <c>path</c> (here, confined to the launch folder) or <c>container</c>. Like <c>--sandbox</c>.</summary>
     [JsonPropertyName("sandbox")]

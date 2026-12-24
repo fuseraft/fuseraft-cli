@@ -80,6 +80,26 @@ public sealed class UserConfig
     [JsonPropertyName("hooks")]
     public HooksConfig? Hooks { get; set; }
 
+    /// <summary>Where the <c>web_search</c> tool searches. Null: <c>auto</c>.</summary>
+    [JsonPropertyName("webSearch")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WebSearchConfig? WebSearch { get; set; }
+
+    /// <summary>The Browser tools' Chrome and what pages may reach.</summary>
+    [JsonPropertyName("browser")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BrowserConfig? Browser { get; set; }
+
+    /// <summary>Language servers for the <c>lsp_*</c> tools.</summary>
+    [JsonPropertyName("lsp")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public LspConfig? Lsp { get; set; }
+
+    /// <summary>Your prices per model id (or id prefix), USD per million tokens; they win over the built-in Claude prices.</summary>
+    [JsonPropertyName("prices")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ModelPrice>? Prices { get; set; }
+
     /// <summary>Persisted default sampling parameters for new REPL sessions.</summary>
     [JsonPropertyName("sampling")]
     public SamplingDefaultsConfig Sampling { get; set; } = new();

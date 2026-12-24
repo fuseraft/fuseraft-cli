@@ -115,6 +115,15 @@ internal sealed class ReplSessionContext
     /// <summary>The user's hooks, run around tool calls and turns; null when none are set.</summary>
     public ReplHooks? Hooks { get; init; }
 
+    /// <summary>What a sessionStart hook printed, added to the next message sent.</summary>
+    public string? PendingHookContext { get; set; }
+
+    /// <summary>The last /review's findings, added to the next message sent so it can refer to them.</summary>
+    public string? PendingReview { get; set; }
+
+    /// <summary>Tasks handed to the background with /delegate --background.</summary>
+    public List<BackgroundTask> BackgroundTasks { get; } = [];
+
     // HITL approval for a plugin's actions, by plugin name — what an MCP server's tools are put behind when
     // /mcp add or /mcp login connects one mid-session (see ReplMcpApproval).
     public Func<string, Func<string, string, Task<bool>>>? ApproveToolAction { get; set; }
@@ -245,6 +254,9 @@ internal sealed class ReplSessionContext
     // JSON bridge mode (set when running inside VS Code webview panel)
     public bool JsonMode;
 
+    /// <summary>Set under <c>fuseraft exec</c>: the one task to run, and where its result goes.</summary>
+    public ExecRun? Exec;
+
     // Startup display options, captured once so /clear can redraw the same header
     // (see MessageRenderer.RenderReplHeader) it printed at launch.
     public bool NoBanner;
@@ -322,6 +334,17 @@ internal sealed class ReplSessionContext
     // AnthropicPromptCachingChatClient and CacheUsageBackfillChatClient for how each provider
     // family reports this into UsageDetails.AdditionalCounts.
     public long CumulativeCacheReadTokens;
+    /// <summary>What this session's model calls cost, in dollars; null until a call with a known price.</summary>
+    /// <summary>The session's language servers, when <c>lsp.servers</c> names any.</summary>
+    public fuseraft.Infrastructure.Lsp.LspManager? Lsp { get; set; }
+
+    /// <summary>The Browser tools, whose Chrome is closed when the session ends.</summary>
+    public BrowserPlugin? Browser { get; set; }
+
+    public decimal? CumulativeCostUsd;
+    public long CumulativeCacheWriteTokens;
+    /// <summary>Model calls whose model had no price, so the cost leaves them out.</summary>
+    public int UnpricedCalls;
 
     // Real input-token count reported by the provider for the *first* LLM call of the most
     // recently completed turn (i.e. before that turn's own tool round trips inflated the
@@ -465,6 +488,8 @@ internal sealed class ReplSessionContext
             .Where(kv => !DisabledCategories.Contains(kv.Key))
             .SelectMany(kv => kv.Value
                 .Where(f => !DisabledTools.Contains(f.Name) && IsToolAllowed(f.Name) && PassesSafeMode(kv.Key, f))
+                // Anthropic's own search only exists on Anthropic's API: after /model to another provider it's gone.
+                .Where(f => !HostedWebSearchFunction.Is(f) || HostedWebSearchFunction.Supports(ModelConfig.Provider))
                 .Select(f => (Server: McpServerOf(kv.Key), Tool: f)))
             .ToList();
         // Disambiguate keeps one tool per input, in order.

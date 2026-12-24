@@ -38,6 +38,7 @@ public sealed class ReplTurnFileChangeTests : IDisposable
     [Theory]
     [InlineData("write_file",       "path",        'A')]   // file does not exist yet
     [InlineData("patch_file",       "path",        'A')]
+    [InlineData("edit_notebook",    "path",        'A')]
     [InlineData("create_directory", "path",        'A')]
     [InlineData("delete_file",      "path",        'D')]
     [InlineData("delete_directory", "path",        'D')]

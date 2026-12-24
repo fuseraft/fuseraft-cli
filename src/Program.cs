@@ -29,6 +29,17 @@ using fuseraft.Infrastructure.Plugins;
 
 ConfigureConsoleEncoding();
 
+// Tab completion: answered from the cached command model when there is one; otherwise the app runs `cli xmldoc`
+// below (and caches it). The words being completed never reach the flag pre-parsing.
+string[]? completionArgs = null;
+if (args is [fuseraft.Cli.Completion.ShellCompletion.Verb, ..])
+{
+    var completionVersion = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+    if (fuseraft.Cli.Completion.ShellCompletion.TryAnswerFromCache(args, completionVersion, Console.Out)) return 0;
+    completionArgs = args;
+    args = ["cli", "xmldoc"];
+}
+
 // Catch crashes on background threads (not covered by Spectre's SetExceptionHandler).
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
 {
@@ -143,6 +154,16 @@ services.AddTransient<ContextListCommand>();
 services.AddTransient<ContextRemoveCommand>();
 services.AddTransient<ContextReplayCommand>();
 services.AddTransient<ReplCommand>();
+services.AddTransient<ExecCommand>();
+services.AddTransient<DoctorCommand>();
+services.AddTransient<fuseraft.Cli.Completion.CompletionCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsAddCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsListCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsRemoveCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsUpdateCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsEnableCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsDisableCommand>();
+services.AddTransient<fuseraft.Cli.Commands.Extensions.ExtensionsApproveCommand>();
 services.AddTransient<ScheduleAddCommand>();
 services.AddTransient<ScheduleListCommand>();
 services.AddTransient<ScheduleRemoveCommand>();
@@ -247,6 +268,43 @@ app.Configure(cfg =>
         .WithExample(["repl", "--model", "gpt-4o"])
         .WithExample(["repl", "--model", "claude-sonnet-4-6", "--system", "You are a helpful coding assistant."])
         .WithExample(["repl", "--model", "claude-sonnet-4-6", "--save"]);
+
+    cfg.AddCommand<ExecCommand>("exec")
+        .WithDescription("Run the chat agent on one task and exit, for scripts and CI.")
+        .WithExample(["exec", "\"fix the failing test\""])
+        .WithExample(["exec", "--approve", "edits", "\"add a Usage section to the README\""])
+        .WithExample(["exec", "-o", "json", "\"summarize what changed on this branch\""]);
+
+    cfg.AddCommand<DoctorCommand>("doctor")
+        .WithDescription("Check your setup: settings, model and key, the endpoint, tools on PATH, hooks, MCP servers and commands")
+        .WithExample("doctor")
+        .WithExample("doctor", "--offline", "--json");
+
+    cfg.AddCommand<fuseraft.Cli.Completion.CompletionCommand>("completion")
+        .WithDescription("Print the tab-completion script for bash, zsh, fish or powershell")
+        .WithExample("completion", "bash")
+        .WithExample("completion", "zsh");
+
+    cfg.AddBranch("extensions", branch =>
+    {
+        branch.SetDescription("Install bundles of skills, subagents, commands, styles, MCP servers and hooks from a git URL or a folder");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsAddCommand>("add")
+            .WithDescription("Install an extension; its MCP servers and hooks run only once you approve them")
+            .WithExample("extensions", "add", "https://git.example.com/team/fuseraft-tools.git")
+            .WithExample("extensions", "add", "./tools/my-extension");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsListCommand>("list")
+            .WithDescription("List installed extensions");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsUpdateCommand>("update")
+            .WithDescription("Get the latest version of one extension, or all; changed MCP servers or hooks need approving again");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsRemoveCommand>("remove")
+            .WithDescription("Uninstall an extension");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsEnableCommand>("enable")
+            .WithDescription("Turn an extension back on for new chats");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsDisableCommand>("disable")
+            .WithDescription("Turn an extension off for new chats, keeping it installed");
+        branch.AddCommand<fuseraft.Cli.Commands.Extensions.ExtensionsApproveCommand>("approve")
+            .WithDescription("Review and approve an extension's MCP servers and hooks");
+    });
 
     cfg.AddCommand<SessionsCommand>("sessions")
         .WithDescription("List, show, export or delete saved chats and runs.")
@@ -676,6 +734,22 @@ app.Configure(cfg =>
 
 try
 {
+    if (completionArgs is not null)
+    {
+        var captured = new StringWriter();
+        var capture = AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Ansi = AnsiSupport.No, ColorSystem = ColorSystemSupport.NoColors,
+            Interactive = InteractionSupport.No, Out = new AnsiConsoleOutput(captured),
+        });
+        capture.Profile.Width = 1_000_000;
+        app.Configure(cfg => cfg.Settings.Console = capture);
+        if (app.Run(args) != 0) return 0;
+        var xml = captured.ToString();
+        if (fuseraft.Cli.Completion.ShellCompletion.Answer(completionArgs, xml, Console.Out))
+            fuseraft.Cli.Completion.ShellCompletion.Save(version, xml);
+        return 0;
+    }
     return app.Run(args);
 }
 finally

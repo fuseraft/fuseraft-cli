@@ -119,6 +119,7 @@ public sealed class ShellPlugin : IDisposable
     private readonly Matcher? _denyMatcher;
     private readonly IEventSink? _eventSink;
     private readonly ContainerShell? _container;
+    private readonly OsSandbox? _osSandbox;
     private readonly bool _ownsContainer;
     // set_env's variables when commands run in the container: they go to each command, not to this process.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _containerEnv = new(StringComparer.Ordinal);
@@ -223,6 +224,12 @@ public sealed class ShellPlugin : IDisposable
     // Starts a redirected child process with each element passed as a separate argument
     // (bypasses shell quoting). Use for direct executables like powershell.exe. Throws on
     // failure — caller decides how to report it.
+    private System.Diagnostics.Process StartHost(string exe, IEnumerable<string> args, string workingDirectory)
+    {
+        var (program, hostArgs) = Host(exe, args, workingDirectory);
+        return StartProcess(program, hostArgs, workingDirectory);
+    }
+
     private static System.Diagnostics.Process StartProcess(string exe, IEnumerable<string> args, string workingDirectory)
     {
         var startInfo = BuildBackgroundStartInfo(exe, workingDirectory);
@@ -313,10 +320,11 @@ public sealed class ShellPlugin : IDisposable
     /// <param name="container">Runs every command in this container instead of on this machine.</param>
     /// <param name="ownsContainer">Whether disposing the plugin removes the container; false when the caller shares it.</param>
     public ShellPlugin(string? sandboxRoot = null, Func<string, Task<bool>>? approveCommand = null, ShellPolicy? shellPolicy = null, IEventSink? eventSink = null, IncludedRootsState? includedRoots = null, bool blockCredentialFiles = true, IReadOnlyList<string>? denyPatterns = null, ContainerShell? container = null, bool ownsContainer = true,
-        ShellEnvironmentPolicy? environmentPolicy = null)
+        ShellEnvironmentPolicy? environmentPolicy = null, OsSandbox? osSandbox = null)
     {
         _environmentPolicy = environmentPolicy;
         _container = container;
+        _osSandbox = OperatingSystem.IsWindows() ? null : osSandbox;
         _ownsContainer = ownsContainer;
         if (container is not null) container.JobsRunning = () => _jobs.Values.Any(j => j.IsRunning);
         _blockCredentialFiles = blockCredentialFiles;
@@ -378,6 +386,13 @@ public sealed class ShellPlugin : IDisposable
     /// <summary>The container commands run in, or null when they run on this machine.</summary>
     public ContainerShell? Container => _container;
 
+    /// <summary>The OS sandbox commands run in, or null.</summary>
+    public OsSandbox? OsSandbox => _osSandbox;
+
+    // A host command, wrapped in the OS sandbox when there is one.
+    private (string Program, IEnumerable<string> Args) Host(string program, IEnumerable<string> args, string? workingDirectory) =>
+        _osSandbox is null ? (program, args) : _osSandbox.Wrap(program, args, workingDirectory ?? _sandboxRoot ?? Directory.GetCurrentDirectory());
+
     /// <summary>
     /// Runs <paramref name="program"/> where this plugin runs commands: in its container, or here. For sibling plugins
     /// (<c>Probe</c>) that start processes on its behalf, after <see cref="VetAsync"/>.
@@ -387,7 +402,8 @@ public sealed class ShellPlugin : IDisposable
         if (_container is not null)
             return await _container.RunProgramAsync(program, args, workingDirectory, timeoutSeconds, _containerEnv, cancellationToken);
         using var shaped = ShapedEnvironment();
-        return await ProcessHelper.RunAsync(program, args, workingDirectory, timeoutSeconds, cancellationToken: cancellationToken);
+        var (hostProgram, hostArgs) = Host(program, args, workingDirectory);
+        return await ProcessHelper.RunAsync(hostProgram, hostArgs, workingDirectory, timeoutSeconds, cancellationToken: cancellationToken);
     }
 
     /// <summary>A new temp file path that the commands can read too: in the container's shared folder when there is one.</summary>
@@ -465,8 +481,9 @@ public sealed class ShellPlugin : IDisposable
             // Unix shells take the whole command as a single argv element (bash -c "<command>").
             // ArgumentList encodes that correctly; unlike cmd.exe there's no raw-string
             // re-parse hazard here, so there's no reason to bypass .NET's own quoting.
+            var (hostProgram, hostArgs) = Host(Shell, [ShellFlag, command], resolvedDir);
             result = await ProcessHelper.RunAsync(
-                Shell, [ShellFlag, command],
+                hostProgram, hostArgs,
                 resolvedDir, timeoutSeconds, cancellationToken: cancellationToken);
         }
 
@@ -620,7 +637,8 @@ public sealed class ShellPlugin : IDisposable
                     return PluginResult.Error($"Failed to make script executable: {chmod.Stderr.Trim()}");
             }
 
-            var result = await ProcessHelper.RunAsync(Shell, [ShellFlag, tmpFile], resolvedDir, timeoutSeconds, cancellationToken: cancellationToken);
+            var (scriptProgram, scriptArgs) = Host(Shell, [ShellFlag, tmpFile], resolvedDir);
+            var result = await ProcessHelper.RunAsync(scriptProgram, scriptArgs, resolvedDir, timeoutSeconds, cancellationToken: cancellationToken);
 
             if (shellChoice is null)
                 result = await WithWindowsPowerShellFallbackAsync(result, () =>
@@ -792,7 +810,7 @@ public sealed class ShellPlugin : IDisposable
                     ? StartProcess(Shell, $"{ShellFlag} {command}", workingDir)
                     // Unix shells take the whole command as a single argv element; ArgumentList
                     // encodes that correctly without any raw-string re-parse hazard.
-                    : StartProcess(Shell, [ShellFlag, command], workingDir);
+                    : StartHost(Shell, [ShellFlag, command], workingDir);
         }
         catch (Exception ex)
         {

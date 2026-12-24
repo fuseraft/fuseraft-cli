@@ -64,10 +64,13 @@ internal static class ReplConsole
         RunSpinnerAsync(() => label, ct, startedAt);
 
     /// <summary>Runs the spinner with a label read on every frame, so a caller can change it while it spins.</summary>
+    /// <summary>Set by <c>fuseraft exec</c> when stderr is a file or pipe: a spinner there is only noise in the log.</summary>
+    internal static volatile bool NoSpinners;
+
     internal static async Task RunSpinnerAsync(Func<string> label, CancellationToken ct, DateTime? startedAt = null)
     {
         // The TUI's status line has its own spinner and timer, and its transcript shows each tool call.
-        if (ReplInput.Screen is not null)
+        if (ReplInput.Screen is not null || NoSpinners)
         {
             try { await Task.Delay(Timeout.Infinite, ct); }
             catch (OperationCanceledException) { }

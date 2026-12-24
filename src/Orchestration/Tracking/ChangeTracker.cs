@@ -56,7 +56,7 @@ public sealed class ChangeTracker
     private volatile string _currentAgentName = string.Empty;
 
     private static readonly string[] TrackedSubstrings =
-        ["write_file", "patch_file", "delete_file", "delete_directory",
+        ["write_file", "patch_file", "edit_notebook", "delete_file", "delete_directory",
          "copy_file", "move_file",
          "shell_run", "shell_run_script", "shell_run_background",
          "git_commit"];
@@ -231,7 +231,7 @@ public sealed class ChangeTracker
         SessionId = null, // stamped by caller via AppendEntryAsync's snapshot of _sessionId
 
         FilesWritten = [.. records
-            .Where(r => (FunctionNameMatches(r.Name, "write_file") || FunctionNameMatches(r.Name, "patch_file")) && r.Succeeded)
+            .Where(r => (FunctionNameMatches(r.Name, "write_file") || FunctionNameMatches(r.Name, "patch_file") || FunctionNameMatches(r.Name, "edit_notebook")) && r.Succeeded)
             .Select(r => OrchestratorHelpers.GetArg(r.Args, "path"))
             .Concat(records
                 .Where(r => FunctionNameMatches(r.Name, "copy_file") && r.Succeeded)
@@ -300,6 +300,7 @@ public sealed class ChangeTracker
         // File writes — one node per successful write_file / patch_file / copy_file / move_file (destination).
         foreach (var r in records.Where(r =>
             (FunctionNameMatches(r.Name, "write_file") || FunctionNameMatches(r.Name, "patch_file") ||
+             FunctionNameMatches(r.Name, "edit_notebook") ||
              FunctionNameMatches(r.Name, "copy_file")  || FunctionNameMatches(r.Name, "move_file"))
             && r.Succeeded))
         {

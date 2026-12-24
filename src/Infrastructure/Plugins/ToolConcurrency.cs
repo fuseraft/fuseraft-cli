@@ -17,7 +17,8 @@ internal static class ToolConcurrency
     {
         "search_content", "search_callers", "search_symbol",
         "shell_get_env", "shell_which", "shell_get_working_directory",
-        "http_get", "http_head",
+        "http_get", "http_head", "web_search",
+        "lsp_definition", "lsp_references", "lsp_hover", "lsp_diagnostics",
         "subagent_explore", "subagent_locate", "subagent_explore_many",
     };
 

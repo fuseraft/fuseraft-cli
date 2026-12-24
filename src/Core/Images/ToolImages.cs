@@ -15,6 +15,9 @@ public static partial class ToolImages
     /// <summary>The tool whose results may carry images; no other result is read for markers.</summary>
     public const string ToolName = "inspect_file";
 
+    /// <summary>Every tool whose results may carry images.</summary>
+    public static readonly IReadOnlySet<string> ToolNames = new HashSet<string>(StringComparer.Ordinal) { ToolName, "browser_screenshot" };
+
     /// <summary>Largest image sent: providers reject far smaller images than <see cref="ImageAttachments.MaxImageBytes"/> (Anthropic: 5 MB).</summary>
     public const int MaxBytes = 5 * 1024 * 1024;
 
@@ -56,7 +59,7 @@ public static partial class ToolImages
                 if (content is FunctionCallContent call)
                     (toolOf ??= new(StringComparer.Ordinal))[call.CallId] = call.Name;
                 else if (content is FunctionResultContent result && ResultText(result) is { } text
-                         && toolOf is not null && toolOf.TryGetValue(result.CallId, out var name) && name == ToolName)
+                         && toolOf is not null && toolOf.TryGetValue(result.CallId, out var name) && ToolNames.Contains(name))
                     foreach (Match m in MarkerPattern().Matches(text))
                         found.Add((i, m.Groups[1].Value));
             }

@@ -20,7 +20,7 @@ internal static class ReplToolCatalog
     // unfiltered lists regardless of whether Extended is enabled.
     internal static readonly HashSet<string> CoreFileSystemTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "read_file", "write_file", "patch_file", "get_file_summary",
+        "read_file", "write_file", "patch_file", "edit_notebook", "get_file_summary",
         "list_files", "grep_file", "get_file_info", "inspect_file", "create_directory",
         // One file at a time and approved under HITL: safer than the `rm`/`mv` a model runs through the shell without them.
         "delete_file", "move_file",
@@ -72,6 +72,9 @@ internal static class ReplToolCatalog
         new("Extended",   "More file, shell and Git tools: delete folders, copy, push, background jobs", Optional: true),
         new("Documents",  "Read PDFs and Office files; write Word, Excel and PowerPoint files", Optional: true),
         new("Http",       "Make HTTP requests",                                           Optional: true),
+        new("WebSearch",  "Search the web (needs a search backend, see webSearch.provider)", Optional: false),
+        new("Browser",    "Drive a headless Chrome to test web apps: open, click, type, screenshot, console", Optional: true),
+        new("Lsp",        "Code intelligence from language servers: definitions, references, hover, diagnostics (needs lsp.servers)", Optional: false),
         new("Scratchpad", "Named notes kept for the chat",                                Optional: true),
         new("Changes",    "Read the log of changes made in this project",                 Optional: true),
         new("SessionContext", "Read and write a summary handed to the next session",      Optional: true),
@@ -116,6 +119,9 @@ internal static class ReplToolCatalog
             "settings"       => Tools(typeof(SettingsPlugin)),
             "documents"      => [.. Tools(typeof(DocumentPlugin)), .. Tools(typeof(DocumentWriterPlugin))],
             "http"           => Tools(typeof(HttpPlugin)),
+            "websearch"      => Tools(typeof(WebSearchPlugin)),
+            "lsp"            => Tools(typeof(LspPlugin)),
+            "browser"        => Tools(typeof(BrowserPlugin)),
             "scratchpad"     => Tools(typeof(ScratchpadPlugin)),
             "changes"        => Tools(typeof(ChangesPlugin)),
             "sessioncontext" => Tools(typeof(SessionContextPlugin)),

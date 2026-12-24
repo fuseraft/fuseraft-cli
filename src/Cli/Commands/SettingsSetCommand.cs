@@ -256,6 +256,10 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "repl.savechats"           => AssignBool(v => config.Repl.SaveChats = v ? null : false, value),
             "repl.keepchatsdays"       => AssignIntRange(v => config.Repl.KeepChatsDays = v, value, 1, 3650),
             "repl.autotitle"           => AssignBool(v => config.Repl.AutoTitle = v, value),
+            "repl.editormode"          => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "emacs" or "vim"
+                ? Assign(() => config.Repl.EditorMode = string.IsNullOrWhiteSpace(value) || value.Trim().Equals("emacs", StringComparison.OrdinalIgnoreCase) ? null : "vim")
+                : "repl.editorMode must be emacs or vim.",
+            "repl.outputstyle"         => Assign(() => config.Repl.OutputStyle = string.IsNullOrWhiteSpace(value) || value.Trim().Equals("default", StringComparison.OrdinalIgnoreCase) ? null : value.Trim().ToLowerInvariant()),
             "repl.approvalpolicy"      => Assign(() => config.Repl.ApprovalPolicy =
                 string.IsNullOrWhiteSpace(value) || value.Trim().Equals("off", StringComparison.OrdinalIgnoreCase) ? null : value.Trim()),
             "repl.defertools"          => AssignIntRange(v => config.Repl.DeferTools = v, value, 0, 10_000),
@@ -263,9 +267,9 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "repl.verbose"             => AssignBool(v => config.Repl.Verbose = v, value),
             "repl.safemode"            => AssignBool(v => config.Repl.SafeModeDefault = v, value),
             "repl.yolo"                => AssignBool(v => config.Repl.Yolo = v, value),
-            "repl.sandbox"             => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "path" or "container"
+            "repl.sandbox"             => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "path" or "container" or "os"
                 ? Assign(() => config.Repl.Sandbox = string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant())
-                : "repl.sandbox must be path or container.",
+                : "repl.sandbox must be path, os or container.",
             "repl.sandboximage"        => Assign(() => config.Repl.SandboxImage = string.IsNullOrWhiteSpace(value) ? null : value.Trim()),
             "repl.sandboxnetwork"      => AssignBool(v => config.Repl.SandboxNetwork = v, value),
             "repl.sandboxruntime"      => string.IsNullOrWhiteSpace(value) || value.Trim().ToLowerInvariant() is "podman" or "docker"
@@ -285,10 +289,20 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
             "repl.plugins"             => Assign(() => config.Repl.Plugins = value
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList()),
+            "repl.statusline"          => Assign(() => config.Repl.StatusLine = string.IsNullOrWhiteSpace(value) ? null : value
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList()),
             "repl.disabledtools"       => Assign(() => config.Repl.DisabledTools = value
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList()),
 
+            "websearch.provider"       => Assign(() => UpdateWebSearch(config, w => w with { Provider = Blank(value)?.Trim().ToLowerInvariant() is { } v && v != WebSearchConfig.Auto ? v : null })),
+            "websearch.url"            => Assign(() => UpdateWebSearch(config, w => w with { Url = Blank(value)?.Trim() })),
+            "browser.executable"       => Assign(() => UpdateBrowser(config, b => b with { Executable = Blank(value)?.Trim() })),
+            "browser.allowlocalhost"   => string.IsNullOrWhiteSpace(value) ? Assign(() => UpdateBrowser(config, b => b with { AllowLocalhost = null }))
+                                          : AssignBool(v => UpdateBrowser(config, b => b with { AllowLocalhost = v ? true : null }), value),
+            "browser.headed"           => string.IsNullOrWhiteSpace(value) ? Assign(() => UpdateBrowser(config, b => b with { Headed = null }))
+                                          : AssignBool(v => UpdateBrowser(config, b => b with { Headed = v ? true : null }), value),
             "shell.inheritenv"         => Assign(() => UpdateShell(config, s => s with { InheritEnv = Blank(value)?.Trim().ToLowerInvariant() is { } v && v != ShellConfig.InheritAll ? v : null })),
             "shell.excludeenv"         => Assign(() => UpdateShell(config, s => s with { ExcludeEnv = SplitList(value) is { Count: > 0 } l ? l : null })),
             "shell.excludesecretenv"   => AssignBool(v => UpdateShell(config, s => s with { ExcludeSecretEnv = v ? true : null }), value),
@@ -399,6 +413,18 @@ public sealed class SettingsSetCommand : Command<SettingsSetSettings>
     {
         var updated = update(c.Memory ?? new MemoryExtractionConfig());
         c.Memory = updated.IsEmpty ? null : updated;
+    }
+
+    private static void UpdateBrowser(UserConfig c, Func<BrowserConfig, BrowserConfig> update)
+    {
+        var updated = update(c.Browser ?? new BrowserConfig());
+        c.Browser = updated.IsEmpty ? null : updated;
+    }
+
+    private static void UpdateWebSearch(UserConfig c, Func<WebSearchConfig, WebSearchConfig> update)
+    {
+        var updated = update(c.WebSearch ?? new WebSearchConfig());
+        c.WebSearch = updated.IsEmpty ? null : updated;
     }
 
     private static void UpdateShell(UserConfig c, Func<ShellConfig, ShellConfig> update)

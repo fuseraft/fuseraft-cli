@@ -53,6 +53,9 @@ internal static partial class ReplCommands
         ctx.CumulativeInputTokens     = 0;
         ctx.CumulativeOutputTokens    = 0;
         ctx.CumulativeCacheReadTokens = 0;
+        ctx.CumulativeCacheWriteTokens = 0;
+        ctx.CumulativeCostUsd = null;
+        ctx.UnpricedCalls = 0;
         ctx.ContextWarningShown    = false;
         ctx.ResetPlanState();
         ctx.LastGoal = null;
@@ -93,6 +96,8 @@ internal static partial class ReplCommands
             AnsiConsole.MarkupLine($"[dim]The previous chat is saved — [/][bold]/switch {Markup.Escape(prevId)}[/][dim] to go back to it.[/]");
 
         await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/clear", prev_id = prevId });
+        if (ctx.Hooks is { } hooks)
+            ctx.PendingHookContext = await hooks.SessionStartedAsync("clear", CancellationToken.None);
         return CommandResult.Continue;
     }
 

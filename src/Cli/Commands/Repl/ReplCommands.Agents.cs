@@ -101,7 +101,7 @@ internal static partial class ReplCommands
 
         try
         {
-            var (_, inputTok, outputTok) = await ctx.Subagent.ExploreStreamingAsync(arg,
+            var (report, inputTok, outputTok) = await ctx.Subagent.ExploreStreamingAsync(arg,
                 async chunk =>
                 {
                     if (!headerPrinted)
@@ -117,6 +117,7 @@ internal static partial class ReplCommands
                 },
                 cancellationToken: cancellationToken);
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
+            ctx.Hooks?.SubagentStopped("/explore", arg, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
 
             await StopSpinner();
@@ -156,6 +157,8 @@ internal static partial class ReplCommands
             AnsiConsole.MarkupLine("[yellow]Usage: /delegate <task>[/]");
             return CommandResult.Continue;
         }
+        if (arg.TrimStart().StartsWith("--background", StringComparison.Ordinal))
+            return CmdDelegateBackground(ctx, arg.TrimStart()["--background".Length..]);
 
         var spinCts       = ctx.JsonMode ? null : new CancellationTokenSource();
         var spinTask      = spinCts is not null
@@ -175,7 +178,7 @@ internal static partial class ReplCommands
 
         try
         {
-            var (_, inputTok, outputTok) = await ctx.Subagent.DelegateStreamingAsync(arg,
+            var (report, inputTok, outputTok) = await ctx.Subagent.DelegateStreamingAsync(arg,
                 async chunk =>
                 {
                     if (!headerPrinted)
@@ -191,6 +194,7 @@ internal static partial class ReplCommands
                 },
                 cancellationToken: cancellationToken);
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
+            ctx.Hooks?.SubagentStopped("/delegate", arg, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
 
             await StopSpinner();
@@ -249,7 +253,7 @@ internal static partial class ReplCommands
 
         try
         {
-            var (_, inputTok, outputTok) = await ctx.Subagent.LocateStreamingAsync(arg,
+            var (report, inputTok, outputTok) = await ctx.Subagent.LocateStreamingAsync(arg,
                 async chunk =>
                 {
                     if (!gotOutput)
@@ -264,6 +268,7 @@ internal static partial class ReplCommands
                 },
                 cancellationToken: cancellationToken);
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
+            ctx.Hooks?.SubagentStopped("/locate", arg, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
 
             await StopSpinner();

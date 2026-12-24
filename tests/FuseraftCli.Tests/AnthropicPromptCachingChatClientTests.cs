@@ -1,3 +1,4 @@
+using fuseraft.Infrastructure.Plugins;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -179,6 +180,107 @@ public sealed class AnthropicPromptCachingChatClientTests
         Assert.Empty(calls[2].Arguments!);
         Assert.Equal("Fixing it.", string.Concat(updates.SelectMany(u => u.Contents).OfType<TextContent>().Select(t => t.Text)));
     }
+
+    private const string ServerSearchStream = """
+        event: message_start
+        data: {"type":"message_start","message":{"id":"msg_s","type":"message","role":"assistant","model":"claude-test","content":[],"stop_reason":null,"usage":{"input_tokens":10,"output_tokens":1}}}
+
+        event: content_block_start
+        data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{}}}
+
+        event: content_block_delta
+        data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\": \"dotnet sdk\"}"}}
+
+        event: content_block_stop
+        data: {"type":"content_block_stop","index":0}
+
+        event: content_block_start
+        data: {"type":"content_block_start","index":1,"content_block":{"type":"server_tool_use","id":"srvtoolu_2","name":"code_execution","input":{}}}
+
+        event: content_block_delta
+        data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"code\": \"print(1)\"}"}}
+
+        event: content_block_stop
+        data: {"type":"content_block_stop","index":1}
+
+        event: content_block_start
+        data: {"type":"content_block_start","index":2,"content_block":{"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[{"type":"web_search_result","url":"https://dotnet.test/download","title":"Download .NET","encrypted_content":"x","page_age":"2 days"}]}}
+
+        event: content_block_stop
+        data: {"type":"content_block_stop","index":2}
+
+        event: content_block_start
+        data: {"type":"content_block_start","index":3,"content_block":{"type":"text","text":""}}
+
+        event: content_block_delta
+        data: {"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"It is 11."}}
+
+        event: content_block_stop
+        data: {"type":"content_block_stop","index":3}
+
+        event: message_delta
+        data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":20}}
+
+        event: message_stop
+        data: {"type":"message_stop"}
+
+
+        """;
+
+    [Fact]
+    public async Task GetStreamingResponseAsync_KeepsServerSearchAsInformationalCallAndResult()
+    {
+        var handler = new RecordingHandler(ServerSearchStream, "text/event-stream");
+        using var client = NewClient(handler);
+
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var u in client.GetStreamingResponseAsync([new(ChatRole.User, "search")]))
+            updates.Add(u);
+        var contents = updates.SelectMany(u => u.Contents).ToList();
+
+        var call = Assert.Single(contents.OfType<FunctionCallContent>());
+        Assert.Equal("srvtoolu_1", call.CallId);
+        Assert.True(call.InformationalOnly);
+        Assert.Equal("dotnet sdk", call.Arguments!["query"]!.ToString());
+        var result = Assert.Single(contents.OfType<FunctionResultContent>());
+        Assert.Equal("srvtoolu_1", result.CallId);
+        Assert.Contains("Download .NET — https://dotnet.test/download (2 days)", result.Result!.ToString());
+        Assert.Equal("It is 11.", string.Concat(contents.OfType<TextContent>().Select(t => t.Text)));
+    }
+
+    [Fact]
+    public async Task ServerSearchInHistory_GoesBackAsAssistantText_AndTheMarkerAsTheServerTool()
+    {
+        var handler = new RecordingHandler(TextReply);
+        using var client = NewClient(handler);
+        AIFunction marker = new DelegatingMarker(new HostedWebSearchFunction());
+
+        await client.GetResponseAsync(
+        [
+            new(ChatRole.User, "search"),
+            new(ChatRole.Assistant,
+            [
+                new FunctionCallContent("srvtoolu_1", "web_search", new Dictionary<string, object?> { ["query"] = "dotnet sdk" }) { InformationalOnly = true },
+                new FunctionResultContent("srvtoolu_1", "1. Download .NET — https://dotnet.test/download"),
+                new TextContent("It is 11."),
+            ]),
+            new(ChatRole.User, "and?"),
+        ],
+        new ChatOptions { ModelId = "claude-test", Tools = [marker] });
+
+        var body = handler.Body!;
+        Assert.Equal("web_search", (string?)body["tools"]![0]!["name"]);
+        Assert.StartsWith("web_search_", (string?)body["tools"]![0]!["type"]);
+        var messages = body["messages"]!.AsArray();
+        Assert.Equal(3, messages.Count);
+        Assert.Equal("assistant", (string?)messages[1]!["role"]);
+        var text = messages[1]!["content"]!.ToJsonString();
+        Assert.Contains("[web_search: dotnet sdk]", text);
+        Assert.Contains("https://dotnet.test/download", text);
+        Assert.DoesNotContain("tool_result", text);
+    }
+
+    private sealed class DelegatingMarker(AIFunction inner) : DelegatingAIFunction(inner);
 
     private static AnthropicPromptCachingChatClient NewClient(RecordingHandler handler) =>
         new(new AnthropicClient("test-key", new HttpClient(handler)), "claude-default");

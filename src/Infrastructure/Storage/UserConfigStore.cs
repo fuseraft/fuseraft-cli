@@ -97,6 +97,10 @@ public static class UserConfigStore
                         Goal          = onDisk.Goal,
                         Instructions  = onDisk.Instructions,
                         Hooks         = onDisk.Hooks,
+                        WebSearch     = onDisk.WebSearch,
+                        Lsp           = onDisk.Lsp,
+                        Browser       = onDisk.Browser,
+                        Prices        = onDisk.Prices,
                     };
                     onDiskApiKey = null;
                 }
@@ -188,6 +192,10 @@ public static class UserConfigStore
             Goal          = config.Goal,
             Instructions  = config.Instructions,
             Hooks         = config.Hooks,
+            WebSearch     = config.WebSearch,
+            Lsp           = config.Lsp,
+            Browser       = config.Browser,
+            Prices        = config.Prices,
         };
         File.WriteAllText(ConfigPath, JsonSerializer.Serialize(onDisk, JsonOptions));
     }
@@ -243,6 +251,22 @@ public static class UserConfigStore
         [JsonPropertyName("instructions")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public InstructionsConfig? Instructions { get; set; }
+
+        [JsonPropertyName("webSearch")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public WebSearchConfig? WebSearch { get; set; }
+
+        [JsonPropertyName("lsp")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public LspConfig? Lsp { get; set; }
+
+        [JsonPropertyName("browser")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public BrowserConfig? Browser { get; set; }
+
+        [JsonPropertyName("prices")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, ModelPrice>? Prices { get; set; }
 
         [JsonPropertyName("hooks")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

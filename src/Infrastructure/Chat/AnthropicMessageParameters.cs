@@ -47,7 +47,7 @@ internal static class AnthropicMessageParameters
             var inToolResults = false;
             foreach (var content in chatMessage.Contents)
             {
-                var isToolResult = content is FunctionResultContent;
+                var isToolResult = content is FunctionResultContent r && !AnthropicServerTools.IsServerCall(r.CallId);
                 if (message is null || inToolResults != isToolResult)
                 {
                     message = new Message
@@ -94,6 +94,12 @@ internal static class AnthropicMessageParameters
             var tools = parameters.Tools ??= [];
             foreach (var tool in options.Tools)
             {
+                // The REPL's stand-in for Anthropic's own search, under its wrappers: sent as the server tool, never as a function.
+                if (fuseraft.Infrastructure.Plugins.HostedWebSearchFunction.Is(tool))
+                {
+                    tools.Add(ServerTools.GetWebSearchTool());
+                    continue;
+                }
                 switch (tool)
                 {
                     case AIFunctionDeclaration function:
@@ -160,6 +166,10 @@ internal static class AnthropicMessageParameters
     {
         switch (content)
         {
+            case FunctionCallContent or FunctionResultContent when AnthropicServerTools.IsServerCall(
+                (content as FunctionCallContent)?.CallId ?? ((FunctionResultContent)content).CallId):
+                message.Content.Add(new SdkTextContent { Text = AnthropicServerTools.AsText(content) });
+                break;
             case FunctionResultContent result:
                 message.Content.Add(new ToolResultContent
                 {

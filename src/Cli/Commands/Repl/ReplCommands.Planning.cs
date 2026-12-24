@@ -378,6 +378,8 @@ internal static partial class ReplCommands
             ReplSessionContext ctx, string? focus, CancellationToken cancellationToken,
             string source = "manual")
     {
+        if (ctx.Hooks is { } hooks && await hooks.PreCompactAsync(source == "manual" ? "manual" : "auto", cancellationToken) is { } keep)
+            focus = string.IsNullOrWhiteSpace(focus) ? keep : $"{focus}\n\n{keep}";
         var beforeEst = ctx.EstimateTokens();
 
         var sys    = ctx.History.FirstOrDefault(m => m.Role == ChatRole.System);
