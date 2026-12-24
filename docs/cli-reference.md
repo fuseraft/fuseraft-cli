@@ -246,8 +246,9 @@ fuseraft repl [options]
 | `--verbose` | off | Enable debug logging: prints per-turn detail (token estimate, tool-round count, total tool calls, and cache-read tokens when the provider reports any) and shows the event log path at startup. Persist as the default with `fuseraft settings set repl.verbose true`. |
 | `--vscode` | off | VS Code mode. When stdin is also redirected (the process is spawned by the fuseraft VS Code extension's REPL panel), switches to JSON bridge mode: all output is emitted as JSONL events to stdout and input is read as JSONL from stdin. In this mode the ASCII banner, ANSI prompts, spinner, and status lines are suppressed; the API key is read from `FUSERAFT_API_KEY` instead of the OS keychain. Automatically passed by the extension — not intended for manual use. |
 | `--yolo` | off | Skip the REPL's default safety gates: HITL approval is off instead of on, FileSystem/Shell/Git/Search are not sandboxed to the launch directory, and any `repl.safeMode` default from `fuseraft settings` is ignored. Restores the fully-open behavior for trusted, unattended sessions. Prints a warning banner when active. Make it the default with `fuseraft settings set repl.yolo true`. |
-| `--sandbox <MODE>` | `path` | Where shell commands run. `path`: on this machine, in the launch folder. `container`: in a podman or docker container with the project mounted and no network; file tools stay behind the path sandbox. Not on native Windows. See [Shell in a Container](shell-container.md). Default with `repl.sandbox`. |
-| `--sandbox-network` | off | Give the shell container a network. Needs `--sandbox container`. |
+| `--sandbox <MODE>` | `path` | Where shell commands run. `path`: on this machine, in the launch folder. `os` (*added in v1.54.0*): on this machine under bubblewrap (Linux) or Seatbelt (macOS); writes only to the project, credential folders hidden, no network. `container`: in a podman or docker container with the project mounted and no network. File tools stay behind the path sandbox in every mode. `os` and `container` aren't on native Windows. See [Shell in a Container](shell-container.md). Default with `repl.sandbox`. |
+| `--worktree [NAME]` | off | Work in a git worktree of this repository on branch `fuseraft/<name>` (a new name without one), kept under `~/.fuseraft/worktrees/`. Removed on exit when nothing changed, kept otherwise. Not with `--resume`. See [REPL — Worktrees and background tasks](repl.md#worktrees-and-background-tasks). *Added in v1.54.0.* |
+| `--sandbox-network` | off | Give the shell container, or the OS sandbox, a network. Needs `--sandbox container` or `os`. |
 | `--sandbox-image <IMAGE>` | the dev container's image, else a general one | Image for the shell container. Needs `--sandbox container`. |
 | `--bot <name>` | — | Run as one of this project's [bots](bots.md): its instructions, goal, notes and tools are added, its approvals are its own (your saved `repl.yolo` and `repl.approvalPolicy` don't apply), and the session is recorded as the bot's. `fuseraft bot chat` runs this, resuming the bot's session. |
 | `--profile <name>` | `coding` | What the chat is for. `coding`: the coding and research assistant. `work`: an assistant for documents, spreadsheets, presentations, research and files, for people who may not write code. It plans in plain words with the to-do list, talks without jargon, and writes real Word, Excel and PowerPoint files; the `Documents` and `Http` plugins start on and `Git` starts off. A resumed chat keeps its profile unless you pass another. Can't be combined with `--bot`. Added in v1.50.0. |
@@ -323,6 +324,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Ask | `ask_user` — asks you a multiple-choice question when the model is blocked on a decision only you can make (see [Ask](plugins.md#ask)). Offered in an interactive terminal and in the VS Code panel; not offered with piped stdin or to subagents. |
 | Settings | `settings_list`, `settings_set` — reads and changes your global settings, or this project's (`scope: project`), with the same keys as [`fuseraft settings set`](#fuseraft-settings), when you ask in plain words. Every change is shown to you and needs your yes, even under `--yolo` or `/hitl off` (see [Settings](plugins.md#settings)). Not offered with piped stdin or to subagents. |
 | Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time (`subagent.maxParallelExplores` changes the number); `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
+| Lsp | `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_diagnostics` from the language servers in `lsp.servers`; offered only when that names one (see [Lsp](plugins.md#lsp)). Added in v1.54.0. |
 | Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) go only to `/assist`; see [Session](plugins.md#session). |
 | Skills | `load_skill`, `run_skill_script` (only when skills are installed — see [Skills](skills.md)) |
 
@@ -335,6 +337,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | `Extended` | The rarer/destructive half of FileSystem, Shell, and Git: `delete_directory`, `copy_file`, `set_permissions`, `save_file_summary`, `list_directory`; `shell_get_session_temp_dir`, `shell_run_background`, `shell_get_job_status`, `shell_get_job_output`, `shell_kill_job`; `git_checkout`, `git_create_branch`, `git_init`, `git_is_inside_work_tree`, `git_is_repo_root`, `git_push`, `git_pull`, `git_stash`, `git_stash_pop`, `git_reset`, `git_rebase`. |
 | `Documents` | `document_extract_text`, `document_get_info`, `document_list_sheets`, `document_get_sheet` (read PDF, Word, PowerPoint, Excel, OpenDocument, email, RTF, HTML and CSV files); `write_docx` (a Word document from Markdown, with images), `write_xlsx` (a workbook from rows, with column formats such as currency and percent, dates and `=` formulas), `write_pptx` (a 16:9 deck from titles, bullets and images). A write is approved like `write_file`, showing the document's text before and after, and needs nothing installed. On in `--profile work`. Added in v1.50.0. |
 | `Http` | `http_get`, `http_post`, ... |
+| `Browser` | `browser_open`, `browser_click`, `browser_type`, `browser_text`, `browser_screenshot`, `browser_console`, `browser_close`: a headless Chrome for testing web apps, with `http_get`'s host policy on every request the page makes. See [Browser testing](browser.md). Added in v1.54.0. |
 | `Changes` | `changes_read`, `changes_read_latest` |
 | `Chatroom` | `chatroom_send`, `chatroom_read` |
 | `SessionContext` | `session_context_read`, `session_context_write` |
@@ -399,6 +402,14 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/tools restrict <plugin> <tag…>` | Allow only tools tagged with one of `<tag…>` for that plugin (e.g. `/tools restrict Git read`), using the same capability vocabulary as orchestration's [`capabilities`](configuration.md#capabilities) |
 | `/tools unrestrict <plugin>` | Remove a plugin's capability restriction |
 | `/undo` | Revert files written, patched, copied, moved, or deleted in the most recent turn. Repeatable — walks back one turn at a time. Only affects the filesystem; use `/rewind` to also roll back conversation history. |
+| `/init [notes]` | Explore the project and write its instructions file (`AGENTS.md`, or the first of `instructions.files`), or improve the one already in this folder. The model reads first, then writes, and the write shows its diff for your approval like any other. Words after it are extra notes for the file. *Added in v1.54.0.* |
+| `/style [name]` | List the output styles, or switch this chat to one: `default`, `concise`, `explanatory`, `learning`, or yours in `~/.fuseraft/styles/` or `.fuseraft/styles/`. `repl.outputStyle` sets new chats'. See [REPL — Output styles](repl.md#output-styles). *Added in v1.54.0.* |
+| `/delegate --background [--approve edits\|all\|read-only] <task>` | Hand the task to a `fuseraft exec` run in its own git worktree and keep chatting; you're told at the next prompt when it finishes. *Added in v1.54.0.* |
+| `/tasks [id]`, `/tasks drop <id>` | List background tasks, show one's reply and changed files, or stop one and remove its worktree. *Added in v1.54.0.* |
+| `/apply <id>` | Put a finished background task's changes in your working tree (staged, not committed) and remove its worktree. *Added in v1.54.0.* |
+| `/cost` | Show this chat's tokens (from cache, written to cache, uncached, output) and what they cost at list prices; see [Prices](#fuseraft-settings). The status line shows the running cost too. *Added in v1.54.0.* |
+| `/diff [path]` | Show the uncommitted changes (staged, unstaged and new files), or one path's, without asking the model. *Added in v1.54.0.* |
+| `/review [--staged\|--base <ref>\|--commit <sha>] [focus]` | Review a change with a read-only subagent and list its findings, most severe first, each with `path:line`. With no target it reviews the uncommitted changes, or the branch against the default branch when there are none. Words that aren't flags say what to focus on. Your next message carries the findings, so "fix 1 and 3" works. Rules in `.fuseraft/review.md` (the project's) and `~/.fuseraft/review.md` (yours) are added to every review. Under [`fuseraft exec`](#fuseraft-exec) the review is the reply: `fuseraft exec "/review --base main"`. *Added in v1.54.0.* |
 | `/copy [code]` | Copy the last reply to the clipboard as the Markdown the model wrote, or with `code` one of its code blocks without the fences (pick one when there are several). Uses OSC 52, which works over SSH and in most terminals (in tmux, `set -g set-clipboard on`), plus `wl-copy`, `xclip`, `xsel`, `pbcopy` or `clip.exe` when one is there. |
 | `/theme [name]` | Full-screen REPL: list color themes, switch to one for this session, or `/theme save <name>` to write the current colors to `~/.fuseraft/themes/<name>.json`. |
 | `/dock [top\|bottom]` | Full-screen REPL: show where the prompt is, or move it and the status line to the top or bottom of the screen for this session. |
@@ -699,6 +710,8 @@ Restriction on Git removed.
 On a terminal the REPL is full screen: the conversation scrolls above a prompt editor, and a status line at the bottom shows the model, the turn, how full the context is, and the active modes, with a spinner and the time so far while a turn runs. The context percentage is green while auto-compaction is out of reach, yellow when a turn as big as the last one would reach it, and red once it's past. Replies are styled as Markdown as they stream in (headings, bold, lists, quotes, links, tables fitted to the screen, and code blocks highlighted for the languages VS Code knows). Each tool call shows as one line (`↳ read_file src/app.py`), a failing one adds its first line of output, a subagent's calls are nested under it and tagged with its name, and each changed file shows as `✎ path +added -removed`. The model's thinking, when the provider streams it, shows dimmed under a `∴` and folds into one line once the model moves on.
 
 You can type while a turn runs. A message joins the running turn: the model reads it right after its current tool calls, so you can correct course mid-turn. If the turn ends before that, the message starts the next turn, or joins the next turn of a `/goal` run. A `/command` or `!command` waits until the turn ends, shown above the prompt as `queued › /command`; ↑ on an empty prompt takes the last one back to edit or delete. Cancelling the turn with Ctrl+C drops what was queued. Approvals (`Allow? [y]es [n]o`), `ask_user` questions, and the prompts of `/mcp add` and `/provider setup` take the prompt's place; keys typed just as one appears are ignored, so a `y` meant for your message never approves anything. When the session ends, the conversation is printed to the terminal so it stays in the scrollback.
+
+The prompt's keys can be rebound in `~/.fuseraft/keybindings.json`, and `repl.editorMode vim` gives it vim's normal and insert modes. See [REPL — Keys and vim mode](repl.md#keys-and-vim-mode). *Added in v1.54.0.*
 
 Naming a file or directory with `@` hands it to the model with your message (`why does @src/parser.py reject @tests/bad.json?`). It's read through the session's own `read_file` or `list_files` tool, so the sandbox and deny rules apply exactly as when the model reads it: a `.env` file is never attached. Only existing paths inside the working directory count, up to 10 a message; anything else after an `@` stays plain text, and `@shot.png` still attaches an image. As you type after `@`, the prompt suggests paths: the entries one level down, then files anywhere whose name starts with what you typed. Files git ignores and deny-ruled files aren't suggested. This works in the line-based REPL too, without the suggestions.
 
@@ -1164,6 +1177,106 @@ fuseraft repl --model claude-sonnet-4-6 --save
 Press Ctrl+C during a streaming response to cancel that request and return to the prompt. If the turn doesn't stop because a tool is still waiting on a command (common on Windows, where commands a tool runs never see Ctrl+C themselves), press Ctrl+C again to kill the commands it's waiting on; if even that doesn't free it, a third press quits. Press Ctrl+C at the prompt or type `/exit` to end the session. The readline layer intercepts Ctrl+C at the prompt so the process exits cleanly rather than abruptly.
 
 ---
+
+## `fuseraft exec`
+
+*Added in v1.54.0.* Runs the chat agent (the same one as `fuseraft repl`) on one task and exits: for scripts, git hooks and CI jobs. It never prompts. What the model may do without asking comes from `--approve`, everything it prints along the way goes to stderr, and stdout carries only the result.
+
+```
+fuseraft exec [TASK] [options]
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `[TASK]` | stdin | The task. Without it, the task is read from stdin. |
+| `--stdin` | off | Also read stdin, and add it after the task inside `<stdin>` tags. Off by default because a CI step's stdin can be a pipe that never closes. |
+| `-o, --output <FORMAT>` | `text` | `text`: the final reply. `json`: one summary object (below). `stream-json`: the session's [bridge events](protocol.md#live-sessions) as JSONL, then an `exec_result` event holding the summary. |
+| `--approve <MODE>` | `read-only` | `read-only`: reads, searches and provably read-only shell commands. `edits`: also file writes, patches, moves and deletes inside the sandbox. `all`: also shell commands, git and http writes. The folder sandbox still applies; add `--yolo` to lift it as well. |
+
+The REPL's other options work too: `--model`, `--provider`, `--endpoint`, `--resume <id>` (continue a saved chat), `--include`, `--sandbox`, `--profile`, `--plugins`, `--no-tools`, `--system`. Saved "always" and "never" answers for the folder apply as they do in the REPL. `--bot`, `--plain` and `--vscode` can't be combined with it.
+
+The `json` summary:
+
+```json
+{
+  "ok": true,
+  "sessionId": "c0dbbe8a",
+  "reply": "b.txt was created. The shell command rm a.txt was blocked…",
+  "error": null,
+  "files": [{ "change": "A", "path": "b.txt" }],
+  "denied": ["shell_run: rm a.txt"],
+  "approve": "edits",
+  "usage": { "inputTokens": 19139, "outputTokens": 113, "cachedInputTokens": 10496 }
+}
+```
+
+`denied` lists each action `--approve` refused; the model is told it was refused and carries on. `sessionId` is null when `repl.saveChats` is off.
+
+**Exit codes:** `0` the turn finished; `1` it failed (a provider error, a cancelled turn, a setup problem); `2` the command line was wrong (an unknown `--output` or `--approve`, no task).
+
+```bash
+# Answer a question about the code
+fuseraft exec "Where is the retry policy configured?"
+
+# Let it edit files, not run commands, and keep the summary
+fuseraft exec --approve edits -o json "Add a Usage section to the README" > result.json
+
+# Review a diff from stdin
+git diff main... | fuseraft exec --stdin "Review this diff for bugs. List each with file:line."
+
+# Continue the same chat in a later step
+id=$(fuseraft exec -o json "Plan the migration" | jq -r .sessionId)
+fuseraft exec --resume "$id" --approve all "Do step 1 of the plan"
+```
+
+---
+
+## `fuseraft doctor`
+
+*Added in v1.54.0.* Checks what a chat needs and says how to fix what's wrong:
+
+```bash
+fuseraft doctor              # every check, including a call to the model's endpoint
+fuseraft doctor --offline    # skip the endpoint
+fuseraft doctor --json       # {"ok": …, "checks": [{"name", "level", "detail", "fix"}]}
+```
+
+| Check | What it looks at |
+|---|---|
+| Settings, Home folder | `settings.json` parses; the fuseraft folder (or `FUSERAFT_HOME`) is writable |
+| Keychain, Model, API key | an OS keychain exists; a model is set; a key is stored, in the named variable, or not needed (a local model). The key itself is never printed |
+| Endpoint | `GET /v1/models` with your key and headers: accepted, rejected (401/403), unreachable, or another answer (a warning: some gateways don't serve the list) |
+| git, Shell, Container sandbox, OS sandbox | the programs the tools run are on `PATH`; the container runtime when `repl.sandbox` is `container`, `bwrap` (or `sandbox-exec`) when it's `os` |
+| Hooks, MCP servers | each hook's program and each stdio server's command exist; servers aren't started |
+| Project instructions, Custom commands, Prices | what this folder adds, any problems loading your commands, and whether your model has a price |
+
+The exit code is 1 when a check fails (`✗`), 0 otherwise; warnings (`!`) don't fail it.
+
+## `fuseraft extensions`
+
+*Added in v1.54.0.* Installs bundles of skills, subagents, commands, output styles, MCP servers and hooks. See [Extensions](extensions.md).
+
+| Command | Does |
+|---|---|
+| `fuseraft extensions add <git-url\|folder> [--ref <ref>] [--yes]` | Installs it into `~/.fuseraft/extensions/<name>`. Its MCP servers and hooks are listed and run only once approved; `--yes` approves them. |
+| `fuseraft extensions list` | Installed extensions: version, source, enabled, and whether their programs are approved. |
+| `fuseraft extensions update [name] [--yes]` | Gets the latest from each source. Changed MCP servers or hooks are asked about again. |
+| `fuseraft extensions enable <name>`, `disable <name>` | Turns one on or off for new chats, keeping it installed. |
+| `fuseraft extensions approve <name>` | Lists its MCP servers and hooks and asks to approve them. |
+| `fuseraft extensions remove <name>` | Uninstalls it. |
+
+## `fuseraft completion`
+
+*Added in v1.54.0.* Prints a tab-completion script for your shell. Load it from your shell's startup file:
+
+| Shell | Add to |
+|---|---|
+| bash | `~/.bashrc`: `eval "$(fuseraft completion bash)"` |
+| zsh | `~/.zshrc`, after `compinit`: `source <(fuseraft completion zsh)` |
+| fish | `~/.config/fish/config.fish`: `fuseraft completion fish \| source` |
+| PowerShell | `$PROFILE`: `fuseraft completion powershell \| Out-String \| Invoke-Expression` |
+
+It completes commands, subcommands and options; an option's value and a command's argument fall back to file names (except in fish). The script asks `fuseraft` itself for candidates, so it stays right after an update. The command list is cached per version under `~/.fuseraft/cache/`.
 
 ## `fuseraft sessions`
 
@@ -2984,6 +3097,8 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.maxTurnInputTokens` | Uncached input tokens one turn may spend across all of its model calls before it stops (prompt-cache reads don't count), 100,000–100,000,000 (default `1000000`), or `""` to reset |
 | `repl.plugins` | Comma-separated plugin list, e.g. `Scratchpad,Http` |
 | `repl.disabledTools` | Comma-separated tools every chat starts with off: categories (`Shell`, `mcp:github`) or single tools (`git_push`). `fuseraft settings tools` lists them; `/tools save` writes it from a chat. |
+| `webSearch.provider` | Where `web_search` searches: `auto` (default), `brave` (needs `BRAVE_API_KEY`), `tavily` (needs `TAVILY_API_KEY`), `searxng` (needs `webSearch.url`), `anthropic` (an Anthropic model's own search) or `off`. See [Plugins — WebSearch](plugins.md#websearch). Added in v1.54.0 |
+| `webSearch.url` | A SearXNG server's base URL for `web_search`, e.g. `http://localhost:8888`. Added in v1.54.0 |
 | `shell.inheritEnv` | `all` or `core`: which of your environment variables shell commands get. `core` passes only what's needed to run programs (`PATH`, `HOME`, locale, temp folders), so no API keys or tokens (default `all`). See [Security — What shell commands inherit](security.md#what-shell-commands-inherit). Added in v1.52.0 |
 | `shell.excludeEnv` | Variables shell commands never get, comma-separated case-insensitive globs such as `AWS_*,*_TOKEN`, or `""` to reset. Added in v1.52.0 |
 | `shell.excludeSecretEnv` | `true`/`false`: leave every secret-named variable out of shell commands' environment (default `false`). Added in v1.52.0 |
@@ -3011,6 +3126,17 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `subagent.locateTimeoutMinutes` | Wall-clock limit for `/locate`, 1–240 minutes (default `2`), or `""` to reset |
 | `subagent.reasoningEffort` | Reasoning effort for `/explore`, `/locate`, `/delegate` and their tools, or `""` to use the chat's when they run on its model. Added in v1.52.0 |
 | `subagent.delegateTimeoutMinutes` | Wall-clock limit for `/delegate` and custom subagents, 1–240 minutes (default `15`), or `""` to reset |
+
+**Prices.** *Added in v1.54.0.* The status line, `/cost` and `fuseraft exec`'s summary (`usage.costUsd`) show what a chat cost at list prices. Claude models are priced from a built-in table. For any other model, add its prices (USD per million tokens) under `prices` in `settings.json`, keyed by model id or an id prefix; yours win over the built-in ones:
+
+```json
+"prices": {
+  "grok-4": { "input": 3, "output": 15, "cacheRead": 0.75 },
+  "gpt-5":  { "input": 1.25, "output": 10 }
+}
+```
+
+`cacheRead` defaults to a tenth of `input`, and `cacheWrite` to 1.25 × `input`. A model with no price shows no cost; nothing is guessed. Subagent runs (`/explore`, `/review`, subagent tools) count toward the token totals but not the cost.
 
 `provider.apiKey` is deliberately not a valid key — API keys are never written to this file. Set `FUSERAFT_API_KEY` and run `fuseraft keychain --set` instead. MCP servers (`/mcp add` in the REPL) and the rest of `skillCuration` (see [Skill curation](configuration.md#skill-curation)) also aren't exposed here yet — edit the file directly for those.
 

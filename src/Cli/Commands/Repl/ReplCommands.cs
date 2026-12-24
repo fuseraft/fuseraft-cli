@@ -10,7 +10,7 @@ internal static partial class ReplCommands
         switch (command)
         {
             case "/exit":       return CommandResult.Exit;
-            case "/help":       PrintHelp(ctx.JsonMode); return CommandResult.Continue;
+            case "/help":       LoadCustomCommands(ctx.Cwd); PrintHelp(ctx.JsonMode); return CommandResult.Continue;
             case "/clear":      return await CmdClearAsync(ctx);
             case "/system":     return CmdSystem(ctx, arg);
             case "/tools":      return await CmdToolsAsync(ctx, arg);
@@ -58,12 +58,20 @@ internal static partial class ReplCommands
             case "/snapshot":      await CmdSnapshotAsync(ctx); return CommandResult.Continue;
             case "/run":           return await CmdRunAsync(ctx, arg, cancellationToken);
             case "/undo":          return await CmdUndoAsync(ctx);
+            case "/diff":          return CmdDiff(ctx, arg);
+            case "/init":          return CmdInit(ctx, arg);
+            case "/cost":          return CmdCost(ctx);
+            case "/style":         return CmdStyle(ctx, arg);
+            case "/tasks":         return CmdTasks(ctx, arg);
+            case "/apply":         return CmdApply(ctx, arg);
+            case "/review":        return await CmdReviewAsync(ctx, arg, cancellationToken);
             case "/mcp":           return await CmdMcpAsync(ctx, arg, cancellationToken);
             case "/copy":          return await CmdCopyAsync(ctx, arg);
             case "/approvals":     return CmdApprovals(ctx, arg);
             case "/theme":         return CmdTheme(arg);
             case "/dock":          return CmdDock(arg);
             default:
+                if (TryCustomCommand(ctx, command, arg) is { } custom) return custom;
                 AnsiConsole.MarkupLine(
                     $"[yellow]Unknown command:[/] {Markup.Escape(command)}  [dim](type /help for commands)[/]");
                 return CommandResult.Continue;
@@ -87,14 +95,18 @@ internal static partial class ReplCommands
 
     /// <summary>The commands a host can offer, /help's entries in its order, for the bridge's <c>ready</c> event.</summary>
     internal static IEnumerable<fuseraft.Cli.Protocol.WireCommand> HostCommands =>
-        HelpSections.SelectMany(s => s.Entries)
+        AllHelpSections.SelectMany(s => s.Entries)
             .Where(e => !TerminalOnly.Contains(e.Command.Split(' ')[0]))
             .Select(e => new fuseraft.Cli.Protocol.WireCommand(e.Command, e.Description));
 
     /// <summary>What /help says a command does, for the TUI's suggestions: its first entry's description.</summary>
     internal static string Describe(string command) =>
-        HelpSections.SelectMany(s => s.Entries)
+        AllHelpSections.SelectMany(s => s.Entries)
             .FirstOrDefault(e => e.Command.Split(' ')[0] == command).Description ?? string.Empty;
+
+    // The built-in sections, then the user's own commands.
+    private static IEnumerable<HelpSection> AllHelpSections =>
+        CustomHelpSection() is { } custom ? HelpSections.Append(custom) : HelpSections;
 
     private static readonly HelpSection[] HelpSections =
     [
@@ -208,7 +220,15 @@ internal static partial class ReplCommands
             new("/locate <symbol>", "Run a subagent symbol lookup; returns path:line result"),
             new("/delegate <task>", "Hand a self-contained subtask to a write-capable subagent (files, shell, git) and return its summary"),
             new("/agents", "List user-defined subagents (Markdown files in .fuseraft/agents/ or .agents/agents/) and any load problems"),
+            new("/delegate --background [--approve edits|all] <task>", "Hand a task to a fuseraft exec run in its own git worktree; you're told when it finishes"),
+            new("/tasks [id] | /tasks drop <id>", "List background tasks, show one's reply and changed files, or discard one and its worktree"),
+            new("/apply <id>", "Bring a finished background task's changes into your working tree, uncommitted, then remove its worktree"),
             new("/agent <name> <task>", "Run one of your subagents directly on a task and show its report"),
+            new("/review [--staged|--base <ref>|--commit <sha>] [focus]", "Review uncommitted changes (or the branch against its base, a commit, or staged changes) with a read-only subagent; your next message carries its findings"),
+            new("/style [name]", "List the output styles, or switch this chat to one (default, concise, explanatory, learning, or yours in ~/.fuseraft/styles)"),
+            new("/cost", "Show this chat's tokens and what they cost in dollars"),
+            new("/init [notes]", "Explore the project and write its AGENTS.md (or improve the one there), with your approval of the file"),
+            new("/diff [path]", "Show the uncommitted changes (staged, unstaged and new files) without asking the model"),
         ]),
     ];
 
@@ -217,7 +237,7 @@ internal static partial class ReplCommands
         if (jsonMode)
         {
             var sb = new System.Text.StringBuilder("## REPL Commands\n");
-            foreach (var section in HelpSections)
+            foreach (var section in AllHelpSections)
             {
                 sb.Append("\n### ").Append(section.Title).Append('\n');
                 foreach (var entry in section.Entries)
@@ -230,7 +250,7 @@ internal static partial class ReplCommands
         AnsiConsole.MarkupLine("[bold]REPL commands[/]");
         AnsiConsole.WriteLine();
 
-        foreach (var section in HelpSections)
+        foreach (var section in AllHelpSections)
         {
             AnsiConsole.MarkupLine($"  [dim]{Markup.Escape(section.Title)}[/]");
 
@@ -242,5 +262,7 @@ internal static partial class ReplCommands
             AnsiConsole.Write(grid);
             AnsiConsole.WriteLine();
         }
+        foreach (var problem in CustomCommandProblems)
+            AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(problem)}[/]");
     }
 }

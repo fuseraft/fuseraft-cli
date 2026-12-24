@@ -24,7 +24,7 @@ using fuseraft.Orchestration.Hooks;
 
 namespace fuseraft.Cli.Commands.Repl;
 
-public sealed class ReplSettings : CommandSettings
+public class ReplSettings : CommandSettings
 {
     [CommandOption("-m|--model <ID>")]
     [Description("Model to chat with (e.g. claude-sonnet-4-6, gpt-4o, grok-4), for this session. Add --save to make it the default.")]
@@ -58,12 +58,16 @@ public sealed class ReplSettings : CommandSettings
     [Description("Show debug logs.")]
     public bool Verbose { get; set; }
 
+    [CommandOption("--worktree [NAME]")]
+    [Description("Work in a git worktree of this repository on branch fuseraft/<name> (a new name each time without one), so this chat's edits stay apart from your checkout. Removed on exit when nothing changed; kept otherwise.")]
+    public FlagValue<string>? Worktree { get; set; }
+
     [CommandOption("--resume [ID]")]
     [Description("Continue an earlier chat: the latest one in this folder, or the one with this ID (see fuseraft sessions).")]
     public FlagValue<string>? Resume { get; set; }
 
     [CommandOption("--plugins <LIST>")]
-    [Description("Turn on extra tools, comma-separated: Extended, Documents, Http, Scratchpad, Changes, SessionContext, Chatroom.")]
+    [Description("Turn on extra tools, comma-separated: Extended, Documents, Http, Browser, Scratchpad, Changes, SessionContext, Chatroom.")]
     public string? Plugins { get; set; }
 
     // Program.cs pre-parses --vscode; it is declared so Spectre accepts it, and hidden because only the VS Code extension passes it.
@@ -76,11 +80,11 @@ public sealed class ReplSettings : CommandSettings
     public bool Yolo { get; set; }
 
     [CommandOption("--sandbox <MODE>")]
-    [Description("Where shell commands run: path (here, confined to this folder; the default) or container (in a podman or docker container with this folder mounted, no network).")]
+    [Description("Where shell commands run: path (here, confined to this folder; the default), os (here, under the OS sandbox: bubblewrap or Seatbelt, writes only to this folder, no network) or container (in a podman or docker container with this folder mounted, no network).")]
     public string? Sandbox { get; set; }
 
     [CommandOption("--sandbox-network")]
-    [Description("Give the shell container a network, for package installs. Needs --sandbox container.")]
+    [Description("Give the shell container (or OS sandbox) a network, for package installs. Needs --sandbox container or os.")]
     public bool SandboxNetwork { get; set; }
 
     [CommandOption("--sandbox-image <IMAGE>")]
@@ -102,6 +106,9 @@ public sealed class ReplSettings : CommandSettings
     [CommandOption("--include <DIR>")]
     [Description("Let the model use another folder besides this one. Repeat it for more folders.")]
     public string[]? Include { get; set; }
+
+    /// <summary>Set by <c>fuseraft exec</c>: its one task, its approvals, and whether stdout streams the bridge's events.</summary>
+    internal (ExecRun Run, ExecApprovalService Approvals, bool Stream)? Exec { get; set; }
 
     internal IReadOnlySet<string> EnabledPlugins =>
         Plugins is null
@@ -155,6 +162,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // JSON bridge mode: active when launched from the VS Code webview panel
         // (--vscode + stdin redirected from the extension's child process).
         bool jsonMode = OrchestratorConfigLoader.VsCodeMode && Console.IsInputRedirected;
+        if (settings.Exec is { } exec)
+            return RunAsync(settings, exec.Stream, null, cancellationToken);
         return !jsonMode && !settings.Plain && ReplTui.Supported
             ? ReplTui.RunAsync(tui => RunAsync(settings, jsonMode, tui, cancellationToken))
             : RunAsync(settings, jsonMode, null, cancellationToken);
@@ -248,6 +257,24 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // Load snapshot when --resume is specified — first, because a session resumed from
         // another directory moves back into the one it ran in before anything below reads the
         // current directory (the sandbox root, approvals, project instructions, memories).
+        ReplWorktrees.Worktree? chatTree = null;
+        if (settings.Worktree is { IsSet: true } worktreeFlag)
+        {
+            var name = string.IsNullOrWhiteSpace(worktreeFlag.Value) ? $"chat-{DateTime.Now:yyyyMMdd-HHmmss}" : worktreeFlag.Value.Trim();
+            string? treeError = settings.Resume is { IsSet: true } ? "--worktree and --resume can't be used together: resume the chat from inside its worktree." : null;
+            chatTree = treeError is null ? ReplWorktrees.Ensure(Directory.GetCurrentDirectory(), name, out treeError) : null;
+            if (chatTree is null)
+            {
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "error", text = treeError });
+                else AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(treeError ?? "Couldn't create the worktree.")}[/]");
+                return 2;
+            }
+            Directory.SetCurrentDirectory(ReplWorktrees.Mirror(chatTree, Directory.GetCurrentDirectory()));
+            var where = $"Working in a worktree on branch {chatTree.Branch}: {chatTree.Path}";
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text = where });
+            else AnsiConsole.MarkupLine($"[dim]{Markup.Escape(where)}[/]");
+        }
+
         ReplSessionSnapshot? snapshot = null;
         if (settings.Resume is { IsSet: true } resume)
         {
@@ -363,7 +390,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 ReplJsonBridge.Emit(new { type = "error", text = $"fuseraft is not configured. {reason} Use the fuseraft: Configure fuseraft command in VS Code." });
                 return 1;
             }
-            if (Console.IsInputRedirected)
+            if (Console.IsInputRedirected || settings.Exec is not null)
             {
                 AnsiConsole.MarkupLine($"[red]✗[/] {Markup.Escape(reason)}");
                 AnsiConsole.MarkupLine($"[dim]{Markup.Escape(SetupReason.Fix(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable))}[/]");
@@ -395,7 +422,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // they're a warning. --model, and a bot's own model, beat a project's.
         var projectDir = Directory.GetCurrentDirectory();
         var project    = ProjectSettings.Session(projectDir);
-        if (project.Pending is { } pending && !jsonMode && !Console.IsInputRedirected && SettingsTrustCommand.Confirm(pending, ReplInput.Confirm))
+        if (project.Pending is { } pending && !jsonMode && !Console.IsInputRedirected && settings.Exec is null && SettingsTrustCommand.Confirm(pending, ReplInput.Confirm))
         {
             ProjectApprovals.Approve(projectDir, pending);
             project = ProjectSettings.Session(projectDir);
@@ -461,7 +488,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var enabledPlugins = new HashSet<string>(startPlugins, StringComparer.OrdinalIgnoreCase);
         if (userCfg?.Repl?.Plugins is { Count: > 0 } cfgPlugins)
             enabledPlugins.UnionWith(cfgPlugins);
-        bool noBanner = settings.NoBanner || (userCfg?.Repl?.NoBanner ?? false);
+        bool noBanner = settings.NoBanner || settings.Exec is not null || (userCfg?.Repl?.NoBanner ?? false);
         bool verbose  = settings.Verbose  || (userCfg?.Repl?.Verbose  ?? false);
         // A bot can run with nobody watching, so only an explicit --yolo opens it up, never the saved setting.
         bool yolo     = settings.Yolo     || (botMode is null && (userCfg?.Repl?.Yolo ?? false));
@@ -481,7 +508,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var hitlState = new HitlModeState
         {
             Enabled             = !yolo,
-            AutoApproveReadOnly = userCfg?.Repl?.HitlAutoApproveReadOnly ?? false,
+            // exec refuses what its --approve doesn't cover, so a provably read-only command must not count as one.
+            AutoApproveReadOnly = settings.Exec is not null || (userCfg?.Repl?.HitlAutoApproveReadOnly ?? false),
         };
 
         // Sandbox root for FileSystem/Shell/Git — confines those plugins' filesystem/repo access
@@ -493,9 +521,11 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var sandboxMode = (settings.Sandbox ?? project.Sandbox ?? userCfg?.Repl?.Sandbox ?? "path").Trim().ToLowerInvariant();
         var fromProject = settings.Sandbox is null && project.Sandbox is not null;
         string? sandboxError =
-            sandboxMode is not ("path" or "container") ? $"--sandbox must be path or container, not '{settings.Sandbox ?? userCfg?.Repl?.Sandbox}'."
+            sandboxMode is not ("path" or "container" or "os") ? $"--sandbox must be path, os or container, not '{settings.Sandbox ?? userCfg?.Repl?.Sandbox}'."
             : fromProject && OperatingSystem.IsWindows() ? $"{ProjectSettings.FileName} asks for repl.sandbox container, which runs on Linux and macOS. Run fuseraft inside WSL, or pass --sandbox path to run without it."
-            : sandboxMode == "path" && (settings.SandboxNetwork || settings.SandboxImage is not null) ? "--sandbox-network and --sandbox-image need --sandbox container."
+            : sandboxMode == "path" && (settings.SandboxNetwork || settings.SandboxImage is not null) ? "--sandbox-network and --sandbox-image need --sandbox container (or os, for --sandbox-network)."
+            : sandboxMode == "os" && settings.SandboxImage is not null ? "--sandbox-image needs --sandbox container."
+            : sandboxMode == "os" && !settings.NoTools && OsSandbox.Unavailable() is { } osMissing ? osMissing
             : sandboxMode == "container" && OperatingSystem.IsWindows() ? "--sandbox container runs on Linux and macOS. On Windows, run fuseraft inside WSL."
             : null;
         if (sandboxError is not null)
@@ -524,7 +554,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // one more disposable answer to one more prompt. Without this, hardening piped/served
         // REPL sessions against hanging/corrupting stdin would otherwise make the sandbox
         // boundary itself a standing no-op for those same sessions on the very first denial.
-        var includedRoots = new IncludedRootsState(allowEscapeGrants: jsonMode || !Console.IsInputRedirected);
+        var includedRoots = new IncludedRootsState(allowEscapeGrants: settings.Exec is null && (jsonMode || !Console.IsInputRedirected));
         if (settings.Include is { Length: > 0 } rawIncludes)
         {
             if (yolo)
@@ -562,19 +592,21 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         // approval service that shares it) must be constructed before `ctx` is.
         ReplSessionContext? ctxForStdin = null;
         ReplStdinPump? stdinPump = jsonMode
-            ? new ReplStdinPump(Console.In, () => ctxForStdin?.ActiveCts)
+            ? new ReplStdinPump(settings.Exec is null ? Console.In : TextReader.Null, () => ctxForStdin?.ActiveCts)
             : null;
         // Piped stdin with no --vscode bridge (jsonMode false) still hits ConsoleHumanApprovalService's
         // blocking Console.ReadLine() otherwise: it either desyncs the session (a prompt's reply is
         // read from what was meant to be the next piped REPL turn) or hangs outright. Fall back to the
         // same non-interactive, permissive approval service EvalCommand uses for its own no-TTY case.
-        IHumanApprovalService approvalService = jsonMode
+        IHumanApprovalService approvalService = settings.Exec is { } execRun
+            ? execRun.Approvals
+            : jsonMode
             ? new JsonBridgeHumanApprovalService(stdinPump!,
                 questions: Environment.GetEnvironmentVariable(JsonBridgeHumanApprovalService.QuestionsEnvVar) == "1")
             : Console.IsInputRedirected
                 ? new NonInteractiveHumanApprovalService()
                 : new ConsoleHumanApprovalService();
-        var nonInteractive = approvalService is NonInteractiveHumanApprovalService;
+        var nonInteractive = approvalService is NonInteractiveHumanApprovalService or ExecApprovalService;
         var hookedApproval = new HookedApprovalService(approvalService);
         approvalService = hookedApproval;
         // Loaded once and reused below for both ShellPlugin and FileSystemPlugin so a single
@@ -601,6 +633,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             Directory.GetCurrentDirectory(), approvalPolicy);
         // A "never" holds with HITL off too: it's the user's own rule, not a prompt.
         // Started now so an image pull is under way before the first command; the ShellPlugin owns and removes it.
+        var osSandbox = sandboxMode == "os" && !settings.NoTools
+            ? new OsSandbox(Directory.GetCurrentDirectory(), settings.SandboxNetwork || (userCfg?.Repl?.SandboxNetwork ?? false), () => includedRoots.Snapshot())
+            : null;
         var shellContainer = containerShell
             ? new ContainerShell(Directory.GetCurrentDirectory(),
                 new ShellContainerConfig
@@ -659,7 +694,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             blockCredentialFiles: security.DenyCredentialFiles,
             denyPatterns:   fsDenyPatterns,
             container:      shellContainer,
-            environmentPolicy: ShellPolicyFrom(userCfg?.Shell));
+            environmentPolicy: ShellPolicyFrom(userCfg?.Shell),
+            osSandbox:      osSandbox);
 
         // Same y/N gate as ShellPlugin's approveCommand above, generalized to the mutating
         // FileSystem/Git/Http tools — see IHumanApprovalService.PromptToolActionAsync.
@@ -705,9 +741,20 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         TodoPlugin?     todoPlugin      = null;
         FileSystemPlugin? fsPluginForCategory = null;
         McpSessionManager? mcpManager          = null;
+        fuseraft.Infrastructure.Lsp.LspManager? lspManager = null;
+        BrowserPlugin? browserPlugin = null;
         var cwd              = Directory.GetCurrentDirectory();
         var sessionId        = snapshot?.SessionId ?? StringHelpers.NewSessionId();
-        var hooks = ReplHooks.From(userCfg?.Hooks, cwd, sessionId, text =>
+        var extensions = fuseraft.Core.Extensions.ExtensionStore.Enabled();
+        foreach (var unapproved in extensions.Where(e => !e.RunnablesApproved && fuseraft.Core.Extensions.ExtensionStore.RunnablesHash(e.Directory).Length > 0))
+        {
+            var msg = $"Extension {unapproved.Name}'s MCP servers and hooks are off until you approve them: fuseraft extensions approve {unapproved.Name}.";
+            if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text = msg });
+            else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(msg)}[/]");
+        }
+        var extensionHooks = extensions.Where(e => e.RunnablesApproved)
+            .Select(e => fuseraft.Core.Extensions.ExtensionStore.Hooks(e.Directory, out _)).OfType<HooksConfig>().ToList();
+        var hooks = ReplHooks.From(fuseraft.Core.Extensions.ExtensionStore.MergeHooks(userCfg?.Hooks, extensionHooks), cwd, sessionId, text =>
         {
             if (jsonMode) ReplJsonBridge.Emit(new { type = "warning", text });
             else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(text)}[/]");
@@ -848,6 +895,21 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // mid-chat; ReplToolState.Defaults leaves off the ones neither repl.plugins nor --plugins names. Their
             // constructors only record paths, and the system prompt's folder map names only those on from the start.
             toolsByCategory["Http"] = PluginRegistry.GetFunctionsFromObject(new HttpPlugin(approveToolAction("Http"))).ToList();
+            // Chrome starts on the first browser_ call, not here.
+            browserPlugin = new BrowserPlugin(userCfg?.Browser, approveToolAction("Http"));
+            toolsByCategory["Browser"] = PluginRegistry.GetFunctionsFromObject(browserPlugin).ToList();
+            // Only with a backend to search: a tool that can only fail would just cost the model a call.
+            if (WebSearchBackend.Resolve(userCfg?.WebSearch, Environment.GetEnvironmentVariable, modelConfig.Provider) is { } searchBackend)
+                toolsByCategory["WebSearch"] = searchBackend.Provider == WebSearchConfig.Anthropic
+                    ? [new HostedWebSearchFunction()]
+                    : PluginRegistry.GetFunctionsFromObject(new WebSearchPlugin(searchBackend)).ToList();
+            // Only with a server configured; each starts the first time a tool needs it.
+            if (userCfg?.Lsp?.Servers is { Count: > 0 } lspServers)
+            {
+                lspManager = new fuseraft.Infrastructure.Lsp.LspManager(sandboxRoot ?? cwd, lspServers);
+                toolsByCategory["Lsp"] = PluginRegistry.GetFunctionsFromObject(new LspPlugin(lspManager, fsDenyPatterns, () => includedRoots.Snapshot())).ToList();
+                explorerTools?.AddRange(toolsByCategory["Lsp"]); // read-only, so /explore and /delegate get them too
+            }
             toolsByCategory["Documents"] = [
                 .. PluginRegistry.GetFunctionsFromObject(new DocumentPlugin(sandboxRoot, fsDenyPatterns)),
                 .. PluginRegistry.GetFunctionsFromObject(new DocumentWriterPlugin(sandboxRoot, approveToolAction("FileSystem"), approveFileWrite, includedRoots, fsDenyPatterns)),
@@ -873,6 +935,9 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             if (managedMcpError is not null)
                 AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(managedMcpError)}[/]");
             var mcpServers = ManagedMcpServers.Merge(ReplMcpServerStore.Load(), managedMcp);
+            // Approved extensions' servers come after yours and the launcher's, which keep their names.
+            mcpServers = ManagedMcpServers.Merge(mcpServers, extensions.Where(e => e.RunnablesApproved)
+                .SelectMany(e => fuseraft.Core.Extensions.ExtensionStore.McpServers(e.Directory, out _)));
             // A project's approved servers come after yours and the launcher's, which keep their names.
             foreach (var server in project.McpServers)
             {
@@ -973,6 +1038,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             if (subagent.BuildRunAgentTool() is { } runAgentTool)
                 toolsByCategory["Subagent"].Add(runAgentTool);
             agentProblems = [.. agentLoad.Problems, .. subagent.CustomAgentProblems];
+
         }
 
         // Wrap every tool category (see ReplSessionContext.WrapTool).
@@ -1015,7 +1081,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             .AddSkills(skillsCatalog)
             .AddMemory(memoryBlock)
             .AddSessionInfo(sessionId, startedAt, initialTools.Count, activePlugins)
-            .Build();
+            .Build()
+            + ReplOutputStyles.Block(ReplOutputStyles.Find(cwd, userCfg?.Repl?.OutputStyle));
 
         if (!jsonMode && hooks is not null)
             AnsiConsole.MarkupLine($"[dim]{Markup.Escape(hooks.Summary())}[/]");
@@ -1035,8 +1102,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 branch:        TryGetGitBranch(cwd),
                 eventsPath:    verbose ? eventsPath : null,
                 includedRoots: includedRoots.Snapshot(),
-                shell:         shellContainer is null ? null : $"in a container · {shellContainer.Image} · {(shellContainer.Network ? "network on" : "no network")}");
+                shell:         shellContainer is not null ? $"in a container · {shellContainer.Image} · {(shellContainer.Network ? "network on" : "no network")}"
+                             : osSandbox is not null ? $"OS sandbox · {osSandbox.Describe()}" : null);
         }
+
+        // The user's own /commands: loaded now for completion and the host's command list, again each time one runs.
+        ReplCommands.LoadCustomCommands(cwd);
 
         var ctx = new ReplSessionContext(
             cwd, sessionId, startedAt, modelId, modelConfig, userCfg, client,
@@ -1046,6 +1117,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             hitlState: hitlState)
         {
             JsonMode    = jsonMode,
+            Exec        = settings.Exec?.Run,
             Skills      = discoveredSkills,
             SkillLibrary = skillLibrary,
             SkillsCatalogInPrompt = skillsCatalog,
@@ -1056,6 +1128,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             NoBanner    = noBanner,
             MemoryCount = memoryEntries.Count,
             McpManager  = mcpManager,
+            Lsp         = lspManager,
+            Browser     = browserPlugin,
             Hooks       = hooks,
             StdinPump   = stdinPump,
             AgentProblems = agentProblems,
@@ -1099,6 +1173,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         if (tui is not null)
         {
             tui.Skills = () => ctx.LineReader.SkillSlugs;
+            var keys = fuseraft.Cli.Tui.PromptKeyBindings.FromFile();
+            foreach (var problem in keys.Problems)
+                AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(problem)}[/]");
+            tui.ConfigureEditor(keys, string.Equals(userCfg?.Repl?.EditorMode, "vim", StringComparison.OrdinalIgnoreCase));
             // @ completion offers what the FileSystem tools could read: nothing a deny rule covers.
             var denyMatcher = fsPluginForCategory?.DenyMatcher;
             tui.Files = new FileIndex(cwd, path => FileSystemSandbox.MatchesDenyRule(denyMatcher, Path.Combine(cwd, path), cwd)).Warm();
@@ -1243,6 +1321,8 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
         try
         {
+            if (hooks is not null)
+                ctx.PendingHookContext = await hooks.SessionStartedAsync(snapshot is null ? "startup" : "resume", cancellationToken);
             await ReplTurn.RunAsync(ctx, cancellationToken);
         }
         finally
@@ -1254,13 +1334,44 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             // swallow their own exceptions internally; DisposeAsync is wrapped here the same
             // way it always was, best-effort, since the session is ending regardless.
             ReplInput.Screen?.Ending();
+            if (ctx.Browser is not null)
+            {
+                try { await ctx.Browser.DisposeAsync(); }
+                catch { /* best-effort: the session is ending */ }
+            }
+            if (ctx.Lsp is not null)
+            {
+                try { await ctx.Lsp.DisposeAsync(); }
+                catch { /* best-effort: the session is ending */ }
+            }
             if (ctx.McpManager is not null)
             {
                 try { await ctx.McpManager.DisposeAsync(); }
                 catch { /* best-effort — session is ending regardless */ }
             }
 
+            if (ctx.Exec is { } finished)
+            {
+                finished.SessionId = ctx.SaveChats ? ctx.SessionId : null;
+                finished.Usage     = (ctx.CumulativeInputTokens, ctx.CumulativeOutputTokens, ctx.CumulativeCacheReadTokens);
+                finished.CostUsd   = ctx.CumulativeCostUsd;
+            }
             await emitter.EmitAsync(EventTypes.SessionEnd, payload: new { turns = ctx.TurnIndex });
+            if (hooks is not null) await hooks.SessionEndedAsync(ctx.TurnIndex);
+            if (ReplBackgroundTasks.StopAll(ctx) is > 0 and var stoppedTasks)
+                Notice($"Stopped {stoppedTasks} background task(s) still running; their worktrees are kept (git worktree list).");
+            if (chatTree is not null)
+            {
+                Directory.SetCurrentDirectory(chatTree.RepoRoot);
+                Notice(ReplWorktrees.Remove(chatTree, force: false) is { } kept
+                    ? $"{kept} Merge it with git merge {chatTree.Branch}, or drop it with git worktree remove --force {chatTree.Path} && git branch -D {chatTree.Branch}."
+                    : $"Removed the worktree: nothing changed on {chatTree.Branch}.");
+            }
+            void Notice(string text)
+            {
+                if (jsonMode) ReplJsonBridge.Emit(new { type = "info", text });
+                else AnsiConsole.MarkupLine($"[dim]{Markup.Escape(text)}[/]");
+            }
             await ReplTurn.ExtractMemoriesOnExitAsync(ctx);
         }
 

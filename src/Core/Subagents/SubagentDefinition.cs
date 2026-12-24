@@ -74,6 +74,7 @@ public static class SubagentDefinitionLoader
             (Path.Combine(cwd,  ".agents",   "agents"), "project"),
             (Path.Combine(FuseraftPaths.GlobalRoot, "agents"), "user"),
             (Path.Combine(home, ".agents",   "agents"), "user"),
+            .. fuseraft.Core.Extensions.ExtensionStore.AgentDirs(),
         ];
 
         var seen = new HashSet<string>(StringComparer.Ordinal);

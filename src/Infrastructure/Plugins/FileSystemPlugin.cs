@@ -195,6 +195,14 @@ public sealed class FileSystemPlugin : ITurnResettable
         var cacheResult = CheckSessionCache(resolved, fileInfo, startLine, maxLines);
         if (cacheResult is not null) return cacheResult;
 
+        // A notebook is JSON nobody reads as JSON: its cells, numbered for edit_notebook.
+        if (startLine <= 1 && maxLines <= 0 && resolved.EndsWith(".ipynb", StringComparison.OrdinalIgnoreCase)
+            && NotebookDocument.Parse(await File.ReadAllTextAsync(resolved), out _) is { } notebook)
+        {
+            NoteSeen(resolved);
+            return notebook.Render(Path.GetFileName(resolved));
+        }
+
         // Reject binary files early by sniffing the first few KB for null bytes.
         if (BinaryFileSniffer.LooksBinary(resolved))
             return PluginResult.Error(
@@ -674,6 +682,34 @@ public sealed class FileSystemPlugin : ITurnResettable
         }
 
         return await CommitWriteAsync(resolved!, content, normalised);
+    }
+
+    [Description("Change one cell of a Jupyter notebook (.ipynb): replace its source, insert a new cell before index (index = cell count appends), or delete it. read_file shows the cells with their indexes. Replacing a code cell clears its outputs.")]
+    public async Task<string> EditNotebookAsync(
+        [Description("Notebook path.")] string path,
+        [Description("0-based cell index.")] int cellIndex,
+        [Description("The cell's new source (replace, insert).")] string? source = null,
+        [Description("replace, insert or delete.")] string mode = "replace",
+        [Description("code, markdown or raw: the new cell's type (insert), or a new type (replace). Default: code, or the cell's own.")] string? cellType = null)
+    {
+        var (pathDenial, resolved) = await ValidateWritePathAsync(path);
+        if (pathDenial is not null) return pathDenial;
+        if (!resolved!.EndsWith(".ipynb", StringComparison.OrdinalIgnoreCase))
+            return PluginResult.Error($"{resolved} isn't a notebook (.ipynb). Use patch_file for other files.");
+        if (!File.Exists(resolved))
+            return PluginResult.Error($"File not found: {resolved}");
+
+        var oldContent = await File.ReadAllTextAsync(resolved);
+        if (NotebookDocument.Parse(oldContent, out var parseError) is not { } notebook)
+            return PluginResult.Error($"{resolved} can't be edited as a notebook: {parseError}.");
+        if (notebook.Edit(cellIndex, mode, source, cellType) is { } editError)
+            return PluginResult.Error(editError);
+        var content = notebook.Serialize();
+
+        if (_approveWrite is not null && !await _approveWrite("edit_notebook", resolved, oldContent, content))
+            return PluginResult.Denied("File write blocked by user.");
+        await CommitWriteAsync(resolved, content, normalised: false);
+        return $"{mode.Trim().ToLowerInvariant() switch { "insert" => "Inserted cell", "delete" => "Deleted cell", _ => "Replaced cell" }} {cellIndex} in {resolved}; it now has {notebook.Count} cell{(notebook.Count == 1 ? "" : "s")}.";
     }
 
     // Validates the path argument: checks for embedded newlines, resolves through the sandbox,

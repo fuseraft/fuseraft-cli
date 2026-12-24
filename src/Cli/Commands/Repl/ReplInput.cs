@@ -8,7 +8,7 @@ namespace fuseraft.Cli.Commands.Repl;
 /// <param name="Level">How near auto-compaction is.</param>
 /// <param name="Input">Input tokens the provider has reported this session, of which <paramref name="Cached"/> came from its cache.</param>
 internal sealed record ReplStatus(string Model, int Turn, double Context, ContextLevel Level, IReadOnlyList<string> Modes,
-    long Input = 0, long Output = 0, long Cached = 0)
+    long Input = 0, long Output = 0, long Cached = 0, decimal? CostUsd = null, string? Custom = null)
 {
     public long Tokens => Input + Output;
 }

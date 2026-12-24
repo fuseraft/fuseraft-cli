@@ -13,6 +13,21 @@ fuseraft repl --sandbox container --sandbox-image mcr.microsoft.com/dotnet/sdk:1
 │ Shell:    in a container · mcr.microsoft.com/dotnet/sdk:10.0 · no network │
 ```
 
+## Without a container: `--sandbox os`
+
+*Added in v1.54.0.* On Linux and macOS, `--sandbox os` (or `fuseraft settings set repl.sandbox os`) runs each shell command on your machine under the operating system's own sandbox, with no image to pull: bubblewrap (`bwrap`) on Linux, Seatbelt (`sandbox-exec`) on macOS.
+
+```
+│ Shell:    OS sandbox · bubblewrap · writes only here · no network │
+```
+
+- **Writes** go only to the project, `--include` folders and temp. Everything else is read-only (`touch ~/x` fails with "Read-only file system"). On Linux, `/tmp` is the command's own.
+- **Secrets are hidden**: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.config/gh`, browser profiles and keyrings, plus `~/.netrc`, `~/.npmrc`, `~/.pypirc`, `~/.git-credentials` and fuseraft's own key and settings. On Linux the session bus is hidden too; on macOS, the keychain service is. Without them a command can't ask for stored keys.
+- **No network** unless you add `--sandbox-network` (or `repl.sandboxNetwork`).
+- Your tools, compilers and package caches are all there, read-only, so a build that doesn't need the network works as it does outside.
+
+It covers the same tools as the container (the next table) and is a second layer on top of the path sandbox, not a replacement for approvals. On Linux it needs the `bubblewrap` package; `fuseraft repl --sandbox os` says so if it's missing. It isn't available on Windows.
+
 ## What runs where
 
 | In the container | On your machine |

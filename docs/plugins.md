@@ -177,6 +177,85 @@ Header values in `defaultHeaders` support `${ENV_VAR}` token expansion — the t
 
 ---
 
+## Notebooks
+
+*Added in v1.54.0.* `read_file` on a Jupyter notebook (`.ipynb`) returns its cells, numbered, each with its type, source and outputs. Text outputs are cut at 2,000 characters, and images are named but not shown. `edit_notebook` changes one cell by index; it's one of the FileSystem tools, approved and undoable like `patch_file`:
+
+| Parameter | Meaning |
+|---|---|
+| `path` | the notebook |
+| `cellIndex` | 0-based; for `insert`, the new cell goes before it, and the cell count appends |
+| `source` | the cell's new text (`replace`, `insert`) |
+| `mode` | `replace` (default), `insert` or `delete` |
+| `cellType` | `code`, `markdown` or `raw`: the new cell's type, or a new type for a replaced cell |
+
+Replacing a code cell clears its outputs and execution count, since they belonged to the old code. Everything else in the file (metadata, cell ids, other cells' outputs) is kept, and the file is written in Jupyter's own layout so its diff stays small. In a team run, `ChangeTracker` records `edit_notebook` as a file write, so `filesWritten` gates see it. fuseraft doesn't run notebooks; use `shell_run` with `jupyter nbconvert --execute` for that.
+
+## WebSearch
+
+*Added in v1.54.0.* Search the web from the chat. In the REPL it's on whenever a search backend is available, and safe mode turns it off with Http.
+
+| Function | Parameters | Description |
+|----------|-----------|-------------|
+| `web_search` | `query`, `maxResults` (1–20, default 8) | Returns each result's title, URL and snippet. Open a result with `http_get` when Http is on. |
+
+Where it searches is `webSearch.provider` in your settings:
+
+| Value | Searches with | Needs |
+|-------|---------------|-------|
+| `auto` (default) | The first that's set up, in this order: Brave, Tavily, SearXNG, then the model's own search when you chat with an Anthropic model | — |
+| `brave` | [Brave Search API](https://brave.com/search/api/) | `BRAVE_API_KEY` |
+| `tavily` | [Tavily](https://tavily.com) | `TAVILY_API_KEY` |
+| `searxng` | Your own [SearXNG](https://docs.searxng.org) server, with its JSON format turned on | `webSearch.url`, e.g. `http://localhost:8888` |
+| `anthropic` | Anthropic's web search, run on Anthropic's side (billed per search by Anthropic) | An Anthropic model |
+| `off` | Nothing: the tool isn't offered | — |
+
+```bash
+fuseraft settings set webSearch.provider searxng
+fuseraft settings set webSearch.url http://localhost:8888
+```
+
+With none of these set up, the tool isn't offered at all, rather than offered and failing. Anthropic's search appears in the chat as a `web_search` tool line like any other, and its results stay in the history, so a later turn knows what it found. After `/model` switches to another provider it's no longer offered. To use a search service none of these cover, add its MCP server with `/mcp add`.
+
+## Browser
+
+*Added in v1.54.0.* Drives a headless Chrome to test a web app: `browser_open`, `browser_click`, `browser_type`, `browser_text`, `browser_screenshot` (the model sees it as an image), `browser_console` and `browser_close`. Optional: `/tools enable Browser` or `--plugins Browser`. Every request a page makes goes through `http_get`'s host policy, with `browser.allowLocalhost` to test a dev server. Safe mode turns it off with Http. See [Browser testing](browser.md), which also covers the Playwright MCP server.
+
+## Lsp
+
+*Added in v1.54.0.* Code intelligence from language servers: where a symbol is defined, where it's used, its type and docs, and a file's errors after an edit, without a build. In the REPL it's on whenever `lsp.servers` names a server. The tools only read, so safe mode and `/explore` subagents keep them.
+
+| Function | Parameters | Description |
+|----------|-----------|-------------|
+| `lsp_definition` | `path`, `line`, `symbol` | Where the symbol on that line is defined, as `path:line:column` with the line. |
+| `lsp_references` | `path`, `line`, `symbol` | Every use of it across the workspace, its declaration included (up to 50 shown). |
+| `lsp_hover` | `path`, `line`, `symbol` | Its type, signature and documentation. |
+| `lsp_diagnostics` | `path` | The errors and warnings for the file as it is on disk now. |
+
+`line` is 1-based and `symbol` is the name as written on that line, so the model needn't count columns. Add servers in `~/.fuseraft/settings.json`, each a language and the command that starts it on stdio:
+
+```json
+{
+  "lsp": {
+    "servers": {
+      "python": ["pyright-langserver", "--stdio"],
+      "typescript,javascript": ["typescript-language-server", "--stdio"],
+      "csharp": ["csharp-ls"],
+      "go": ["gopls"],
+      "rust": ["rust-analyzer"],
+      ".kiwi": ["kiwi-lsp", "--stdio"]
+    }
+  }
+}
+```
+
+- A key is a language (`csharp`, `fsharp`, `typescript`, `javascript`, `python`, `go`, `rust`, `c`, `cpp`, `java`, `kotlin`, `ruby`, `php`, `lua`, `swift`, `zig`, `dart`, `elixir`, `haskell`, `scala`, `shellscript`, `html`, `css`, `json`, `yaml`), several joined with commas, or a file extension for any other language.
+- Each server starts the first time a tool needs it, in the chat's working folder, and stops when the chat ends. One that exits is started again on the next call.
+- A server finds its project its own way: typescript-language-server needs the project's `typescript` package (TypeScript 5; TypeScript 7 has no `tsserver.js`), and pyright reads `pyrightconfig.json` or `pyproject.toml`.
+- Paths go through the FileSystem sandbox and deny rules, so a file `read_file` can't read can't be queried either. A result in such a file (a library outside the workspace, a `.env`) shows its path without its line.
+- Language servers run as you, outside `--sandbox os` and the container sandbox, and some load project code or plugins. Configure only servers you trust. `lsp` is a global setting; a project's `.fuseraft/settings.json` can't set it.
+- `fuseraft doctor` checks that each server's program is installed.
+
 ## Json
 
 Parse, transform, and query JSON data.

@@ -25,13 +25,13 @@ internal sealed class ReplLineReader
 
     internal static readonly string[] SlashCommands =
     [
-        "/adversarial", "/agent", "/agents", "/approvals", "/assist", "/clear", "/compact", "/context",
-        "/conversation", "/copy", "/delegate", "/dock", "/events", "/execute", "/exit", "/explore",
-        "/fork", "/goal", "/help", "/hitl", "/history", "/image", "/last", "/locate",
+        "/adversarial", "/agent", "/agents", "/apply", "/approvals", "/assist", "/clear", "/compact", "/context",
+        "/conversation", "/copy", "/cost", "/delegate", "/diff", "/dock", "/events", "/execute", "/exit", "/explore",
+        "/fork", "/goal", "/help", "/hitl", "/history", "/image", "/init", "/last", "/locate",
         "/max-tokens", "/mcp", "/memory", "/model", "/models", "/paste", "/plan",
-        "/provider", "/reasoning", "/recover", "/replay", "/resume", "/retry", "/rewind",
-        "/run", "/safe-mode", "/sandbox", "/save", "/seed", "/sessions", "/snapshot", "/switch",
-        "/system", "/temperature", "/theme", "/title", "/tools", "/top-p", "/undo",
+        "/provider", "/reasoning", "/recover", "/replay", "/resume", "/retry", "/review", "/rewind",
+        "/run", "/safe-mode", "/sandbox", "/save", "/seed", "/sessions", "/snapshot", "/style", "/switch",
+        "/system", "/tasks", "/temperature", "/theme", "/title", "/tools", "/top-p", "/undo",
     ];
 
     internal static readonly Dictionary<string, string[]> SubCommands =
@@ -340,7 +340,7 @@ internal sealed class ReplLineReader
                             // Complete the command word.
                             if (!_tabActive)
                             {
-                                _tabMatches = SlashCommands
+                                _tabMatches = ReplCommands.AllCommandNames
                                     .Where(c => c.StartsWith(text, StringComparison.OrdinalIgnoreCase))
                                     .ToArray();
                                 _tabIndex = -1;

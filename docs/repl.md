@@ -128,9 +128,54 @@ Two settings change what's read, from the next chat:
 
 The instructions are read once when the chat starts and kept as they are, so the provider can cache them. An edit made mid-chat applies the next time fuseraft starts (`/clear` keeps the instructions the chat started with).
 
+## Reviewing changes
+
+*Added in v1.54.0.* `/diff` shows what you've changed since the last commit, new files included, without a model call. `/review` hands the change to a subagent that can read the code and run read-only commands but can't edit anything, and lists what it finds, most severe first, each with `path:line`:
+
+```
+1> /review
+Reviewing uncommitted changes…
+1. [high] calc.py:5 — average subtracts 1 from the mean: average([2, 4]) is 2, not 3. Return total / len(values).
+2. [medium] calc.py:5 — average([]) raises ZeroDivisionError. Reject an empty input first.
+
+Your next message includes these findings, so you can ask to fix any of them.
+2> fix both
+```
+
+- With no target it reviews the uncommitted changes, or, when there are none, the branch against the default branch (`origin/HEAD`, else `main` or `master`). `--staged`, `--base <ref>` and `--commit <sha>` pick a target; other words say what to focus on (`/review --base main the retry logic`).
+- Put your team's review rules in `.fuseraft/review.md` in the project, or yours in `~/.fuseraft/review.md`; both are added to every review.
+- In CI: `fuseraft exec -o json "/review --base main"` prints the review as the summary's `reply`.
+
+## Custom commands
+
+*Added in v1.54.0.* A custom command is a prompt you save once and send with `/name`. Each is a markdown file: the file name is the command, the body is the prompt.
+
+| Folder | Scope |
+|--------|-------|
+| `.fuseraft/commands/` or `.agents/commands/` in the project | project: shared with everyone who clones it |
+| `~/.fuseraft/commands/` or `~/.agents/commands/` | user: yours, in every project |
+
+```markdown
+---
+description: Fix a GitHub issue
+argument-hint: <number>
+---
+Read issue #$1 with `gh issue view $1`, find the cause, fix it, and add a test that fails without the fix.
+```
+
+Saved as `.fuseraft/commands/fix-issue.md`, `/fix-issue 123` sends that prompt with `123` in place of `$1`.
+
+- **`$ARGUMENTS`** is everything after the command; **`$1`** to **`$9`** are its words one at a time, with quotes grouping words (`/compare "old api" new` makes `$1` `old api`). A prompt with neither gets the arguments added at the end, as `ARGUMENTS: …`.
+- **`description`** shows in `/help` and in completion; without one, the body's first line is used. **`argument-hint`** shows after the name.
+- A project command wins over a user one with the same name. A built-in command always wins, and a file named like one (`clear.md`) is reported in `/help` and ignored.
+- Files are read again each time a command runs, so a new or edited one works without restarting.
+- A command is only a prompt: it can't change tools, approvals or the model, so a project's commands are safe to use from a repository you cloned. Fields it doesn't use, such as another tool's `allowed-tools`, are reported and ignored.
+
+Commands also work in [`fuseraft exec`](cli-reference.md#fuseraft-exec): `fuseraft exec "/fix-issue 123"`.
+
 ## Hooks
 
-*Added in v1.52.0.* Hooks are your own programs, run by the REPL at four moments: before a tool call, after one, when a turn ends, and when it asks you to approve something. Use them to enforce a rule the model can't argue with, run a formatter after every edit, or get a desktop notification when a long turn finishes. They're set only by editing `~/.fuseraft/settings.json`:
+*Added in v1.52.0.* Hooks are your own programs, run by the REPL at set moments: before and after a tool call, when a turn ends, when it asks you to approve something, and (*added in v1.54.0*) when you send a message, when a chat starts and ends, before compaction, and when a subagent finishes. Use them to enforce a rule the model can't argue with, run a formatter after every edit, or get a desktop notification when a long turn finishes. They're set only by editing `~/.fuseraft/settings.json`:
 
 ```json
 "hooks": {
@@ -142,7 +187,7 @@ The instructions are read once when the chat starts and kept as they are, so the
 ```
 
 - **`command`** is the program and its arguments, run directly (not through a shell) in the folder fuseraft started in. The event is JSON on its standard input, and `FUSERAFT_SESSION_ID` is set.
-- **`match`** picks tools by name, as a case-insensitive glob with `|` between alternatives (`shell_*`, `write_file|patch_file`). Leave it out to match every tool. It applies to the two tool events.
+- **`match`** picks tools by name, as a case-insensitive glob with `|` between alternatives (`shell_*`, `write_file|patch_file`). Leave it out to match every tool. It applies to the two tool events; the others ignore it.
 - **`timeoutSeconds`** (default 10, at most 600) stops a hook that runs too long.
 
 | Event | Payload | What its exit code does |
@@ -151,10 +196,104 @@ The instructions are read once when the chat starts and kept as they are, so the
 | `postToolUse` | the same, `type: "post-tool-use"`, plus `result` (up to 20,000 characters) | `2` adds its stderr to the result the model sees, e.g. "formatted 2 files". |
 | `turnEnd` | Codex's notify payload: `type: "agent-turn-complete"`, `thread-id`, `turn-id`, `cwd`, `input-messages`, `last-assistant-message`. Also passed as the last argument, so a Codex `notify` script works as it is. | None: it runs in the background. |
 | `approvalRequested` | `type: "approval-requested"`, `thread-id`, `cwd`, `kind` (`shell`, `file`, `tool` or `question`), `summary` | None: it runs in the background while you're asked. |
+| `userPromptSubmit` | `type: "user-prompt-submit"`, `session-id`, `cwd`, `prompt` | `2` blocks the message, and its stderr tells you why (under `fuseraft exec` the run fails). On `0`, what it printed is added to the message as context, e.g. the branch or a ticket's text. Runs for typed messages, `/commands` that send a prompt and `$skills`, not for a `/goal`'s own turns. *Added in v1.54.0.* |
+| `sessionStart` | `type: "session-start"`, `session-id`, `cwd`, `source` (`startup`, `resume` or `clear`) | On `0`, what it printed is added to the chat's next message. *Added in v1.54.0.* |
+| `sessionEnd` | `type: "session-end"`, `session-id`, `cwd`, `turns` | None, but the REPL waits for it (up to its timeout) before exiting. *Added in v1.54.0.* |
+| `preCompact` | `type: "pre-compact"`, `session-id`, `cwd`, `trigger` (`manual` for `/compact`, else `auto`) | On `0`, what it printed is added to what the summary must keep. Save the transcript here before it's summarized. *Added in v1.54.0.* |
+| `subagentStop` | `type: "subagent-stop"`, `session-id`, `cwd`, `agent` (the subagent tool, or the `/explore`, `/locate`, `/delegate` command or `/agent` name), `task`, `report` (up to 20,000 characters) | None: it runs in the background. *Added in v1.54.0.* |
+
+What hooks print is added inside `<hook-context>` tags at the end of the message, so it never changes what was sent earlier in the chat.
 
 A hook that fails (it won't start, exits with something other than 0 or 2, or times out) is reported in the chat, and the call goes ahead. A broken hook can't stop every tool, but it also means a guard that must never fail open should exit 2 when in doubt. Tool hooks also run for the tools of `/explore`, `/locate` and `/delegate` subagents. `turnEnd` runs after each chat turn, including each turn of a `/goal`, but not after a slash command such as `/delegate`.
 
 Hooks run whatever you put there, every time, so only you can set them: the chat's settings tool doesn't take them, and a project's `.fuseraft/settings.json` can't hold them. When any are set, the REPL says so when it starts ("Hooks from your settings: 1 preToolUse, 1 turnEnd"), so a hook you didn't add can't go unnoticed. They apply in the REPL (terminal, VS Code, bots), not to `fuseraft run` teams.
+
+## Worktrees and background tasks
+
+*Added in v1.54.0.* `fuseraft --worktree [name]` (or `fuseraft exec --worktree …`) starts the chat in a git worktree of the repository, on its own branch `fuseraft/<name>`, so its edits stay apart from your checkout and from other chats. Without a name, each run gets a new one. Worktrees live in `~/.fuseraft/worktrees/<project>/`, not in the project, so your searches don't find a second copy of every file. When the chat ends, a worktree where nothing changed is removed. One with changes or commits is kept, and you're told how to merge it (`git merge fuseraft/<name>`) or drop it. Run `fuseraft --worktree <name>` again to keep working in it.
+
+To hand off a task and keep chatting:
+
+```
+1> /delegate --background add retries to the HTTP client, with tests
+Background task 1 started on branch fuseraft/task-a1b2c3d4-1 (file edits allowed, commands denied).
+2> …
+● Background task 1 finished: add retries to the HTTP client, with tests. /tasks 1 shows what it did; /apply 1 brings its changes here.
+```
+
+- The task runs as `fuseraft exec` in its own worktree, with the chat's model. `--approve edits` (the default) lets it edit files but not run commands; `--approve all` also runs commands, inside its worktree; `--approve read-only` only reads. See [`fuseraft exec`](cli-reference.md#fuseraft-exec).
+- `/tasks` lists the tasks, and `/tasks <id>` shows one's reply and changed files. `/tasks drop <id>` stops one and throws away its worktree.
+- `/apply <id>` puts a finished task's changes in your working tree, staged but not committed, so you review them with `/diff` before committing. Then its worktree is removed. If they don't apply cleanly, the worktree is kept and its branch can be merged by hand.
+- Tasks still running when the chat ends are stopped, and their worktrees are kept.
+
+## Output styles
+
+*Added in v1.54.0.* An output style changes how the model writes its replies, not what it can do. `/style` lists them and `/style <name>` switches the current chat; `fuseraft settings set repl.outputStyle <name>` sets the one new chats start with.
+
+| Style | Replies |
+|---|---|
+| `default` | fuseraft's usual replies |
+| `concise` | the result first, no preamble or recap |
+| `explanatory` | adds a short "Why:" note on its choices and the trade-offs, tied to your code |
+| `learning` | does the routine parts and leaves one or two small, meaningful pieces as `TODO(human)` for you to write, then reviews them |
+
+Add your own as a markdown file in `~/.fuseraft/styles/<name>.md`, or in a project's `.fuseraft/styles/` to share it with the team. The body is the instruction, and `description` in the frontmatter is what `/style` shows:
+
+```markdown
+---
+description: Answers for a reviewer skimming on a phone
+---
+Lead with a one-line verdict. Then at most five bullets, each under 15 words. No code blocks over 10 lines.
+```
+
+A built-in style's name can't be taken by a file. Switching styles changes the system prompt, so the next request misses the provider's prompt cache once.
+
+## Keys and vim mode
+
+*Added in v1.54.0.* The full-screen prompt's keys can be rebound in `~/.fuseraft/keybindings.json`. Each action takes a key or a list; actions you leave out keep their defaults:
+
+```json
+{
+  // Enter makes a new line; Ctrl+S sends.
+  "submit": "ctrl+s",
+  "newline": ["enter", "ctrl+j"]
+}
+```
+
+| Action | Default keys |
+|---|---|
+| `submit` | `enter` |
+| `newline` | `shift+enter`, `alt+enter`, `ctrl+alt+m`, `ctrl+enter`, `ctrl+j` |
+| `clearLine` | `ctrl+u` |
+| `historyPrevious`, `historyNext` | `up`, `down` (at the first or last line) |
+| `acceptSuggestion` | `tab`, `enter` (while completions are shown) |
+
+Keys are `ctrl`, `alt` and `shift` joined with `+` to a letter, a digit, `f1`–`f12` or a named key (`enter`, `tab`, `esc`, `space`, `backspace`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`). A bad entry keeps that action's default and is reported when the REPL starts. Session keys (Ctrl+C, Ctrl+O, Ctrl+R, Ctrl+F, Ctrl+G) aren't rebindable.
+
+For vim's modes, `fuseraft settings set repl.editorMode vim`. The prompt starts in insert mode; Esc goes to normal mode (Esc still hides completions first) and the `›` before the prompt turns to `N`. Normal mode has the motions `h l j k w b e 0 ^ $ gg G`, the operators `d c y` with a motion or doubled (`dd`, `cw`, `y$`), `diw`/`ciw`, `x X D C s S r p P u`, counts (`3w`, `2dd`), and `i a I A o O` to insert. Enter sends from either mode, and `k`/`j` past the first or last line walk your history. It's the full-screen prompt only: the line-based REPL keeps its keys.
+
+## Your own status line
+
+*Added in v1.54.0.* The full-screen REPL's bottom line shows the model, the turn, how full the context is, tokens, cost and modes. To show your own line instead, point `repl.statusLine` at a command; its words are comma-separated:
+
+```bash
+fuseraft settings set repl.statusLine 'sh,-c,~/bin/fuseraft-status.sh'
+```
+
+Before each prompt the command reads the status as JSON on stdin and prints the line to show:
+
+```json
+{"model":"claude-opus-5-5","turn":3,"context":0.42,"level":"clear","modes":["plan"],"inputTokens":1000,"outputTokens":200,"cachedInputTokens":800,"costUsd":0.0123,"cwd":"/work/app","sessionId":"a1b2c3d4"}
+```
+
+```sh
+#!/bin/sh
+# ~/bin/fuseraft-status.sh: model, branch and cost
+jq -r '"\(.model) · \(.context * 100 | floor)% · $\(.costUsd // 0)"' | tr -d '\n'
+printf ' · %s' "$(git branch --show-current 2>/dev/null)"
+```
+
+The first line it prints is shown; colors (ANSI SGR codes) are kept and other control sequences are dropped. The built-in line shows until the command answers. If the command exits non-zero, prints nothing or takes over two seconds, the built-in line stays. The VS Code panel gets the line as the status event's `custom` field. `fuseraft settings set repl.statusLine ""` goes back to the built-in line. It's a global setting only: a project's settings can't set it.
 
 ## Project settings
 

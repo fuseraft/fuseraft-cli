@@ -46,6 +46,33 @@ public record HooksConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<HookCommand>? ApprovalRequested { get; init; }
 
+    /// <summary>Before a message you send becomes a turn; exit code 2 blocks it, stdout on exit 0 is added to it.</summary>
+    [JsonPropertyName("userPromptSubmit")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HookCommand>? UserPromptSubmit { get; init; }
+
+    /// <summary>When a chat starts, is resumed or is cleared; stdout on exit 0 is added before its first message.</summary>
+    [JsonPropertyName("sessionStart")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HookCommand>? SessionStart { get; init; }
+
+    /// <summary>When the REPL exits, waited for (up to each hook's timeout).</summary>
+    [JsonPropertyName("sessionEnd")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HookCommand>? SessionEnd { get; init; }
+
+    /// <summary>Before the history is compacted; stdout on exit 0 is added to what the summary must keep.</summary>
+    [JsonPropertyName("preCompact")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HookCommand>? PreCompact { get; init; }
+
+    /// <summary>When a subagent finishes, in the background.</summary>
+    [JsonPropertyName("subagentStop")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<HookCommand>? SubagentStop { get; init; }
+
     [JsonIgnore]
-    public bool IsEmpty => (PreToolUse?.Count ?? 0) + (PostToolUse?.Count ?? 0) + (TurnEnd?.Count ?? 0) + (ApprovalRequested?.Count ?? 0) == 0;
+    public bool IsEmpty =>
+        new[] { PreToolUse, PostToolUse, TurnEnd, ApprovalRequested, UserPromptSubmit, SessionStart, SessionEnd, PreCompact, SubagentStop }
+            .Sum(h => h?.Count ?? 0) == 0;
 }

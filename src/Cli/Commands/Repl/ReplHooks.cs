@@ -39,12 +39,89 @@ internal sealed class ReplHooks(HooksConfig config, string cwd, string sessionId
         Add("postToolUse", config.PostToolUse);
         Add("turnEnd", config.TurnEnd);
         Add("approvalRequested", config.ApprovalRequested);
+        Add("userPromptSubmit", config.UserPromptSubmit);
+        Add("sessionStart", config.SessionStart);
+        Add("sessionEnd", config.SessionEnd);
+        Add("preCompact", config.PreCompact);
+        Add("subagentStop", config.SubagentStop);
         return $"Hooks from your settings: {string.Join(", ", parts)}.";
     }
 
     /// <summary>Wraps <paramref name="tool"/> so its tool hooks run around every call; unchanged when none match it.</summary>
     public AIFunction Wrap(AIFunction tool) =>
-        Matching(config.PreToolUse, tool.Name).Any() || Matching(config.PostToolUse, tool.Name).Any() ? new HookedTool(tool, this) : tool;
+        Matching(config.PreToolUse, tool.Name).Any() || Matching(config.PostToolUse, tool.Name).Any() ||
+        (config.SubagentStop is { Count: > 0 } && IsSubagentTool(tool.Name))
+            ? new HookedTool(tool, this) : tool;
+
+    // The model's subagent tools, whose end is a subagentStop.
+    internal static bool IsSubagentTool(string name) => name.StartsWith("subagent_", StringComparison.Ordinal);
+
+    /// <summary>What the userPromptSubmit hooks decided about a message.</summary>
+    internal sealed record PromptDecision(string? BlockedBy, string? Reason, string? Context);
+
+    /// <summary>
+    /// Runs the userPromptSubmit hooks in order on <paramref name="prompt"/>. The first to exit 2 blocks it (its stderr
+    /// is the reason, shown to the user); what the others print on exit 0 is added to the message.
+    /// </summary>
+    public async Task<PromptDecision> UserPromptSubmittedAsync(string prompt, CancellationToken cancellationToken)
+    {
+        var json = Payload("user-prompt-submit", new() { ["prompt"] = prompt });
+        var context = new List<string>();
+        foreach (var hook in Usable(config.UserPromptSubmit))
+        {
+            var run = await RunAsync(hook, json, lastArgument: false, cancellationToken);
+            if (run.ExitCode == BlockExitCode) return new(Describe(hook), Shorten(run.Stderr, MaxReasonChars), null);
+            if (run.Problem is { } problem) warn($"userPromptSubmit hook {Describe(hook)}: {problem}; the message was sent.");
+            else if (run.Stdout.Length > 0) context.Add(Shorten(run.Stdout, MaxResultChars));
+        }
+        return new(null, null, context.Count == 0 ? null : string.Join("\n\n", context));
+    }
+
+    /// <summary>Runs the sessionStart hooks (<paramref name="source"/>: startup, resume or clear); what they print on exit 0, or null.</summary>
+    public Task<string?> SessionStartedAsync(string source, CancellationToken cancellationToken) =>
+        CollectAsync("sessionStart", config.SessionStart, Payload("session-start", new() { ["source"] = source }), cancellationToken);
+
+    /// <summary>Runs the preCompact hooks (<paramref name="trigger"/>: manual or auto); what they print on exit 0, or null.</summary>
+    public Task<string?> PreCompactAsync(string trigger, CancellationToken cancellationToken) =>
+        CollectAsync("preCompact", config.PreCompact, Payload("pre-compact", new() { ["trigger"] = trigger }), cancellationToken);
+
+    /// <summary>Runs the sessionEnd hooks and waits for them, so they finish before the process exits.</summary>
+    public async Task SessionEndedAsync(int turns)
+    {
+        var json = Payload("session-end", new() { ["turns"] = turns });
+        foreach (var hook in Usable(config.SessionEnd))
+            if ((await RunAsync(hook, json, lastArgument: false, CancellationToken.None)).Problem is { } problem)
+                warn($"sessionEnd hook {Describe(hook)}: {problem}");
+    }
+
+    /// <summary>Runs the subagentStop hooks in the background.</summary>
+    public void SubagentStopped(string agent, string task, string report) =>
+        Background(config.SubagentStop, new Dictionary<string, object?>
+        {
+            ["type"] = "subagent-stop", ["session-id"] = sessionId, ["cwd"] = cwd,
+            ["agent"] = agent, ["task"] = task, ["report"] = Shorten(report, MaxResultChars),
+        }, lastArgument: false);
+
+    private string Payload(string type, Dictionary<string, object?> fields)
+    {
+        var payload = new Dictionary<string, object?> { ["type"] = type, ["session-id"] = sessionId, ["cwd"] = cwd };
+        foreach (var (k, v) in fields) payload[k] = v;
+        return JsonSerializer.Serialize(payload, Json);
+    }
+
+    private async Task<string?> CollectAsync(string eventName, List<HookCommand>? hooks, string json, CancellationToken cancellationToken)
+    {
+        var output = new List<string>();
+        foreach (var hook in Usable(hooks))
+        {
+            var run = await RunAsync(hook, json, lastArgument: false, cancellationToken);
+            if (run.Problem is { } problem) warn($"{eventName} hook {Describe(hook)}: {problem}");
+            else if (run.ExitCode == 0 && run.Stdout.Length > 0) output.Add(Shorten(run.Stdout, MaxResultChars));
+        }
+        return output.Count == 0 ? null : string.Join("\n\n", output);
+    }
+
+    private static IEnumerable<HookCommand> Usable(List<HookCommand>? hooks) => (hooks ?? []).Where(h => h.Command.Count > 0);
 
     public List<AIFunction> Wrap(IEnumerable<AIFunction> tools) => [.. tools.Select(Wrap)];
 
@@ -63,14 +140,14 @@ internal sealed class ReplHooks(HooksConfig config, string cwd, string sessionId
             ["type"] = "approval-requested", ["thread-id"] = sessionId, ["cwd"] = cwd, ["kind"] = kind, ["summary"] = summary,
         });
 
-    private void Background(List<HookCommand>? hooks, Dictionary<string, object?> payload)
+    private void Background(List<HookCommand>? hooks, Dictionary<string, object?> payload, bool lastArgument = true)
     {
         if (hooks is not { Count: > 0 }) return;
         var json = JsonSerializer.Serialize(payload, Json);
         foreach (var hook in hooks)
             _ = Task.Run(async () =>
             {
-                var run = await RunAsync(hook, json, lastArgument: true, CancellationToken.None);
+                var run = await RunAsync(hook, json, lastArgument, CancellationToken.None);
                 if (run.Problem is { } problem) warn($"{(string)payload["type"]!} hook {Describe(hook)}: {problem}");
             });
     }
@@ -85,7 +162,7 @@ internal sealed class ReplHooks(HooksConfig config, string cwd, string sessionId
 
     private static string Describe(HookCommand hook) => Path.GetFileName(hook.Command[0]);
 
-    internal sealed record Run(int? ExitCode, string Stderr, string? Problem);
+    internal sealed record Run(int? ExitCode, string Stderr, string? Problem, string Stdout = "");
 
     internal async Task<Run> RunAsync(HookCommand hook, string json, bool lastArgument, CancellationToken cancellationToken)
     {
@@ -122,10 +199,11 @@ internal sealed class ReplHooks(HooksConfig config, string cwd, string sessionId
                 cancellationToken.ThrowIfCancellationRequested();
                 return new(null, "", $"stopped after {seconds} s (timeoutSeconds)");
             }
-            await stdout;
+            var output = (await stdout).Trim();
             var error = (await stderr).Trim();
             return new(process.ExitCode, error,
-                process.ExitCode is 0 or BlockExitCode ? null : $"exited with {process.ExitCode}{(error.Length > 0 ? $": {Shorten(error, 300)}" : "")}");
+                process.ExitCode is 0 or BlockExitCode ? null : $"exited with {process.ExitCode}{(error.Length > 0 ? $": {Shorten(error, 300)}" : "")}",
+                output);
         }
     }
 
@@ -158,6 +236,9 @@ internal sealed class ReplHooks(HooksConfig config, string cwd, string sessionId
             }
 
             var result = await base.InvokeCoreAsync(arguments, cancellationToken);
+
+            if (IsSubagentTool(Name) && hooks.Config.SubagentStop is { Count: > 0 })
+                hooks.SubagentStopped(Name, string.Join(" ", args.Values.Select(v => v?.ToString())), Text(result));
 
             var post = Matching(hooks.Config.PostToolUse, Name).ToList();
             if (post.Count == 0) return result;

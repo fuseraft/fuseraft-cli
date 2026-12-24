@@ -46,6 +46,10 @@ internal static class PluginCapabilityMap
     {
         // FileSystem (NoPrefixPlugin — no class prefix in tool name)
         ["read_file"]                      = ("FileSystem", "read"),
+        ["lsp_definition"]                 = ("FileSystem", "read"),
+        ["lsp_references"]                 = ("FileSystem", "read"),
+        ["lsp_hover"]                      = ("FileSystem", "read"),
+        ["lsp_diagnostics"]                = ("FileSystem", "read"),
         ["grep_file"]                      = ("FileSystem", "read"),
         ["get_file_summary"]               = ("FileSystem", "read"),
         ["get_file_info"]                  = ("FileSystem", "read"),
@@ -54,6 +58,7 @@ internal static class PluginCapabilityMap
         ["set_permissions"]                = ("FileSystem", "write"),
         ["write_file"]                     = ("FileSystem", "write"),
         ["patch_file"]                     = ("FileSystem", "write"),
+        ["edit_notebook"]                  = ("FileSystem", "write"),
         ["save_file_summary"]              = ("FileSystem", "write"),
         ["create_directory"]               = ("FileSystem", "write"),
         ["copy_file"]                      = ("FileSystem", "write"),
@@ -98,6 +103,15 @@ internal static class PluginCapabilityMap
 
         // Http (one capability per HTTP verb for fine-grained control)
         ["http_get"]                       = ("Http", "get"),
+        ["web_search"]                     = ("Http", "get"),
+        // The browser loads pages and can submit forms: Http's, so safe mode and /tools restrict Http cover it.
+        ["browser_open"]                   = ("Http", "browse"),
+        ["browser_click"]                  = ("Http", "browse"),
+        ["browser_type"]                   = ("Http", "browse"),
+        ["browser_text"]                   = ("Http", "browse"),
+        ["browser_screenshot"]             = ("Http", "browse"),
+        ["browser_console"]                = ("Http", "browse"),
+        ["browser_close"]                  = ("Http", "browse"),
         ["http_head"]                      = ("Http", "get"),
         ["http_post"]                      = ("Http", "post"),
         ["http_put"]                       = ("Http", "put"),

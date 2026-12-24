@@ -392,6 +392,8 @@ internal static class ReplTurn
     // REPL loop
     // -------------------------------------------------------------------------
 
+    private static bool NoSpinner(ReplSessionContext ctx) => ctx.JsonMode || ReplConsole.NoSpinners;
+
     internal static async Task RunAsync(ReplSessionContext ctx, CancellationToken cancellationToken)
     {
         // The turn whose stuck commands a Ctrl+C has already killed; one more press on it quits.
@@ -552,11 +554,11 @@ internal static class ReplTurn
             if (ctx.SafeMode) modeTags.Add("safe");
             if (ctx.HitlMode) modeTags.Add("hitl");
             // The TUI has its own prompt, and shows what was sent once the REPL takes it.
-            if (!ctx.JsonMode && ReplInput.Screen is null)
+            if (!ctx.JsonMode && ReplInput.Screen is null && ctx.Exec is null)
                 AnsiConsole.Markup((modeTags.Count > 0 ? $"[dim][[{string.Join("·", modeTags)}]] {turnLabel}[/]" : $"[dim]{turnLabel}[/]") + "[bold cyan]>[/] ");
 
             // Runs alongside the next prompt: a title isn't worth making anyone wait.
-            _ = ReplAutoTitle.MaybeStart(ctx);
+            if (ctx.Exec is null) _ = ReplAutoTitle.MaybeStart(ctx);
             if (ctx.TitleUnsaved) await SaveSnapshotAsync(ctx);
 
             // Sent while the REPL was busy with something no turn read from (a command, plan steps): it starts the next turn.
@@ -569,6 +571,11 @@ internal static class ReplTurn
             }
 
             await ReportSkillChangesAsync(ctx, cancellationToken);
+            foreach (var announcement in ReplBackgroundTasks.TakeAnnouncements(ctx))
+            {
+                if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "info", text = announcement });
+                else AnsiConsole.MarkupLine($"[cyan]●[/] {Markup.Escape(announcement)}");
+            }
 
             string? raw;
             IReadOnlyList<DataContent> bridgeImages = [];
@@ -576,9 +583,18 @@ internal static class ReplTurn
             ctx.AwaitingInput = true;
             try
             {
-                if (ReplInput.Screen is { } screen)
+                if (ctx.Exec is { } exec)
                 {
-                    screen.Status(BuildStatus(ctx, modeTags));
+                    if (exec.Sent) break;
+                    exec.Sent = true;
+                    raw = exec.Task;
+                    if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "turn_start", text = raw });
+                }
+                else if (ReplInput.Screen is { } screen)
+                {
+                    var shownStatus = BuildStatus(ctx, modeTags);
+                    screen.Status(shownStatus);
+                    ShowCustomStatus(ctx, shownStatus, screen.Status);
                     if (ctx.CarriedInput is { } carried)
                     {
                         ctx.CarriedInput = null;
@@ -600,7 +616,9 @@ internal static class ReplTurn
                     else
                     {
                         // The panel takes this as the REPL being ready for its next message.
-                        ReplJsonBridge.Emit(StatusEvent(BuildStatus(ctx, modeTags)));
+                        var bridgeStatus = BuildStatus(ctx, modeTags);
+                        ReplJsonBridge.Emit(StatusEvent(bridgeStatus));
+                        ShowCustomStatus(ctx, bridgeStatus, s => ReplJsonBridge.Emit(StatusEvent(s)));
                         var msg = await ctx.StdinPump!.ReadMessageAsync();
                         raw = msg?.Text;
                         quietCommand = msg?.Quiet == true;
@@ -674,9 +692,10 @@ internal static class ReplTurn
                     continue;
                 }
 
+                if (await PrepareUserTurnAsync(ctx, result.InputOverride!, cancellationToken) is not { } commandInput) continue;
                 await ExecuteAsync(
                     ctx,
-                    result.InputOverride!,
+                    commandInput,
                     isStepRequest: false,
                     capturePlan:   result.CapturePlan,
                     activeStep:    null,
@@ -723,9 +742,10 @@ internal static class ReplTurn
                 }
 
                 var turn = await BuildSkillTurnAsync(ctx, skill, args, bridgeImages, cancellationToken);
+                if (await PrepareUserTurnAsync(ctx, turn.Input, cancellationToken) is not { } skillInput) continue;
                 var growthFrom = ctx.EstimateTokens();
                 await ExecuteAsync(
-                    ctx, turn.Input,
+                    ctx, skillInput,
                     isStepRequest: false, capturePlan: false, activeStep: null,
                     cancellationToken, attachments: turn.Attachments, mentioned: turn.Mentioned);
                 ctx.LastTurnGrowth = Math.Max(0, ctx.EstimateTokens() - growthFrom);
@@ -753,15 +773,46 @@ internal static class ReplTurn
                 continue;
             }
 
+            if (await PrepareUserTurnAsync(ctx, raw, cancellationToken) is not { } prepared) continue;
             var mentioned = await AttachMentionsAsync(ctx, raw, cancellationToken);
             var before = ctx.EstimateTokens();
             await ExecuteAsync(
-                ctx, raw,
+                ctx, prepared,
                 isStepRequest: false, capturePlan: false, activeStep: null,
                 cancellationToken, attachments: all, mentioned: mentioned);
             ctx.LastTurnGrowth = Math.Max(0, ctx.EstimateTokens() - before);
             _ = SaveSnapshotAsync(ctx);
         }
+    }
+
+    /// <summary>
+    /// Runs the userPromptSubmit hooks on a message about to become a turn, and adds what they and a sessionStart hook
+    /// printed. Null when a hook blocked it, after telling the user why.
+    /// </summary>
+    internal static async Task<string?> PrepareUserTurnAsync(ReplSessionContext ctx, string input, CancellationToken cancellationToken)
+    {
+        if (ctx.PendingReview is { } review)
+        {
+            ctx.PendingReview = null;
+            input = $"<review>\n{review}\n</review>\n\n{input}";
+        }
+        if (ctx.Hooks is not { } hooks) return input;
+        var decision = await hooks.UserPromptSubmittedAsync(input, cancellationToken);
+        if (decision.BlockedBy is { } hook)
+        {
+            var text = $"Your userPromptSubmit hook ({hook}) blocked this message" + (string.IsNullOrEmpty(decision.Reason) ? "." : $": {decision.Reason}");
+            if (ctx.JsonMode)
+            {
+                ReplJsonBridge.Emit(new { type = "warning", text });
+                ReplJsonBridge.Emit(new { type = "message_end", turnIndex = ctx.TurnIndex, toolCalls = Array.Empty<string>() });
+            }
+            else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(text)}[/]");
+            if (ctx.Exec is { } exec) { exec.Failed = true; exec.Error = text; }
+            return null;
+        }
+        var context = string.Join("\n\n", new[] { ctx.PendingHookContext, decision.Context }.Where(c => !string.IsNullOrWhiteSpace(c)));
+        ctx.PendingHookContext = null;
+        return context.Length == 0 ? input : $"{input}\n\n<hook-context>\n{context}\n</hook-context>";
     }
 
     // What the user sent mid-turn since the turn last looked, as one message, with any files it names with @.
@@ -825,7 +876,24 @@ internal static class ReplTurn
         input   = status.Input,
         output  = status.Output,
         cached  = status.Cached,
+        costUsd = status.CostUsd,
+        custom  = status.Custom,
     };
+
+    // Runs repl.statusLine in the background and shows its line once it answers, unless the next prompt came first.
+    private static int _statusGeneration;
+    private static void ShowCustomStatus(ReplSessionContext ctx, ReplStatus status, Action<ReplStatus> show)
+    {
+        if (ctx.UserCfg?.Repl?.StatusLine is not { Count: > 0 } command) return;
+        var generation = Interlocked.Increment(ref _statusGeneration);
+        var json = ReplStatusLine.Payload(status, ctx.Cwd, ctx.SessionId);
+        _ = Task.Run(async () =>
+        {
+            if (await ReplStatusLine.RunAsync(command, json, ctx.Cwd, CancellationToken.None) is { } line
+                && Volatile.Read(ref _statusGeneration) == generation)
+                show(status with { Custom = line });
+        });
+    }
 
     // The TUI's status line: the model, the turn, how full the context is (and how near auto-compaction), and the modes.
     private static Microsoft.Agents.AI.AgentSkill? FindSkill(ReplSessionContext ctx, string slug) =>
@@ -852,7 +920,7 @@ internal static class ReplTurn
                     : tokens + ctx.LastTurnGrowth > trigger ? ContextLevel.Near
                     : ContextLevel.Clear;
         return new ReplStatus(ctx.ModelId, ctx.TurnIndex + 1, (double)tokens / budget, level, modeTags,
-            ctx.CumulativeInputTokens, ctx.CumulativeOutputTokens, ctx.CumulativeCacheReadTokens);
+            ctx.CumulativeInputTokens, ctx.CumulativeOutputTokens, ctx.CumulativeCacheReadTokens, ctx.CumulativeCostUsd);
     }
 
     internal static async Task SaveSnapshotAsync(ReplSessionContext ctx)
@@ -989,6 +1057,7 @@ internal static class ReplTurn
             // /resume or /recover to act on.
             if (isStepRequest && activeStep is not null)
                 ReplTurnOutcome.HaltStepOnStreamFailure(ctx, activeStep, stepTotal, stream.ToolCallsThisTurn);
+            if (ctx.Exec is { } failedExec) failedExec.Failed = true;
             return false;
         }
 
@@ -1436,6 +1505,11 @@ internal static class ReplTurn
             ctx.PendingSave = false;
         }
 
+        if (ctx.Exec is { } exec)
+        {
+            exec.LastReply = responseText;
+            exec.AddFiles(fileChanges);
+        }
         if (fileChanges.Count > 0)
         {
             var changeArray = fileChanges.Select(f => new { sigil = f.Sigil.ToString(), path = f.Path }).ToArray();
@@ -1933,10 +2007,10 @@ internal static class ReplTurn
         ctx.ActiveCts = reqCts;
         var spinCts   = CancellationTokenSource.CreateLinkedTokenSource(reqCts.Token);
         if (!ctx.JsonMode && !isStepRequest) AnsiConsole.WriteLine();
-        var spinTask  = ctx.JsonMode
+        var spinTask  = NoSpinner(ctx)
             ? Task.CompletedTask
             : ReplConsole.RunSpinnerAsync(capturePlan ? "planning…" : "thinking…", spinCts.Token, turnStart);
-        var spinning  = !ctx.JsonMode;
+        var spinning  = !NoSpinner(ctx);
 
         // Cancels and awaits the spinner; caller disposes spinCts.
         async Task StopSpinnerAsync()
@@ -2052,6 +2126,11 @@ internal static class ReplTurn
                     turnOutputTokens += usage.Details.OutputTokenCount ?? 0;
                     turnCacheReadTokens += usage.Details.CacheReadTokens();
                     turnUncachedInputTokens += usage.Details.UncachedInputTokens();
+                    ctx.CumulativeCacheWriteTokens += usage.Details.CacheWriteTokens();
+                    if (ModelPricing.Cost(ctx.ModelId, usage.Details, ctx.UserCfg?.Prices) is { } callCost)
+                        ctx.CumulativeCostUsd = (ctx.CumulativeCostUsd ?? 0) + callCost;
+                    else if ((usage.Details.InputTokenCount ?? 0) + (usage.Details.OutputTokenCount ?? 0) > 0)
+                        ctx.UnpricedCalls++;
                     turnFirstInputTokens ??= usage.Details.PromptTokens() is > 0 and var prompt ? (int)prompt : null;
                     sawUsageThisChunk = true;
                     // Per model call, so a host can hold a session to a token budget inside one long turn (bot wakes do).
@@ -2328,6 +2407,7 @@ internal static class ReplTurn
                 ReplJsonBridge.Emit(new { type = "cancelled" });
             else
                 AnsiConsole.MarkupLine("[dim](cancelled)[/]");
+            if (ctx.Exec is { } cancelledExec) cancelledExec.Error = "cancelled";
             CloseInterruptedTurn("the user cancelled it");
             ReleaseInterjections(cancelled: true);
             CommitUsage();
@@ -2403,10 +2483,10 @@ internal static class ReplTurn
 
             // Restart spinner for the fresh attempt.
             spinCts  = CancellationTokenSource.CreateLinkedTokenSource(reqCts.Token);
-            spinTask = ctx.JsonMode
+            spinTask = NoSpinner(ctx)
                 ? Task.CompletedTask
                 : ReplConsole.RunSpinnerAsync(capturePlan ? "planning…" : "thinking…", spinCts.Token, turnStart);
-            spinning = !ctx.JsonMode;
+            spinning = !NoSpinner(ctx);
             // continue while-loop → reissue GetStreamingResponseAsync
         }
         catch (Exception ex)
@@ -2437,6 +2517,7 @@ internal static class ReplTurn
                 if (toolSurfaceHint is not null)
                     AnsiConsole.MarkupLine($"[dim]  ↪ {Markup.Escape(toolSurfaceHint)}[/]");
             }
+            if (ctx.Exec is { } erroredExec) erroredExec.Error = ex.Message;
             CloseInterruptedTurn($"it failed with an error ({(ex.Message.Length > 200 ? ex.Message[..200] + "…" : ex.Message)})");
             ReleaseInterjections(cancelled: false);
             CommitUsage();
@@ -2753,7 +2834,7 @@ internal static class ReplTurn
     // have fabricated output — see the post-turn check in ExecuteAsync.
     private static readonly HashSet<string> MutationTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "write_file", "patch_file", "create_directory", "delete_file",
+        "write_file", "patch_file", "edit_notebook", "create_directory", "delete_file",
         "move_file", "copy_file", "set_permissions", "shell_run",
         "git_commit", "git_add", "git_rebase",
         "write_docx", "write_xlsx", "write_pptx",
@@ -2794,7 +2875,7 @@ internal static class ReplTurn
         var n = toolName.Replace("_", "").ToLowerInvariant();
         string? rawPath;
         char sigil;
-        if (n is "writefile" or "patchfile" or "writedocx" or "writexlsx" or "writepptx")
+        if (n is "writefile" or "patchfile" or "editnotebook" or "writedocx" or "writexlsx" or "writepptx")
         {
             rawPath = GetArg(args, "path");
             var abs = rawPath is null ? null

@@ -92,6 +92,16 @@ internal sealed partial class ReplTui : IReplScreen
     /// <summary>The workspace's files, for @ completion.</summary>
     public FileIndex? Files { set => _completion.Files = value; }
 
+    /// <summary>The prompt's keys, and vim's modes when <paramref name="vim"/> is set; the caret shows the mode.</summary>
+    public void ConfigureEditor(PromptKeyBindings keys, bool vim) => Ui(() =>
+    {
+        _prompt.Keys = keys;
+        _prompt.Vim = vim ? new VimEngine() : null;
+        if (_prompt.Vim is { } engine)
+            engine.ModeChanged += mode => Ui(() => _caret.Text = mode == VimEngine.Mode.Normal ? "N" : "›");
+        _caret.Text = "›";
+    });
+
     ReplTui(IApplication app, ColorSystem colors, ReplDefaultsConfig settings)
     {
         _app = app;
@@ -379,6 +389,7 @@ internal sealed partial class ReplTui : IReplScreen
     // like the last one would get there, and red once it's past; then the session's tokens, and the modes.
     static string StatusText(ReplStatus s)
     {
+        if (s.Custom is { } custom) return custom;
         var used = $"{s.Context * 100:0}% context";
         var t = Theme.Current;
         used = s.Level switch
@@ -388,7 +399,8 @@ internal sealed partial class ReplTui : IReplScreen
             _ => Paint(t.Success, used),
         };
         string[] tokens = s.Tokens == 0 ? []
-            : [$"{Count(s.Tokens)} tokens" + (s.Cached > 0 && s.Input > 0 ? $" ({s.Cached * 100 / s.Input}% cached)" : "")];
+            : [$"{Count(s.Tokens)} tokens" + (s.Cached > 0 && s.Input > 0 ? $" ({s.Cached * 100 / s.Input}% cached)" : "")
+                + (s.CostUsd is { } cost ? $" · {fuseraft.Infrastructure.Chat.ModelPricing.Format(cost)}" : "")];
         return string.Join(" · ", [Paint(t.Accent, s.Model), $"turn {s.Turn}", used, .. tokens, .. s.Modes]);
     }
 
@@ -474,7 +486,7 @@ internal sealed partial class ReplTui : IReplScreen
             : key.KeyCode == (KeyCode.Home | KeyCode.CtrlMask) ? Run(_view.ScrollToTop)
             : key.KeyCode == (KeyCode.R | KeyCode.CtrlMask) && !_panel.Visible ? Run(() => _ = SearchHistoryAsync())
             : key.KeyCode == (KeyCode.D | KeyCode.CtrlMask) && !_panel.Visible && _prompt.Text.Length == 0 ? Run(EndSession)
-            : key == Key.Esc && !_panel.Visible ? Run(_prompt.Dismiss)
+            : key == Key.Esc && !_panel.Visible ? Run(_prompt.Escape)
             : key == Key.PageUp || key == Key.PageDown ? Run(() => _view.Page(key == Key.PageUp ? -1 : 1))
             : key.KeyCode == (KeyCode.End | KeyCode.CtrlMask) ? Run(_view.Follow)
             : key.KeyCode == (KeyCode.CursorUp | KeyCode.AltMask) ? Run(() => JumpToMessage(older: true))

@@ -7,6 +7,8 @@ fuseraft orchestrations are not limited to interactive terminal use. `fuseraft r
 
 ---
 
+> **One task for the chat agent, not a team?** Use [`fuseraft exec`](cli-reference.md#fuseraft-exec) (*added in v1.54.0*): it runs the REPL's agent on one task with no prompts, approvals set by `--approve`, and `-o json` for a summary on stdout.
+
 ## The short version
 
 ```bash

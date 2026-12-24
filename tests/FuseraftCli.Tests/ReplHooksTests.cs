@@ -125,4 +125,91 @@ public sealed class ReplHooksTests : IDisposable
         Assert.Equal("Fixed it.", payload.RootElement.GetProperty("last-assistant-message").GetString());
         Assert.Equal("fix the build", payload.RootElement.GetProperty("input-messages")[0].GetString());
     }
+
+    [Fact]
+    public async Task UserPromptSubmit_ExitTwo_Blocks_WithItsReason()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var hooks = Hooks(new() { UserPromptSubmit = [Script("guard.sh", "grep -q 'sk-live' && { echo 'that looks like a key' >&2; exit 2; }\nexit 0\n")] });
+
+        var blocked = await hooks.UserPromptSubmittedAsync("use sk-live-123", CancellationToken.None);
+        var allowed = await hooks.UserPromptSubmittedAsync("hello", CancellationToken.None);
+
+        Assert.Equal("guard.sh", blocked.BlockedBy);
+        Assert.Equal("that looks like a key", blocked.Reason);
+        Assert.Null(allowed.BlockedBy);
+        Assert.Null(allowed.Context);
+    }
+
+    [Fact]
+    public async Task UserPromptSubmit_StdoutOnExitZero_IsContext_AndGetsThePrompt()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var seen = Path.Combine(_dir, "prompt.json");
+        var hooks = Hooks(new() { UserPromptSubmit = [Script("ctx.sh", $"cat > '{seen}'\necho 'branch: main'\n"), Script("ctx2.sh", "echo 'ticket: 42'\n")] });
+
+        var decision = await hooks.UserPromptSubmittedAsync("fix it", CancellationToken.None);
+
+        Assert.Equal("branch: main\n\nticket: 42", decision.Context);
+        using var doc = JsonDocument.Parse(File.ReadAllText(seen));
+        Assert.Equal("user-prompt-submit", doc.RootElement.GetProperty("type").GetString());
+        Assert.Equal("fix it", doc.RootElement.GetProperty("prompt").GetString());
+        Assert.Equal("session-1", doc.RootElement.GetProperty("session-id").GetString());
+    }
+
+    [Fact]
+    public async Task SessionStartAndPreCompact_ReturnStdout_AndSayWhy()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var hooks = Hooks(new()
+        {
+            SessionStart = [Script("start.sh", "grep -o '\"source\":\"[a-z]*\"'\n")],
+            PreCompact   = [Script("keep.sh", "grep -o '\"trigger\":\"[a-z]*\"'\n"), Script("fail.sh", "exit 1\n")],
+        });
+
+        Assert.Equal("\"source\":\"resume\"", await hooks.SessionStartedAsync("resume", CancellationToken.None));
+        Assert.Equal("\"trigger\":\"auto\"", await hooks.PreCompactAsync("auto", CancellationToken.None));
+        Assert.Contains(_warnings, w => w.Contains("preCompact hook fail.sh"));
+    }
+
+    [Fact]
+    public async Task SessionEnd_IsWaitedFor()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var seen = Path.Combine(_dir, "end.json");
+        var hooks = Hooks(new() { SessionEnd = [Script("end.sh", $"sleep 0.2; cat > '{seen}'\n")] });
+
+        await hooks.SessionEndedAsync(7);
+
+        Assert.Contains("\"turns\":7", File.ReadAllText(seen));
+    }
+
+    [Fact]
+    public async Task SubagentStop_RunsAfterASubagentTool_WithItsReport()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var seen = Path.Combine(_dir, "stop.json");
+        var hooks = Hooks(new() { SubagentStop = [Script("stop.sh", $"cat > '{seen}.tmp' && mv '{seen}.tmp' '{seen}'\n")] });
+        var tool = hooks.Wrap(AIFunctionFactory.Create((string task) => $"found it in {task}", "subagent_explore"));
+        var other = hooks.Wrap(Tool());
+
+        Assert.Equal("found it in src", (await tool.InvokeAsync(new() { ["task"] = "src" }))?.ToString());
+        Assert.Same(Tool().GetType(), other.GetType());
+
+        for (var i = 0; i < 100 && !File.Exists(seen); i++) await Task.Delay(50);
+        using var doc = JsonDocument.Parse(File.ReadAllText(seen));
+        Assert.Equal("subagent-stop", doc.RootElement.GetProperty("type").GetString());
+        Assert.Equal("subagent_explore", doc.RootElement.GetProperty("agent").GetString());
+        Assert.Equal("found it in src", doc.RootElement.GetProperty("report").GetString());
+    }
+
+    [Fact]
+    public void Summary_CountsTheNewEvents()
+    {
+        var one = new List<HookCommand> { new() { Command = ["x"] } };
+        var summary = Hooks(new() { UserPromptSubmit = one, SessionStart = one, SessionEnd = one, PreCompact = one, SubagentStop = one }).Summary();
+        Assert.Contains("1 userPromptSubmit", summary);
+        Assert.Contains("1 subagentStop", summary);
+        Assert.False(new HooksConfig { PreCompact = one }.IsEmpty);
+    }
 }

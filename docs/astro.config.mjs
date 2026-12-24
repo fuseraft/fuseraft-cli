@@ -71,7 +71,9 @@ export default defineConfig({
 					items: [
 						{ label: 'Plugins', link: '/plugins/' },
 						{ label: 'Skills', link: '/skills/' },
+						{ label: 'Extensions', link: '/extensions/' },
 						{ label: 'MCP', link: '/mcp/' },
+						{ label: 'Browser Testing', link: '/browser/' },
 						{ label: 'Wire Protocol', link: '/protocol/' },
 					],
 				},
