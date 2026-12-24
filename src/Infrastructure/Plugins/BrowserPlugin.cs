@@ -24,18 +24,20 @@ public sealed class BrowserPlugin(BrowserConfig? config, Func<string, string, Ta
     [Description("Open a URL in the browser (http or https) and wait for it to load. Returns the page's title, its visible text " +
                  "(shortened) and the links, buttons and fields on it, which browser_click and browser_type can name. Pages on " +
                  "private addresses are blocked; localhost only when the user allows it.")]
-    public Task<string> Open([Description("The URL to open.")] string url, CancellationToken cancellationToken = default) =>
-        WithBrowserAsync(async browser =>
+    public async Task<string> Open([Description("The URL to open.")] string url, CancellationToken cancellationToken = default)
+    {
+        if (!url.Contains("://", StringComparison.Ordinal)) url = "https://" + url;
+        if (await _policy.CheckAsync(url).ConfigureAwait(false) is { } denial) return PluginResult.Denied($"{denial}.");
+        if (approveAction is not null && !await approveAction("browser_open", url).ConfigureAwait(false))
+            return PluginResult.Denied("The user declined opening this page.");
+        return await WithBrowserAsync(async browser =>
         {
-            if (!url.Contains("://", StringComparison.Ordinal)) url = "https://" + url;
-            if (await _policy.CheckAsync(url).ConfigureAwait(false) is { } denial) return PluginResult.Denied($"{denial}.");
-            if (approveAction is not null && !await approveAction("browser_open", url).ConfigureAwait(false))
-                return PluginResult.Denied("The user declined opening this page.");
             browser.TakeLog();
             if (await browser.NavigateAsync(url, cancellationToken).ConfigureAwait(false) is { } error)
                 return PluginResult.Error($"Couldn't open {url}: {error}{BlockedNote(browser)}");
             return await PageSummaryAsync(browser, cancellationToken).ConfigureAwait(false);
-        }, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+    }
 
     [Description("Click an element on the open page: a CSS selector (\"#save\", \"button[type=submit]\") or the visible text, label " +
                  "or aria-label of a link or button (\"Sign in\"). Clicks like a user, then waits for the page to settle.")]

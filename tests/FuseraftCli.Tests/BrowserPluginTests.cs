@@ -88,11 +88,11 @@ public sealed class BrowserPluginTests
     public async Task Open_RefusesBlockedUrlsBeforeStartingABrowser()
     {
         var asked = false;
-        await using var plugin = new BrowserPlugin(new BrowserConfig { Executable = ChromeLocator.Find(null) ?? "/no/such/chrome" }, (_, _) => { asked = true; return Task.FromResult(true); });
-        var result = await plugin.Open("file:///etc/passwd");
-        if (ChromeLocator.Find(null) is null) Assert.Contains("browser.executable", result);
-        else Assert.Contains("only http and https", result);
+        await using var plugin = new BrowserPlugin(new BrowserConfig { Executable = "/no/such/chrome" }, (_, _) => { asked = true; return Task.FromResult(true); });
+        Assert.Contains("only http and https", await plugin.Open("file:///etc/passwd"));
+        Assert.Contains("loopback", await plugin.Open("http://127.0.0.1:3000/"));
         Assert.False(asked);
+        Assert.Equal("The browser isn't open.", await plugin.Close());
     }
 
     [Fact]
