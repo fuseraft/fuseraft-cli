@@ -128,6 +128,32 @@ if ! "${FETCH_CMD[@]}" "$DOWNLOAD_URL" > "${TMP_DIR}/${ARCHIVE}"; then
   exit 1
 fi
 
+# Check the archive against the release's SHA256SUMS. Releases before v1.55.1 have none.
+if "${FETCH_CMD[@]}" "https://github.com/${REPO}/releases/download/${TAG}/SHA256SUMS" > "${TMP_DIR}/SHA256SUMS" 2>/dev/null; then
+  EXPECTED="$(awk -v f="$ARCHIVE" '{ n = $2; sub(/^\*/, "", n); if (n == f) { print $1; exit } }' "${TMP_DIR}/SHA256SUMS")"
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL="$(sha256sum "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ARCHIVE}" | awk '{print $1}')"
+  else
+    ACTUAL=""
+  fi
+  if [[ -z "$EXPECTED" ]]; then
+    echo "ERROR: SHA256SUMS for ${TAG} doesn't list ${ARCHIVE}. Nothing was installed." >&2
+    exit 1
+  elif [[ -z "$ACTUAL" ]]; then
+    echo "WARNING: neither sha256sum nor shasum is installed, so the download wasn't checked." >&2
+  elif [[ "$EXPECTED" != "$ACTUAL" ]]; then
+    echo "ERROR: ${ARCHIVE} doesn't match its SHA-256 in SHA256SUMS (expected ${EXPECTED}, got ${ACTUAL})." >&2
+    echo "       Nothing was installed." >&2
+    exit 1
+  else
+    echo "Checked its SHA-256."
+  fi
+else
+  echo "This release has no SHA256SUMS, so the download wasn't checked."
+fi
+
 echo "Extracting..."
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "$TMP_DIR"
 

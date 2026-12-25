@@ -8,6 +8,17 @@ All tests live in `FuseraftCli.Tests` and target `net10.0`. The suite uses **xUn
 dotnet test tests/FuseraftCli.Tests
 ```
 
+## End to end
+
+`tests/e2e/factory.sh` runs a software factory with the real binary and a scripted, OpenAI-compatible model
+(`tests/e2e/fake_model.py`): two work items go through a builder's parallel lanes, are committed on their branches,
+and are reviewed and marked done. It needs git and python3, runs in a temporary `FUSERAFT_HOME`, and CI runs it on
+every pull request.
+
+```bash
+./build.sh && tests/e2e/factory.sh
+```
+
 ## Test files
 
 | File | What it covers |

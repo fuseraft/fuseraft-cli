@@ -49,7 +49,40 @@ internal static class WorkWatch
                 said.Add($"{item.Id} is stuck with {bot.Name}: it waits on {bot.Escalate ?? "a person"} now.");
             }
         }
+        said.AddRange(Dropped(store, projectRoot, bots, now));
         return said;
+    }
+
+    /// <summary>
+    /// Queued items a station's wakes were told about <see cref="BotTriggers.MaxOffers"/> times without taking them (each
+    /// wake failed, was stopped, or passed the item over): they go to the exception queue for the bot's escalate person
+    /// rather than wait unseen.
+    /// </summary>
+    private static IEnumerable<string> Dropped(WorkItemStore store, string projectRoot, IReadOnlyList<BotDefinition> bots, DateTimeOffset now)
+    {
+        var ready = store.Load().Where(i => i.State == WorkStates.Queued).ToList();
+        foreach (var bot in bots)
+        {
+            var key = bot.Triggers.FirstOrDefault(t => t.Event == BotEvents.Work)?.Key;
+            if (key is null || !ready.Any(i => i.Station == bot.Name)) continue;
+            var offers = BotTriggers.ParseOffered(new BotStore(projectRoot, bot.Name).LoadState().Triggers.GetValueOrDefault(key)?.Cursor);
+            var expiry = BotTriggers.OfferExpiry(bot).Ticks;
+            foreach (var item in ready.Where(i => i.Station == bot.Name))
+            {
+                if (!offers.TryGetValue(item.Id, out var o) || o.Version != item.UpdatedAt.UtcTicks || o.Count < BotTriggers.MaxOffers
+                    || now.UtcTicks - o.At < expiry) continue;
+                string? line = null;
+                try
+                {
+                    WorkFlow.Block(store, item.Id, From,
+                        $"dropped: {bot.Name} was woken for it {o.Count} times and no wake took it. Check the bot's runs (fuseraft bot show {bot.Name}) " +
+                        "for why, then answer to queue it again.", bot.Escalate);
+                    line = $"{item.Id} was dropped by {bot.Name} {o.Count} times: it waits on {bot.Escalate ?? "a person"} now.";
+                }
+                catch (ArgumentException) { }
+                if (line is not null) yield return line;
+            }
+        }
     }
 
     private static string Minutes(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}h {t.Minutes}m" : $"{(int)t.TotalMinutes}m";

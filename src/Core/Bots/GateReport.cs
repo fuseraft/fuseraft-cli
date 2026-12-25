@@ -50,6 +50,8 @@ public sealed class GateReport
         PropertyNamingPolicy   = JsonNamingPolicy.CamelCase,
         WriteIndented          = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        // A file people read on the branch, never put in a page: quotes and < > stay as written.
+        Encoder                = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     public string ToJson() => JsonSerializer.Serialize(this, Json) + "\n";

@@ -170,6 +170,32 @@ public sealed class UpdateCommand : AsyncCommand<UpdateSettings>
             return 1;
         }
 
+        if (releaseJson.Contains($"\"{ChecksumsFile}\""))
+        {
+            AnsiConsole.Markup("[dim]Checking its SHA-256…[/]");
+            try
+            {
+                using var sumsCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                sumsCts.CancelAfter(ApiTimeout);
+                var sums = await http.GetStringAsync($"https://github.com/{Repo}/releases/download/{tag}/{ChecksumsFile}", sumsCts.Token);
+                if (ChecksumProblem(archiveBytes, sums, archive) is { } problem)
+                {
+                    AnsiConsole.WriteLine();
+                    AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(problem)} Nothing was installed.[/]");
+                    return 1;
+                }
+                AnsiConsole.MarkupLine(" [green]matches[/]");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                AnsiConsole.WriteLine();
+                AnsiConsole.MarkupLine($"[red]✗ Could not read the release's checksums:[/] {Markup.Escape(ex.Message)} Nothing was installed.");
+                return 1;
+            }
+        }
+        else
+            AnsiConsole.MarkupLine($"[yellow]This release has no {ChecksumsFile}, so the download wasn't checked.[/]");
+
         AnsiConsole.Markup("[dim]Extracting…[/]");
         byte[]? newBinary;
         try
@@ -326,6 +352,25 @@ public sealed class UpdateCommand : AsyncCommand<UpdateSettings>
     /// The updater's path in <paramref name="binaryDir"/>, writing it from <paramref name="fromArchive"/> first when it's
     /// missing; null when it's missing and can't be written.
     /// </summary>
+    /// <summary>The release asset listing each archive's SHA-256, in <c>sha256sum</c>'s format.</summary>
+    internal const string ChecksumsFile = "SHA256SUMS";
+
+    /// <summary>Why <paramref name="data"/> isn't the <paramref name="archive"/> that <paramref name="sums"/> lists, or null when it is.</summary>
+    internal static string? ChecksumProblem(byte[] data, string sums, string archive)
+    {
+        string? expected = null;
+        foreach (var line in sums.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2 && parts[1].TrimStart('*') == archive) { expected = parts[0]; break; }
+        }
+        if (expected is null) return $"{ChecksumsFile} doesn't list {archive}.";
+        var actual = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data));
+        return actual.Equals(expected, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : $"{archive} doesn't match its SHA-256 in {ChecksumsFile} (expected {expected}, got {actual}).";
+    }
+
     internal static string? EnsureUpdater(string binaryDir, byte[]? fromArchive)
     {
         var updaterPath = Path.Combine(binaryDir, UpdaterFileName);

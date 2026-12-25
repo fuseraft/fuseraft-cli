@@ -211,6 +211,8 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         var spent = Math.Max(_wakeTokens, run.InputTokens + run.OutputTokens);
         if (spent > 0) store.CountTokens(spent, run.StartedAt, _zone);
         Progress?.Invoke($"{store.BotName}: {outcome}{(error is null ? "" : $" ({error})")}");
+        try { fuseraft.Cli.Telemetry.BotTelemetry.Record(store.BotName, run, fuseraft.Infrastructure.Storage.UserConfigStore.Load().Config?.Telemetry); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { /* metrics never fail a wake */ }
         return run;
     }
 
@@ -427,12 +429,14 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
             || path.Equals(Norm(ProjectApprovals.FilePath), cmp))
             return true;
 
-        // Bots' state in the fuseraft home: personal bot files, grants, inboxes, mail. Only a bot's worktree is work.
+        // Bots' state in the fuseraft home: personal bot files, grants, inboxes, mail. Only a bot's worktrees are work:
+        // its own, and each parallel lane's (lanes/<item>/, beside that lane's lock files).
         var home = Norm(Path.Combine(FuseraftPaths.GlobalRoot, "bots")).TrimEnd('/');
         if (path.Equals(home, cmp)) return true;
         if (!path.StartsWith(home + "/", cmp)) return false;
         var parts = path[(home.Length + 1)..].Split('/');
-        return !(parts.Length >= 4 && parts[2] == "worktree" && parts[1] != ".personal");
+        if (parts.Length < 4 || parts[1] == ".personal") return true;
+        return !(parts[2] == "worktree" || (parts[2] == "lanes" && parts.Length >= 5));
     }
 
     internal static BotApprovalRequest? ToRequest(JsonObject evt) => Str(evt, "kind") switch

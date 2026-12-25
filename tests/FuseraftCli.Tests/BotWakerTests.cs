@@ -379,6 +379,9 @@ public sealed class BotWakerTests : IDisposable
     [InlineData(".personal/helper.md", true)]
     [InlineData("mail/1.json", true)]
     [InlineData("worktree/src/app.cs", false)]
+    [InlineData("lanes/w1a2b3c/src/app.js", false)]
+    [InlineData("lanes/w1a2b3c.lock", true)]
+    [InlineData("lanes/w1a2b3c.holder", true)]
     public void Bots_state_in_the_fuseraft_home_is_protected_but_a_worktree_is_work(string underBot, bool isProtected)
     {
         var store = _home.Store("tidy");

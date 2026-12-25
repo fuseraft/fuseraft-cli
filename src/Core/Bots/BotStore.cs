@@ -204,6 +204,12 @@ public sealed class BotStore
     public string BotName { get; }
     public string Root { get; }
 
+    /// <summary>
+    /// <c>project.json</c> beside the project's bots: the project's path, which its folder name can't be turned back
+    /// into, for tools that list bot logs by project (fuseraft-web's audit page).
+    /// </summary>
+    public string ProjectFilePath => Path.Combine(Path.GetDirectoryName(Root)!, "project.json");
+
     public string StatePath => Path.Combine(Root, "state.json");
     public string NotesPath => Path.Combine(Root, "notes.md");
     public string RunsPath  => Path.Combine(Root, "runs.jsonl");
@@ -224,7 +230,24 @@ public sealed class BotStore
         var state  = LoadState();
         var result = change(state);
         WriteAtomic(StatePath, JsonSerializer.Serialize(state, Json));
+        RecordProject();
         return result;
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> Recorded = new(StringComparer.Ordinal);
+
+    /// <summary>Writes <see cref="ProjectFilePath"/> once per process, and again only if it names another path.</summary>
+    private void RecordProject()
+    {
+        var path = ProjectFilePath;
+        if (Recorded.ContainsKey(path) && File.Exists(path)) return;
+        try
+        {
+            var content = JsonSerializer.Serialize(new { path = ProjectRoot }, Json);
+            if (!File.Exists(path) || File.ReadAllText(path) != content) WriteAtomic(path, content);
+            Recorded[path] = 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a label, never worth failing a wake */ }
     }
 
     public void UpdateState(Action<BotState> change) => UpdateState(s => { change(s); return 0; });

@@ -113,6 +113,41 @@ public sealed class BotTriggersTests : IDisposable
     }
 
     [Fact]
+    public async Task Work_a_wake_dropped_is_offered_again_after_the_wake_limit_up_to_three_times()
+    {
+        var bot      = _home.Bot("reviewer", "triggers:\n  - event: work\nbudget:\n  maxMinutes: 10");
+        var store    = _home.Store("reviewer");
+        var items    = new WorkItemStore(_home.Project, () => _now);
+        var item     = items.Add("Review it", "reviewer", "person:sam");
+        var triggers = Triggers();
+
+        for (var offer = 1; offer <= BotTriggers.MaxOffers; offer++)
+        {
+            var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+            Assert.Contains(item.Id, due.Request.Message);
+            triggers.Commit(store, [due]);
+            Assert.Equal(offer, BotTriggers.ParseOffered(store.LoadState().Triggers[due.Key].Cursor)[item.Id].Count);
+
+            _now = _now.AddMinutes(10);
+            Assert.Empty(await triggers.DueAsync(bot, store, CancellationToken.None));
+            _now = _now.AddMinutes(2);
+        }
+        Assert.Empty(await triggers.DueAsync(bot, store, CancellationToken.None));
+
+        _now = _now.AddMinutes(1);
+        WorkFlow.Pass(items, item.Id, "person:sam", "reviewer", "one more thing", mustOwn: false);
+        Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+    }
+
+    [Fact]
+    public void Work_reads_a_cursor_written_before_offers_were_counted()
+    {
+        var offers = BotTriggers.ParseOffered("""{"w1a2b3c":638700000000000000}""");
+
+        Assert.Equal(new BotTriggers.WorkOffer(638700000000000000, 1, 0), offers["w1a2b3c"]);
+    }
+
+    [Fact]
     public async Task Cron_first_check_records_then_fires_once_per_occurrence()
     {
         var bot      = _home.Bot("tidy", "timezone: UTC\ntriggers:\n  - cron: '0 9 * * *'\n    message: Morning");

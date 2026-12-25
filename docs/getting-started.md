@@ -32,6 +32,19 @@ irm https://raw.githubusercontent.com/fuseraft/fuseraft-cli/main/install.ps1 | i
 
 Downloads the latest release binary to `%LOCALAPPDATA%\fuseraft\bin` and adds it to your user `PATH`.
 
+Both scripts, and `fuseraft update`, check the download against the release's `SHA256SUMS` and install nothing if it doesn't match (releases from v1.55.1).
+
+To check a release yourself, verify that `SHA256SUMS` was signed by this repository's release build with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), then check your download against it:
+
+```bash
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/fuseraft/fuseraft-cli/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+Each release also ships a CycloneDX SBOM, `fuseraft-<version>.cdx.json`, of every package the binary is built from.
+
 Once installed, `fuseraft` is available on your `PATH` (you may need to restart your terminal on Windows).
 
 ### Option B — build from source

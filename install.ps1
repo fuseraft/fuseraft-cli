@@ -105,6 +105,30 @@ try {
         exit 1
     }
 
+    # Check the zip against the release's SHA256SUMS. Releases before v1.55.1 have none.
+    $Sums = $Release.assets | Where-Object { $_.name -eq 'SHA256SUMS' }
+    if ($Sums) {
+        $SumsText = (Invoke-WebRequest -Uri $Sums.browser_download_url -Headers $Headers -UseBasicParsing).Content
+        if ($SumsText -is [byte[]]) { $SumsText = [System.Text.Encoding]::UTF8.GetString($SumsText) }
+        $Expected = $null
+        foreach ($Line in ($SumsText -split "`n")) {
+            $Parts = $Line.Trim() -split '\s+', 2
+            if ($Parts.Count -eq 2 -and $Parts[1].TrimStart('*') -eq $Archive) { $Expected = $Parts[0]; break }
+        }
+        if (-not $Expected) {
+            Write-Error "SHA256SUMS for $Tag doesn't list $Archive. Nothing was installed."
+            exit 1
+        }
+        $Actual = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash
+        if ($Actual -ne $Expected) {
+            Write-Error "$Archive doesn't match its SHA-256 in SHA256SUMS (expected $Expected, got $($Actual.ToLower())). Nothing was installed."
+            exit 1
+        }
+        Write-Host "Checked its SHA-256."
+    } else {
+        Write-Host "This release has no SHA256SUMS, so the download wasn't checked."
+    }
+
     Write-Host "Extracting..."
 
     # Retry extraction — AV/file-lock pressure can cause transient failures
