@@ -15,4 +15,12 @@ public static class DisplayPath
         }
         catch { return path; }
     }
+
+    /// <summary>The path with the home folder written as <c>~</c>.</summary>
+    public static string Home(string path)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return home.Length > 0 && path.StartsWith(home, StringComparison.Ordinal) && (path.Length == home.Length || path[home.Length] is '/' or '\\')
+            ? "~" + path[home.Length..] : path;
+    }
 }

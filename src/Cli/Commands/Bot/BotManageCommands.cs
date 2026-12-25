@@ -50,6 +50,14 @@ public sealed class BotNewSettings : CommandSettings
     [Description("Refuse a call outright, with nobody asked: 'shell: kubectl delete', a tool name, or 'path: <glob>'. Repeatable.")]
     public string[]? Deny { get; set; }
 
+    [CommandOption("--team <PATH>")]
+    [Description("A team file it may run with bot_run_team, as a path from the project root (.fuseraft/config/swe.yaml). Repeatable.")]
+    public string[]? Team { get; set; }
+
+    [CommandOption("--team-minutes <N>")]
+    [Description("Wall-clock minutes one team run may take (budget.maxTeamMinutes). Default: 120. Needs --team.")]
+    public int? TeamMinutes { get; set; }
+
     [CommandOption("--worktree")]
     [Description("Give the bot its own git worktree on branch bots/<name> instead of working in the checkout.")]
     public bool Worktree { get; set; }
@@ -140,7 +148,7 @@ public sealed class BotNewCommand : Command<BotNewSettings>
         if (s.Ask is { Length: > 0 })   approvals["ask"]   = s.Ask.ToList();
         if (s.Deny is { Length: > 0 })  approvals["deny"]  = s.Deny.ToList();
         if (approvals.Count > 0) fm["approvals"] = approvals;
-        fm["budget"] = new Dictionary<string, long>
+        var budget = new Dictionary<string, long>
         {
             ["maxWakesPerDay"]  = BotBudget.Default.MaxWakesPerDay,
             ["maxAudits"]       = BotBudget.Default.MaxAudits,
@@ -148,6 +156,10 @@ public sealed class BotNewCommand : Command<BotNewSettings>
             ["maxTokens"]       = BotBudget.Default.MaxTokens,
             ["maxTokensPerDay"] = BotBudget.Default.MaxTokensPerDay,
         };
+        if (s.TeamMinutes is { } teamMinutes) budget["maxTeamMinutes"] = teamMinutes;
+        fm["budget"] = budget;
+        var teams = (s.Team ?? []).Select(t => t.Trim().Replace('\\', '/')).Where(t => t.Length > 0).Distinct().ToList();
+        if (teams.Count > 0) fm["teams"] = teams;
         if (s.Worktree) fm["workspace"] = "worktree";
 
         var yaml = new SerializerBuilder().Build().Serialize(fm).TrimEnd();

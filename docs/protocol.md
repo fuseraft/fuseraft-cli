@@ -167,13 +167,15 @@ A REPL chat.
 | `name`, `description`, `goal` | string | From the bot file. |
 | `model` | string \| null | Null: the configured model. |
 | `tools` | string[] \| null | Null: read-only. `["*"]`: the REPL's usual set. |
-| `triggers` | object[] | `{kind, cron, event, branch, label, message, description, next}`. `kind` is `cron` or `event`; `next` is the next cron time (null for events). |
+| `triggers` | object[] | `{kind, cron, event, branch, label, message, description, next}`. `kind` is `cron` or `event`; `next` is the next cron time (null for events). Since 1.55.0 also `command` (a poll trigger's), `forge` (`gitlab` or `azure`; null for GitHub) and `queue` (the station its items are queued at). |
 | `allow` | string[] | The bot file's rules plus the ones approved "always" from the inbox. |
 | `ask`, `deny` | string[] | The bot file's `approvals.ask` (a person approves each time) and `approvals.deny` (refused outright). Since 1.41.0. |
 | `approvers` | object | `approvals.approvers`: each `ask` rule that names approvers, mapped to the user names and roles who may approve it. Empty when none do. Since 1.41.0. |
 | `workspace` | string | `shared` or `worktree`. |
 | `timeZone` | string | |
-| `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay, maxTeamMinutes}`. `maxTeamMinutes` since 1.53.0. |
+| `budget` | object | `{maxWakesPerDay, maxAudits, maxMinutes, maxTokens, maxTokensPerDay, maxTeamMinutes, maxItemMinutes, maxParallel}`. `maxTeamMinutes` since 1.53.0; `maxItemMinutes` and `maxParallel` since 1.55.0. An [organization policy](governance.md#organization-policy)'s ceilings are applied. |
+| `escalate` | string \| null | Who its stuck work items go to. Since 1.55.0. |
+| `lanes` | string[] | The work items a parallel wake of it holds now. Since 1.55.0. |
 | `teams` | object[] | `{name, path}`: the team files it may run with `bot_run_team`. Since 1.53.0. |
 | `enablement` | string | `enabled`, `notEnabled` (never enabled by this user) or `changed` (its model, tools, approvals, triggers, workspace or budget changed since). Only an enabled bot wakes. |
 | `tokensToday` | int | Tokens its wakes used today, in the bot's time zone. |
@@ -205,7 +207,9 @@ A REPL chat.
 | `denied` | string[] | The calls its approvals denied. |
 | `filesChanged` | string[] | |
 | `error` | string \| null | |
-| `teamRuns` | object[] | The team runs the wake started (since 1.53.0): `{team, task, startedAt, endedAt, sessionId, outcome, turns, inputTokens, outputTokens, report, denied[], eventsPath, error}`. `outcome` is `running`, `complete`, `failed`, `timedOut`, `overBudget` or `interrupted`. The run's `inputTokens` and `outputTokens` include them. `eventsPath` holds the team run's `run --bridge` events, one a line. |
+| `lane` | string \| null | For a parallel wake, the work item its lane was for. Since 1.55.0. |
+| `items` | string[] | The work items the wake changed; each was charged a share of its tokens. Since 1.55.0. |
+| `teamRuns` | object[] | The team runs the wake started (since 1.53.0): `{team, task, startedAt, endedAt, sessionId, outcome, turns, inputTokens, outputTokens, report, denied[], eventsPath, error}`, plus (since 1.55.0) `agent`, the agent whose turn ended last, `resumedFrom`, the session a resumed run continued, `item`, the work item it was for, and `gateReport`, the report it wrote (`.fuseraft/reports/…`, in the workspace). A running team run's `sessionId`, `turns`, `agent` and tokens are updated after each turn. `outcome` is `running`, `complete`, `failed`, `timedOut`, `overBudget` or `interrupted`. The run's `inputTokens` and `outputTokens` include them. `eventsPath` holds the team run's `run --bridge` events, one a line. |
 
 ### BotInboxItem
 
@@ -238,6 +242,45 @@ Where the project's crew runs ([Crews across machines](bots.md#crews-across-mach
 | `problem` | string \| null | Why it's `unavailable`. |
 | `leaseOff` | bool | `crew lease off` on this machine. |
 | `tookOverFrom` | string \| null | Set when this command just took the crew over: whose it was. |
+
+### Work items
+
+A crew's [work item](bots.md#work-items), from `fuseraft work … --json`. Since 1.55.0.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `id`, `title` | string | |
+| `detail` | string \| null | The task in full, as whoever added it wrote it. |
+| `source` | string \| null | Where it came from: `person:<name>`, or `<bot>:<trigger>:<id>` for one a trigger queued. |
+| `station` | string | The bot whose station it's at. |
+| `state` | string | `queued`, `claimed`, `building`, `inReview`, `waitingOnPerson`, `done`, `failed` or `cancelled`. |
+| `owner` | string \| null | The bot working on it. |
+| `dependsOn` | string[] | Items that must be done before it's ready. |
+| `createdAt`, `updatedAt` | timestamp | `updatedAt` is its last move. |
+| `waitingOn` | object \| null | In the exception queue: `{reason, person, since}`; `person` is null for anyone. |
+| `tokens`, `wakes` | int | Its share of the tokens of the wakes that changed it, and how many did. |
+| `returns` | int | Times it was sent back to a station it had already been at. |
+| `branch` | string \| null | |
+| `reports` | string[] | Gate reports its team runs wrote, as paths in the workspace. |
+| `nudges`, `nudgedAt` | int, timestamp \| null | Whether its owner was nudged for making no change. |
+| `history` | object[] | `{at, by, state, station, note, run}`: every move, oldest first. `by` is `bot:<name>`, `person:<name>` or `fuseraft`; `run` is the wake that made it. |
+
+### Policy
+
+The [organization policy](governance.md#organization-policy), from `fuseraft policy --json`. Since 1.55.0.
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `path` | string | Where it's read from. |
+| `present` | bool | False when there's no policy file; the other fields are then empty. |
+| `deny`, `ask` | string[] | `bots.deny`, `bots.ask`. |
+| `approvers` | object | `bots.approvers`. |
+| `allowAnyShell` | bool | |
+| `budget` | object \| null | `{maxWakesPerDay, maxMinutes, maxTokens, maxTokensPerDay, maxTeamMinutes, maxParallel}`, each null when not capped. |
+| `endRequires` | string[] | `teams.endRequires`. |
+| `broken` | string[] | The project's team files that break it, each with why. |
+
+A policy that doesn't load is an error response.
 
 ### Bot serve
 
@@ -407,6 +450,7 @@ There are no request IDs. A response is simply the next matching line on stdin, 
 | `token_budget_warning` | `agent`, `inputTokens`, `warnThreshold` | |
 | `usage` | `agent`, `inputTokens`, `outputTokens`, `cachedInputTokens` | One model call's tokens, as the REPL's `usage`: `inputTokens` is the whole prompt, the cached part included. Lets a host hold a run to a budget inside one long turn. Since 1.53.0. |
 | `agent_message` | `message` ([AgentMessage](#agentmessage)), `elapsedMs` | One completed turn. Messages with `agentName: "Orchestrator"` are routing corrections; most UIs hide them. |
+| `route` | `from`, `to`, `gates[]`, `passed`, `failedGate`, `error`, `attempt`, `threshold` | A handoff the flow checked, after the turn that asked for it. `to` is `end` for the end of the flow. `gates` are the edge's gates as the team file names them. When `passed` is false, `failedGate` and `error` say what stopped it, the work goes back to `from`, and `attempt` of `threshold` counts the failures in a row before the run stops as stuck. Since 1.55.0. |
 | `result` | `sessionId`, `task`, `config`, `succeeded`, `errorMessage`, `exitCode`, `turns`, `elapsedSeconds`, `inputTokens`, `outputTokens` | The last event. The process exits with `exitCode`. A run that fails before it starts sends only `result`, with `sessionId` null. |
 
 Input is `approval_response` and `interrupt`; `user_input` isn't read. An interrupt (or `SIGINT`) cancels the session, which then sends `result` with `succeeded: false`. A cancelled session can be continued with `run --bridge --resume <id>`.
@@ -419,7 +463,7 @@ Input is `approval_response` and `interrupt`; `user_input` isn't read. An interr
 |-------|--------|-------------|
 | `approval_request` | `kind` plus fields per kind (below) | `approval_response` |
 | `question` | `question`, `options[]`, `allowOther` | `question_response` |
-| `team_run_request` | `team`, `task` | `team_run_response` with `text`, the tool's result. Only sent by a bot's wake (`repl --bot`, with `FUSERAFT_BOT_RUN` set) when the bot calls `bot_run_team`; the wake that started the REPL answers it. Since 1.53.0. |
+| `team_run_request` | `team`, `task`, `resume`, `item` | `team_run_response` with `text`, the tool's result. `resume` (since 1.55.0) is the session id of an unfinished team run to continue, or null. `item` (since 1.55.0) is the work item the run is for, or null. Only sent by a bot's wake (`repl --bot`, with `FUSERAFT_BOT_RUN` set) when the bot calls `bot_run_team`; the wake that started the REPL answers it. Since 1.53.0. |
 
 `approval_request` kinds:
 

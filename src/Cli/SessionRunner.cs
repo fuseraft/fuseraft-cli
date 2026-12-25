@@ -9,6 +9,7 @@ using fuseraft.Core.Interfaces;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Core.Models;
+using fuseraft.Core.Models.Orchestration;
 using fuseraft.Orchestration;
 using fuseraft.Orchestration.Strategies;
 
@@ -51,6 +52,9 @@ public sealed class SessionRunner(
     // Session-lifetime assistant-turn counter. Only ever increments — never reset after
     // compaction. Used solely for the Limits.MaxTurns hard cap.
     private int _totalAssistantTurnCount;
+
+    /// <summary>Handoffs a gate sent back during the run.</summary>
+    public int GateFailures { get; private set; }
 
     private readonly ContextBudgetManager _budgetManager = new(contextBudget, contextWindowRecorder, eventEmitter);
     private readonly CompactionCoordinator _coordinator  = new(
@@ -608,7 +612,7 @@ public sealed class SessionRunner(
         try { telemetry?.RecordSession(succeeded, elapsed); } catch { }
 
         if (sessionMetrics is not null)
-            try { await sessionMetrics.PrintSummaryAsync(eventEmitter, checkpoint.SessionId); } catch { }
+            try { await sessionMetrics.EmitSummaryAsync(eventEmitter, checkpoint.SessionId); } catch { }
 
         if (postmortemWriter is not null)
             try { await postmortemWriter.WriteManifestAsync(succeeded, errorMessage, task, elapsed); } catch { }
@@ -651,8 +655,15 @@ public sealed class SessionRunner(
                 $"Reduce file reads and shell output to avoid a budget blowup.[/]");
         };
 
+        Action<RouteNotice> onRouted = notice =>
+        {
+            if (!notice.Passed) GateFailures++;
+            RunRenderer.RenderRoute(notice);
+        };
+
         orchestrator.ToolCalling        += onToolCalling;
         orchestrator.TokenBudgetWarning += onTokenBudgetWarning;
+        orchestrator.Routed             += onRouted;
 
         try
         {
@@ -662,7 +673,7 @@ public sealed class SessionRunner(
             var elapsed = turnClock.Elapsed;
             turnClock.Restart();
 
-            MessageRenderer.RenderMessage(msg, elapsed, showTools);
+            if (msg.AgentName != AgentNames.Orchestrator) RunRenderer.RenderTurn(msg, elapsed, showTools);
             try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
             try { onMessage?.Invoke(msg, elapsed); } catch { }
             if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken))
@@ -692,6 +703,7 @@ public sealed class SessionRunner(
         {
             orchestrator.ToolCalling        -= onToolCalling;
             orchestrator.TokenBudgetWarning -= onTokenBudgetWarning;
+            orchestrator.Routed             -= onRouted;
         }
 
         return (injection, compactionNeeded);
@@ -797,9 +809,18 @@ public sealed class SessionRunner(
             }
         };
 
+        Action<RouteNotice> onRouted = notice =>
+        {
+            if (!notice.Passed) GateFailures++;
+            if (statusUpdate is null) return;
+            using var _ = ReplConsole.SuspendSpinner();
+            RunRenderer.RenderRoute(notice);
+        };
+
         orchestrator.AgentStarting      += onAgentStarting;
         orchestrator.ToolCalling        += onToolCalling;
         orchestrator.TokenBudgetWarning += onTokenBudgetWarning;
+        orchestrator.Routed             += onRouted;
 
         try
         {
@@ -818,7 +839,7 @@ public sealed class SessionRunner(
                 {
                     statusUpdate?.Invoke($"[dim]{Markup.Escape(msg.AgentName)} thinking...[/]");
                     if (statusUpdate is not null)
-                        MessageRenderer.RenderMessage(msg, elapsed, showTools);
+                        RunRenderer.RenderTurn(msg, elapsed, showTools);
                 }
 
                 try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
@@ -835,6 +856,7 @@ public sealed class SessionRunner(
             orchestrator.AgentStarting      -= onAgentStarting;
             orchestrator.ToolCalling        -= onToolCalling;
             orchestrator.TokenBudgetWarning -= onTokenBudgetWarning;
+            orchestrator.Routed             -= onRouted;
         }
 
         return compactionNeeded;

@@ -295,6 +295,32 @@ public sealed class StateMachineSelectionStrategyTests
     }
 
     [Fact]
+    public async Task EachCheckedHandoff_IsReported_BlockedThenPassed()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"brief-{Guid.NewGuid():N}.json");
+        try
+        {
+            var sm = Machine(new TransitionConfig { To = "A", Signal = "A", Contract = "ready" }, null, [FileContract(file)]);
+            var routes = new List<fuseraft.Core.Models.Orchestration.RouteNotice>();
+            sm.Routed += routes.Add;
+            var history = new List<ChatMessage> { Handoff("Lead", "A") };
+            sm.SetHistory(history);
+            await sm.SelectAsync(Pool, history);
+
+            await File.WriteAllTextAsync(file, "{}");
+            history.Add(Handoff("Lead", "A"));
+            await sm.SelectAsync(Pool, history);
+
+            Assert.Equal(2, routes.Count);
+            Assert.Equal(("Lead", "A", "ready", 1, false), (routes[0].From, routes[0].To, routes[0].FailedGate, routes[0].Attempt, routes[0].Passed));
+            Assert.False(string.IsNullOrEmpty(routes[0].Error));
+            Assert.True(routes[1].Passed);
+            Assert.Equal(["ready"], routes[1].Gates);
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
     public async Task GatePassesFirstTime_AddsNoResolvedNote()
     {
         var file = Path.GetTempFileName();

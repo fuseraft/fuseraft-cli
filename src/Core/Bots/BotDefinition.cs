@@ -17,18 +17,42 @@ public enum BotWorkspace { Shared, Worktree }
 /// <param name="Label">For <c>issueOpened</c>: only issues with this label.</param>
 public sealed record BotTrigger(string? Cron, string? Event, string? Message, string? Branch, string? Label)
 {
+    /// <summary>For <c>poll</c>: the command whose output lists the items, run by the shell in the project.</summary>
+    public string? Command { get; init; }
+
+    /// <summary>For <c>ciFailed</c> and <c>issueOpened</c>: github (the default), gitlab or azure.</summary>
+    public string? Forge { get; init; }
+
+    /// <summary>For <c>poll</c>, <c>ciFailed</c> and <c>issueOpened</c>: the station new items are queued at as work items, instead of waking this bot.</summary>
+    public string? Queue { get; init; }
+
     /// <summary>A stable key for this trigger's bookkeeping in the bot's state.</summary>
-    public string Key => Cron is not null ? $"cron:{Cron}" : $"event:{Event}:{Branch}:{Label}";
+    public string Key => Cron is not null ? $"cron:{Cron}"
+        : $"event:{Event}:{Branch}:{Label}" + (Command is null ? "" : $":{Command}") + (Forge is null ? "" : $":forge={Forge}") + (Queue is null ? "" : $":queue={Queue}");
 
     public string Describe() => Cron is not null
         ? $"schedule '{Cron}'"
         : Event switch
         {
-            BotEvents.CiFailed    => Branch is null ? "a failed CI run" : $"a failed CI run on {Branch}",
-            BotEvents.IssueOpened => Label is null ? "a new issue" : $"a new issue labelled '{Label}'",
+            BotEvents.CiFailed    => (Branch is null ? "a failed CI run" : $"a failed CI run on {Branch}") + OnForge,
+            BotEvents.IssueOpened => (Label is null ? "a new issue" : $"a new issue labelled '{Label}'") + OnForge,
+            BotEvents.Poll        => "new items from a command",
             BotEvents.Mail        => "a message from another bot",
+            BotEvents.Work        => "work queued at its station",
             _                     => Event ?? "an event",
         };
+
+    private string OnForge => Forge switch { BotForges.GitLab => " on GitLab", BotForges.Azure => " on Azure DevOps", _ => "" };
+}
+
+/// <summary>The forges <c>ciFailed</c> and <c>issueOpened</c> read, each through its own command-line tool.</summary>
+public static class BotForges
+{
+    public const string GitHub = "github";
+    public const string GitLab = "gitlab";
+    public const string Azure  = "azure";
+
+    public static readonly IReadOnlyList<string> Known = [GitHub, GitLab, Azure];
 }
 
 /// <summary>The events a trigger can name.</summary>
@@ -37,8 +61,10 @@ public static class BotEvents
     public const string CiFailed    = "ciFailed";
     public const string IssueOpened = "issueOpened";
     public const string Mail        = "mail";
+    public const string Work        = "work";
+    public const string Poll        = "poll";
 
-    public static readonly IReadOnlyList<string> Known = [CiFailed, IssueOpened, Mail];
+    public static readonly IReadOnlyList<string> Known = [CiFailed, IssueOpened, Mail, Work, Poll];
 }
 
 /// <summary>Limits on what one bot may spend.</summary>
@@ -55,6 +81,14 @@ public sealed record BotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes
     public int MaxTeamMinutes { get; init; } = DefaultTeamMinutes;
 
     public const int DefaultTeamMinutes = 120;
+
+    /// <summary>Minutes an item may sit with this bot unchanged before it's nudged, and as long again before a person is.</summary>
+    public int MaxItemMinutes { get; init; } = DefaultItemMinutes;
+
+    public const int DefaultItemMinutes = 120;
+
+    /// <summary>Wakes that may run side by side, one per work item, each in a worktree of its own. 1 runs one wake at a time.</summary>
+    public int MaxParallel { get; init; } = 1;
 }
 
 /// <summary>A team file a bot may run with <c>bot_run_team</c>.</summary>
@@ -98,6 +132,9 @@ public sealed record BotDefinition(
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
 
+    /// <summary><c>escalate:</c> the user name or crew role a stuck work item of this bot's goes to; null for anyone.</summary>
+    public string? Escalate { get; init; }
+
     /// <summary><c>teams:</c> the team files the bot may run. Their content is part of what a person enables.</summary>
     public IReadOnlyList<BotTeam> Teams { get; init; } = [];
 
@@ -111,8 +148,18 @@ public sealed record BotDefinition(
     }
 
     /// <summary>Who may approve <paramref name="request"/>: the approvers of the first ask rule covering it; empty means anyone.</summary>
-    public IReadOnlyList<string> ApproversFor(BotApprovalRequest? request) =>
-        request is not null && BotPolicy.FirstAsk(this, request) is { } rule && Approvers.TryGetValue(rule, out var who) ? who : [];
+    public IReadOnlyList<string> ApproversFor(BotApprovalRequest? request)
+    {
+        if (request is null || BotPolicy.FirstAsk(this, request) is not { } rule) return [];
+        if (OrgPolicy.Current() is { } policy && policy.Ask.Contains(rule) && policy.Approvers.TryGetValue(rule, out var org)) return org;
+        return Approvers.TryGetValue(rule, out var who) ? who : [];
+    }
+
+    /// <summary>
+    /// The budget as the file wrote it, before the organization policy's ceilings made <see cref="Budget"/>: what a person
+    /// enabled, so a policy that lowers a ceiling doesn't turn the bot off.
+    /// </summary>
+    public BotBudget? DeclaredBudget { get; init; }
 
     /// <summary>
     /// What a person agrees to when they enable the bot: its model, tools, approvals, triggers, workspace, budget, and the
@@ -131,10 +178,15 @@ public sealed record BotDefinition(
                 (Approvers.Count == 0 ? "" : "|approvers:" + Sorted(Approvers.Select(kv => $"{kv.Key.Trim()}={Sorted(kv.Value)}"))),
             Sorted(Triggers.Select(t => $"{t.Key}|{t.Message}")),
             Workspace.ToString(),
-            $"{Budget.MaxWakesPerDay}/{Budget.MaxAudits}/{Budget.MaxMinutes}/{Budget.MaxTokens}/{Budget.MaxTokensPerDay}" +
-                (Teams.Count == 0 ? "" : $"|teams:{Sorted(Teams.Select(t => $"{t.Path}={t.Digest ?? "(unreadable)"}"))}|teamMinutes:{Budget.MaxTeamMinutes}"));
+            Declared(DeclaredBudget ?? Budget, Teams.Count));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
     }
+
+    // Unchanged from before maxParallel for a bot without it, so upgrading fuseraft leaves enabled bots enabled.
+    private string Declared(BotBudget b, int teams) =>
+        $"{b.MaxWakesPerDay}/{b.MaxAudits}/{b.MaxMinutes}/{b.MaxTokens}/{b.MaxTokensPerDay}" +
+        (b.MaxParallel == 1 ? "" : $"|parallel:{b.MaxParallel}") +
+        (teams == 0 ? "" : $"|teams:{string.Join("\u0001", Teams.Select(t => $"{t.Path}={t.Digest ?? "(unreadable)"}".Trim()).OrderBy(x => x, StringComparer.Ordinal))}|teamMinutes:{b.MaxTeamMinutes}");
 }
 
 public sealed record BotLoadResult(IReadOnlyList<BotDefinition> Bots, IReadOnlyList<string> Problems);
@@ -152,15 +204,15 @@ public static class BotDefinitionLoader
     private static readonly HashSet<string> KnownFields = new(StringComparer.OrdinalIgnoreCase)
     {
         "name", "description", "model", "tools", "goal", "triggers", "approvals", "budget", "workspace",
-        "timezone", "teams",
+        "timezone", "teams", "escalate",
     };
 
     private static readonly HashSet<string> TriggerFields = new(StringComparer.OrdinalIgnoreCase)
     {
-        "cron", "event", "message", "branch", "label",
+        "cron", "event", "message", "branch", "label", "command", "forge", "queue",
     };
 
-    private static readonly string[] BudgetFields = ["maxWakesPerDay", "maxAudits", "maxMinutes", "maxTokens", "maxTokensPerDay", "maxTeamMinutes"];
+    private static readonly string[] BudgetFields = ["maxWakesPerDay", "maxAudits", "maxMinutes", "maxTokens", "maxTokensPerDay", "maxTeamMinutes", "maxItemMinutes", "maxParallel"];
 
     /// <summary>Where a project's bot files live: committed, shared with everyone who clones it.</summary>
     public static string Directory(string projectRoot) => Path.Combine(projectRoot, ".fuseraft", "bots");
@@ -302,6 +354,9 @@ public static class BotDefinitionLoader
         var teams     = ParseTeams(fm, projectRoot ?? RootOf(path), Error);
         if (teams.Count == 0 && budget.MaxTeamMinutes != BotBudget.DefaultTeamMinutes)
             Error("budget.maxTeamMinutes applies only to a bot with teams");
+        var escalate = Scalar(fm, "escalate")?.Trim() is { Length: > 0 } esc ? esc : null;
+        if (escalate is not null && !ApproverPattern.IsMatch(escalate))
+            Error($"escalate '{escalate}' must be a user name or crew role (owner, operator)");
         var workspace = BotWorkspace.Shared;
         if (Scalar(fm, "workspace") is { } ws)
         {
@@ -309,6 +364,11 @@ public static class BotDefinitionLoader
             else if (ws.Equals("worktree", StringComparison.OrdinalIgnoreCase)) workspace = BotWorkspace.Worktree;
             else Error($"workspace '{ws}' must be 'shared' or 'worktree'");
         }
+
+        if (budget.MaxParallel > 1 && workspace != BotWorkspace.Worktree)
+            Error("budget.maxParallel needs 'workspace: worktree': each parallel wake works in a worktree of its own");
+        if (budget.MaxParallel > 1 && triggers.All(t => t.Event != BotEvents.Work))
+            Error($"budget.maxParallel applies to a bot with a '{BotEvents.Work}' trigger: it runs one wake per work item");
 
         if (errors.Count > 0)
         {
@@ -325,8 +385,16 @@ public static class BotDefinitionLoader
             Budget:     budget,
             Workspace:  workspace,
             TimeZone:   timeZone,
-            SourcePath: path) { Deny = deny, Ask = ask, Approvers = approvers, Teams = teams };
+            SourcePath: path) { Deny = deny, Ask = ask, Approvers = approvers, Teams = teams, Escalate = escalate, DeclaredBudget = budget };
+        if (OrgPolicyCeiling() is { } ceiling) bot = bot with { Budget = ceiling.Cap(budget) };
         return true;
+    }
+
+    // A policy that doesn't load is reported where it's enforced (enabling, waking, approvals), not as a broken bot file.
+    private static OrgBudget? OrgPolicyCeiling()
+    {
+        try { return OrgPolicy.Current()?.Budget; }
+        catch (InvalidOperationException) { return null; }
     }
 
     private static List<BotTrigger> ParseTriggers(Dictionary<string, object?> fm, Action<string> error)
@@ -350,14 +418,20 @@ public static class BotDefinitionLoader
             }
             var t = map.ToDictionary(kv => kv.Key.ToString() ?? string.Empty, kv => kv.Value?.ToString(), StringComparer.OrdinalIgnoreCase);
             foreach (var key in t.Keys.Where(k => !TriggerFields.Contains(k)))
-                error($"trigger {index}: unknown field '{key}' (cron, event, message, branch, label)");
+                error($"trigger {index}: unknown field '{key}' ({string.Join(", ", TriggerFields)})");
 
             t.TryGetValue("cron", out var cron);
             t.TryGetValue("event", out var evt);
             t.TryGetValue("message", out var message);
             t.TryGetValue("branch", out var branch);
             t.TryGetValue("label", out var label);
+            t.TryGetValue("command", out var command);
+            t.TryGetValue("forge", out var forge);
+            t.TryGetValue("queue", out var queue);
             cron = cron?.Trim(); evt = evt?.Trim();
+            command = string.IsNullOrWhiteSpace(command) ? null : command.Trim();
+            forge   = string.IsNullOrWhiteSpace(forge) ? null : forge.Trim().ToLowerInvariant();
+            queue   = string.IsNullOrWhiteSpace(queue) ? null : queue.Trim();
 
             if ((cron is null) == (evt is null))
             {
@@ -372,8 +446,8 @@ public static class BotDefinitionLoader
                     error($"trigger {index}: cron '{cron}' is not a 5-field cron expression ({ex.Message})");
                     continue;
                 }
-                if (branch is not null || label is not null)
-                    error($"trigger {index}: 'branch' and 'label' apply only to events");
+                if (branch is not null || label is not null || command is not null || forge is not null || queue is not null)
+                    error($"trigger {index}: 'branch', 'label', 'command', 'forge' and 'queue' apply only to events");
             }
             else
             {
@@ -388,9 +462,24 @@ public static class BotDefinitionLoader
                     error($"trigger {index}: 'branch' applies only to {BotEvents.CiFailed}");
                 if (label is not null && evt != BotEvents.IssueOpened)
                     error($"trigger {index}: 'label' applies only to {BotEvents.IssueOpened}");
+                if (evt == BotEvents.Poll && command is null)
+                    error($"trigger {index}: {BotEvents.Poll} needs 'command': one that prints a JSON array of items, each with an id and a title");
+                if (command is not null && evt != BotEvents.Poll)
+                    error($"trigger {index}: 'command' applies only to {BotEvents.Poll}");
+                if (forge is not null && evt is not (BotEvents.CiFailed or BotEvents.IssueOpened))
+                    error($"trigger {index}: 'forge' applies only to {BotEvents.CiFailed} and {BotEvents.IssueOpened}");
+                else if (forge is not null && !BotForges.Known.Contains(forge))
+                    error($"trigger {index}: forge '{forge}' must be one of {string.Join(", ", BotForges.Known)} (a poll trigger reads anything else)");
+                if (queue is not null && evt is not (BotEvents.Poll or BotEvents.CiFailed or BotEvents.IssueOpened))
+                    error($"trigger {index}: 'queue' applies only to {BotEvents.Poll}, {BotEvents.CiFailed} and {BotEvents.IssueOpened}");
+                else if (queue is not null && !NamePattern.IsMatch(queue))
+                    error($"trigger {index}: queue '{queue}' must name a bot of the crew");
             }
             result.Add(new BotTrigger(cron, evt, string.IsNullOrWhiteSpace(message) ? null : message.Trim(),
-                string.IsNullOrWhiteSpace(branch) ? null : branch.Trim(), string.IsNullOrWhiteSpace(label) ? null : label.Trim()));
+                string.IsNullOrWhiteSpace(branch) ? null : branch.Trim(), string.IsNullOrWhiteSpace(label) ? null : label.Trim())
+            {
+                Command = command, Forge = forge is BotForges.GitHub ? null : forge, Queue = queue,
+            });
         }
 
         foreach (var dup in result.GroupBy(r => r.Key).Where(g => g.Count() > 1))
@@ -485,7 +574,12 @@ public static class BotDefinitionLoader
             (int)Read("maxWakesPerDay", d.MaxWakesPerDay, 1, 1440),
             (int)Read("maxAudits",      d.MaxAudits,      1, 50),
             (int)Read("maxMinutes",     d.MaxMinutes,     1, 24 * 60),
-            perWake, perDay) { MaxTeamMinutes = (int)Read("maxTeamMinutes", BotBudget.DefaultTeamMinutes, 1, 24 * 60) };
+            perWake, perDay)
+        {
+            MaxTeamMinutes = (int)Read("maxTeamMinutes", BotBudget.DefaultTeamMinutes, 1, 24 * 60),
+            MaxItemMinutes = (int)Read("maxItemMinutes", BotBudget.DefaultItemMinutes, 5, 7 * 24 * 60),
+            MaxParallel    = (int)Read("maxParallel", 1, 1, 8),
+        };
     }
 
     // <root>/.fuseraft/bots/<bot>.md: a project bot. A personal bot's root isn't in its path.

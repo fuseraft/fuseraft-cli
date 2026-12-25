@@ -962,7 +962,7 @@ how each agent's cumulative input token count grew turn by turn.
 The path to the HTML file is printed at the end of the run:
 
 ```
-Context viz → ~/.fuseraft/logs/sessions/home-scs-github-myproject/abc123/ctx_viz.html
+context: ~/.fuseraft/logs/sessions/home-scs-github-myproject/abc123/ctx_viz.html
 ```
 
 Open the file in a browser. It requires internet access for the Chart.js CDN.

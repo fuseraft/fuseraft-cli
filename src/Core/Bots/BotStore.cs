@@ -91,6 +91,9 @@ public static class BotInboxStatus
 public sealed class BotRun
 {
     public string Id { get; set; } = string.Empty;
+
+    /// <summary>For a parallel wake, the work item its lane is for; null for the bot's one-at-a-time wakes.</summary>
+    public string? Lane { get; set; }
     public string Trigger { get; set; } = string.Empty;
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? EndedAt { get; set; }
@@ -108,6 +111,9 @@ public sealed class BotRun
 
     /// <summary>The team runs this wake started with <c>bot_run_team</c>, in order.</summary>
     public List<BotTeamRun> TeamRuns { get; set; } = [];
+
+    /// <summary>The work items this wake changed; each carries a share of its tokens.</summary>
+    public List<string> Items { get; set; } = [];
 }
 
 /// <summary>One team run inside a wake: what it was asked, how it ended, what it spent, and where its events are kept.</summary>
@@ -119,6 +125,16 @@ public sealed class BotTeamRun
     public DateTimeOffset? EndedAt { get; set; }
     /// <summary>The team session, resumable with <c>fuseraft run --resume</c>.</summary>
     public string? SessionId { get; set; }
+    /// <summary>The session this run continued with <c>bot_run_team</c>'s <c>resume</c>; null for a fresh run.</summary>
+    public string? ResumedFrom { get; set; }
+
+    /// <summary>The work item the run was for, when the bot named one.</summary>
+    public string? Item { get; set; }
+
+    /// <summary>The gate report the run wrote, as a path in the workspace (<c>.fuseraft/reports/…</c>).</summary>
+    public string? GateReport { get; set; }
+    /// <summary>The agent whose turn ended last; updated while the run is going.</summary>
+    public string? Agent { get; set; }
     /// <summary><c>running</c>, <c>complete</c>, <c>failed</c>, <c>timedOut</c>, <c>overBudget</c> or <c>interrupted</c>.</summary>
     public string Outcome { get; set; } = BotOutcomes.Running;
     public int Turns { get; set; }
@@ -272,12 +288,11 @@ public sealed class BotStore
             if (index.TryGetValue(run.Id, out var at)) runs[at] = run;
             else { index[run.Id] = runs.Count; runs.Add(run); }
         }
-        if (runs.Any(r => r.Outcome == BotOutcomes.Running) && WakeLockHolder() is null)
-            foreach (var r in runs.Where(r => r.Outcome == BotOutcomes.Running))
-            {
-                r.Outcome = BotOutcomes.Interrupted;
-                r.Error ??= "The wake's process stopped before it finished (killed, or the machine or server restarted).";
-            }
+        foreach (var r in runs.Where(r => r.Outcome == BotOutcomes.Running && (r.Lane is null ? WakeLockHolder() : LaneHolder(r.Lane)) is null))
+        {
+            r.Outcome = BotOutcomes.Interrupted;
+            r.Error ??= "The wake's process stopped before it finished (killed, or the machine or server restarted).";
+        }
         return runs;
     }
 
@@ -305,6 +320,46 @@ public sealed class BotStore
         File.WriteAllText(HolderPath, $"{holder} (pid {Environment.ProcessId}, since {DateTimeOffset.Now:HH:mm})");
         return new WakeLock(stream, HolderPath);
     }
+
+    /// <summary>Where a parallel wake's lane locks live, one per work item.</summary>
+    public string LanesDir => Path.Combine(Root, "lanes");
+
+    /// <summary>Takes the lock of the lane for work item <paramref name="item"/>: null when a wake already holds it.</summary>
+    public IDisposable? TryAcquireLaneLock(string item, string holder)
+    {
+        Directory.CreateDirectory(LanesDir);
+        try
+        {
+            var stream = new FileStream(Path.Combine(LanesDir, item + ".lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var holderPath = Path.Combine(LanesDir, item + ".holder");
+            File.WriteAllText(holderPath, $"{holder} (pid {Environment.ProcessId}, since {DateTimeOffset.Now:HH:mm})");
+            return new WakeLock(stream, holderPath);
+        }
+        catch (IOException) { return null; }
+    }
+
+    /// <summary>Who holds the lane for <paramref name="item"/>, when a wake does.</summary>
+    public string? LaneHolder(string item)
+    {
+        var path = Path.Combine(LanesDir, item + ".lock");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            using var probe = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            return null;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (IOException)
+        {
+            var holder = Path.Combine(LanesDir, item + ".holder");
+            try { return File.Exists(holder) ? File.ReadAllText(holder).Trim() : "another process"; }
+            catch (IOException) { return "another process"; }
+        }
+    }
+
+    /// <summary>The work items whose lanes a wake holds now.</summary>
+    public IReadOnlyList<string> BusyLanes() => !Directory.Exists(LanesDir) ? []
+        : [.. Directory.EnumerateFiles(LanesDir, "*.lock").Select(Path.GetFileNameWithoutExtension).OfType<string>().Where(i => LaneHolder(i) is not null)];
 
     /// <summary>Who holds the wake lock, when someone does.</summary>
     public string? WakeLockHolder()

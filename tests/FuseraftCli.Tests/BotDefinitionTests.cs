@@ -76,11 +76,39 @@ public sealed class BotDefinitionTests
     [InlineData("description: d\ngoal: g\nworkspace: sandbox", "'shared' or 'worktree'")]
     [InlineData("description: d\ngoal: g\ntimezone: Mars/Olympus", "not a known time zone")]
     [InlineData("description: d\ngoal: g\nDescription: e", "written twice")]
+    [InlineData("description: d\ngoal: g\ntriggers:\n  - event: poll", "needs 'command'")]
+    [InlineData("description: d\ngoal: g\ntriggers:\n  - event: mail\n    command: ls", "'command' applies only")]
+    [InlineData("description: d\ngoal: g\ntriggers:\n  - event: ciFailed\n    forge: bitbucket", "forge 'bitbucket'")]
+    [InlineData("description: d\ngoal: g\ntriggers:\n  - event: mail\n    queue: builder", "'queue' applies only")]
+    [InlineData("description: d\ngoal: g\ntriggers:\n  - cron: '0 9 * * *'\n    queue: builder", "apply only to events")]
+    [InlineData("description: d\ngoal: g\nescalate: 'two words'", "escalate 'two words'")]
+    [InlineData("description: d\ngoal: g\nbudget: { maxItemMinutes: 1 }", "budget.maxItemMinutes")]
+    [InlineData("description: d\ngoal: g\nbudget: { maxParallel: 2 }\ntriggers:\n  - event: work", "needs 'workspace: worktree'")]
+    [InlineData("description: d\ngoal: g\nworkspace: worktree\nbudget: { maxParallel: 2 }", "applies to a bot with a 'work' trigger")]
+    [InlineData("description: d\ngoal: g\nbudget: { maxParallel: 9 }", "budget.maxParallel")]
     public void Invalid_files_are_errors(string frontmatter, string expected)
     {
         var (bot, problems) = Parse(frontmatter);
         Assert.Null(bot);
         Assert.Contains(problems, p => p.Contains(expected));
+    }
+
+    [Fact]
+    public void Poll_forge_and_queue_fields_are_part_of_the_trigger_and_the_fingerprint()
+    {
+        var (bot, problems) = Parse("description: d\ngoal: g\nescalate: owner\ntriggers:\n  - event: poll\n    command: ./tickets.sh\n    queue: builder\n  - event: issueOpened\n    forge: GitLab");
+        Assert.Empty(problems);
+        Assert.Equal("./tickets.sh", bot!.Triggers[0].Command);
+        Assert.Equal("builder", bot.Triggers[0].Queue);
+        Assert.Equal(BotForges.GitLab, bot.Triggers[1].Forge);
+        Assert.Equal("a new issue on GitLab", bot.Triggers[1].Describe());
+        Assert.Equal("owner", bot.Escalate);
+
+        var (github, _) = Parse("description: d\ngoal: g\ntriggers:\n  - event: issueOpened\n    forge: github");
+        var (plain, _)  = Parse("description: d\ngoal: g\ntriggers:\n  - event: issueOpened");
+        Assert.Equal(plain!.Triggers[0].Key, github!.Triggers[0].Key);
+        var (other, _) = Parse("description: d\ngoal: g\nescalate: owner\ntriggers:\n  - event: poll\n    command: ./other.sh\n    queue: builder\n  - event: issueOpened\n    forge: GitLab");
+        Assert.NotEqual(bot.Fingerprint(), other!.Fingerprint());
     }
 
     [Fact]

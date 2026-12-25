@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using fuseraft.Cli.Bots;
 using fuseraft.Core.Bots;
@@ -48,6 +49,51 @@ public sealed class BotWakerTests : IDisposable
     private Task<BotRun?> Wake(BotWaker waker, BotDefinition bot, string? message = null) =>
         waker.WakeAsync(bot, _home.Store(bot.Name), new BotWakeRequest("manual", message), CancellationToken.None,
             () => Task.FromResult(_home.Project));
+
+    [Fact]
+    public void Wakes_side_by_side_are_each_charged_only_for_the_items_they_changed()
+    {
+        var store = _home.Store("builder");
+        var a = new WorkItemStore(_home.Project) { RunId = "run-a" };
+        var b = new WorkItemStore(_home.Project) { RunId = "run-b" };
+        var one = a.Add("One", "builder", "person:sam");
+        var two = a.Add("Two", "builder", "person:sam");
+        WorkFlow.Take(a, one.Id, "builder");
+        WorkFlow.Take(b, two.Id, "builder");
+
+        var runA = new BotRun { Id = "run-a", StartedAt = Now.AddMinutes(-5), InputTokens = 1_000 };
+        var runB = new BotRun { Id = "run-b", StartedAt = Now.AddMinutes(-5), InputTokens = 300 };
+        BotWaker.AttributeToItems(store, runA);
+        BotWaker.AttributeToItems(store, runB);
+
+        Assert.Equal([one.Id, two.Id], runA.Items);
+        Assert.Equal([two.Id], runB.Items);
+        Assert.Equal((500, 800), (a.Get(one.Id)!.Tokens, a.Get(two.Id)!.Tokens));
+    }
+
+    [Fact]
+    public async Task A_lane_wake_takes_its_items_lock_and_starts_a_conversation_of_its_own()
+    {
+        var bot   = _home.Bot("tidy");
+        var store = _home.Store("tidy");
+        store.UpdateState(st => st.SessionId = "oldsess1");
+        var (waker, launches) = Waker(Repl(() => Finish()));
+        waker = new BotWaker((args, cwd, env) => { launches.Add((args, cwd, env)); return Repl(() => Finish()); }, () => Now) { Lane = "w123456" };
+
+        using (store.TryAcquireWakeLock("a chat"))
+        {
+            var run = await Wake(waker, bot);
+            Assert.Equal("w123456", run!.Lane);
+        }
+        var (args, _, env) = Assert.Single(launches);
+        Assert.DoesNotContain("--resume", args);
+        Assert.Equal("w123456", env["FUSERAFT_BOT_LANE"]);
+
+        using var held = store.TryAcquireLaneLock("w123456", "a wake");
+        Assert.Equal(["w123456"], store.BusyLanes());
+        Assert.Null(await Wake(waker, bot));
+        Assert.Contains("already working on w123456", waker.Skipped);
+    }
 
     [Fact]
     public async Task A_complete_wake_is_logged_with_its_last_reply()
@@ -460,6 +506,67 @@ public sealed class BotWakerTests : IDisposable
     }
 
     [Fact]
+    public async Task A_team_run_for_a_work_item_writes_a_gate_report_into_the_workspace_and_links_it()
+    {
+        var (bot, _) = TeamBot();
+        var items = new WorkItemStore(_home.Project);
+        var item  = items.Add("Add a --verbose flag", "builder", "person:sam");
+        var repl  = new FakeRepl("sess0001");
+        repl.OnLine = line => (string?)line["type"] switch
+        {
+            "user_input"        => [new { type = "team_run_request", team = "swe", task = "Add the flag", item = item.Id }],
+            "team_run_response" => Finish(),
+            _                   => [],
+        };
+        var child = TeamChild(
+        [
+            new { type = "ready", sessionId = "team0001" },
+            new { type = "route", from = "Builder", to = "Reviewer", gates = new[] { "anyFileWritten" }, passed = false, failedGate = "anyFileWritten", error = "No file written", attempt = 1, threshold = 3 },
+            new { type = "route", from = "Builder", to = "Reviewer", gates = new[] { "anyFileWritten" }, passed = true, attempt = 0, threshold = 0 },
+            new { type = "route", from = "Reviewer", to = "end", gates = new[] { "reviewApproved", "commandSucceeded" }, passed = true, attempt = 0, threshold = 0 },
+            AgentTurn("Reviewer", "Approved.", 100, 20),
+            new { type = "result", sessionId = "team0001", succeeded = true, inputTokens = 100, outputTokens = 20 },
+        ]);
+        var (waker, _) = TeamWaker(repl, child);
+
+        var run = await Wake(waker, bot);
+
+        var team = Assert.Single(run!.TeamRuns);
+        Assert.Equal(item.Id, team.Item);
+        Assert.Equal($".fuseraft/reports/{item.Id}.json", team.GateReport);
+        var report = GateReport.Parse(File.ReadAllText(Path.Combine(_home.Project, team.GateReport!)))!;
+        Assert.Equal(("Reviewer", "complete", item.Id), (report.FinishedBy, report.Outcome, report.Item));
+        Assert.Equal(["reviewApproved", "commandSucceeded"], report.FinalGates);
+        Assert.Equal([false, true, true], report.Routes.Select(r => r.Passed));
+        Assert.Contains("1 blocked and corrected", report.Summary());
+
+        var text = (string)repl.Written.Single(w => (string?)w["type"] == "team_run_response")["text"]!;
+        Assert.Contains($"Gate report: .fuseraft/reports/{item.Id}.json", text);
+        var linked = items.Get(item.Id)!;
+        Assert.Equal([team.GateReport], linked.Reports);
+        Assert.Contains("ended by Reviewer", linked.History[^1].Note);
+        Assert.Equal([item.Id], run.Items);
+        Assert.True(linked.Tokens > 0);
+    }
+
+    [Fact]
+    public async Task A_team_run_for_an_unknown_item_doesnt_run()
+    {
+        var (bot, _) = TeamBot();
+        var repl = new FakeRepl("sess0001");
+        repl.OnLine = line => (string?)line["type"] switch
+        {
+            "user_input"        => [new { type = "team_run_request", team = "swe", task = "x", item = "wnope" }],
+            "team_run_response" => Finish(),
+            _                   => [],
+        };
+        var (waker, launches) = TeamWaker(repl, TeamChild([]));
+        await Wake(waker, bot);
+        Assert.Single(launches);
+        Assert.Contains("No work item 'wnope'", (string)repl.Written.Single(w => (string?)w["type"] == "team_run_response")["text"]!);
+    }
+
+    [Fact]
     public async Task A_team_run_over_the_wakes_token_budget_stops_it_and_the_wake()
     {
         var (bot, _) = TeamBot("budget: { maxTokens: 10000 }");
@@ -581,5 +688,89 @@ public sealed class BotWakerTests : IDisposable
         Assert.Equal(BotOutcomes.OverBudget, team.Outcome);
         Assert.Equal((1, 10_200L), (team.Turns, team.InputTokens + team.OutputTokens));
         Assert.Single(child.Written, w => (string?)w["type"] == "interrupt");
+    }
+
+    [Fact]
+    public async Task A_team_runs_session_and_turns_are_logged_while_it_runs()
+    {
+        var (bot, _) = TeamBot();
+        var repl  = TeamRepl();
+        var child = TeamChild(
+            [
+                new { type = "ready", sessionId = "team0001" },
+                AgentTurn("Planner", "Here's the plan.", 100, 10),
+                new { type = "result", sessionId = "team0001", succeeded = true, inputTokens = 100, outputTokens = 10 },
+            ]);
+        var (waker, _) = TeamWaker(repl, child);
+
+        await Wake(waker, bot);
+
+        var midRun = File.ReadAllLines(_home.Store("builder").RunsPath)
+            .Select(l => JsonSerializer.Deserialize<BotRun>(l, new JsonSerializerOptions(JsonSerializerDefaults.Web))!)
+            .SelectMany(r => r.TeamRuns).Where(t => t.Outcome == BotOutcomes.Running).ToList();
+        Assert.Contains(midRun, t => t.SessionId == "team0001" && t.Turns == 0);
+        Assert.Contains(midRun, t => t.Turns == 1 && t.Agent == "Planner");
+    }
+
+    /// <summary>The bot asks to resume <paramref name="session"/> of team swe, then finishes its goal.</summary>
+    private static FakeRepl ResumeRepl(string session)
+    {
+        var repl = new FakeRepl("sess0001");
+        repl.OnLine = line => (string?)line["type"] switch
+        {
+            "user_input"        => [new { type = "team_run_request", team = "swe", task = "", resume = session }],
+            "team_run_response" => Finish(),
+            _                   => [],
+        };
+        return repl;
+    }
+
+    [Fact]
+    public async Task An_unfinished_team_run_can_be_resumed_from_its_checkpoint()
+    {
+        var (bot, teamPath) = TeamBot();
+        var first = TeamChild([new { type = "ready", sessionId = "team0001" }],
+            onInterrupt: _ => [new { type = "result", sessionId = "team0001", succeeded = false, errorMessage = "cancelled" }]);
+        var firstRepl = TeamRepl();
+        var (waker, _) = TeamWaker(firstRepl, first, teamLimit: TimeSpan.FromMilliseconds(50));
+        var stopped = await Wake(waker, bot);
+        Assert.Equal(BotOutcomes.TimedOut, Assert.Single(stopped!.TeamRuns).Outcome);
+        Assert.Contains("resume \"team0001\"", (string)firstRepl.Written.Single(w => (string?)w["type"] == "team_run_response")["text"]!);
+
+        var repl   = ResumeRepl("team0001");
+        var second = TeamChild(
+            [
+                new { type = "ready", sessionId = "team0001", resumed = true },
+                AgentTurn("Builder", "Finished.", 100, 10),
+                new { type = "result", sessionId = "team0001", succeeded = true, inputTokens = 100, outputTokens = 10 },
+            ]);
+        var (again, launches) = TeamWaker(repl, second);
+
+        var run = await Wake(again, bot);
+
+        Assert.Equal(["run", "--bridge", "-c", teamPath, "--work-dir", _home.Project, "--resume", "team0001"], launches[1]);
+        var team = Assert.Single(run!.TeamRuns);
+        Assert.Equal((BotOutcomes.Complete, "team0001", "Add a --verbose flag"), (team.Outcome, team.ResumedFrom, team.Task));
+    }
+
+    [Theory]
+    [InlineData("nobody00", "isn't the session of one of your swe team runs")]
+    [InlineData("team0001", "already completed")]
+    public async Task Only_an_unfinished_team_run_of_the_bots_own_can_be_resumed(string session, string why)
+    {
+        var (bot, _) = TeamBot();
+        var done = TeamChild(
+        [
+            new { type = "ready", sessionId = "team0001" },
+            new { type = "result", sessionId = "team0001", succeeded = true },
+        ]);
+        await Wake(TeamWaker(TeamRepl(), done).Waker, bot);
+
+        var repl = ResumeRepl(session);
+        var (waker, launches) = TeamWaker(repl, TeamChild([]));
+        await Wake(waker, bot);
+
+        Assert.Single(launches);
+        Assert.Contains(why, (string)repl.Written.Single(w => (string?)w["type"] == "team_run_response")["text"]!);
     }
 }

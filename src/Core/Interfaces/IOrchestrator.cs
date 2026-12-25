@@ -78,4 +78,7 @@ public interface IOrchestrator
     /// Used to surface early warnings before a token-budget blowup occurs.
     /// </summary>
     event Action<string, int, int>? TokenBudgetWarning;
+
+    /// <summary>Fires when the flow checks a handoff: where it went, which gates it passed, or which one stopped it.</summary>
+    event Action<fuseraft.Core.Models.Orchestration.RouteNotice>? Routed { add { } remove { } }
 }

@@ -35,6 +35,30 @@ public sealed class BotManageCommandsTests
     }
 
     [Fact]
+    public void New_bot_with_teams_runs_them_under_its_team_minutes()
+    {
+        var project = Directory.CreateTempSubdirectory("fuseraft-botnew-").FullName;
+        try
+        {
+            var team = Path.Combine(project, ".fuseraft", "config", "swe.yaml");
+            Directory.CreateDirectory(Path.GetDirectoryName(team)!);
+            File.WriteAllText(team, "team:\n  agents: {}\n");
+            var content = BotNewCommand.Render("builder", "d", "g",
+                new BotNewSettings { Name = "builder", Team = [".fuseraft/config/swe.yaml", ".fuseraft\\config\\swe.yaml"], TeamMinutes = 90 });
+
+            var problems = new List<string>();
+            Assert.True(BotDefinitionLoader.TryParse(Path.Combine(project, ".fuseraft", "bots", "builder.md"), content, out var bot, problems), string.Join("\n", problems));
+            Assert.Equal(("swe", team), (Assert.Single(bot!.Teams).Name, bot.Teams[0].Path));
+            Assert.Equal(90, bot.Budget.MaxTeamMinutes);
+
+            var noTeam = BotNewCommand.Render("x", "d", "g", new BotNewSettings { Name = "x", TeamMinutes = 90 });
+            Assert.False(BotDefinitionLoader.TryParse(Path.Combine(project, ".fuseraft", "bots", "x.md"), noTeam, out _, problems));
+            Assert.Contains(problems, p => p.Contains("applies only to a bot with teams"));
+        }
+        finally { Directory.Delete(project, recursive: true); }
+    }
+
+    [Fact]
     public void Minimal_new_bot_has_no_tools_or_triggers()
     {
         var content = BotNewCommand.Render("tidy", "d", "g", new BotNewSettings { Name = "tidy" });

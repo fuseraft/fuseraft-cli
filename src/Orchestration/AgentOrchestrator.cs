@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using fuseraft.Core;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
+using fuseraft.Core.Models.Orchestration;
 using fuseraft.Orchestration.Parallel;
 using fuseraft.Orchestration.Strategies;
 
@@ -208,6 +209,9 @@ public sealed class AgentOrchestrator(
     /// <inheritdoc/>
     public event Action<string, int, int>? TokenBudgetWarning;
 
+    /// <inheritdoc/>
+    public event Action<RouteNotice>? Routed;
+
     public async IAsyncEnumerable<AgentMessage> StreamAsync(
         string task,
         IReadOnlyList<AgentMessage>? priorHistory = null,
@@ -230,6 +234,7 @@ public sealed class AgentOrchestrator(
         if (!string.IsNullOrEmpty(_sessionId))
             strategyFactory.SetSessionId(_sessionId);
         var selection = strategyFactory.CreateSelection(config.Selection, config.Validation, config.FailureHandling, config.Contracts, config.Verifier);
+        if (selection is StateMachineSelectionStrategy routes) routes.Routed += notice => Routed?.Invoke(notice);
         session.Snapshotter = selection as fuseraft.Core.Interfaces.IContextSnapshotter;
 
         // Resolve the optional verifier agent once per session.

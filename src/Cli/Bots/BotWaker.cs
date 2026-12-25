@@ -46,13 +46,18 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
     /// Wakes the bot. Returns the run, or null with <paramref name="skipped"/> set when it didn't
     /// run: busy, paused, or out of budget.
     /// </summary>
+    /// <summary>For a parallel wake, the work item it's for: it takes that item's lane instead of the bot's wake lock.</summary>
+    public string? Lane { get; init; }
+
     public async Task<BotRun?> WakeAsync(BotDefinition bot, BotStore store, BotWakeRequest request,
         CancellationToken ct, Func<Task<string>> workDir)
     {
-        using var wakeLock = store.TryAcquireWakeLock("a wake");
+        using var wakeLock = Lane is { } lane ? store.TryAcquireLaneLock(lane, $"a wake for {lane}") : store.TryAcquireWakeLock("a wake");
         if (wakeLock is null)
         {
-            Skipped = $"{bot.Name} is busy ({store.WakeLockHolder() ?? "another wake or a chat"}).";
+            Skipped = Lane is { } busy
+                ? $"{bot.Name} is already working on {busy} ({store.LaneHolder(busy) ?? "another wake"})."
+                : $"{bot.Name} is busy ({store.WakeLockHolder() ?? "another wake or a chat"}).";
             return null;
         }
         if (NotEnabledReason(bot, store) is { } notEnabled)
@@ -84,6 +89,7 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
             Id        = BotStore.NewId(store.LoadRuns().Select(r => r.Id)),
             Trigger   = request.Trigger,
             StartedAt = _now(),
+            Lane      = Lane,
         };
         // Written now as well as at the end, so a wake whose process is killed still shows in the log.
         store.AppendRun(run);
@@ -105,12 +111,14 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
 
         var state = store.LoadState();
         var args  = new List<string> { "repl", "--vscode", "--no-banner", "--bot", bot.Name };
-        if (await ResumableSessionAsync(state.SessionId, cwd, ct) is { } sid) args.AddRange(["--resume", sid]);
+        // A lane starts a conversation of its own: lanes side by side can't all carry on the bot's one conversation.
+        if (Lane is null && await ResumableSessionAsync(state.SessionId, cwd, ct) is { } sid) args.AddRange(["--resume", sid]);
         args.AddRange(ReplArgs);
         var env = new Dictionary<string, string?>
         {
             [ReplBotMode.ProjectRootEnvVar] = store.ProjectRoot,
             [ReplBotMode.RunIdEnvVar]       = run.Id,
+            [ReplBotMode.LaneEnvVar]        = Lane,
             [ReplJsonBridge.DiffsEnvVar]    = null,
             [JsonBridgeHumanApprovalService.QuestionsEnvVar] = null,
         };
@@ -177,7 +185,7 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
     public string? Skipped { get; private set; }
 
     /// <summary>Why the bot may not be woken here, or null: it must be enabled, and its file unchanged since.</summary>
-    public static string? NotEnabledReason(BotDefinition bot, BotStore store) => store.Enablement(bot) switch
+    public static string? NotEnabledReason(BotDefinition bot, BotStore store) => OrgPolicy.Problem() ?? store.Enablement(bot) switch
     {
         BotEnablement.NotEnabled => $"{bot.Name} isn't enabled here. Review what it may do and turn it on with fuseraft bot enable {bot.Name}.",
         BotEnablement.Changed    => $"{bot.Name}'s file changed since it was enabled (its model, tools, approvals, triggers, workspace, budget or teams). " +
@@ -196,6 +204,7 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         run.Outcome = outcome;
         run.Error   = error;
         run.EndedAt = _now();
+        AttributeToItems(store, run);
         store.AppendRun(run);
         BotAudit.Append(store, new BotAuditEntry { At = run.EndedAt.Value, Event = BotAuditEvents.WakeEnd, RunId = run.Id, Where = "wake",
                                                    Detail = error is null ? outcome : $"{outcome}: {error}" });
@@ -203,6 +212,28 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         if (spent > 0) store.CountTokens(spent, run.StartedAt, _zone);
         Progress?.Invoke($"{store.BotName}: {outcome}{(error is null ? "" : $" ({error})")}");
         return run;
+    }
+
+    /// <summary>Shares the wake's tokens between the work items it changed, and lists them on the run.</summary>
+    internal static void AttributeToItems(BotStore store, BotRun run)
+    {
+        var items = new WorkItemStore(store.ProjectRoot);
+        if (!File.Exists(items.ItemsPath)) return;
+        var by = $"bot:{store.BotName}";
+        // By the run each change names; wakes side by side each changed only their own items, though all in the same minutes.
+        var touched = items.Load().Where(i => i.History.Any(h => h.Run is not null ? h.Run == run.Id : h.By == by && h.At >= run.StartedAt))
+            .Select(i => i.Id).ToList();
+        if (touched.Count == 0) return;
+        run.Items = touched;
+        var share = (run.InputTokens + run.OutputTokens) / touched.Count;
+        items.Touch(all =>
+        {
+            foreach (var i in all.Where(i => touched.Contains(i.Id)))
+            {
+                i.Tokens += share;
+                i.Wakes++;
+            }
+        });
     }
 
     private async Task<string> PumpAsync(IReplProcess repl, BotDefinition bot, BotStore store, BotRun run,
@@ -284,7 +315,7 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
                         await repl.WriteLineAsync(JsonSerializer.Serialize(Decide(bot, store, run, evt)));
                         break;
                     case "team_run_request":
-                        var text = await teams.RunAsync(Str(evt, "team") ?? "", Str(evt, "task") ?? "");
+                        var text = await teams.RunAsync(Str(evt, "team") ?? "", Str(evt, "task") ?? "", Str(evt, "resume"), Str(evt, "item"));
                         await repl.WriteLineAsync(JsonSerializer.Serialize(new { type = "team_run_response", text }));
                         // A team run that spent the wake's tokens stops the wake as well.
                         await StopIfOverBudgetAsync(repl);
@@ -517,36 +548,46 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
         /// <summary>How long a stopped team has to send its result before it's killed.</summary>
         internal static TimeSpan StopGrace { get; set; } = TimeSpan.FromSeconds(60);
 
-        public async Task<string> RunAsync(string name, string task)
+        public async Task<string> RunAsync(string name, string task, string? resume = null, string? item = null)
         {
-            if (Refusal(name, task, out var team) is { } refused)
+            resume = string.IsNullOrWhiteSpace(resume) ? null : resume.Trim();
+            item   = string.IsNullOrWhiteSpace(item) ? null : item.Trim();
+            if (item is not null)
+            {
+                if (new WorkItemStore(store.ProjectRoot).Get(item) is not { } found) return $"[ERROR] No work item '{item}'. The team didn't run.";
+                item = found.Id;
+            }
+            if (Refusal(name, task, resume, out var team, out var earlier) is { } refused)
             {
                 waker.Progress?.Invoke($"{bot.Name}: team run refused ({refused})");
                 return $"[ERROR] {refused} The team didn't run.";
             }
 
             var index = run.TeamRuns.Count + 1;
-            var entry = new BotTeamRun { Team = team!.Name, Task = task, StartedAt = waker._now(), EventsPath = store.TeamEventsPath(run.Id, index) };
+            if (earlier is not null && string.IsNullOrWhiteSpace(task)) task = earlier.Task;
+            var entry = new BotTeamRun { Team = team!.Name, Task = task, StartedAt = waker._now(), EventsPath = store.TeamEventsPath(run.Id, index), ResumedFrom = resume, Item = item ?? earlier?.Item };
             run.TeamRuns.Add(entry);
             store.AppendRun(run);
             BotAudit.Append(store, new BotAuditEntry { At = entry.StartedAt, Event = BotAuditEvents.TeamRun, RunId = run.Id, Where = "wake",
-                                                       Detail = $"{team.Name}: {Shorten(task, 200)}" });
+                                                       Detail = resume is null ? $"{team.Name}: {Shorten(task, 200)}" : $"{team.Name}: resume {resume}" });
 
             var dir = Path.GetDirectoryName(entry.EventsPath)!;
             Directory.CreateDirectory(dir);
             var taskPath = Path.Combine(dir, $"team-{index}-task.md");
             await File.WriteAllTextAsync(taskPath, task + "\n", CancellationToken.None);
 
-            waker.Progress?.Invoke($"{bot.Name}: running team {team.Name}");
+            waker.Progress?.Invoke(resume is null ? $"{bot.Name}: running team {team.Name}" : $"{bot.Name}: resuming team {team.Name} ({resume})");
             clock.Pause();
+            var routes = new List<GateRoute>();
             try
             {
-                await PumpAsync(team, entry, taskPath);
+                await PumpAsync(team, entry, resume is null ? ["--task-file", taskPath] : ["--resume", resume], routes);
             }
             finally
             {
                 clock.Resume();
                 entry.EndedAt = waker._now();
+                WriteGateReport(team, entry, index, routes);
                 store.AppendRun(run);
                 BotAudit.Append(store, new BotAuditEntry { At = entry.EndedAt.Value, Event = BotAuditEvents.TeamRunEnd, RunId = run.Id, Where = "wake",
                                                            Detail = entry.Error is null ? $"{team.Name}: {entry.Outcome}" : $"{team.Name}: {entry.Outcome}: {entry.Error}" });
@@ -557,10 +598,11 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
 
         // Why the team may not run, or null. The bot file and team files are read again: one changed since the wake
         // started (by the bot, say) isn't what the person enabled.
-        private string? Refusal(string name, string task, out BotTeam? team)
+        private string? Refusal(string name, string task, string? resume, out BotTeam? team, out BotTeamRun? earlier)
         {
             team = null;
-            if (string.IsNullOrWhiteSpace(task)) return "The task is empty.";
+            earlier = null;
+            if (resume is null && string.IsNullOrWhiteSpace(task)) return "The task is empty.";
             for (var i = 0; i + 1 < waker.ReplArgs.Count; i++)
                 if (waker.ReplArgs[i] == "--sandbox" && waker.ReplArgs[i + 1].Equals("container", StringComparison.OrdinalIgnoreCase))
                     return "This wake runs its shell in a container (--sandbox container), and a team run can't yet: it would run outside it.";
@@ -573,13 +615,76 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
 
             team = now.FindTeam(name);
             if (team is null) return $"No team named '{name}'. Your teams: {string.Join(", ", now.Teams.Select(t => t.Name))}.";
+            if (resume is not null)
+            {
+                var teamName = team.Name;
+                earlier = store.LoadRuns().Where(r => r.Id != run.Id).Append(run)
+                    .SelectMany(r => r.TeamRuns).LastOrDefault(t => t.SessionId == resume && t.Team == teamName);
+                if (earlier is null) return $"'{resume}' isn't the session of one of your {teamName} team runs.";
+                if (earlier.Outcome == BotOutcomes.Complete) return $"The {teamName} run {resume} already completed; start a new one with a task.";
+                if (earlier.Outcome == BotOutcomes.Running) return $"The {teamName} run {resume} is still running.";
+            }
             if (waker._wakeTokens >= waker._tokenAllowance) return "This wake has used its token budget.";
             return null;
         }
 
-        private async Task PumpAsync(BotTeam team, BotTeamRun entry, string taskPath)
+        /// <summary>
+        /// Writes what the run proved to <c>.fuseraft/reports/</c> in the workspace, where the bot commits it with its change,
+        /// and links it to the run's work item. A run resumed from an earlier one carries the earlier one's handoffs on.
+        /// </summary>
+        private void WriteGateReport(BotTeam team, BotTeamRun entry, int index, List<GateRoute> routes)
         {
-            var args = new List<string> { "run", "--bridge", "-c", team.Path, "--work-dir", cwd, "--task-file", taskPath };
+            try
+            {
+                var name = GateReport.FileName(entry.Item, bot.Name, run.Id, index);
+                var path = Path.Combine(cwd, GateReport.Folder, name);
+                var earlier = entry.ResumedFrom is not null && File.Exists(path) ? GateReport.Parse(File.ReadAllText(path)) : null;
+                var all = (earlier?.Routes ?? []).Concat(routes).ToList();
+                var end = all.LastOrDefault(r => r.Passed && r.To == "end");
+                var report = new GateReport
+                {
+                    Item       = entry.Item,
+                    Bot        = bot.Name,
+                    Team       = team.Name,
+                    TeamDigest = team.Digest,
+                    Task       = entry.Task,
+                    Session    = entry.SessionId,
+                    Outcome    = entry.Outcome,
+                    Error      = entry.Error,
+                    StartedAt  = earlier?.StartedAt ?? entry.StartedAt,
+                    EndedAt    = entry.EndedAt,
+                    Turns      = (earlier?.Turns ?? 0) + entry.Turns,
+                    Tokens     = (earlier?.Tokens ?? 0) + entry.InputTokens + entry.OutputTokens,
+                    FinishedBy = end?.From,
+                    FinalGates = end?.Gates ?? [],
+                    Routes     = all,
+                    Fuseraft   = typeof(BotWaker).Assembly.GetName().Version?.ToString(3),
+                };
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                BotStore.WriteAtomic(path, report.ToJson());
+                entry.GateReport = $"{GateReport.Folder}/{name}";
+                if (entry.Item is { } item)
+                {
+                    var rel = entry.GateReport;
+                    new WorkItemStore(store.ProjectRoot).Touch(items =>
+                    {
+                        if (items.FirstOrDefault(i => i.Id == item) is not { } it) return;
+                        if (!it.Reports.Contains(rel)) it.Reports.Add(rel);
+                        it.History.Add(new WorkEvent { At = waker._now(), By = $"bot:{bot.Name}", State = it.State, Station = it.Station,
+                                                       Note = $"team {team.Name} {report.Summary()} ({rel})", Run = run.Id });
+                    });
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                waker.Progress?.Invoke($"{bot.Name}: the gate report couldn't be written ({ex.Message})");
+            }
+        }
+
+        private async Task PumpAsync(BotTeam team, BotTeamRun entry, IReadOnlyList<string> start, List<GateRoute> routes)
+        {
+            var args = new List<string> { "run", "--bridge", "-c", team.Path, "--work-dir", cwd };
+            args.AddRange(start);
             await using var child = waker._launch(args, cwd, env);
             await using var events = new StreamWriter(entry.EventsPath!, append: false) { AutoFlush = true };
 
@@ -640,6 +745,8 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
                 {
                     case "ready":
                         entry.SessionId = Str(evt, "sessionId");
+                        // Written as it goes, so bot log shows a long team run's session and progress before it ends.
+                        store.AppendRun(run);
                         break;
                     case "approval_request":
                         var answer = waker.Decide(bot, store, run, evt, where: $"team {team.Name}", denied: entry.Denied);
@@ -652,6 +759,18 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
                     case "question":
                         await child.WriteLineAsync("""{"type":"question_response","answer":null}""");
                         break;
+                    case "route":
+                        routes.Add(new GateRoute
+                        {
+                            From       = Str(evt, "from") ?? "",
+                            To         = Str(evt, "to") ?? "",
+                            Gates      = evt["gates"] is JsonArray g ? [.. g.Select(x => x?.ToString() ?? "").Where(x => x.Length > 0)] : [],
+                            Passed     = evt["passed"] is JsonValue p && p.TryGetValue<bool>(out var passed) && passed,
+                            FailedGate = Str(evt, "failedGate"),
+                            Error      = Str(evt, "error"),
+                            Attempt    = (int)Long(evt, "attempt"),
+                        });
+                        break;
                     case "usage":
                         // Per model call (since 1.53.0), so the budget holds inside one long turn; agent_message is the fallback.
                         sawUsage = true;
@@ -659,14 +778,19 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
                         await StopIfOverAsync();
                         break;
                     case "agent_message" when evt["message"] is JsonObject m:
-                        if (Str(m, "agentName") != "Orchestrator")
+                        var turnEnded = Str(m, "agentName") is { } agent && agent != "Orchestrator";
+                        if (turnEnded)
                         {
                             entry.Turns++;
+                            entry.Agent = Str(m, "agentName");
                             if (Str(m, "content") is { Length: > 0 } content) entry.Report = content.Trim();
                         }
-                        if (sawUsage) break;
-                        Count(Long(m, "inputTokens"), Long(m, "outputTokens"));
-                        await StopIfOverAsync();
+                        if (!sawUsage)
+                        {
+                            Count(Long(m, "inputTokens"), Long(m, "outputTokens"));
+                            await StopIfOverAsync();
+                        }
+                        if (turnEnded) store.AppendRun(run);
                         break;
                     case "result":
                         sawResult = true;
@@ -705,12 +829,19 @@ internal sealed class BotWaker(BotReplLauncher launch, Func<DateTimeOffset>? clo
             var sb = new StringBuilder($"Team {team.Name}: {entry.Outcome}");
             sb.Append($" after {entry.Turns} turn{(entry.Turns == 1 ? "" : "s")}, {entry.InputTokens + entry.OutputTokens:N0} tokens.");
             if (entry.Error is { } error) sb.Append($"\n{error}");
-            if (entry.SessionId is { } sid) sb.Append($"\nSession {sid}.");
+            if (entry.SessionId is { } sid)
+            {
+                sb.Append($"\nSession {sid}.");
+                if (entry.Outcome is BotOutcomes.TimedOut or BotOutcomes.OverBudget or BotOutcomes.Interrupted or BotOutcomes.Failed)
+                    sb.Append($" To continue it from its checkpoint rather than start over, call bot_run_team with team \"{team.Name}\" and resume \"{sid}\".");
+            }
             if (entry.Denied.Count > 0)
             {
                 sb.Append("\nDenied by your approvals (in your inbox where a person can approve them; don't run the team again to get around them):");
                 foreach (var d in entry.Denied.Distinct()) sb.Append("\n- ").Append(d);
             }
+            if (entry.GateReport is { } gates)
+                sb.Append($"\nGate report: {gates}. Commit it with the change, so whoever reviews it sees which gates passed.");
             if (entry.Report is { } last) sb.Append("\n\nThe team's last message:\n").Append(Shorten(last, 4_000));
             return sb.ToString();
         }

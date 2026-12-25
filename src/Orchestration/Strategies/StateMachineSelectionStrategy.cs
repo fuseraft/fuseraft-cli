@@ -8,6 +8,7 @@ using fuseraft.Core;
 using fuseraft.Core.Exceptions;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
+using fuseraft.Core.Models.Orchestration;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration;
 using fuseraft.Orchestration.Contracts;
@@ -122,6 +123,12 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
 
     /// <summary>The agent whose route to <c>end</c> finished the run; null until one does.</summary>
     public string? FinishedBy { get; private set; }
+
+    /// <summary>Fires when a handoff's gates are checked: it went through, or a gate sent the work back.</summary>
+    public event Action<RouteNotice>? Routed;
+
+    private static IReadOnlyList<string> GateNames(IEnumerable<string> contracts) =>
+        [.. contracts.SelectMany(c => c.Split(" + ", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))];
 
     /// <summary>
     /// Overrides the current state. Used after compaction to restore the machine to the
@@ -385,6 +392,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 var resolvedFailure = _transitionFailure is { } tf && tf.Key == $"{_currentState}::{transition.To}" ? tf : (ValueTuple<string, int, string>?)null;
                 _transitionFailure = null;
                 _noSignalFailure   = null;
+
+                Routed?.Invoke(new RouteNotice(state.Agent, nextState.Terminal && string.IsNullOrEmpty(nextState.Agent) ? "end" : nextState.Agent ?? targetState,
+                    GateNames(transition.AllContracts)));
 
                 // A terminal state with no agent ends the run as soon as its gates pass.
                 if (nextState.Terminal && string.IsNullOrEmpty(nextState.Agent))
@@ -797,6 +807,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                 consecutiveFailures: newCount,
                 lastValidatorError:  $"[MaxConsecutiveContractFailures={_failureHandling.MaxConsecutiveContractFailures} reached] " + errorMessage);
         }
+
+        Routed?.Invoke(new RouteNotice(state.Agent, transition.To, GateNames(transition.AllContracts),
+            FailedGate: failingContract, Error: errorMessage, Attempt: newCount, Threshold: typeConfig.Threshold));
 
         // Inject correction.
         if (_history is not null)

@@ -21,6 +21,98 @@ public sealed class BotTriggersTests : IDisposable
     }, () => _now);
 
     [Fact]
+    public async Task Poll_runs_its_command_and_fires_for_ids_it_hasnt_seen()
+    {
+        var bot      = _home.Bot("triage", "triggers:\n  - event: poll\n    command: ./tickets.sh --open");
+        var store    = _home.Store("triage");
+        var triggers = Triggers();
+        _ghOutput = """[{"id":"OPS-1","title":"Old"},{"id":"OPS-2","title":"Older"}]""";
+        Assert.Empty(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Equal(OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh", _calls[0].Program);
+        Assert.Equal("./tickets.sh --open", _calls[0].Args[^1]);
+
+        _ghOutput = """[{"id":"OPS-9","title":"Login\nbroken \"now\"","url":"https://t/OPS-9"},{"id":"OPS-1","title":"Old"}]""";
+        var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Equal("OPS-9", Assert.Single(due.Items).Id);
+        Assert.Contains("- OPS-9: \"Login broken 'now'\" https://t/OPS-9", due.Request.Message);
+        triggers.Commit(store, [due]);
+        Assert.Empty(await triggers.DueAsync(bot, store, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_poll_that_fails_or_prints_no_array_is_a_problem_not_a_wake()
+    {
+        var bot      = _home.Bot("triage", "triggers:\n  - event: poll\n    command: ./tickets.sh");
+        var triggers = Triggers();
+        _ghOutput = "not json";
+        Assert.Empty(await triggers.DueAsync(bot, _home.Store("triage"), CancellationToken.None));
+        Assert.Contains("isn't a JSON array", Assert.Single(triggers.Problems));
+        _ghExit = 1; _ghOutput = "boom";
+        await triggers.DueAsync(bot, _home.Store("triage"), CancellationToken.None);
+        Assert.Contains("./tickets.sh failed: boom", triggers.Problems[^1]);
+    }
+
+    [Fact]
+    public async Task A_trigger_with_queue_hands_its_items_to_a_station_instead_of_waking()
+    {
+        var bot      = _home.Bot("triage", "triggers:\n  - event: poll\n    command: ./tickets.sh\n    queue: builder");
+        var store    = _home.Store("triage");
+        var triggers = Triggers();
+        _ghOutput = "[]";
+        await triggers.DueAsync(bot, store, CancellationToken.None);
+        _ghOutput = """[{"id":"7","title":"Fix login","detail":"Steps: open /login"}]""";
+        var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Equal("builder", due.Queue);
+        Assert.Equal(("Fix login", "Steps: open /login"), due.Work["7"]);
+    }
+
+    [Theory]
+    [InlineData("gitlab", "ciFailed", "glab", "--ref", """[{"id":41,"ref":"main","sha":"abcdef123456","web_url":"https://gl/p/41"}]""", "pipeline 41 failed on main at abcdef12")]
+    [InlineData("gitlab", "issueOpened", "glab", "--label", """[{"iid":5,"title":"Crash","author":{"username":"ann"},"web_url":"https://gl/i/5"}]""", "#5 \"Crash\" by ann")]
+    [InlineData("azure", "ciFailed", "az", "--branch", """[{"id":77,"buildNumber":"20261224.1","sourceBranch":"refs/heads/main","sourceVersion":"0123456789","definition":{"name":"CI"},"_links":{"web":{"href":"https://dev.azure.com/r/77"}}}]""", "CI run 20261224.1 failed on refs/heads/main")]
+    [InlineData("azure", "issueOpened", "az", "CONTAINS 'bug'", """[{"id":12,"fields":{"System.Title":"Slow page","System.CreatedBy":{"displayName":"Bo"}}}]""", "#12 \"Slow page\" by Bo")]
+    public async Task Forge_shortcuts_ask_that_forges_cli_and_read_its_output(string forge, string evt, string program, string filter, string output, string expected)
+    {
+        var extra = evt == "ciFailed" ? "    branch: main" : "    label: bug";
+        var bot      = _home.Bot("medic", $"triggers:\n  - event: {evt}\n    forge: {forge}\n{extra}");
+        var store    = _home.Store("medic");
+        var triggers = Triggers();
+        _ghOutput = """[{"id":1,"iid":1}]""";
+        await triggers.DueAsync(bot, store, CancellationToken.None);
+        _ghOutput = output;
+        var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Equal(program, _calls[^1].Program);
+        Assert.Contains(_calls[^1].Args, a => a.Contains(filter));
+        Assert.Contains(expected, due.Request.Message);
+    }
+
+    [Fact]
+    public async Task Work_wakes_its_station_for_each_ready_item_and_again_when_one_comes_back()
+    {
+        var bot   = _home.Bot("builder", "triggers:\n  - event: work");
+        var store = _home.Store("builder");
+        var items = new WorkItemStore(_home.Project, () => _now);
+        var first = items.Add("Add a flag", "builder", "person:sam");
+        items.Add("Elsewhere", "reviewer", "person:sam");
+        items.Add("Later", "builder", "person:sam", dependsOn: [first.Id]);
+        var triggers = Triggers();
+
+        var due = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Contains(first.Id, due.Request.Message);
+        Assert.DoesNotContain("Later", due.Request.Message);
+        triggers.Commit(store, [due]);
+        Assert.Empty(await triggers.DueAsync(bot, store, CancellationToken.None));
+
+        WorkFlow.Take(items, first.Id, "builder");
+        Assert.Empty(await triggers.DueAsync(bot, store, CancellationToken.None));
+        _now = _now.AddMinutes(1);
+        WorkFlow.Pass(items, first.Id, "bot:reviewer", "builder", "missing a test", mustOwn: false);
+        var back = Assert.Single(await triggers.DueAsync(bot, store, CancellationToken.None));
+        Assert.Contains("Add a flag", back.Request.Message);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
     public async Task Cron_first_check_records_then_fires_once_per_occurrence()
     {
         var bot      = _home.Bot("tidy", "timezone: UTC\ntriggers:\n  - cron: '0 9 * * *'\n    message: Morning");
