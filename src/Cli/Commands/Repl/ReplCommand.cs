@@ -344,7 +344,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         {
             // A host that names the model (fuseraft-web, per account) needs no config file: --model plus
             // FUSERAFT_API_KEY is a complete setup. Nothing here is saved unless --save asks.
-            userCfg = WithHostModel(userCfg, settings.Model, settings.Provider);
+            userCfg = WithHostModel(userCfg, settings.Model, settings.Provider, settings.Endpoint);
 
             // Running from VS Code. Prefer an API key explicitly injected by the
             // extension (FUSERAFT_API_KEY), then fall back to any legacy plaintext
@@ -387,7 +387,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             var reason = SetupReason.Describe(userCfg, UserConfigStore.ConfigPath, keyStore.IsAvailable ? keyStore.StoreName : null);
             if (jsonMode)
             {
-                ReplJsonBridge.Emit(new { type = "error", text = $"fuseraft is not configured. {reason} Use the fuseraft: Configure fuseraft command in VS Code." });
+                ReplJsonBridge.Emit(new { type = "error", text = $"fuseraft is not configured. {reason} {HostSetupHint}" });
                 return 1;
             }
             if (Console.IsInputRedirected || settings.Exec is not null)
@@ -438,7 +438,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         if (string.IsNullOrEmpty(modelId))
         {
             if (jsonMode)
-                ReplJsonBridge.Emit(new { type = "error", text = "No model specified and no supported API key found. Use the fuseraft: Configure fuseraft command in VS Code, or pass --model." });
+                ReplJsonBridge.Emit(new { type = "error", text = $"No model specified and no supported API key found. {HostSetupHint}" });
             else
             {
                 AnsiConsole.MarkupLine("[red]✗ No model specified and no supported API key found.[/]");
@@ -1439,15 +1439,23 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
     /// The config a host's --model completes: a new one when there's no config file, or the file's when it has settings
     /// but no model yet, as after <c>fuseraft settings set</c> or the VS Code settings panel on a fresh install.
     /// </summary>
-    internal static UserConfig? WithHostModel(UserConfig? userCfg, string? model, string? provider)
+    // The bridge has more than one host, so its setup errors name each one's way to fix them.
+    internal const string HostSetupHint =
+        "In VS Code, run the fuseraft: Configure fuseraft command; in fuseraft-web, give the chat's model profile its API key; or run fuseraft repl in a terminal to set one up.";
+
+    /// <summary>
+    /// The host's model as the config, when the config names none. Its endpoint comes too, so a server on this machine or
+    /// the local network counts as set up without a key, as it does when saved.
+    /// </summary>
+    internal static UserConfig? WithHostModel(UserConfig? userCfg, string? model, string? provider, string? endpoint = null)
     {
         if (string.IsNullOrWhiteSpace(model)) return userCfg;
-        if (userCfg is null)
-            return new UserConfig { ModelId = model.Trim(), Provider = provider?.Trim() ?? string.Empty };
+        userCfg ??= new UserConfig();
         if (string.IsNullOrWhiteSpace(userCfg.ModelId))
         {
             userCfg.ModelId = model.Trim();
             if (!string.IsNullOrWhiteSpace(provider)) userCfg.Provider = provider.Trim();
+            if (!string.IsNullOrWhiteSpace(endpoint)) userCfg.Endpoint = endpoint.Trim();
         }
         return userCfg;
     }

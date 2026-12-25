@@ -105,6 +105,24 @@ public sealed class ReplCommandTests
     }
 
     [Fact]
+    public void HostModel_OnALocalEndpoint_IsSetUpWithoutAKey()
+    {
+        var cfg = ReplCommand.WithHostModel(null, "qwen3", null, " http://127.0.0.1:8000/v1 ");
+
+        Assert.Equal("http://127.0.0.1:8000/v1", cfg!.Endpoint);
+        Assert.True(cfg.IsConfigured);
+        Assert.False(ReplCommand.WithHostModel(null, "grok-4.7", null, "https://api.x.ai/v1")!.IsConfigured);
+    }
+
+    [Fact]
+    public void HostModel_KeepsTheConfiguredEndpointWithItsModel()
+    {
+        var saved = new UserConfig { ModelId = "gpt-x", Endpoint = "https://api.openai.com/v1" };
+
+        Assert.Equal("https://api.openai.com/v1", ReplCommand.WithHostModel(saved, "qwen3", null, "http://127.0.0.1:8000/v1")!.Endpoint);
+    }
+
+    [Fact]
     public void HostModel_MakesAConfigWhenThereIsNone_AndNothingWithoutAModel()
     {
         Assert.Equal("claude-x", ReplCommand.WithHostModel(null, "claude-x", null)!.ModelId);
