@@ -694,6 +694,10 @@ An attached client is a human front door. A task it dispatches routes approval p
 
 ---
 
+## Supported versions
+
+Security fixes go into the latest 1.x release, as patch releases, and aren't backported: upgrade with `fuseraft update`. A critical problem gets a fix within 14 days of being confirmed, a high one within 30 days. Any 1.x release can be upgraded to the latest one: team files are [frozen at format version 1](configuration.md#stability), and a release that ever needs a manual step says so at the top of its release notes. [SECURITY.md](https://github.com/fuseraft/fuseraft-cli/blob/main/.github/SECURITY.md#supported-versions) has the full policy and how to report a vulnerability.
+
 ## Security notes
 
 - The path sandbox and ring system are enforced at the agent middleware layer, not at the OS level. A compromised plugin bypass (e.g. a malicious MCP server) could potentially circumvent them.

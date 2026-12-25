@@ -2,20 +2,21 @@
 
 ## Supported versions
 
+fuseraft ships often, and any 1.x release can be upgraded to the latest one, so only the latest release gets fixes:
+
 | Version | Security fixes |
 |---------|---------------|
-| Latest release | ✅ Yes |
-| Older releases | ❌ No: please upgrade |
+| Latest 1.x release | ✅ Yes |
+| Older 1.x releases | ❌ No: upgrade to the latest |
+| The last 1.x release, once 2.0 ships | ✅ For 6 months after 2.0 |
 
-Security fixes ship as a new patch release (for example 1.55.1 → 1.55.2). They aren't backported to older minor versions, so upgrade with `fuseraft update` or the install script to get them. The [fuseraft-web](https://github.com/fuseraft/fuseraft-web) container image bundles a CLI version, so a CLI security fix is followed by a web patch release that bundles it.
+- **Fixes ship as patch releases** (for example 1.55.1 → 1.55.2) and aren't backported. Upgrade with `fuseraft update` or the install script.
+- **Upgrading within 1.x is safe.** Team file format version 1 is [frozen](../docs/configuration.md#stability), and a 1.x release reads the settings, sessions and bot state that earlier 1.x releases wrote. A release that ever needs a manual step says so at the top of its release notes.
+- **Bundled code counts.** A known vulnerability in the bundled .NET runtime or a dependency that's exploitable through fuseraft is a security issue, fixed on the same timeline. CI checks the bundled runtime on every build.
+- **The web follows.** The [fuseraft-web](https://github.com/fuseraft/fuseraft-web) image bundles a CLI version, so a CLI security fix is followed by a web patch release that bundles it, within the same target.
+- **Platforms:** the ones each release builds for: Linux x64 and arm64, macOS x64 and arm64, and Windows x64.
 
 Every release ships `SHA256SUMS`, its Sigstore signature and an SBOM. [Getting started](../docs/getting-started.md) shows how to verify a download.
-
----------|---------------|
-| `main` (latest) | ✅ Yes |
-| Older tags | ❌ No — please upgrade |
-
-fuseraft CLI is early-stage software. Only the latest commit on `main` and the most recent published release receive security fixes.
 
 ---
 
@@ -50,10 +51,12 @@ PGP encryption is not required but appreciated for highly sensitive reports.
 |-----------|--------|
 | Acknowledgement | Within 5 business days |
 | Initial assessment | Within 10 business days |
-| Fix or mitigation | Within 90 days for critical; 180 days for lower severity |
+| Fix released: critical | Within 14 days of confirming it |
+| Fix released: high | Within 30 days |
+| Fix released: medium or low | Within 90 days |
 | Public disclosure | After a fix is released (coordinated with reporter) |
 
-If a fix will take longer than the target, we will communicate the delay and provide a mitigation or workaround if one is available.
+Severity follows [CVSS v3.1](https://www.first.org/cvss/v3-1/) ratings. If a fix will take longer than the target, we will say so and provide a mitigation or workaround if one is available.
 
 ---
 
