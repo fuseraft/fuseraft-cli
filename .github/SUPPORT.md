@@ -6,13 +6,17 @@ The best first stop for any question:
 
 | Doc | What it covers |
 |-----|----------------|
-| [Getting started](../docs/getting-started.md) | Installation, first run, basic config |
-| [Configuration](../docs/configuration.md) | Full config schema reference |
-| [Strategies](../docs/strategies.md) | Routing and selection strategies |
-| [Validators](../docs/validators.md) | Routing validators and how to use them |
-| [Plugins](../docs/plugins.md) | Built-in tools available to agents |
-| [Examples](../docs/examples.md) | Runnable config examples |
+| [Getting started](../docs/getting-started.md) | Installing, verifying a release, first run |
+| [REPL](../docs/repl.md) | The interactive chat and its commands |
+| [Configuration](../docs/configuration.md) | Team files: agents, flow, gates, limits |
+| [Bots](../docs/bots.md) | Bots, triggers, work items and the software factory |
+| [Serve](../docs/serve.md) | Running fuseraft as a daemon for the web and other clients |
+| [Security](../docs/security.md) | Sandboxing, approvals, secrets and key storage |
+| [Governance](../docs/governance.md) | Runtime safety controls that work whatever the agent is told |
+| [CLI reference](../docs/cli-reference.md) | Every command and flag |
 | [Design](../docs/design.md) | Architecture and design decisions |
+
+The browser interface, multi-user server and container image are [fuseraft-web](https://github.com/fuseraft/fuseraft-web), with docs at [fuseraft.ai/fuseraft-web](https://fuseraft.ai/fuseraft-web/).
 
 Runnable example configs are in [`config/examples/`](../config/examples/).
 
@@ -28,7 +32,7 @@ Before opening an issue:
 
 **Do not file a public issue for security vulnerabilities.**
 
-Report them privately via [GitHub Security Advisories](https://github.com/fuseraft/fuseraft-cli/security/advisories/new) or by emailing **scstauf@gmail.com**. See [`SECURITY.md`](SECURITY.md) for the full policy and response timeline.
+Report them privately via [GitHub Security Advisories](https://github.com/fuseraft/fuseraft-cli/security/advisories/new) or by emailing **scstauf@gmail.com**. See [`SECURITY.md`](SECURITY.md) for the full policy, the supported versions and the response timeline.
 
 ## Contributing
 
