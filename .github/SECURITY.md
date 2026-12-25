@@ -4,6 +4,14 @@
 
 | Version | Security fixes |
 |---------|---------------|
+| Latest release | ✅ Yes |
+| Older releases | ❌ No: please upgrade |
+
+Security fixes ship as a new patch release (for example 1.55.1 → 1.55.2). They aren't backported to older minor versions, so upgrade with `fuseraft update` or the install script to get them. The [fuseraft-web](https://github.com/fuseraft/fuseraft-web) container image bundles a CLI version, so a CLI security fix is followed by a web patch release that bundles it.
+
+Every release ships `SHA256SUMS`, its Sigstore signature and an SBOM. [Getting started](../docs/getting-started.md) shows how to verify a download.
+
+---------|---------------|
 | `main` (latest) | ✅ Yes |
 | Older tags | ❌ No — please upgrade |
 
