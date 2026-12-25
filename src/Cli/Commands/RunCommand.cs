@@ -284,24 +284,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
 
         if (!settings.NoBanner && !jsonMode)
         {
-            var skills      = DiscoverSkills();
-            var pluginNames = config.Agents
-                .SelectMany(a => a.Plugins)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var modelIds = config.Agents
-                .Select(a => a.Model.ModelId)
-                .Where(m => !string.IsNullOrWhiteSpace(m))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-            var modelDisplay = modelIds.Count > 0 ? string.Join(", ", modelIds) : "unknown";
-            MessageRenderer.RenderReplHeader(
-                modelDisplay,
-                Directory.GetCurrentDirectory(),
-                pluginNames,
-                pendingSessionId,
-                memoryCount: 0,
-                skillCount:  skills.Count);
+            RunRenderer.RenderHeader(config, pendingSessionId, Directory.GetCurrentDirectory(), resumed: checkpoint is not null);
         }
 
         // Validate API keys early so a bad/missing key surfaces before the session starts.
@@ -416,7 +399,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             task = sb.ToString();
         }
 
-        MessageRenderer.RenderTask(task);
+        RunRenderer.RenderTask(task);
 
         // Scan task input for prompt injection on new sessions only (not resumes).
         if (checkpoint is null && governanceKernel.InjectionDetector is { } detector)
@@ -608,6 +591,11 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
                 ReplJsonBridge.Emit(new { type = "tool_calling", agent, tool, argsSummary });
             orchestrator.TokenBudgetWarning += (agent, inputTokens, warnThreshold) =>
                 ReplJsonBridge.Emit(new { type = "token_budget_warning", agent, inputTokens, warnThreshold });
+            orchestrator.Routed += n => ReplJsonBridge.Emit(new
+            {
+                type = "route", from = n.From, to = n.To, gates = n.Gates, passed = n.Passed,
+                failedGate = n.FailedGate, error = n.Error, attempt = n.Attempt, threshold = n.Threshold,
+            });
             // Per model call, so a host can hold the run to a token budget inside one long turn (bot wakes do).
             adaptiveTrimTracker.ModelCallCompleted += (agent, usage) => ReplJsonBridge.Emit(new
             {
@@ -697,15 +685,22 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         // Context window visualization — render after the run so all snapshot data is flushed.
         var ctxVizPath    = fuseraft.Core.FuseraftPaths.ExpandSessionId(fuseraft.Core.FuseraftPaths.LocalCtxViz, checkpoint.SessionId);
         var ctxEventsPath = Path.Combine(Path.GetDirectoryName(ctxSnapshotsPath)!, "events.jsonl");
-        if (await fuseraft.Cli.Display.ContextWindowRenderer.RenderAsync(ctxSnapshotsPath, ctxVizPath, checkpoint.SessionId, ctxEventsPath))
-            AnsiConsole.MarkupLine($"[dim]Context viz → {Markup.Escape(ctxVizPath)}[/]");
+        var ctxViz = await fuseraft.Cli.Display.ContextWindowRenderer.RenderAsync(ctxSnapshotsPath, ctxVizPath, checkpoint.SessionId, ctxEventsPath);
 
-        // Summary
-        MessageRenderer.RenderSummary(result.Messages, result.Succeeded, result.Elapsed, result.ErrorMessage);
+        RunRenderer.RenderSummary(new RunSummary(result.Messages, result.Succeeded, result.Elapsed, result.ErrorMessage, checkpoint.SessionId)
+        {
+            FinishedBy     = orchestrator.FinishedBy,
+            ConfigArg      = settings.ConfigPath,
+            ContextView    = ctxViz ? ctxVizPath : null,
+            GateFailures   = runner.GateFailures,
+            DuplicateReads = sessionMetrics.DuplicateReads,
+            PatchFailures  = sessionMetrics.PatchFailures,
+            Compactions    = sessionMetrics.Compactions,
+        });
 
-        // SLO compliance summary (only shown when validators were actually exercised).
+        // SLO compliance: with --verbose, since one run's corrected gate failures aren't a budget burning down.
         var complianceTracker = governanceKernel.SloEngine.Get("policy-compliance");
-        if (complianceTracker?.EventCount > 0)
+        if (settings.Verbose && complianceTracker?.EventCount > 0)
         {
             var sli        = complianceTracker.CurrentSli();
             var budget     = complianceTracker.RemainingBudget();
@@ -962,7 +957,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         if (File.Exists(configPath))
         {
             try { checkpointConfig = OrchestratorConfigLoader.LoadConfig(configPath).Checkpoint; }
-            catch (Exception ex) { loggerFactory.CreateLogger<RunCommand>().LogWarning(ex, "[BuildActiveStore] {Message}", ex.Message); }
+            catch (Exception ex) { loggerFactory.CreateLogger<RunCommand>().LogDebug(ex, "[BuildActiveStore] {Message}", ex.Message); }
         }
 
         if (checkpointConfig?.Mode?.Equals("memory", StringComparison.OrdinalIgnoreCase) == true)
@@ -1148,34 +1143,6 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
     /// Returns the resolved absolute working directory for the session, or null to keep the CWD.
     /// Priority: --work-dir flag > Security.FileSystemSandboxPath in config > CWD (null = no change).
     /// </summary>
-    private static IReadOnlyList<string> DiscoverSkills()
-    {
-        // Same order as BuildSkillsProvider: project-native → project cross-client →
-        // user-native → user cross-client.
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var dirs = new[]
-        {
-            Path.Combine(Directory.GetCurrentDirectory(), ".fuseraft", "skills"),
-            Path.Combine(Directory.GetCurrentDirectory(), ".agents",   "skills"),
-            FuseraftPaths.GlobalSkills,
-            Path.Combine(home, ".agents",   "skills"),
-        };
-        var seen  = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var names = new List<string>();
-        foreach (var dir in dirs)
-        {
-            if (!Directory.Exists(dir)) continue;
-            foreach (var skillDir in Directory.EnumerateDirectories(dir))
-            {
-                if (!File.Exists(Path.Combine(skillDir, "SKILL.md"))) continue;
-                var name = Path.GetFileName(skillDir);
-                if (seen.Add(name))
-                    names.Add(name);
-            }
-        }
-        return names;
-    }
-
     internal static string? ResolveWorkDir(string? flagValue, string absoluteConfigPath, ILogger? logger = null)
     {
         if (!string.IsNullOrWhiteSpace(flagValue))
@@ -1190,7 +1157,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
                 if (!string.IsNullOrWhiteSpace(sandboxPath))
                     return FuseraftPaths.ExpandPath(sandboxPath);
             }
-            catch (Exception ex) { logger?.LogWarning(ex, "[ResolveWorkDir] {Message}", ex.Message); }
+            catch (Exception ex) { logger?.LogDebug(ex, "[ResolveWorkDir] {Message}", ex.Message); }
         }
 
         return null; // keep CWD

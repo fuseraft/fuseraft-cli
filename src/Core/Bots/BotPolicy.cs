@@ -35,9 +35,11 @@ public static class BotPolicy
     {
         if (Refusal(bot, request) is { } refused) return refused;
 
-        var asks = FirstCovering(bot.Ask, request);
-        if (asks is null && FirstAllowing(bot.Allow, request) is { } allowed) return new BotJudgement(BotVerdict.Allow, $"allow: {allowed}");
-        if (asks is null && FirstAllowing(state.Grants, request) is { } granted) return new BotJudgement(BotVerdict.Allow, $"approved always: {granted}");
+        var policy = OrgPolicy.Current();
+        var asks = FirstAsk(bot, request);
+        var anyShell = policy?.AllowAnyShell ?? true;
+        if (asks is null && FirstAllowing(bot.Allow, request, anyShell) is { } allowed) return new BotJudgement(BotVerdict.Allow, $"allow: {allowed}");
+        if (asks is null && FirstAllowing(state.Grants, request, anyShell) is { } granted) return new BotJudgement(BotVerdict.Allow, $"approved always: {granted}");
 
         var once = state.OnceGrants.FindIndex(g => g == request);
         if (once >= 0)
@@ -49,19 +51,28 @@ public static class BotPolicy
     }
 
     /// <summary>The built-in or deny rule that refuses the call, or null. Holds in chats too, with a person there.</summary>
-    public static BotJudgement? Refusal(BotDefinition bot, BotApprovalRequest request) =>
-        BuiltIn(request) is { } why ? new BotJudgement(BotVerdict.Refuse, why)
-        : FirstCovering(bot.Deny, request) is { } rule ? new BotJudgement(BotVerdict.Refuse, $"deny: {rule}")
-        : null;
+    public static BotJudgement? Refusal(BotDefinition bot, BotApprovalRequest request)
+    {
+        if (BuiltIn(request) is { } why) return new BotJudgement(BotVerdict.Refuse, why);
+        OrgPolicy? policy;
+        try { policy = OrgPolicy.Current(); }
+        catch (InvalidOperationException ex) { return new BotJudgement(BotVerdict.Refuse, ex.Message); }
+        if (policy is not null && FirstCovering(policy.Deny, request) is { } org) return new BotJudgement(BotVerdict.Refuse, $"organization policy deny: {org}");
+        return FirstCovering(bot.Deny, request) is { } rule ? new BotJudgement(BotVerdict.Refuse, $"deny: {rule}") : null;
+    }
 
     /// <summary>Whether an <c>ask</c> rule covers the call: such a call can only ever be approved once.</summary>
     public static bool Asks(BotDefinition bot, BotApprovalRequest request) => FirstAsk(bot, request) is not null;
 
-    /// <summary>The first ask rule that covers the call, as written in the file; it decides who approves.</summary>
-    public static string? FirstAsk(BotDefinition bot, BotApprovalRequest request) => FirstCovering(bot.Ask, request);
+    /// <summary>
+    /// The first ask rule that covers the call, the organization policy's before the bot's own, as written; it decides
+    /// who approves, so a bot can't hand a class of change the policy gave to named approvers to anyone.
+    /// </summary>
+    public static string? FirstAsk(BotDefinition bot, BotApprovalRequest request) =>
+        (OrgPolicy.Current() is { } policy ? FirstCovering(policy.Ask, request) : null) ?? FirstCovering(bot.Ask, request);
 
-    private static string? FirstAllowing(IEnumerable<string> rules, BotApprovalRequest request) =>
-        rules.FirstOrDefault(r => BotApprovalRule.Parse(r) is { } rule && rule.Allows(request));
+    private static string? FirstAllowing(IEnumerable<string> rules, BotApprovalRequest request, bool anyShell = true) =>
+        rules.FirstOrDefault(r => BotApprovalRule.Parse(r) is { } rule && (anyShell || !rule.AnyShell) && rule.Allows(request));
 
     private static string? FirstCovering(IEnumerable<string> rules, BotApprovalRequest request) =>
         rules.FirstOrDefault(r => BotApprovalRule.Parse(r, paths: true) is { } rule && Covers(rule, request));

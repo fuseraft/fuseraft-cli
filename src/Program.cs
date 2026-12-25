@@ -621,6 +621,37 @@ app.Configure(cfg =>
             .WithExample(["crew", "lease", "off"]);
     });
 
+    cfg.AddCommand<fuseraft.Cli.Commands.Bot.PolicyCommand>("policy")
+        .WithDescription("Show the organization policy in force, and which of this project's team files break it.")
+        .WithExample(["policy"]);
+
+    cfg.AddBranch("work", branch =>
+    {
+        branch.SetDescription("The crew's work items: what each station has, what waits on a person, and what it cost.");
+        branch.SetDefaultCommand<fuseraft.Cli.Commands.Bot.WorkListCommand>();
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkListCommand>("list")
+            .WithDescription("List open work items, those waiting on a person first.")
+            .WithExample(["work", "list", "--state", "waitingOnPerson"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkShowCommand>("show")
+            .WithDescription("Show one item in full, with its history.")
+            .WithExample(["work", "show", "w1a2b3c"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkAddCommand>("add")
+            .WithDescription("Queue work at a station (a bot of the crew).")
+            .WithExample(["work", "add", "Add a --verbose flag", "--station", "builder", "--detail", "fuseraft --verbose prints debug logs"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkResolveCommand>("resolve")
+            .WithDescription("Answer an item waiting on a person, and queue it again.")
+            .WithExample(["work", "resolve", "w1a2b3c", "Use the staging database"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkPassCommand>("pass")
+            .WithDescription("Move an open item to another station's queue.")
+            .WithExample(["work", "pass", "w1a2b3c", "reviewer", "--note", "Check the migration"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkCancelCommand>("cancel")
+            .WithDescription("Stop an open item.")
+            .WithExample(["work", "cancel", "w1a2b3c", "--note", "Duplicate of w9f8e7d"]);
+        branch.AddCommand<fuseraft.Cli.Commands.Bot.WorkRetryCommand>("retry")
+            .WithDescription("Queue a failed or cancelled item again.")
+            .WithExample(["work", "retry", "w1a2b3c"]);
+    });
+
     cfg.AddCommand<ServeCommand>("serve")
         .WithDescription("Keep a team running in the background, taking tasks from you (fuseraft attach) or from other agents (MCP).")
         .WithExample(["serve"])

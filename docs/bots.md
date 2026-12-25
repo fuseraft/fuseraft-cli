@@ -68,8 +68,9 @@ Ask a person (bot_ask_person) before anything you can't undo.
 | `approvals.ask` | no | Calls a person approves every time, even where `allow` covers them. See [Asking every time, and refusing](#asking-every-time-and-refusing). |
 | `approvals.deny` | no | Calls refused outright: nobody is asked and no answer allows them. |
 | `approvals.approvers` | no | Who may approve each `ask` rule, for a shared crew host to enforce. See [Who approves](#who-approves). |
-| `budget` | no | `maxWakesPerDay` (default 24), `maxTokensPerDay` (default 30,000,000), and per wake `maxMinutes` (default 30), `maxTokens` (default 6,000,000) and `maxAudits` (default 5). With `teams`, `maxTeamMinutes` (default 120) limits each team run (added in v1.53.0). Tokens count input, cached input included, and output. `maxTokensPerDay` can't be less than `maxTokens`; when only `maxTokens` is raised above the default day, the day is raised to match. Underscores are allowed (`6_000_000`). |
+| `budget` | no | `maxWakesPerDay` (default 24), `maxTokensPerDay` (default 30,000,000), and per wake `maxMinutes` (default 30), `maxTokens` (default 6,000,000) and `maxAudits` (default 5). With `teams`, `maxTeamMinutes` (default 120) limits each team run (added in v1.53.0). `maxItemMinutes` (default 120) is how long a [work item](#work-items) may sit with the bot unchanged before it's nudged, and `maxParallel` (default 1, at most 8) runs that many wakes side by side, one per work item (see [Parallel work](#parallel-work)). Both were added in v1.55.0. Tokens count input, cached input included, and output. `maxTokensPerDay` can't be less than `maxTokens`; when only `maxTokens` is raised above the default day, the day is raised to match. Underscores are allowed (`6_000_000`). |
 | `teams` | no | Team files it may run with `bot_run_team`, as paths from the project root: `teams: [.fuseraft/config/swe.yaml]`. Each is named by its file name. See [Running a team](#running-a-team). Added in v1.53.0. |
+| `escalate` | no | The user name or crew role a stuck [work item](#work-items) of this bot's goes to. Default: anyone. Added in v1.55.0. |
 | `workspace` | no | `shared` (default): the bot works in the checkout. `worktree`: it gets its own git worktree on branch `bots/<name>`. See [Workspaces](#workspaces). |
 | `timezone` | no | The time zone its cron triggers and day budget use. An IANA name, or `UTC`. Default: the machine's. |
 
@@ -132,10 +133,43 @@ Enabling records a fingerprint of the bot's model, tools, approvals, triggers, w
 | `event: ciFailed` | A GitHub Actions run fails. `branch:` narrows it to one branch. The wake lists each new failed run with its workflow, commit, link and the `gh run view … --log-failed` command. |
 | `event: issueOpened` | An issue is opened. `label:` narrows it to issues with that label. The wake lists each new issue. |
 | `event: mail` | Another bot of the crew (or you, with `bot send`) sent it a message. |
+| `event: work` | A [work item](#work-items) is queued at its station and ready (every item it depends on is done). It wakes again for an item sent back to it. Added in v1.55.0. |
+| `event: poll` | `command:` lists items the bot hasn't seen. See [Polling any system](#polling-any-system). Added in v1.55.0. |
 
 Any trigger can carry a `message:` that's added to the wake.
 
-The event triggers use the [GitHub CLI](https://cli.github.com) in the project directory, so `gh` must be installed and signed in. A trigger's first check only records where things stand: adding a bot never wakes it for failures and issues that were already there.
+`ciFailed` and `issueOpened` read GitHub through the [GitHub CLI](https://cli.github.com) by default, so `gh` must be installed and signed in. `forge: gitlab` reads GitLab through [glab](https://gitlab.com/gitlab-org/cli) instead (failed pipelines with `--ref` for `branch:`, issues with `--label`), and `forge: azure` reads Azure DevOps through `az` with the azure-devops extension and its defaults set (`az devops configure --defaults organization=… project=…`): failed pipeline runs, and open work items, tagged `label:` when given. These were added in v1.55.0. The GitLab and Azure DevOps shortcuts are tested against those tools' documented JSON, not yet against live GitLab or Azure DevOps projects. For any other system, use a poll trigger.
+
+A trigger's first check only records where things stand: adding a bot never wakes it for failures and issues that were already there.
+
+### Polling any system
+
+A poll trigger runs a command in the project, through the shell, and wakes the bot for the items in its output it hasn't seen:
+
+```yaml
+triggers:
+  - event: poll
+    command: ./scripts/open-tickets.sh
+```
+
+The command prints a JSON array. Each item needs an `id` (any text, unique in the list) and a `title`, and may have a `url` and a `detail`:
+
+```json
+[{"id": "OPS-214", "title": "Login button does nothing", "url": "https://tickets.example.com/OPS-214"}]
+```
+
+So anything with an API or a CLI can feed a bot: Jira, Linear, ServiceNow, a database query, a shared mailbox. The first check records the ids it sees. After that, an id that wasn't in the last output wakes the bot. An item that drops out of the list and comes back is new again. The command is part of what you enable, like every other trigger field. A command that fails or prints something that isn't a JSON array is reported at the tick, and wakes nobody. Titles are flattened to one line and marked as written by someone else, as issue titles are.
+
+`queue: <bot>` on a `poll`, `ciFailed` or `issueOpened` trigger queues each new item as a [work item](#work-items) at that bot's station, instead of waking the bot the trigger belongs to. A bot that does nothing but feed the queue never spends a token:
+
+```yaml
+triggers:
+  - event: poll
+    command: ./scripts/open-tickets.sh
+    queue: builder
+```
+
+Each item is queued once: its source (`<bot>:<trigger>:<id>`) is remembered.
 
 **Something has to check the triggers.** fuseraft doesn't install a background service. Either leave `fuseraft bot tick --watch` running (in tmux, or as a systemd user service), or call `fuseraft bot tick` from cron:
 
@@ -311,14 +345,18 @@ budget:
   maxTeamMinutes: 90
 ```
 
+`fuseraft bot new builder ... --team .fuseraft/config/swe.yaml --team-minutes 90` writes both for a new bot (added in v1.55.0).
+
 The bot calls `bot_run_team` with the team's name (`swe`) and a task. The wake runs `fuseraft run --bridge` on the team file in the bot's workspace and waits for it to finish. The team run is held to the bot's limits:
 
 - **Approvals.** Every shell command, file write and other mutating tool call the team's agents make is answered by the bot's approvals, exactly as the bot's own calls are: `allow` lets it through, `ask` and anything not allowed are denied and go to the inbox, `deny` is refused. The team file's own `security` still applies on top, so the narrower of the two wins. A flow edge with `approve: true` is denied, since nobody is there to approve it.
 - **Tokens.** The team's tokens count against the wake's `maxTokens` and the day's `maxTokensPerDay`. The wake checks after each model call. A team run that reaches the budget is stopped, and so is the wake.
 - **Time.** A team run has its own limit, `maxTeamMinutes`. The wake's `maxMinutes` clock stops while a team runs, so the bot still has time to read the report.
-- **Evidence.** Each team run is logged with the wake: the team, the task, how it ended, its turns, tokens, denials, last message and session id (resumable with `fuseraft run --resume <id> -c <team file>`). Every event the run sent (turns, gate corrections, approvals and their answers, the result) is kept in `runs/<run>/team-<n>.jsonl` in the bot's state folder. `bot log --json` shows them as `teamRuns`.
+- **Evidence.** Each team run is logged with the wake: the team, the task, how it ended, its turns, tokens, denials, last message and session id (resumable with `fuseraft run --resume <id> -c <team file>`). The log is updated after each of the team's turns, so `bot log --json` shows a running team run's session, turn count, current agent and tokens (since 1.55.0). Every event the run sent (turns, gate corrections, approvals and their answers, the result) is kept in `runs/<run>/team-<n>.jsonl` in the bot's state folder. `bot log --json` shows them as `teamRuns`.
 
 The tool tells the bot how the team run ended, what was denied, and the team's last message.
+
+A team run that stops before it completes (it timed out, ran out of budget, was interrupted, or failed) keeps its checkpoint. The bot continues it with `bot_run_team`'s `resume`, the run's session id, instead of starting over, under the same approvals and budget (added in v1.55.0). Only a team run of the bot's own, of that team and not completed, can be resumed. To ask for it, message the bot or wake it with "Resume the swe run 9f3a…".
 
 A team file the bot runs is part of what you enable: it chooses models and can start MCP servers. Changing it, or one of the agent files it names, turns the bot off until you enable it again. The wake also checks this before each team run, so a team file changed during a wake (by the bot, say) doesn't run.
 
@@ -340,6 +378,54 @@ So a crew is a set of bots with distinct jobs that hand work to each other. For 
 A bot always has two more tools of its own: `bot_write_notes` (its memory) and `bot_ask_person` (a question in the inbox, without stopping its work).
 
 For a fixed pipeline that runs once per task with gates between agents, use a [team file](configuration.md) instead. Bots are for ongoing work with no end date.
+
+A crew whose build station runs a team is the start of a software factory: stations that take work in, build it with gates, repair CI and review requests, with people answering what matters. [Build a software factory](https://fuseraft.ai/fuseraft-web/guides/software-factory/) walks through four stations in fuseraft-web.
+
+---
+
+## Work items
+
+A crew carries work as items. Each item is at one bot's station, and moves from station to station until it's done:
+
+| State | |
+|-------|---|
+| `queued` | Waiting at its station. Ready once every item in its `dependsOn` is done. |
+| `claimed`, `building`, `inReview` | A bot is working on it: its owner. |
+| `waitingOnPerson` | In the exception queue: only a person can unblock it. |
+| `done`, `failed`, `cancelled` | Finished. Kept, with their history, for 30 days. |
+
+Every crew bot has the work tools (added in v1.55.0):
+
+| Tool | |
+|------|---|
+| `work_list` | The items at its station, or the crew's with `all`; one item in full with its id. |
+| `work_add` | Queue an item at a station, to break a request into items. `dependsOn` orders them. |
+| `work_take` | Take a ready item at its station before working on it, so no other wake does. |
+| `work_update` | Move its item to `building`, `inReview`, `done` or `failed`, with a note and its branch. |
+| `work_pass` | Hand its item to another station, or back to an earlier one with what needs fixing. |
+| `work_block` | Put an item in the exception queue, with what it waits on and, optionally, who should answer. |
+
+An `event: work` trigger wakes a bot when an item is ready at its station. People and tools reach the same items with [`fuseraft work`](cli-reference.md#fuseraft-work): `add`, `list`, `show`, `resolve` (answer an item waiting on a person and queue it again), `pass`, `cancel` and `retry`. In fuseraft-web the Work page is the console for them.
+
+Each item keeps its history (who moved it where, and why), its branch, the [gate reports](#gate-reports) of its team runs, how many times it was sent back to a station it had already been at (rework), and what it cost: each wake's tokens are shared between the items it changed.
+
+**Stuck items.** An item a bot has had for its `maxItemMinutes` with no change is nudged: the bot gets a message saying so (which wakes it, with an `event: mail` trigger). Unchanged for as long again, the item goes to the exception queue for the bot's `escalate` person. The tick does this on the machine that runs the crew.
+
+Items live in `~/.fuseraft/bots/<project>/items.json` and travel in the crew's lease, so the machine that takes the crew over carries on with them, and a machine standing by shows them.
+
+### Gate reports
+
+A team run started with `bot_run_team` writes what it proved to `.fuseraft/reports/<item>.json` in the bot's workspace (`<bot>-<run>-<n>.json` when it isn't for an item): every handoff its gates checked, those that blocked and were corrected, which agent ended the flow, and the gates on that last handoff. The bot is told to commit it with the change, so whoever reviews the branch or pull request sees which gates passed, whatever forge holds it. Pass `item` to `bot_run_team` to link the report to a work item. A resumed run adds to the report of the run it continues. Added in v1.55.0.
+
+### Parallel work
+
+A bot with `workspace: worktree`, an `event: work` trigger and `budget.maxParallel` above 1 works on that many items at once. Each ready item gets a wake of its own, in its own worktree on branch `bots/<name>-<item>`, holding a lock for that item (not `bots/<name>/<item>`: git can't have that next to the bot's own `bots/<name>`). A lane starts a conversation of its own rather than resuming the bot's, and its worktree is removed when the wake ends with nothing uncommitted; the branch stays. The bot's other triggers still wake it one at a time. Lanes share the bot's notes and budget: each lane is a wake against `maxWakesPerDay` and `maxTokensPerDay`. Added in v1.55.0.
+
+---
+
+## Organization policy
+
+Platform engineering can set a policy that every bot and team on a machine follows, and that a project can tighten but not loosen: deny rules, ask rules and their approvers on top of every bot's own, budget ceilings, and gates every team's handoff to `end` must check. See [Organization policy](governance.md#organization-policy). Added in v1.55.0.
 
 ---
 
@@ -385,7 +471,9 @@ The log is in the bot's state folder, which no rule lets the bot's file tools wr
 | Personal bot files | `~/.fuseraft/bots/<project>/.personal/<name>.md` |
 | Where the crew runs | `refs/fuseraft/crew/lease` on `origin`; this machine's last check in `~/.fuseraft/bots/<project>/crew.json` |
 | Notes, run log, audit log, inbox, mail, state | `~/.fuseraft/bots/<project>/<name>/`: `notes.md`, `runs.jsonl`, `audit.jsonl`, `inbox.json`, `mail/`, `state.json` |
-| Worktree | `~/.fuseraft/bots/<project>/<name>/worktree` on branch `bots/<name>` |
+| Worktree | `~/.fuseraft/bots/<project>/<name>/worktree` on branch `bots/<name>`; a parallel lane's in `lanes/<item>` on `bots/<name>-<item>` |
+| Work items | `~/.fuseraft/bots/<project>/items.json` |
+| Gate reports | `.fuseraft/reports/` in the bot's workspace, committed with its change |
 | Session | A normal REPL session (`fuseraft sessions --repl`), resumed by every wake |
 
 ---
@@ -412,5 +500,7 @@ The log is in the bot's state folder, which no rule lets the bot's file tools wr
 | `fuseraft crew` | Which machine runs the project's crew. |
 | `fuseraft crew take\|release` | Run the crew on this machine, or hand it off. |
 | `fuseraft crew lease on\|off` | Coordinate through the remote, or not, on this machine. |
+| `fuseraft work [list\|show\|add\|resolve\|pass\|cancel\|retry]` | The crew's work items. |
+| `fuseraft policy` | The organization policy in force, and the team files that break it. |
 
 The details are in the [CLI reference](cli-reference.md#fuseraft-bot). Each listing command has a `--json` form for tools (see [Wire Protocol](protocol.md#bot)).

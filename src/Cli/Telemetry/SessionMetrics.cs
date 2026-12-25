@@ -19,6 +19,10 @@ public sealed class SessionMetrics
     private int  _totalPatchFailures;
     private int  _totalDuplicateReads;
     private int  _totalCompactions;
+
+    public int DuplicateReads => _totalDuplicateReads;
+    public int PatchFailures  => _totalPatchFailures;
+    public int Compactions    => _totalCompactions;
     private string? _lastCompactionReason;
 
     /// <summary>
@@ -54,32 +58,12 @@ public sealed class SessionMetrics
         _lastCompactionReason = reason;
     }
 
-    /// <summary>
-    /// Prints the session summary table to the console and emits a <c>session_summary</c>
-    /// event via <paramref name="eventEmitter"/> when non-null.
-    /// </summary>
-    public async Task PrintSummaryAsync(EventEmitter? eventEmitter, string sessionId)
+    /// <summary>Emits a <c>session_summary</c> event; <c>fuseraft run</c> prints its own summary.</summary>
+    public async Task EmitSummaryAsync(EventEmitter? eventEmitter, string sessionId)
     {
         if (_totalTurns == 0) return;
 
-        var avgInput = _totalTurns > 0 ? _totalInputTokens / _totalTurns : 0;
-
-        AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine("[bold]Session Summary[/]");
-
-        var table = new Table().Border(TableBorder.Simple);
-        table.AddColumn("Metric");
-        table.AddColumn(new TableColumn("Value").RightAligned());
-
-        table.AddRow("Turns",              _totalTurns.ToString("N0"));
-        table.AddRow("Max turn tokens",    _maxTurnInputTokens.ToString("N0"));
-        table.AddRow("Avg turn tokens",    avgInput.ToString("N0"));
-        table.AddRow("Total tool calls",   _totalToolCalls.ToString("N0"));
-        table.AddRow("Duplicate reads",    _totalDuplicateReads.ToString("N0"));
-        table.AddRow("Patch failures",     _totalPatchFailures.ToString("N0"));
-        table.AddRow("Compactions",        _totalCompactions.ToString("N0"));
-
-        AnsiConsole.Write(table);
+        var avgInput = _totalInputTokens / _totalTurns;
 
         if (eventEmitter is not null)
             await eventEmitter.EmitAsync(EventTypes.SessionSummary,

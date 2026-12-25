@@ -26,9 +26,9 @@ fuseraft run [task] [options]
 | `-r, --resume [sessionId]` | — | Resume an incomplete session. Omit the ID to choose from a list. |
 | `--hitl` | off | Human-in-the-loop mode. Pauses after every agent turn; you can inject a message, press Enter to continue, or type `q` to quit. |
 | `-o, --output <path>` | — | Write the full session transcript to a Markdown file. |
-| `--verbose` | off | Enable debug logging, including token counts per turn. |
-| `--tools` | off | Show tool calls made by each agent inline in the turn panel. |
-| `--no-banner` | off | Skip the ASCII banner. Useful for CI or piped output. |
+| `--verbose` | off | Enable debug logging, and print the policy-compliance SLO after the run. |
+| `--tools` | off | List every tool call under each turn. Without it, a turn lists its first six and counts the rest. |
+| `--no-banner` | off | Skip the header (team, agents, models, limits, session). Useful for CI or piped output. |
 | `--ci` | off | CI mode. After the session ends, reads `.fuseraft/artifacts/test-report.json` and exits with code `2` if any criterion has `status: FAIL`. Exits `0` if the report is absent or all criteria pass. |
 | `--work-dir <path>` | — | Set the working directory for the session. Priority: flag > `security.fileSystemSandboxPath` in the config > current directory. |
 | `--context-file <path>` | — | Attach a file as context. Its content is appended to the task. PDF, DOCX, PPTX, and XLSX files are extracted to plain text automatically; other files are read as UTF-8. Repeatable — specify once per file. Ignored when resuming. |
@@ -62,7 +62,7 @@ fuseraft run --resume
 # Human-in-the-loop: review each turn before it continues
 fuseraft run --hitl "Refactor the payment module"
 
-# Show tool calls inline in the turn panel
+# List every tool call under each turn
 fuseraft run --tools "Refactor the auth module"
 fuseraft run --tools --hitl "Build a REST API in Go with JWT auth"
 
@@ -97,6 +97,40 @@ fuseraft run --snapshot -c my-team.yaml "Add integration tests"
 # Scripted invocation — stdout is one JSON summary line, everything else is on stderr
 fuseraft run -c pipeline.yaml -f task.md --json --ci --no-banner
 ```
+
+**What a run prints**
+
+A run prints a header, then each agent's turn as it ends, then the handoff the flow checked after it:
+
+```
+◆ Duo  fuseraft run v1.55.0
+  Writer · Reviewer
+  grok-4.7 · max 8 turns · session fc4c5511
+
+Task  Create hello.py that prints Hello, factory!
+
+● Writer  turn 1 · 11.1s · 14k tokens
+  I'll create hello.py and hand off to Reviewer.
+  ✓ write_file  hello.py
+  ↺ Reviewer blocked · back to Writer · attempt 1 of 3
+    ✗ No shell command matching 'python3 hello.py' in session log.
+
+● Writer  turn 2 · 12.6s · 29k tokens
+  ✓ shell_run  python3 hello.py
+  ↳ Reviewer  ✓ anyFileWritten  ✓ commandSucceeded python3 hello.py
+
+● Reviewer  turn 3 · 13.6s · 24k tokens
+  File is correct. Approving and finishing the run.
+  ✓ read_file  hello.py
+  ↳ end
+
+───
+✓ Complete · Reviewer ended the flow  37.4s · 3 turns · 67k tokens · 13 tool calls
+  Writer 2× 43k   Reviewer 1× 24k
+  1 gate failure corrected · 2 duplicate reads
+```
+
+`↳` is a handoff that went through, with the gates it passed. `↺` is one a gate stopped: the reason, and how many failures in a row are left before the run stops as stuck. A failed or stopped run ends with the command that resumes it.
 
 **Task input priority**
 
@@ -2169,6 +2203,8 @@ Writes `.fuseraft/bots/<name>.md`, checked before it's written, and enables it. 
 | `--cron <expr>` | — | Wake on this cron schedule, in local time. Repeatable. |
 | `--event <name>` | — | Wake on `ciFailed`, `issueOpened` or `mail`. Repeatable. |
 | `--allow <rule>` | — | Allow a tool call while nobody is watching: a tool or plugin name, `shell`, or `shell: <command prefix>`. Repeatable. |
+| `--team <path>` | — | A team file it may run with `bot_run_team`, as a path from the project root (`.fuseraft/config/swe.yaml`). Repeatable. See [Running a team](bots.md#running-a-team). Added in v1.55.0. |
+| `--team-minutes <n>` | 120 | Wall-clock minutes one team run may take (`budget.maxTeamMinutes`). Needs `--team`. Added in v1.55.0. |
 | `--worktree` | off | Give it its own git worktree on branch `bots/<name>`. |
 | `--by <name>` | your user on this machine | Who created it, for the audit log, when a program acts for a person. |
 | `--ask <rule>` | — | Have a person approve a call every time, even where `--allow` covers it: a tool, `shell: <command prefix>` or `path: <glob>`. Repeatable. |
@@ -2292,6 +2328,41 @@ fuseraft crew lease on|off
 | `take` | Run the crew here from now on. When another machine runs it, asks first; `--yes` doesn't. That machine stops waking shared bots at its next check. |
 | `release` | Hand the crew off: the lease lapses now, keeping where each bot's triggers stand, and the next machine that ticks takes it. |
 | `lease off` / `on` | Stop or start coordinating through the remote, on this machine only. With the lease off, this machine wakes the bots on its own whatever other machines do. |
+
+---
+
+## `fuseraft work`
+
+The crew's [work items](bots.md#work-items): what each station has, what waits on a person, and what finished work cost. Every command works on the project in the current directory. `--json` prints a [work item](protocol.md#work-items) (`list`: a list of them). `--by <name>` names who acted in the item's history, for a program that acts for a person. Added in v1.55.0.
+
+```
+fuseraft work [list] [--state <state>] [--station <bot>] [--all] [--json]
+fuseraft work show <item> [--json]
+fuseraft work add "<title>" --station <bot> [--detail <text>] [--after <item>]... [--source <text>] [--json]
+fuseraft work resolve <item> "<answer>" [--to <bot>] [--json]
+fuseraft work pass <item> <bot> [--note <text>] [--json]
+fuseraft work cancel <item> [--note <text>] [--json]
+fuseraft work retry <item> [--to <bot>] [--json]
+```
+
+| Command | |
+|---------|---|
+| `list` | Open items, those waiting on a person first. `--all` adds finished ones (kept 30 days); `--state` and `--station` narrow it. |
+| `show` | One item in full: detail, branch, gate reports, cost, and its history. |
+| `add` | Queue work at a station, a bot of the crew. It wakes that bot if it has an `event: work` trigger. `--after` makes it wait for another item; `--source` keeps the same source from being queued twice. |
+| `resolve` | Answer an item in the exception queue. It's queued again at its station, or at `--to`, with the answer in its history for the bot to read. |
+| `pass` | Move an open item to another station's queue. |
+| `cancel` / `retry` | Stop an open item; queue a failed or cancelled one again. |
+
+---
+
+## `fuseraft policy`
+
+Shows the [organization policy](governance.md#organization-policy) in force, from `FUSERAFT_POLICY`, `/etc/fuseraft/policy.yaml` or `%ProgramData%\fuseraft\policy.yaml`, and lists the team files in the project's `.fuseraft/config/` that break it. Exits `1` when one does, or when the policy doesn't load. `--json` prints a [Policy](protocol.md#policy). Added in v1.55.0.
+
+```
+fuseraft policy [--json]
+```
 
 ---
 

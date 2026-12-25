@@ -34,6 +34,12 @@ public sealed record WireBot(
     IReadOnlyDictionary<string, IReadOnlyList<string>> Approvers,
     IReadOnlyList<WireBotTeam> Teams)
 {
+    /// <summary><c>escalate</c>: who a stuck work item of this bot's goes to (since 1.55.0).</summary>
+    public string? Escalate { get; init; }
+
+    /// <summary>The work items whose lanes a parallel wake holds now (since 1.55.0).</summary>
+    public IReadOnlyList<string> Lanes { get; init; } = [];
+
     internal static string EnablementName(BotEnablement e) => e switch
     {
         BotEnablement.Enabled => "enabled",
@@ -49,12 +55,12 @@ public sealed record WireBot(
             bot.Name, bot.Description, bot.Goal, bot.Model, bot.Tools,
             [.. bot.Triggers.Select(t => new WireBotTrigger(
                 t.Cron is not null ? "cron" : "event", t.Cron, t.Event, t.Branch, t.Label, t.Message, t.Describe(),
-                BotTriggers.NextCron(bot, t, state.Triggers.GetValueOrDefault(t.Key), now)))],
+                BotTriggers.NextCron(bot, t, state.Triggers.GetValueOrDefault(t.Key), now)) { Command = t.Command, Forge = t.Forge, Queue = t.Queue })],
             [.. bot.Allow.Concat(state.Grants).Distinct(StringComparer.OrdinalIgnoreCase)],
             bot.Workspace == BotWorkspace.Worktree ? "worktree" : "shared",
             bot.TimeZone.Id,
             new WireBotBudget(bot.Budget.MaxWakesPerDay, bot.Budget.MaxAudits, bot.Budget.MaxMinutes, bot.Budget.MaxTokens, bot.Budget.MaxTokensPerDay,
-                bot.Budget.MaxTeamMinutes),
+                bot.Budget.MaxTeamMinutes) { MaxItemMinutes = bot.Budget.MaxItemMinutes, MaxParallel = bot.Budget.MaxParallel },
             state.Paused,
             store.WakeLockHolder(),
             state.Day == today ? state.WakesToday : 0,
@@ -72,14 +78,23 @@ public sealed record WireBot(
             bot.Deny,
             bot.Ask,
             bot.Approvers,
-            [.. bot.Teams.Select(t => new WireBotTeam(t.Name, t.Path))]);
+            [.. bot.Teams.Select(t => new WireBotTeam(t.Name, t.Path))]) { Escalate = bot.Escalate, Lanes = bot.Budget.MaxParallel > 1 ? store.BusyLanes() : [] };
     }
 }
 
 public sealed record WireBotTrigger(
-    string Kind, string? Cron, string? Event, string? Branch, string? Label, string? Message, string Description, DateTimeOffset? Next);
+    string Kind, string? Cron, string? Event, string? Branch, string? Label, string? Message, string Description, DateTimeOffset? Next)
+{
+    public string? Command { get; init; }
+    public string? Forge { get; init; }
+    public string? Queue { get; init; }
+}
 
-public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay, int MaxTeamMinutes);
+public sealed record WireBotBudget(int MaxWakesPerDay, int MaxAudits, int MaxMinutes, long MaxTokens, long MaxTokensPerDay, int MaxTeamMinutes)
+{
+    public int MaxItemMinutes { get; init; }
+    public int MaxParallel { get; init; } = 1;
+}
 
 /// <summary>A team file a bot may run (<c>teams:</c>).</summary>
 public sealed record WireBotTeam(string Name, string Path);

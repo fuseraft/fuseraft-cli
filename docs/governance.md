@@ -140,6 +140,44 @@ Policy files are optional. If no file exists, the kernel uses built-in defaults 
 
 ---
 
+## Organization policy
+
+The policy files above sit next to a project's config, so the project controls them. An **organization policy** is one a project doesn't hold: platform engineering puts it on each machine (or in the image a server runs), and every project there follows it. Bots and team files can tighten it, never loosen it. Added in v1.55.0.
+
+fuseraft reads it from `FUSERAFT_POLICY` when that's set, or else from `/etc/fuseraft/policy.yaml` (Linux and macOS) or `%ProgramData%\fuseraft\policy.yaml` (Windows):
+
+```yaml
+version: 1
+bots:
+  deny: ["shell: git push --force", "shell: terraform destroy", "path: .github/workflows/**"]
+  ask: ["shell: gh release"]
+  approvers:
+    "shell: gh release": [owner]
+  allowAnyShell: false
+  budget:
+    maxTokensPerDay: 50_000_000
+    maxParallel: 4
+teams:
+  endRequires: [commandSucceeded, reviewApproved]
+```
+
+| Field | What it does |
+|-------|--------------|
+| `bots.deny` | Calls refused for every bot, whatever its `allow` says. Rules are written as in a bot file. |
+| `bots.ask` | Calls a person approves every time, for every bot. They're checked before a bot's own ask rules. |
+| `bots.approvers` | Who may approve each `bots.ask` rule. It wins over a bot's own approvers for the same call, so a bot can't hand that class of change to anyone. |
+| `bots.allowAnyShell` | `false`: a bot's bare `shell` allow rule allows nothing, so shell commands are allowed only by prefix (`"shell: dotnet test"`). |
+| `bots.budget` | Ceilings: `maxWakesPerDay`, `maxMinutes`, `maxTokens`, `maxTokensPerDay`, `maxTeamMinutes`, `maxParallel`. A bot's own budget can be lower. Lowering a ceiling doesn't turn enabled bots off. |
+| `teams.endRequires` | Gates every handoff to `end` in every team file must check, by gate name. A team that leaves one out doesn't load. It can add more. |
+
+The file is read strictly: an unknown field or a rule that doesn't parse is an error. A policy that doesn't load stops what it governs. Bots don't wake, their calls are refused, and team files don't load, until it's fixed. They don't run without it.
+
+`fuseraft policy` shows the policy in force and lists the project's team files that break it (`--json` for tools). fuseraft-web shows it on the Work page.
+
+A person with administrator rights on a machine can change its policy. The policy keeps projects and the bots in them inside the line, not the machine's owner.
+
+---
+
 ## Relationship to the sandbox
 
 The governance rings extend the filesystem sandbox: the sandbox controls *which paths* an agent may access; the ring controls *what operations* the agent may perform within those paths. Both checks must pass for a tool call to proceed.

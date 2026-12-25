@@ -1,5 +1,6 @@
 using System.Text.Json;
 using fuseraft.Core;
+using fuseraft.Core.Bots;
 using fuseraft.Core.Models;
 using fuseraft.Core.Models.Agents;
 using fuseraft.Core.Models.Team;
@@ -193,6 +194,7 @@ public static class TeamCompiler
         var targets   = new List<(string Target, string At)>();
         var branchOnly = new HashSet<string>(StringComparer.Ordinal);
         var usesEnd   = false;
+        var endEdges  = new List<(string At, IReadOnlyList<string> Gates)>();
 
         foreach (var step in stepsEl.EnumerateObject())
         {
@@ -257,6 +259,7 @@ public static class TeamCompiler
                     throw new TeamConfigException($"{at}: onStuck '{stuck}' isn't an agent; name an agent or 'abort'.");
 
                 var isEnd  = !parallel && edge.To[0].Equals(EndState, StringComparison.OrdinalIgnoreCase);
+                if (isEnd) endEdges.Add((at, [.. edge.Requires.Select(r => GateLabel(r, team.Artifacts))]));
                 var signal = edge.Name ?? (parallel ? string.Join("+", edge.To) : isEnd ? EndState : edge.To[0]);
                 if (!signals.Add(signal))
                     throw new TeamConfigException($"{at}: '{step.Name}' already has an edge named '{signal}'; give one of them a name.");
@@ -332,6 +335,11 @@ public static class TeamCompiler
             throw new TeamConfigException($"flow.start: '{start}' has no entry under flow.steps.");
         if (!usesEnd)
             throw new TeamConfigException("flow.steps: no edge goes to 'end', so the run can only stop at limits.maxTurns. Add '- to: end' where the work is finished.");
+
+        OrgPolicy? policy;
+        try { policy = OrgPolicy.Current(); }
+        catch (InvalidOperationException ex) { throw new TeamConfigException(ex.Message); }
+        if (policy?.CheckTeam(endEdges) is { } breaks) throw new TeamConfigException(breaks);
 
         states[EndState] = new StateConfig { Agent = string.Empty, Terminal = true };
 

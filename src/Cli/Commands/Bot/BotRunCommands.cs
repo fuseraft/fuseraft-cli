@@ -151,6 +151,26 @@ public sealed class BotTickCommand : AsyncCommand<BotTickSettings>
     // With --watch, a bot waiting to be enabled is said once, not every interval.
     private static readonly HashSet<string> Reported = [];
 
+    /// <summary>Queues the items of triggers with <c>queue:</c> as work items at their station; what to print.</summary>
+    internal static IEnumerable<string> QueueWork(BotDefinition bot, IReadOnlyList<BotDue> queued, IReadOnlyList<BotDefinition> crew)
+    {
+        var store = new WorkItemStore(BotCli.ProjectRoot);
+        foreach (var d in queued)
+        {
+            if (crew.All(b => b.Name != d.Queue))
+            {
+                yield return $"[yellow]⚠ {Markup.Escape(bot.Name)}: {Markup.Escape(d.Request.Trigger)} queues at '{Markup.Escape(d.Queue!)}', which isn't an enabled bot of the crew. Nothing was queued; it's tried again at the next tick.[/]";
+                continue;
+            }
+            foreach (var item in d.Items)
+            {
+                var (title, detail) = d.Work.TryGetValue(item.Id, out var w) ? w : (item.Id, null);
+                var added = store.Add(title, d.Queue!, $"bot:{bot.Name}", detail, source: $"{bot.Name}:{d.Key}:{item.Id}");
+                yield return $"[dim]{DateTime.Now:HH:mm:ss} {Markup.Escape(bot.Name)} queued {Markup.Escape(added.Id)} at {Markup.Escape(d.Queue!)}: {Markup.Escape(added.Title)}[/]";
+            }
+        }
+    }
+
     internal static async Task<int> TickAsync(BotTickSettings settings, CancellationToken ct)
     {
         var load = BotDefinitionLoader.LoadAll(BotCli.ProjectRoot);
@@ -202,19 +222,29 @@ public sealed class BotTickCommand : AsyncCommand<BotTickSettings>
         if (status.Standing is CrewStanding.Mine or CrewStanding.Local)
             lock (Reported) Reported.RemoveWhere(r => r.StartsWith("theirs:", StringComparison.Ordinal) || r.StartsWith("unavailable:", StringComparison.Ordinal));
         var crewLeased = status.Standing == CrewStanding.Mine;
+        if (!settings.DryRun && status.Standing is CrewStanding.Mine or CrewStanding.Local)
+            foreach (var line in WorkWatch.Check(BotCli.ProjectRoot, crewBots, DateTimeOffset.UtcNow))
+                AnsiConsole.MarkupLine($"[cyan]{Markup.Escape(line)}[/]");
 
         await Task.WhenAll(enabled.Select(async bot =>
         {
-            var store = new BotStore(BotCli.ProjectRoot, bot.Name);
-            if (store.LoadState().Paused || store.WakeLockHolder() is not null) return;
+            var store    = new BotStore(BotCli.ProjectRoot, bot.Name);
+            var parallel = bot.Budget.MaxParallel > 1;
+            var mainBusy = store.WakeLockHolder() is not null;
+            if (store.LoadState().Paused || (mainBusy && !parallel)) return;
 
             var triggers = new BotTriggers(BotTriggers.DefaultRunner);
             var due      = await triggers.DueAsync(bot, store, ct, record: !settings.DryRun);
             foreach (var p in triggers.Problems) AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(p)}[/]");
+            if (parallel) due = Lanes(bot, store, due, mainBusy);
             if (due.Count == 0) return;
 
             if (settings.DryRun)
             {
+                foreach (var q in due.Where(d => d.Queue is not null))
+                    AnsiConsole.MarkupLine($"[dim]Would queue {q.Items.Count} item(s) from[/] [bold]{Markup.Escape(bot.Name)}[/] [dim]at {Markup.Escape(q.Queue!)}[/]");
+                due = [.. due.Where(d => d.Queue is null)];
+                if (due.Count == 0) return;
                 var would = BotTriggers.Merge(due);
                 AnsiConsole.MarkupLine($"[dim]Would wake[/] [bold]{Markup.Escape(bot.Name)}[/][dim]: {Markup.Escape(would.Trigger)}[/]");
                 if (would.Message is { Length: > 0 } message)
@@ -250,30 +280,85 @@ public sealed class BotTickCommand : AsyncCommand<BotTickSettings>
                 }
             }
 
-            var request = BotTriggers.Merge(due);
-            var waker = new BotWaker(BotWaker.DefaultLauncher(_ => { }))
+            if (due.Any(d => d.Queue is not null))
             {
-                ReplArgs = settings.ReplArgs(),
-                Progress = line => AnsiConsole.MarkupLine($"[dim]{DateTime.Now:HH:mm:ss} {Markup.Escape(line)}[/]"),
-            };
-            var run = await waker.WakeAsync(bot, store, request, ct,
-                () => BotWorktree.EnsureAsync(bot, store, BotTriggers.DefaultRunner, ct));
-            if (run is null)
-            {
-                AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(waker.Skipped ?? $"{bot.Name} didn't wake.")}[/]");
-                return;
+                var queued = due.Where(d => d.Queue is not null).ToList();
+                foreach (var line in QueueWork(bot, queued, crewBots)) AnsiConsole.MarkupLine(line);
+                triggers.Commit(store, queued.Where(d => crewBots.Any(b => b.Name == d.Queue)));
+                due = [.. due.Where(d => d.Queue is null)];
+                if (due.Count == 0)
+                {
+                    if (leased) await crew.EnsureAsync(crewBots, ct, refresh: true);
+                    return;
+                }
             }
-            // A wake whose REPL never started (no model configured, no worktree) hasn't seen what woke it: the trigger stays
-            // due for the next tick, which the day's wake budget still bounds.
-            if (run.SessionId is not null || run.Outcome != BotOutcomes.Failed) triggers.Commit(store, due);
-            else AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(bot.Name)} didn't start; its trigger is tried again at the next tick.[/]");
-            if (run.Outcome is BotOutcomes.Failed or BotOutcomes.TimedOut or BotOutcomes.OverBudget) Interlocked.Increment(ref failures);
+
+            // A parallel bot takes each work item in a lane of its own; its other triggers share one ordinary wake.
+            var work  = parallel ? due.FirstOrDefault(d => d.IsWork) : null;
+            var whole = work is null ? due : [.. due.Where(d => d != work)];
+            var wakes = new List<Task>();
+            if (whole.Count > 0) wakes.Add(WakeOnceAsync(whole, lane: null));
+            var lanes = work?.Items.Select(i => (Item: i, Task: WakeLaneAsync(work, i))).ToList() ?? [];
+            await Task.WhenAll(wakes.Concat(lanes.Select(l => (Task)l.Task)));
+            var started = lanes.Where(l => l.Task.Result).Select(l => l.Item.Id).ToHashSet();
+            if (work is not null && started.Count > 0 && work.Keep(i => started.Contains(i.Id)) is { } woke) triggers.Commit(store, [woke]);
+
+            async Task<bool> WakeLaneAsync(BotDue lane, BotDueItem item) =>
+                lane.Keep(i => i.Id == item.Id) is { } one && await WakeOnceAsync([one], BotDue.WorkItemOf(item));
+
+            async Task<bool> WakeOnceAsync(IReadOnlyList<BotDue> dues, string? lane)
+            {
+                var waker = new BotWaker(BotWaker.DefaultLauncher(_ => { }))
+                {
+                    ReplArgs = settings.ReplArgs(),
+                    Lane     = lane,
+                    Progress = line => AnsiConsole.MarkupLine($"[dim]{DateTime.Now:HH:mm:ss} {Markup.Escape(lane is null ? line : $"[{lane}] {line}")}[/]"),
+                };
+                var run = await waker.WakeAsync(bot, store, BotTriggers.Merge(dues), ct,
+                    () => BotWorktree.EnsureAsync(bot, store, BotTriggers.DefaultRunner, ct, lane));
+                if (run is null)
+                {
+                    AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(waker.Skipped ?? $"{bot.Name} didn't wake.")}[/]");
+                    return false;
+                }
+                if (run.Outcome is BotOutcomes.Failed or BotOutcomes.TimedOut or BotOutcomes.OverBudget) Interlocked.Increment(ref failures);
+                if (lane is not null && await BotWorktree.RemoveAsync(store, BotTriggers.DefaultRunner, ct, lane) is { } kept)
+                    AnsiConsole.MarkupLine($"[dim]{Markup.Escape(kept)}[/]");
+                // A wake whose REPL never started (no model configured, no worktree) hasn't seen what woke it: the trigger stays
+                // due for the next tick, which the day's wake budget still bounds.
+                var sawIt = run.SessionId is not null || run.Outcome != BotOutcomes.Failed;
+                if (!sawIt) AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(bot.Name)} didn't start; its trigger is tried again at the next tick.[/]");
+                else if (lane is null) triggers.Commit(store, dues);
+                return sawIt;
+            }
 
             // Where the triggers now stand goes into the lease, so a machine taking over starts from here.
             if (leased) await crew.EnsureAsync(crewBots, ct, refresh: true);
         }));
 
         return failures > 0 || unavailable ? 1 : 0;
+    }
+
+    /// <summary>
+    /// For a parallel bot: its work trigger narrowed to as many items as it has free lanes, skipping items a lane already
+    /// has, and its other triggers only when its one-at-a-time wake is free.
+    /// </summary>
+    internal static List<BotDue> Lanes(BotDefinition bot, BotStore store, IReadOnlyList<BotDue> due, bool mainBusy)
+    {
+        var busy = store.BusyLanes();
+        var free = Math.Max(0, bot.Budget.MaxParallel - busy.Count);
+        var kept = new List<BotDue>();
+        foreach (var d in due)
+        {
+            if (!d.IsWork)
+            {
+                if (!mainBusy) kept.Add(d);
+                continue;
+            }
+            var take = d.Items.Where(i => !busy.Contains(BotDue.WorkItemOf(i))).Take(free).Select(i => i.Id).ToHashSet();
+            if (take.Count > 0 && d.Keep(i => take.Contains(i.Id)) is { } narrowed) kept.Add(narrowed);
+        }
+        return kept;
     }
 
     private static void Once(string key, string markup)

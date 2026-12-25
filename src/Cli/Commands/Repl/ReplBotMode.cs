@@ -20,6 +20,9 @@ internal sealed class ReplBotMode
     /// <summary>Set by <c>bot wake</c>: the id of the run in progress, so the bot's inbox items name it.</summary>
     internal const string RunIdEnvVar = "FUSERAFT_BOT_RUN";
 
+    /// <summary>Set for a parallel wake: the work item its lane is for. Its conversation isn't the bot's to resume.</summary>
+    internal const string LaneEnvVar = "FUSERAFT_BOT_LANE";
+
     // A bot without `tools:` may read and search, run its subagents' read-only explorations and keep its notes.
     private static readonly HashSet<string> ReadOnlyExtras = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -62,36 +65,43 @@ internal sealed class ReplBotMode
     /// a bot with <c>teams:</c>, since the wake is what holds a team run to the bot's approvals and budget.
     /// </summary>
     public IEnumerable<(string Category, IReadOnlyList<AIFunction> Tools)> ToolCategories(
-        Func<string, string, CancellationToken, Task<string?>>? runTeam = null)
+        Func<string, string, string?, string?, CancellationToken, Task<string?>>? runTeam = null)
     {
         var runId = Environment.GetEnvironmentVariable(RunIdEnvVar);
         IReadOnlyList<AIFunction> bot = PluginRegistry.GetFunctionsFromObject(new BotPlugin(Store, () => runId));
         if (runTeam is not null && OffersTeams) bot = [.. bot, RunTeamTool(Bot, runTeam)];
         yield return ("Bot",  bot);
         yield return ("Crew", PluginRegistry.GetFunctionsFromObject(new CrewPlugin(ProjectRoot, Bot.Name)));
+        if (!Bot.Personal) yield return ("Work", PluginRegistry.GetFunctionsFromObject(new WorkPlugin(ProjectRoot, Bot.Name)));
     }
 
     /// <summary>Whether this session offers <c>bot_run_team</c>: a wake, of a bot with teams.</summary>
     public bool OffersTeams => Bot.Teams.Count > 0 && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(RunIdEnvVar));
 
-    internal static AIFunction RunTeamTool(BotDefinition bot, Func<string, string, CancellationToken, Task<string?>> runTeam) =>
+    internal static AIFunction RunTeamTool(BotDefinition bot, Func<string, string, string?, string?, CancellationToken, Task<string?>> runTeam) =>
         AIFunctionFactory.Create(
             async ([System.ComponentModel.Description("The team's name.")] string team,
                    [System.ComponentModel.Description("The task for the team: self-contained, since the team can't see your conversation. " +
-                                                      "Say what done looks like.")] string task,
-                   CancellationToken ct) =>
+                                                      "Say what done looks like. Optional when resuming.")] string task,
+                   [System.ComponentModel.Description("The session id of one of your team runs that didn't complete (timed out, over budget, interrupted or failed), " +
+                                                      "to continue it from its checkpoint instead of starting over. Leave empty for a new run.")] string? resume = null,
+                   [System.ComponentModel.Description("The work item the run is for, if any: its gate report is linked to the item.")] string? item = null,
+                   CancellationToken ct = default) =>
             {
                 if (bot.FindTeam(team) is null)
                     return $"[ERROR] No team named '{team}'. Your teams: {string.Join(", ", bot.Teams.Select(t => t.Name))}.";
-                if (string.IsNullOrWhiteSpace(task)) return "[ERROR] The task is empty.";
-                return await runTeam(team, task.Trim(), ct) ?? "[ERROR] The team run was stopped before it reported back.";
+                resume = string.IsNullOrWhiteSpace(resume) ? null : resume.Trim();
+                if (resume is null && string.IsNullOrWhiteSpace(task)) return "[ERROR] The task is empty.";
+                item = string.IsNullOrWhiteSpace(item) ? null : item.Trim();
+                return await runTeam(team, (task ?? "").Trim(), resume, item, ct) ?? "[ERROR] The team run was stopped before it reported back.";
             },
             new AIFunctionFactoryOptions
             {
                 Name        = "bot_run_team",
                 Description = $"Run one of your teams ({string.Join(", ", bot.Teams.Select(t => t.Name))}) on a task and wait for it to finish. " +
                               "The team works in your workspace under your approvals and budget, and its gates decide when it's done. " +
-                              "Returns how it ended, its last message, and what was denied.",
+                              "Returns how it ended, its last message, what was denied, and the gate report it wrote (.fuseraft/reports/), which you commit with the change. " +
+                              "Pass resume to continue an unfinished run, and item when the run is for a work item.",
             });
 
     /// <summary>
@@ -105,6 +115,7 @@ internal sealed class ReplBotMode
     {
         disabledCategories.Remove("Bot");
         disabledCategories.Remove("Crew");
+        disabledCategories.Remove("Work");
         if (Bot.AllTools) return;
 
         var allowed = Bot.Tools is null
@@ -115,7 +126,7 @@ internal sealed class ReplBotMode
 
         foreach (var (category, tools) in toolsByCategory)
         {
-            if (category is "Bot" or "Crew" or "Todo" or "Session") continue;
+            if (category is "Bot" or "Crew" or "Work" or "Todo" or "Session") continue;
             var keep = tools.Where(t => allowed.Contains(t.Name)).ToList();
             if (keep.Count == 0)
             {
@@ -164,6 +175,7 @@ internal sealed class ReplBotMode
             sb.Append("\nYou're part of a crew. Hand work that belongs to another bot to it with crew_send:\n");
             foreach (var other in crew) sb.Append($"- {other.Name}: {other.Description}\n");
         }
+        if (!Bot.Personal) sb.Append(WorkBlock(Bot.Name));
         sb.Append($"\n## Your instructions\n\n{Bot.Instructions.Trim()}\n");
         // Marked off: what follows this block in the system prompt isn't part of them, and a bot that can't tell
         // copies it into the notes it saves.
@@ -200,6 +212,27 @@ internal sealed class ReplBotMode
         return sb.Append('\n').ToString();
     }
 
+    /// <summary>How work items travel between stations, and the items at this bot's station now.</summary>
+    internal string WorkBlock(string self)
+    {
+        var items = new WorkItemStore(ProjectRoot).Load();
+        var sb = new StringBuilder("\nThe crew tracks work as items, each at one bot's station. When a wake is about an item: take it with work_take before you " +
+            "start, move it with work_update (building, inReview, done, failed) as it goes, hand it to the next station with work_pass, and when only a " +
+            "person can unblock it, put it in the exception queue with work_block and the reason. Break a request too big for one run into items with " +
+            "work_add (dependsOn orders them). Every item you touch carries a share of this wake's cost.\n");
+        if (Environment.GetEnvironmentVariable(LaneEnvVar) is { Length: > 0 } lane)
+            sb.Append($"This wake is one of several you run side by side, and it's for work item {lane} only, in a worktree of its own on branch " +
+                      $"bots/{self}-{lane}. Other wakes work on your other items: leave them alone. Your notes are shared with them, so " +
+                      "add to them with what this item taught you rather than rewriting what's there.\n");
+        var mine = items.Where(i => i.IsOpen && (i.Station == self || i.Owner == self)).Take(20).ToList();
+        if (mine.Count > 0)
+        {
+            sb.Append("Open items at your station:\n");
+            foreach (var i in mine) sb.Append("- ").Append(WorkFlow.Line(i)).Append('\n');
+        }
+        return sb.ToString();
+    }
+
     /// <summary>The teams a wake may run, and what holds them.</summary>
     internal static string TeamsBlock(BotDefinition bot)
     {
@@ -207,7 +240,7 @@ internal sealed class ReplBotMode
         sb.Append(string.Join(", ", bot.Teams.Select(t => t.Name))).Append(".\n");
         sb.Append("Give a team work that needs its flow (plan, build, test, review with gates) rather than doing it yourself. " +
                   "A team run is held to your approvals and your token budget, and has its own time limit " +
-                  $"({bot.Budget.MaxTeamMinutes} minutes). What it was denied is denied to you as well: note it, don't run the team again to get around it. " +
+                  $"({bot.Budget.MaxTeamMinutes} minutes). A run that stopped before it completed can be continued with resume (its session id) rather than started over. What it was denied is denied to you as well: note it, don't run the team again to get around it. " +
                   "Check what the team reports before you call the work done.\n\n");
         return sb.ToString();
     }
@@ -234,7 +267,10 @@ internal sealed class ReplBotMode
         };
     }
 
-    public void RecordSession(string sessionId) => Store.UpdateState(s => s.SessionId = sessionId);
+    public void RecordSession(string sessionId)
+    {
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(LaneEnvVar))) Store.UpdateState(s => s.SessionId = sessionId);
+    }
 
     /// <summary>
     /// A chat holds the bot's lock while it's open, so no wake runs on the same session. A wake's own REPL

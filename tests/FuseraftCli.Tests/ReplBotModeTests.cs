@@ -21,6 +21,7 @@ public sealed class ReplBotModeTests : IDisposable
         ["Todo"]       = [Tool("todo_write")],
         ["Bot"]        = [Tool("bot_write_notes")],
         ["Crew"]       = [Tool("crew_send")],
+        ["Work"]       = [Tool("work_take")],
     };
 
     private ReplBotMode Load(string name)
@@ -41,7 +42,7 @@ public sealed class ReplBotModeTests : IDisposable
         HashSet<string> offCats = ["Extended"], offTools = [];
         Load("tidy").ApplyTools(cats, offCats, offTools);
 
-        Assert.Equal(["bot_write_notes", "crew_send", "git_status", "read_file", "todo_write"], Active(cats, offCats, offTools).Order());
+        Assert.Equal(["bot_write_notes", "crew_send", "git_status", "read_file", "todo_write", "work_take"], Active(cats, offCats, offTools).Order());
     }
 
     [Fact]
@@ -52,7 +53,7 @@ public sealed class ReplBotModeTests : IDisposable
         HashSet<string> offCats = ["Extended"], offTools = [];
         Load("tidy").ApplyTools(cats, offCats, offTools);
 
-        Assert.Equal(["bot_write_notes", "crew_send", "delete_file", "todo_write", "write_file"], Active(cats, offCats, offTools).Order());
+        Assert.Equal(["bot_write_notes", "crew_send", "delete_file", "todo_write", "work_take", "write_file"], Active(cats, offCats, offTools).Order());
     }
 
     [Fact]
@@ -183,8 +184,8 @@ public sealed class ReplBotModeTests : IDisposable
     {
         TeamFile();
         _home.Bot("tidy", "teams: [.fuseraft/config/swe.yaml]");
-        var asked = new List<(string, string)>();
-        Func<string, string, CancellationToken, Task<string?>> host = (team, task, _) => { asked.Add((team, task)); return Task.FromResult<string?>("Team swe: complete"); };
+        var asked = new List<(string, string, string?)>();
+        Func<string, string, string?, string?, CancellationToken, Task<string?>> host = (team, task, resume, _, _) => { asked.Add((team, task, resume)); return Task.FromResult<string?>("Team swe: complete"); };
 
         Assert.DoesNotContain(Load("tidy").ToolCategories(host).First().Tools, t => t.Name == "bot_run_team");
         Assert.DoesNotContain("bot_run_team", Load("tidy").PromptBlock());
@@ -204,7 +205,12 @@ public sealed class ReplBotModeTests : IDisposable
 
             var ran = await tool.InvokeAsync(new AIFunctionArguments { ["team"] = "swe", ["task"] = "  Fix it  " });
             Assert.Contains("Team swe: complete", ran?.ToString());
-            Assert.Equal(("swe", "Fix it"), Assert.Single(asked));
+            Assert.Equal(("swe", "Fix it", (string?)null), Assert.Single(asked));
+
+            var empty = await tool.InvokeAsync(new AIFunctionArguments { ["team"] = "swe", ["task"] = " " });
+            Assert.Contains("The task is empty", empty?.ToString());
+            await tool.InvokeAsync(new AIFunctionArguments { ["team"] = "swe", ["task"] = "", ["resume"] = " team0001 " });
+            Assert.Equal(("swe", "", "team0001"), asked[^1]);
 
             _home.Bot("plain");
             Assert.DoesNotContain(Load("plain").ToolCategories(host).First().Tools, t => t.Name == "bot_run_team");

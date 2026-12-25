@@ -16,6 +16,8 @@ internal sealed class CrewLease
     public int TtlMinutes { get; set; } = 30;
     public bool Released { get; set; }
     public Dictionary<string, CrewLeaseBot> Bots { get; set; } = [];
+    /// <summary>The crew's work items, so whoever runs the crew next carries on with them; null from a fuseraft before 1.55.0.</summary>
+    public List<WorkItem>? Items { get; set; }
 
     public DateTimeOffset ExpiresAt => Released ? RenewedAt : RenewedAt.AddMinutes(TtlMinutes);
 }
@@ -157,6 +159,7 @@ internal sealed class BotCrew
                 if (lease is not null && lease.HolderId != HolderId && lease.ExpiresAt > now && !take)
                 {
                     Remember(lease, sha, now);
+                    MergeItems(lease);
                     return new CrewStatus(CrewStanding.Theirs, lease.Holder, lease.RenewedAt, lease.ExpiresAt);
                 }
 
@@ -337,9 +340,16 @@ internal sealed class BotCrew
         SaveLocal(local);
     }
 
+    // A machine standing by mirrors the crew's items, so `fuseraft work` there shows where the work stands.
+    private void MergeItems(CrewLease lease)
+    {
+        if (lease.Items is { Count: > 0 } items) new WorkItemStore(_root, _now).Merge(items);
+    }
+
     // Taking over: each bot's triggers start where the last machine had them, and a bot paused there stays paused.
     private void Import(CrewLease lease, IReadOnlyList<BotDefinition> bots)
     {
+        MergeItems(lease);
         foreach (var bot in bots)
         {
             if (!lease.Bots.TryGetValue(bot.Name, out var entry)) continue;
@@ -363,6 +373,10 @@ internal sealed class BotCrew
             // A bot that isn't enabled here keeps what the last machine recorded, for whoever runs it next.
             Bots       = previous?.Bots is { } kept ? new(kept) : [],
         };
+        var items = new WorkItemStore(_root, _now);
+        if (previous?.Items is { Count: > 0 } carried && previous.HolderId == HolderId) items.Merge(carried);
+        var forLease = items.ForLease();
+        lease.Items = forLease.Count > 0 ? forLease : previous?.Items;
         foreach (var bot in bots)
         {
             var state = new BotStore(_root, bot.Name).LoadState();
