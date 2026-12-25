@@ -181,28 +181,50 @@ internal sealed class BotTriggers(BotCommandRunner run, Func<DateTimeOffset>? cl
         }
     }
 
+    /// <summary>Times a ready item is offered, unchanged, before <see cref="WorkWatch"/> puts it in the exception queue.</summary>
+    internal const int MaxOffers = 3;
+
+    /// <summary>
+    /// How long after an offer every wake told about it must have ended: the bot's wake limit, and a minute's grace.
+    /// An item still queued and unchanged after that was dropped (the wake failed, was stopped, or passed it over).
+    /// </summary>
+    internal static TimeSpan OfferExpiry(BotDefinition bot) => TimeSpan.FromMinutes(Math.Max(1, bot.Budget.MaxMinutes) + 1);
+
+    /// <summary>One ready item a work trigger offered: the change it was offered at, how many times, and when last.</summary>
+    internal readonly record struct WorkOffer(long Version, int Count, long At);
+
     /// <summary>
     /// Ready items at the bot's station that it hasn't been woken for in their current form: the cursor keeps each offered
     /// item's id and last change, so an item sent back after a change wakes it again. Unlike an issue, an item queued before
-    /// the bot was added is work for it, so the first check wakes it too.
+    /// the bot was added is work for it, so the first check wakes it too. An item still queued and unchanged once every wake
+    /// told about it has ended is offered again, up to <see cref="MaxOffers"/> times.
     /// </summary>
-    private static (BotDue?, string?) ReadyWork(BotDefinition bot, BotStore store, BotTrigger trigger, BotTriggerState ts)
+    private (BotDue?, string?) ReadyWork(BotDefinition bot, BotStore store, BotTrigger trigger, BotTriggerState ts)
     {
+        var now     = _now();
         var items   = new WorkItemStore(store.ProjectRoot).Load();
         var ready   = WorkItemStore.Ready(items, bot.Name).ToList();
         var offered = ParseOffered(ts.Cursor);
         // What's no longer ready is forgotten, so the cursor stays the size of the queue.
         var stillReady = offered.Where(kv => ready.Any(r => r.Id == kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
-        var fresh = ready.Where(r => !stillReady.TryGetValue(r.Id, out var at) || at != r.UpdatedAt.UtcTicks).ToList();
+        var expiry = OfferExpiry(bot).Ticks;
+        bool Due(WorkItem r) =>
+            !stillReady.TryGetValue(r.Id, out var o) || o.Version != r.UpdatedAt.UtcTicks
+            || (o.Count < MaxOffers && now.UtcTicks - o.At >= expiry);
+        var fresh = ready.Where(Due).ToList();
         if (fresh.Count == 0)
             return (null, stillReady.Count == offered.Count ? ts.Cursor : Offered(stillReady));
 
         static string IdOf(WorkItem r) => $"{r.Id}@{r.UpdatedAt.UtcTicks}";
         string CursorFor(IReadOnlyList<BotDueItem> told)
         {
-            var now = new Dictionary<string, long>(stillReady);
-            foreach (var r in fresh.Where(r => told.Any(t => t.Id == IdOf(r)))) now[r.Id] = r.UpdatedAt.UtcTicks;
-            return Offered(now);
+            var next = new Dictionary<string, WorkOffer>(stillReady);
+            foreach (var r in fresh.Where(r => told.Any(t => t.Id == IdOf(r))))
+            {
+                var again = stillReady.TryGetValue(r.Id, out var o) && o.Version == r.UpdatedAt.UtcTicks;
+                next[r.Id] = new WorkOffer(r.UpdatedAt.UtcTicks, again ? o.Count + 1 : 1, now.UtcTicks);
+            }
+            return Offered(next);
         }
         BotWakeRequest Message(IReadOnlyList<BotDueItem> told)
         {
@@ -216,14 +238,29 @@ internal sealed class BotTriggers(BotCommandRunner run, Func<DateTimeOffset>? cl
         return (new BotDue(Message(dueItems), trigger.Key, CursorFor(dueItems)) { Items = dueItems, Rebuild = Message, CursorFor = CursorFor }, ts.Cursor);
     }
 
-    private static Dictionary<string, long> ParseOffered(string? cursor)
+    /// <summary>A work trigger's cursor: each offered item's id and <see cref="WorkOffer"/>. Before v1.55.1 it held only the change.</summary>
+    internal static Dictionary<string, WorkOffer> ParseOffered(string? cursor)
     {
         if (string.IsNullOrEmpty(cursor) || !cursor.StartsWith('{')) return [];
-        try { return JsonSerializer.Deserialize<Dictionary<string, long>>(cursor) ?? []; }
+        try
+        {
+            var raw = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(cursor) ?? [];
+            var offers = new Dictionary<string, WorkOffer>();
+            foreach (var (id, v) in raw)
+            {
+                if (v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var version))
+                    offers[id] = new WorkOffer(version, 1, 0);
+                else if (v.ValueKind == JsonValueKind.Array && v.GetArrayLength() == 3
+                         && v[0].TryGetInt64(out var ver) && v[1].TryGetInt32(out var count) && v[2].TryGetInt64(out var at))
+                    offers[id] = new WorkOffer(ver, count, at);
+            }
+            return offers;
+        }
         catch (JsonException) { return []; }
     }
 
-    private static string Offered(Dictionary<string, long> offered) => JsonSerializer.Serialize(offered);
+    private static string Offered(Dictionary<string, WorkOffer> offered) =>
+        JsonSerializer.Serialize(offered.ToDictionary(kv => kv.Key, kv => new[] { kv.Value.Version, kv.Value.Count, kv.Value.At }));
 
     /// <summary>Items newer than the cursor (ids grow), described for the bot; the first check only sets the cursor.</summary>
     private static (BotDue?, string?) NewItems(BotTrigger trigger, BotTriggerState ts,

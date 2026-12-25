@@ -776,6 +776,8 @@ A team with no `telemetry` inherits the global default set with `fuseraft settin
 
 *Metrics:* `fuseraft.agent.turns`, `fuseraft.tokens.input`, `fuseraft.tokens.output`, `fuseraft.agent.duration_seconds`, `fuseraft.tool.calls`; per run `fuseraft.session.completed` and `fuseraft.session.duration_seconds`; and reliability counters `fuseraft.compaction.count`, `fuseraft.retry.attempts`, `fuseraft.retry.exhausted`, `fuseraft.circuit_breaker.opens`, `fuseraft.hitl.escalations`, `fuseraft.hitl.rejections`, `fuseraft.context_budget.warnings`, `fuseraft.context_budget.cutovers` and `fuseraft.session.max_turns_exceeded`.
 
+*Bot metrics* (added in v1.55.1): with the global `telemetry.otlpEndpoint` set, every [bot](bots.md) wake that ends is counted as `fuseraft.bot.wakes`, tagged `bot.name`, `bot.trigger` (`schedule`, `work`, `poll`, `mail`, `ciFailed`, `issueOpened` or `other`) and `outcome` (`complete`, `failed`, `timedOut`, `overBudget`, …), with `fuseraft.bot.wake.duration_seconds` and `fuseraft.bot.tokens` (by `direction`). Alert on wakes whose outcome isn't `complete` to see a crew that's stuck.
+
 Quick start: `docker run --rm -p 4317:4317 -p 16686:16686 jaegertracing/all-in-one`, then open `http://localhost:16686`.
 
 ### `checkpoint`

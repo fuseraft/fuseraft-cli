@@ -20,6 +20,17 @@ public sealed class BotStoreTests : IDisposable
     }
 
     [Fact]
+    public void Writing_state_records_the_project_path_beside_its_bots()
+    {
+        var store = _home.Store("tidy");
+        store.UpdateState(s => s.SessionId = "abc");
+
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(store.ProjectFilePath));
+        Assert.Equal(store.ProjectRoot, doc.RootElement.GetProperty("path").GetString());
+        Assert.Equal(Path.GetDirectoryName(store.Root), Path.GetDirectoryName(store.ProjectFilePath));
+    }
+
+    [Fact]
     public void Wake_budget_counts_per_day_and_resets()
     {
         var store  = _home.Store("tidy");

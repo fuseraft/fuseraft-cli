@@ -34,7 +34,7 @@ triggers:
   - cron: "0 9 * * 1-5"
     message: Check for flaky tests in last night's runs.
 approvals:
-  allow: [write_file, patch_file, git_add, git_commit, "shell: dotnet build", "shell: dotnet test", "shell: gh"]
+  allow: [write_file, patch_file, create_directory, git_add, git_commit, "shell: dotnet build", "shell: dotnet test", "shell: gh"]
   ask: ["shell: gh pr merge"]
   deny: ["path: .github/workflows/**"]
 budget:
@@ -411,6 +411,8 @@ Each item keeps its history (who moved it where, and why), its branch, the [gate
 
 **Stuck items.** An item a bot has had for its `maxItemMinutes` with no change is nudged: the bot gets a message saying so (which wakes it, with an `event: mail` trigger). Unchanged for as long again, the item goes to the exception queue for the bot's `escalate` person. The tick does this on the machine that runs the crew.
 
+**Dropped items.** An item still queued at a station, unchanged, after the wake told about it has ended (it failed, was stopped at `maxMinutes`, or passed the item over) is offered again on the next tick. After three offers it goes to the exception queue for the bot's `escalate` person, saying how many wakes dropped it, so nothing waits unseen. Added in v1.55.1.
+
 Items live in `~/.fuseraft/bots/<project>/items.json` and travel in the crew's lease, so the machine that takes the crew over carries on with them, and a machine standing by shows them.
 
 ### Gate reports
@@ -471,6 +473,7 @@ The log is in the bot's state folder, which no rule lets the bot's file tools wr
 | Personal bot files | `~/.fuseraft/bots/<project>/.personal/<name>.md` |
 | Where the crew runs | `refs/fuseraft/crew/lease` on `origin`; this machine's last check in `~/.fuseraft/bots/<project>/crew.json` |
 | Notes, run log, audit log, inbox, mail, state | `~/.fuseraft/bots/<project>/<name>/`: `notes.md`, `runs.jsonl`, `audit.jsonl`, `inbox.json`, `mail/`, `state.json` |
+| Which project a bot folder is for | `~/.fuseraft/bots/<project>/project.json`: the project's path, for tools that list bots by project. Added in v1.55.1 |
 | Worktree | `~/.fuseraft/bots/<project>/<name>/worktree` on branch `bots/<name>`; a parallel lane's in `lanes/<item>` on `bots/<name>-<item>` |
 | Work items | `~/.fuseraft/bots/<project>/items.json` |
 | Gate reports | `.fuseraft/reports/` in the bot's workspace, committed with its change |

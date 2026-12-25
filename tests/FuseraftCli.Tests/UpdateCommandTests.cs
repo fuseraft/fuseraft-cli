@@ -152,4 +152,17 @@ public sealed class UpdateCommandTests : IDisposable
         new UpdateCommand.DownloadProgressLine(tiny.Add).Report(3, 3);
         Assert.Equal(["33%", "66%"], tiny);
     }
+
+    [Fact]
+    public void An_archive_matching_its_listed_checksum_passes_and_any_other_is_refused()
+    {
+        var data = "fuseraft"u8.ToArray();
+        var sum  = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data));
+        var sums = $"{new string('0', 64)}  fuseraft-1.0.0-linux-arm64.tar.gz\n{sum}  fuseraft-1.0.0-linux-x64.tar.gz\n";
+
+        Assert.Null(UpdateCommand.ChecksumProblem(data, sums, "fuseraft-1.0.0-linux-x64.tar.gz"));
+        Assert.Null(UpdateCommand.ChecksumProblem(data, sums.Replace("  fuseraft-1.0.0-linux-x64", " *fuseraft-1.0.0-linux-x64"), "fuseraft-1.0.0-linux-x64.tar.gz"));
+        Assert.Contains("doesn't match", UpdateCommand.ChecksumProblem(data, sums, "fuseraft-1.0.0-linux-arm64.tar.gz"));
+        Assert.Contains("doesn't list", UpdateCommand.ChecksumProblem(data, sums, "fuseraft-1.0.0-win-x64.zip"));
+    }
 }

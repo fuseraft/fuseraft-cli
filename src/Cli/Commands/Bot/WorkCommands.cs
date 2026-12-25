@@ -80,16 +80,22 @@ public sealed class WorkListCommand : Command<WorkListSettings>
     {
         if (s.State is { } st && !WorkStates.All.Contains(st))
             return WorkCli.Fail(s.Json, $"--state must be one of {string.Join(", ", WorkStates.All)}.");
-        var items = WorkCli.Store.Load()
+        var all   = WorkCli.Store.Load();
+        var items = all
             .Where(i => s.All || s.State is not null || i.IsOpen)
             .Where(i => s.State is null || i.State == s.State)
             .Where(i => s.Station is null || i.Station.Equals(s.Station, StringComparison.OrdinalIgnoreCase))
             .OrderBy(i => i.IsOpen ? 0 : 1).ThenBy(i => i.State == WorkStates.WaitingOnPerson ? 0 : 1).ThenByDescending(i => i.UpdatedAt)
             .ToList();
         if (s.Json) return WireProtocol.WriteList(items);
+        var hidden = s.All || s.State is not null ? 0 : all.Count(i => !i.IsOpen && (s.Station is null || i.Station.Equals(s.Station, StringComparison.OrdinalIgnoreCase)));
+        var more   = hidden > 0 ? $"[dim]{hidden} finished item(s) not shown: add[/] [bold]--all[/] [dim]to list them.[/]" : null;
         if (items.Count == 0)
         {
-            AnsiConsole.MarkupLine("[dim]No work items. Add one with[/] [bold]fuseraft work add \"<title>\" --station <bot>[/][dim].[/]");
+            AnsiConsole.MarkupLine(hidden > 0
+                ? "[dim]No open work items.[/]"
+                : "[dim]No work items. Add one with[/] [bold]fuseraft work add \"<title>\" --station <bot>[/][dim].[/]");
+            if (more is not null) AnsiConsole.MarkupLine(more);
             return 0;
         }
         var table = new Table().Border(TableBorder.Rounded).BorderColor(Color.Grey)
@@ -103,6 +109,7 @@ public sealed class WorkListCommand : Command<WorkListSettings>
         var waiting = items.Count(i => i.State == WorkStates.WaitingOnPerson);
         if (waiting > 0)
             AnsiConsole.MarkupLine($"[yellow]{waiting} waiting on a person.[/] [dim]Answer with[/] [bold]fuseraft work resolve <item> \"<answer>\"[/][dim].[/]");
+        if (more is not null) AnsiConsole.MarkupLine(more);
         return 0;
     }
 }
