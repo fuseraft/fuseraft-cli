@@ -617,6 +617,22 @@ public class TeamCompilerTests : IDisposable
             Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    AcpAgent: { Args: [a] }")).Message);
 
     [Fact]
+    public void AcpAgent_CarriesTheArtifactPathsItWrites_ForItsSandbox_AndIsToldAboutTheSandbox()
+    {
+        var team = DevTeam.Replace("    Instructions: Plan.\n    Writes: [brief]", "    Instructions: Plan.\n    Writes: [brief]\n    AcpAgent: { Command: x }");
+        var cfg  = Compile(team);
+        var planner = cfg.Agents.Single(a => a.Name == "Planner");
+
+        Assert.Equal([".fuseraft/artifacts/brief.json"], planner.ArtifactWrites);
+        Assert.Empty(cfg.Agents.Single(a => a.Name == "Developer").ArtifactWrites);
+        Assert.Contains("### Sandbox", planner.Instructions);
+        Assert.Contains("you write this file", planner.Instructions);
+        Assert.DoesNotContain("write_file", planner.Instructions);
+        Assert.DoesNotContain("### Sandbox", Compile(team.Replace("AcpAgent: { Command: x }", "AcpAgent: { Command: x, Sandbox: none }"))
+            .Agents.Single(a => a.Name == "Planner").Instructions);
+    }
+
+    [Fact]
     public void AcpAgent_WithAnUnknownSandbox_IsRejected() =>
         Assert.Contains("acpAgent.sandbox: 'docker' isn't one of os or none",
             Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    AcpAgent: { Command: x, Sandbox: docker }")).Message);

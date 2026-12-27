@@ -602,6 +602,7 @@ public static class TeamCompiler
             Context       = context.Count > 0 ? context : null,
             RemoteAgent   = agent.RemoteAgent,
             AcpAgent      = agent.AcpAgent,
+            ArtifactWrites = agent.AcpAgent is null ? [] : [.. agent.Writes.Select(a => team.Artifacts[a].Path)],
             HandoffRoutes = routes?.Select(x => x.Route).ToList() ?? [],
         };
     }

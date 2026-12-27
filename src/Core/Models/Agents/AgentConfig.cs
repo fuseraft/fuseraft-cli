@@ -267,6 +267,9 @@ public record AgentConfig
     /// </summary>
     public AcpAgentConfig? AcpAgent { get; init; }
 
+    /// <summary>The paths of the artifacts an acpAgent writes, with their <c>{session_id}</c>-style tokens, made writable in its sandbox.</summary>
+    public List<string> ArtifactWrites { get; init; } = [];
+
     /// <summary>When set, the agent is a check step: it runs this command instead of a model and routes on its exit code.</summary>
     public CheckRun? Check { get; init; }
 

@@ -20,7 +20,8 @@ internal static class TeamPrompt
             .Concat(agent.Reads.Where(a => !agent.Writes.Contains(a)).Select(a => (Name: a, Writes: false)))
             .ToList();
 
-        if (artifacts.Count == 0 && routes is not { Count: > 0 })
+        var sandboxed = agent.AcpAgent is { Sandbox: "os" };
+        if (artifacts.Count == 0 && routes is not { Count: > 0 } && !sandboxed)
             return agent.Instructions;
 
         var sb = new StringBuilder(agent.Instructions.TrimEnd());
@@ -33,7 +34,9 @@ internal static class TeamPrompt
             {
                 var art = team.Artifacts[name];
                 sb.Append($"- `{name}` at `{art.Path}`: ");
-                sb.Append(writes ? "you write this with write_file" : "you read this; it is included below when it exists");
+                sb.Append(writes
+                    ? agent.AcpAgent is null ? "you write this with write_file" : "you write this file"
+                    : "you read this; it is included below when it exists");
                 if (writes && art.Shape is { } shape)
                     sb.Append(" as JSON with this shape (`A|B` means one of those strings, `[T]` a list, `?` optional):\n")
                       .Append("```json\n").Append(JsonSerializer.Serialize(shape, Indented)).Append("\n```\n");
@@ -68,6 +71,14 @@ internal static class TeamPrompt
                     sb.Append("- ").Append(g).Append('\n');
             }
         }
+
+        // An outside agent that meets the OS sandbox unwarned takes a read-only disk for a broken machine.
+        if (sandboxed)
+            sb.Append("\n### Sandbox\n")
+              .Append("You run in fuseraft's OS sandbox. You can write inside the project")
+              .Append(agent.Writes.Count > 0 ? " and to the artifacts above" : "")
+              .Append("; the rest of the disk is read-only. Files a security rule protects, such as `.env`, can't be read. ")
+              .Append("This is intended: don't try to work around it or ask for it to be changed.\n");
 
         return sb.ToString();
     }
