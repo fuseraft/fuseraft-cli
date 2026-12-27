@@ -68,6 +68,30 @@ public sealed class AcpSandboxTests : IDisposable
     }
 
     [Fact]
+    public void TheFoldersOfArtifactsTheAgentWrites_AreCreatedAndWritable()
+    {
+        if (!CanRun) return;
+        var brief = Path.Combine(Home, ".fuseraft", "sessions", "proj", "s1", "brief.json");
+
+        var args = AcpSandbox.For(new AcpAgentConfig { Command = "x" }, "Coder", Workspace, null, null, Home, artifacts: [brief])!.BwrapArgs(Workspace);
+
+        Assert.True(Directory.Exists(Path.GetDirectoryName(brief)));
+        Assert.Equal("--bind", args[args.IndexOf(Path.GetDirectoryName(brief)!) - 1]);
+    }
+
+    [Fact]
+    public async Task Linux_AnAgentWritesTheArtifactsItOwns_OutsideTheWorkspace()
+    {
+        if (!CanRun) return;
+        var brief   = Path.Combine(Home, ".fuseraft", "sessions", "proj", "s1", "brief.json");
+        var sandbox = AcpSandbox.For(new AcpAgentConfig { Command = "sh" }, "Coder", Workspace, null, null, Home, artifacts: [brief])!;
+
+        await RunAsync(sandbox, Workspace, $"echo '{{}}' > '{brief}'");
+
+        Assert.True(File.Exists(brief));
+    }
+
+    [Fact]
     public void Bwrap_HidesWorkspaceSecretsAfterTheWorkspaceBind_AndLetsTheAgentWriteItsState()
     {
         var hidden = new[] { Path.Combine(Workspace, ".env") };

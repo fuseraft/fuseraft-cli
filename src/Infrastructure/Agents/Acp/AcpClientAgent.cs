@@ -54,7 +54,8 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
     private long _decisionsRead;
 
     public AcpClientAgent(AcpAgentConfig config, string name, string cwd, AcpGovernor governor,
-        Func<AcpTransport>? connect = null, ILogger? logger = null, SecurityConfig? security = null)
+        Func<AcpTransport>? connect = null, ILogger? logger = null, SecurityConfig? security = null,
+        Func<IReadOnlyList<string>>? artifactWrites = null)
     {
         _config   = config;
         _name     = name;
@@ -62,7 +63,8 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
         _governor = governor;
         _logger   = logger;
         _security = security;
-        _connect  = connect ?? (() => AcpTransport.Start(config, name, cwd, logger, AcpSandbox.For(config, name, cwd, security, logger)));
+        _connect  = connect ?? (() => AcpTransport.Start(config, name, cwd, logger,
+            AcpSandbox.For(config, name, cwd, security, logger, artifacts: artifactWrites?.Invoke())));
     }
 
     private string? DecisionsPath => _policyDir is null ? null : Path.Combine(_policyDir, "decisions.jsonl");

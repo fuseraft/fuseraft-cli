@@ -240,7 +240,10 @@ public sealed class AgentFactory(
                 ? FuseraftPaths.ExpandPath(sandbox)
                 : Directory.GetCurrentDirectory();
             var acpAgent = new Acp.AcpClientAgent(acpConfig, config.Name, cwd, governor, logger: loggerFactory?.CreateLogger("acp"),
-                security: securityConfig ?? new SecurityConfig());
+                security: securityConfig ?? new SecurityConfig(),
+                // Resolved when the agent starts, by which time the run has its session id.
+                artifactWrites: () => [.. config.ArtifactWrites.Select(p => FuseraftPaths.ExpandSessionPaths(p, _sessionId ?? "unknown",
+                    FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory())))]);
             lock (_acpAgents) _acpAgents.Add(acpAgent);
             return acpAgent;
         }

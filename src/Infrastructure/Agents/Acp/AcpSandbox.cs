@@ -24,7 +24,9 @@ public static class AcpSandbox
     private static readonly HashSet<string> Skip = new(StringComparer.OrdinalIgnoreCase) { ".git" };
 
     /// <summary>The sandbox for <paramref name="config"/>, or null when it runs unsandboxed (<c>sandbox: none</c>).</summary>
-    public static OsSandbox? For(AcpAgentConfig config, string agentName, string cwd, SecurityConfig? security, ILogger? logger, string? home = null)
+    /// <param name="artifacts">The artifact files the agent writes; their folders become writable.</param>
+    public static OsSandbox? For(AcpAgentConfig config, string agentName, string cwd, SecurityConfig? security, ILogger? logger, string? home = null,
+        IEnumerable<string>? artifacts = null)
     {
         if (config.Sandbox == "none") return null;
         if (OsSandbox.Unavailable() is { } missing)
@@ -37,6 +39,7 @@ public static class AcpSandbox
             ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var writable = AgentStatePaths.Select(p => Path.Combine(home, p))
             .Concat(config.Writable.Select(p => ExpandHome(p, home, cwd)))
+            .Concat(ArtifactFolders(artifacts ?? [], cwd))
             .ToList();
         var hidden = DeniedFiles(cwd, security ?? new SecurityConfig(), logger);
         return new OsSandbox(cwd, network: true, () => writable, home, hidden: hidden);
@@ -72,6 +75,19 @@ public static class AcpSandbox
             }
         }
         return denied;
+    }
+
+    // A bind needs a folder that exists, and the artifact may not be written yet.
+    private static IEnumerable<string> ArtifactFolders(IEnumerable<string> artifacts, string cwd)
+    {
+        foreach (var file in artifacts)
+        {
+            var full   = Path.GetFullPath(Path.IsPathRooted(file) ? file : Path.Combine(cwd, file));
+            var folder = Path.GetDirectoryName(full);
+            if (folder is null) continue;
+            Directory.CreateDirectory(folder);
+            yield return folder;
+        }
     }
 
     private static string ExpandHome(string path, string home, string cwd)
