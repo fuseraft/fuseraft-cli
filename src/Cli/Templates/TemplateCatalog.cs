@@ -10,7 +10,7 @@ namespace fuseraft.Cli.Templates;
 public sealed class TemplateCatalog
 {
     /// <summary>The built-ins in the order the picker shows them: the simplest first.</summary>
-    public static readonly IReadOnlyList<string> BuiltinOrder = ["solo", "swe", "brownfield", "research", "debate", "manager"];
+    public static readonly IReadOnlyList<string> BuiltinOrder = ["solo", "swe", "brownfield", "research", "debate", "manager", "governed-agent"];
 
     /// <summary>The template used when none is named and nobody is asked.</summary>
     public const string DefaultTemplate = "swe";

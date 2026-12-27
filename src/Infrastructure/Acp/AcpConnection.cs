@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace fuseraft.Cli.Acp;
+namespace fuseraft.Infrastructure.Acp;
 
 /// <summary>An ACP request failed with a JSON-RPC error the client is sent as is.</summary>
 internal sealed class AcpException(int code, string message) : Exception(message)

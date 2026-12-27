@@ -5,6 +5,8 @@ description: "fuseraft-cli integrates with the Agent Governance Toolkit (AGT) to
 
 fuseraft-cli integrates with the Agent Governance Toolkit (AGT) to provide runtime safety controls that operate independently of agent instructions. Governance is **always on** — there is no config key to enable or disable it. The controls described here apply to every session.
 
+The same policy also governs agents fuseraft didn't build, such as Claude Code, when they join a team: see [Governing Other Agents](external-agents.md).
+
 ---
 
 ## What the toolkit provides

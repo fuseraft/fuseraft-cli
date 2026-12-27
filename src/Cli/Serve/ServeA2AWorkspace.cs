@@ -50,7 +50,7 @@ internal sealed class ServeA2AWorkspace
         if (config.Security.FileSystemSandboxPath is { Length: > 0 } sandbox && (Path.IsPathRooted(sandbox) || sandbox.StartsWith('~')))
             throw new InvalidOperationException(
                 $"--a2a-isolate gives each caller its own checkout, where security.fileSystemSandboxPath '{sandbox}' doesn't exist. Make it relative.");
-        foreach (var agent in config.Agents.Where(a => a.RemoteAgent is null))
+        foreach (var agent in config.Agents.Where(a => a.RemoteAgent is null && a.AcpAgent is null && a.Check is null))
         {
             var model    = config.Models.TryGetValue(agent.Model.ModelId, out var alias) ? alias : agent.Model;
             var endpoint = ChatClientFactory.EndpointFor(model.ModelId, model.Provider, model.Endpoint);

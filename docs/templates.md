@@ -22,6 +22,7 @@ fuseraft init --list-templates
 | `research` | Researcher gathers cited findings → Critic reviews them for gaps → Writer turns them into the final document. |
 | `debate` | A Proposer argues a position, a Challenger attacks it for up to 3 rounds, and a Moderator writes the verdict. For decisions, not code. |
 | `manager` | A Manager plans the work, keeps a ledger, and hands each step to one of 5 specialists, who report back. The Manager sees only their reports. |
+| `governed-agent` | A fuseraft Planner briefs an outside coding agent such as Claude Code, a check runs your tests, and a fuseraft Reviewer approves. The outside agent works under fuseraft's policy, gates and audit log ([Governing Other Agents](external-agents.md)). Asks for the agent program and your test command. *Added in v1.56.0.* |
 
 Their sources are in [`templates/`](https://github.com/fuseraft/fuseraft-cli/tree/main/templates), and they're the best examples of how to write one.
 

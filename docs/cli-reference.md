@@ -1524,6 +1524,22 @@ Point your editor at it for completion and inline errors (see [Configuration —
 
 ---
 
+## `fuseraft govern`
+
+*Added in v1.56.0.* A Claude Code `PreToolUse` hook that applies fuseraft's policy to each tool call Claude Code is about to make, including the reads and commands it runs without asking.
+
+```
+fuseraft govern [--policy <path>]
+```
+
+| Flag | Description |
+|------|-------------|
+| `--policy <path>` | The policy a fuseraft run wrote for this session. Without it, fuseraft's defaults apply with the project as the sandbox. |
+
+It reads the hook's JSON on stdin. A call the policy refuses (a path outside the sandbox or under a deny rule, a command the shell policy blocks or one that names a protected file) gets a `deny` decision with the reason, which Claude Code shows the model. Otherwise it prints nothing and Claude Code carries on as usual. A run adds it to each Claude Code session it starts on its own; to use it with Claude Code alone, see [Governing Other Agents — Claude Code on its own](external-agents.md#claude-code-on-its-own).
+
+---
+
 ## `fuseraft config`
 
 Display or list *project* team files (`orchestration.yaml`/`.json`). For the machine-wide `~/.fuseraft/settings.json` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.

@@ -741,6 +741,11 @@ app.Configure(cfg =>
             .WithExample(["log", "audit", "--session", "abc123", "--verify"]);
     });
 
+    cfg.AddCommand<GovernCommand>("govern")
+        .WithDescription("A Claude Code PreToolUse hook that applies fuseraft's policy (sandbox, secret deny rules, shell policy) and audits refusals.")
+        .WithExample(["govern"])
+        .WithExample(["govern", "--policy", "policy.json"]);
+
     cfg.AddCommand<SchemaCommand>("schema")
         .WithDescription("Print the JSON Schema for team files, for editor completion and checks.")
         .WithExample(["schema"])

@@ -1,0 +1,98 @@
+## A fuseraft Planner and Reviewer around Claude Code, which fuseraft governs as an
+## acpAgent: its permission requests are answered by fuseraft's policy, a hook checks
+## the calls it makes without asking, and the files it changes count as evidence.
+## A check step runs the tests itself and sends failures back to the Coder.
+##
+## Needs: npm install -g @agentclientprotocol/claude-agent-acp (uses your Claude Code login)
+## Run:      fuseraft run --config config/examples/governed-claude-code.yaml "Your task"
+## Validate: fuseraft validate config/examples/governed-claude-code.yaml
+
+version: 1
+team: Governed Coding Agent
+description: "Planner (fuseraft) → Coder (an outside ACP agent, such as Claude Code) → Tests (a check) → Reviewer (fuseraft)."
+
+models:
+  default:
+    modelId: claude-sonnet-5-5
+    provider: anthropic
+    apiKeyEnvVar: ANTHROPIC_API_KEY
+
+artifacts:
+  brief:
+    path: "~/.fuseraft/sessions/{project_slug}/{session_id}/brief.json"
+    shape:
+      goal: string
+      files_to_change: [string]
+      acceptance_criteria: [string]
+
+agents:
+  Planner:
+    role: Reads the code and writes the brief the Coder works from.
+    model: default
+    tools: [FileSystem, Search]
+    writes: [brief]
+    instructions: |
+      Read the task and the code it touches, then write the brief:
+      - goal: one sentence.
+      - files_to_change: paths relative to the project root.
+      - acceptance_criteria: what must be true when the work is done, each one checkable.
+      Don't change any code yourself.
+
+  Coder:
+    role: Implements the brief, as an outside agent governed by fuseraft.
+    reads: [brief]
+    instructions: |
+      Implement the brief: change the files it lists so every acceptance criterion holds.
+      Don't run the tests and don't commit; a check runs the tests after you.
+      If the tests failed, their output is above: fix what they report.
+    acpAgent:
+      command: claude-agent-acp
+      sessionMeta:
+        claudeCode:
+          options:
+            settingSources: []
+
+  Tests:
+    role: Runs the tests.
+    check:
+      run: npm test
+      timeoutSeconds: 900
+
+  Reviewer:
+    role: Reviews the change against the brief.
+    model: default
+    tools: [FileSystem, Git, Search]
+    reads: [brief]
+    instructions: |
+      The tests passed. Review the change with git_diff against the brief: every
+      acceptance criterion met, nothing outside files_to_change touched without reason,
+      no leftover debugging. Approve it, or send it back to the Coder naming exactly
+      what to change.
+
+flow:
+  start: Planner
+  steps:
+    Planner:
+      - to: Coder
+        requires: [brief]
+    Coder:
+      - to: Tests
+        requires: [anyFileWritten]
+    Tests:
+      - to: Reviewer
+        when: passed
+        requires:
+          - commandSucceeded: npm test
+      - to: Coder
+        when: failed
+    Reviewer:
+      - to: end
+        when: the change meets the brief
+      - to: Coder
+        when: something must change
+
+limits:
+  maxTurns: 20
+
+security:
+  fileSystemSandboxPath: .

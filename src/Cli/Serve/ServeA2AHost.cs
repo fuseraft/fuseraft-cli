@@ -47,16 +47,20 @@ public static class ServeA2AHost
     public static IReadOnlyList<AgentConfig> SelectAgents(IReadOnlyList<AgentConfig> agents, IReadOnlyList<string> names)
     {
         if (names.Count == 0)
-            return [.. agents.Where(a => a.RemoteAgent is null)];
+            return [.. agents.Where(a => a.RemoteAgent is null && a.AcpAgent is null && a.Check is null)];
 
         return [.. names.Select(name =>
         {
             var agent = agents.FirstOrDefault(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException(
                     $"--a2a-agent '{name}' is not in the config. Agents: {string.Join(", ", agents.Select(a => a.Name))}.");
-            return agent.RemoteAgent is null
-                ? agent
-                : throw new InvalidOperationException($"--a2a-agent '{name}' is itself a RemoteAgent; only local agents can be hosted.");
+            return agent.RemoteAgent is not null
+                ? throw new InvalidOperationException($"--a2a-agent '{name}' is itself a RemoteAgent; only local agents can be hosted.")
+                : agent.AcpAgent is not null
+                ? throw new InvalidOperationException($"--a2a-agent '{name}' is an acpAgent, another program; only fuseraft's own agents can be hosted.")
+                : agent.Check is not null
+                ? throw new InvalidOperationException($"--a2a-agent '{name}' is a check step, which runs a command, not a model; only agents can be hosted.")
+                : agent;
         })];
     }
 

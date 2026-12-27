@@ -1,0 +1,10 @@
+name: governed-agent
+title: Governed Coding Agent
+description: "A fuseraft Planner briefs an outside coding agent such as Claude Code, a check runs your tests, and a fuseraft Reviewer approves; the outside agent works under fuseraft's policy, gates and audit log."
+variables:
+  agentCommand:
+    description: The ACP agent program to run as the Coder
+    default: claude-agent-acp
+  testCommand:
+    description: Command that runs the tests
+    default: npm test

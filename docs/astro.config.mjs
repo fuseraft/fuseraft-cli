@@ -91,6 +91,7 @@ export default defineConfig({
 						{ label: 'Security & Sandbox', link: '/security/' },
 						{ label: 'Shell in a Container', link: '/shell-container/' },
 						{ label: 'Governance', link: '/governance/' },
+						{ label: 'Governing Other Agents', link: '/external-agents/' },
 						{ label: 'Evals', link: '/evals/' },
 					],
 				},

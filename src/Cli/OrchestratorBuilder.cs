@@ -671,7 +671,8 @@ public static class OrchestratorBuilder
         // Eagerly resolve every agent's model config so that undefined aliases
         // (e.g. "fast" not declared in the Models registry) fail here at startup
         // rather than mid-session when the agent is first invoked.
-        foreach (var agent in config.Agents)
+        // A remote or ACP agent runs its own model, and a check step none, so they have none to resolve here.
+        foreach (var agent in config.Agents.Where(a => a.RemoteAgent is null && a.AcpAgent is null && a.Check is null))
         {
             try { chatClientFactory.Resolve(agent.Model); }
             catch (InvalidOperationException ex)

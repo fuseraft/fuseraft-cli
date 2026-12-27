@@ -414,6 +414,18 @@ public sealed class ShellPlugin : IDisposable
 
     // Core execution
 
+    // Set while a command the team file itself names runs, such as a check step's: a person already chose it, so it isn't
+    // asked about again. The deny rules still apply.
+    private static readonly AsyncLocal<bool> PreApproved = new();
+
+    /// <summary>Runs a command the team file names (a check step's), under the same policy as any command but without asking a person.</summary>
+    internal async Task<string> RunPreApprovedAsync(string command, int timeoutSeconds, CancellationToken cancellationToken)
+    {
+        PreApproved.Value = true;
+        try { return await RunAsync(command, timeoutSeconds: timeoutSeconds, cancellationToken: cancellationToken); }
+        finally { PreApproved.Value = false; }
+    }
+
     [Description("Run a shell command and return stdout/stderr.")]
     public async Task<string> RunAsync(
         [Description("Shell command to execute.")] string command,
@@ -446,7 +458,7 @@ public sealed class ShellPlugin : IDisposable
         var policyDenial = CheckShellPolicy(command);
         if (policyDenial is not null) return policyDenial;
 
-        if (_approveCommand is not null && !await _approveCommand(command))
+        if (_approveCommand is not null && !PreApproved.Value && !await _approveCommand(command))
             return PluginResult.Denied("Shell command blocked by user.");
 
         var denial = ValidateWorkingDirectory(workingDirectory, out var resolvedDir);
@@ -937,6 +949,13 @@ public sealed class ShellPlugin : IDisposable
         && (text.Length == pattern.Length
             || char.IsWhiteSpace(pattern[^1])
             || char.IsWhiteSpace(text[pattern.Length]));
+
+    /// <summary>The denial <paramref name="command"/> gets from sudo, dangerous-command and shell-policy checks, or null when they allow it.</summary>
+    internal string? PolicyDenial(string command) =>
+        CheckForSudo(command) ?? CheckForDangerousCommand(command) ?? CheckShellPolicy(command);
+
+    /// <summary>The approval prompt commands go through, or null when commands run without asking.</summary>
+    internal Func<string, Task<bool>>? CommandApprover => _approveCommand;
 
     // Checks the command against the configured ShellPolicy allow/deny lists.
     // Deny is evaluated first; a matching deny pattern blocks the command regardless of allow.

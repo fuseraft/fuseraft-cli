@@ -1,3 +1,4 @@
+using fuseraft.Infrastructure.Acp;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
 using fuseraft.Cli.Acp;

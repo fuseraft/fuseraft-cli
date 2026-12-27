@@ -221,6 +221,7 @@ public sealed class ServeHost(
             if (built is not null)
             {
                 await TryCleanupAsync(() => built.McpManager.DisposeAsync().AsTask());
+                if (built.AgentFactory is { } agents) await TryCleanupAsync(() => agents.DisposeAsync().AsTask());
                 TryCleanup(built.GovernanceKernel.Dispose);
                 TryCleanup(built.ChatClientFactory.Dispose);
             }

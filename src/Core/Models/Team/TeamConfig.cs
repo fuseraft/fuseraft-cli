@@ -76,6 +76,12 @@ public sealed record TeamAgentConfig
     /// <summary>Remote A2A agent; when set, Model and Tools don't apply.</summary>
     public RemoteAgentConfig? RemoteAgent { get; init; }
 
+    /// <summary>Another agent program spoken to over ACP; when set, Model doesn't apply and Tools are the fuseraft tools it may call.</summary>
+    public AcpAgentConfig? AcpAgent { get; init; }
+
+    /// <summary>A step that runs a command instead of a model; its edges are chosen by <c>when: passed</c> or <c>when: failed</c>.</summary>
+    public CheckConfig? Check { get; init; }
+
     /// <summary>Per-agent knobs, bound to the matching <see cref="AgentConfig"/> fields.</summary>
     public JsonElement? Advanced { get; init; }
 }

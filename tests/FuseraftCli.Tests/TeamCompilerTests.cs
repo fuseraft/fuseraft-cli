@@ -589,6 +589,103 @@ public class TeamCompilerTests : IDisposable
     }
 
     [Fact]
+    public void AcpAgent_IsCompiled_ToldToWriteTheRouteName_AndKeepsOnlyTheToolsItIsLent()
+    {
+        var cfg = Compile(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    Tools: [FileSystem]\n    AcpAgent: { Command: claude-agent-acp, Args: [\"--x\"], TimeoutSeconds: 600 }"));
+        var agent = cfg.Agents.Single();
+
+        Assert.Equal("claude-agent-acp", agent.AcpAgent!.Command);
+        Assert.Equal(["--x"], agent.AcpAgent.Args);
+        Assert.Equal(600, agent.AcpAgent.TimeoutSeconds);
+        Assert.Equal(["FileSystem"], agent.Plugins);
+        Assert.Contains("route names on its own line", agent.Instructions);
+    }
+
+    [Fact]
+    public void AcpAgent_WithAModel_IsRejected() =>
+        Assert.Contains("an acpAgent runs its own model",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    Model: fast\n    AcpAgent: { Command: x }")).Message);
+
+    [Fact]
+    public void AcpAgent_LentAToolItCantUse_IsRejected() =>
+        Assert.Contains("'Git' can't be lent to an acpAgent",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    Tools: [Git]\n    AcpAgent: { Command: x }")).Message);
+
+    [Fact]
+    public void AcpAgent_WithoutACommand_IsRejected() =>
+        Assert.Contains("acpAgent.command: required",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    AcpAgent: { Args: [a] }")).Message);
+
+    [Fact]
+    public void AcpAgent_WithAnUnknownSandbox_IsRejected() =>
+        Assert.Contains("acpAgent.sandbox: 'docker' isn't one of os or none",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    AcpAgent: { Command: x, Sandbox: docker }")).Message);
+
+    [Fact]
+    public void AcpAgent_AndRemoteAgentTogether_AreRejected() =>
+        Assert.Contains("either a remoteAgent or an acpAgent",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n    AcpAgent: { Command: x }\n    RemoteAgent: { Url: \"https://remote.example\" }")).Message);
+
+    private const string WithCheck = """
+        Team: T
+        Agents:
+          Writer:
+            Instructions: Write it.
+          Tests:
+            Role: Runs the tests.
+            Check: { Run: "dotnet test", TimeoutSeconds: 900 }
+        Flow:
+          Start: Writer
+          Steps:
+            Writer:
+              - To: Tests
+            Tests:
+              - To: end
+                When: passed
+              - To: Writer
+                When: failed
+        """;
+
+    [Fact]
+    public void Check_IsCompiled_WithTheRouteForEachOutcome_AndNoModelOrTools()
+    {
+        var check = Compile(WithCheck).Agents.Single(a => a.Name == "Tests");
+
+        Assert.Equal("dotnet test", check.Check!.Config.Run);
+        Assert.Equal(900, check.Check.Config.TimeoutSeconds);
+        Assert.Equal("end", check.Check.PassRoute);
+        Assert.Equal("Writer", check.Check.FailRoute);
+        Assert.Empty(check.Plugins);
+    }
+
+    [Fact]
+    public void Check_WithoutAFailedEdge_IsRejected() =>
+        Assert.Contains("needs an edge with when: passed and one with when: failed",
+            Fails(WithCheck.Replace("\n      - To: Writer\n        When: failed", "")).Message);
+
+    [Fact]
+    public void Check_EdgeWithAnyOtherWhen_IsRejected() =>
+        Assert.Contains("when is 'passed' (exit 0) or 'failed'", Fails(WithCheck.Replace("When: failed", "When: the tests fail")).Message);
+
+    [Fact]
+    public void Check_TwoEdgesForOneOutcome_AreRejected() =>
+        Assert.Contains("already has an edge for when: passed", Fails(WithCheck.Replace("When: failed", "When: passed")).Message);
+
+    [Fact]
+    public void Check_WithInstructions_IsRejected() =>
+        Assert.Contains("a check runs a command instead of a model",
+            Fails(WithCheck.Replace("    Role: Runs the tests.", "    Role: Runs the tests.\n    Instructions: Run them.")).Message);
+
+    [Fact]
+    public void Check_WithoutACommand_IsRejected() =>
+        Assert.Contains("check.run: required", Fails(WithCheck.Replace("Run: \"dotnet test\", ", "")).Message);
+
+    [Fact]
+    public void Check_NotInTheFlow_IsRejected() =>
+        Assert.Contains("a check runs as a step",
+            Fails(Minimal.Replace("    Instructions: Write it.", "    Instructions: Write it.\n  Tests:\n    Check: { Run: ls }")).Message);
+
+    [Fact]
     public void ModelFields_AcceptAnAlias()
     {
         var cfg = Compile(Minimal + "\nAdvanced:\n  Compaction:\n    Model: fast\n");
