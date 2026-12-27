@@ -42,6 +42,8 @@ public static class EventTypes
     public const string ToolError       = "tool_error";
     public const string ToolTimeout     = "tool_timeout";
     public const string ToolLoopWarning = "tool_loop_warning";
+    /// <summary>An outside agent ran a tool call, without asking, that fuseraft's policy refuses.</summary>
+    public const string PolicyViolation = "policy_violation";
 
     // ── Validation / governance ──────────────────────────────────────────────
     public const string ValidationFail       = "validation_fail";

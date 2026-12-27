@@ -66,6 +66,9 @@ public static class TeamCompiler
         ["scattergather"] = ("a parallel edge (to: [A, B, C]) with a join agent", "parallel-experts"),
     };
 
+    // The fuseraft tools an acpAgent may call through the protocol: fs/* through FileSystem, terminal/* through Shell.
+    private static readonly HashSet<string> AcpTools = new(StringComparer.OrdinalIgnoreCase) { "FileSystem", "Shell" };
+
     private static readonly Dictionary<string, string> RemovedTools = new(StringComparer.OrdinalIgnoreCase)
     {
         ["Decision"] = "record decisions in a file the team declares as an artifact, and list it under 'reads:' for the agents that need it.",
@@ -154,7 +157,8 @@ public static class TeamCompiler
         SelectionStrategyConfig Selection,
         List<ContractConfig> Contracts,
         Dictionary<string, List<(HandoffRoute Route, List<CompiledCheck> Gates)>> Routes,
-        HashSet<string> FlowAgents);
+        HashSet<string> FlowAgents,
+        Dictionary<string, (string Pass, string Fail)> CheckRoutes);
 
     private static CompiledFlow CompileFlow(TeamConfig team, TeamCompileState state)
     {
@@ -195,6 +199,7 @@ public static class TeamCompiler
         var branchOnly = new HashSet<string>(StringComparer.Ordinal);
         var usesEnd   = false;
         var endEdges  = new List<(string At, IReadOnlyList<string> Gates)>();
+        var checkRoutes = new Dictionary<string, (string Pass, string Fail)>(StringComparer.Ordinal);
 
         foreach (var step in stepsEl.EnumerateObject())
         {
@@ -207,6 +212,8 @@ public static class TeamCompiler
             var transitions = new List<TransitionConfig>();
             var stepRoutes  = new List<(HandoffRoute, List<CompiledCheck>)>();
             var signals     = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var isCheck     = team.Agents[step.Name].Check is not null;
+            string? passRoute = null, failRoute = null;
             var i = 0;
 
             foreach (var edgeEl in step.Value.EnumerateArray())
@@ -263,6 +270,21 @@ public static class TeamCompiler
                 var signal = edge.Name ?? (parallel ? string.Join("+", edge.To) : isEnd ? EndState : edge.To[0]);
                 if (!signals.Add(signal))
                     throw new TeamConfigException($"{at}: '{step.Name}' already has an edge named '{signal}'; give one of them a name.");
+                if (isCheck)
+                {
+                    // A check has no model to pick a route, so its exit code does: one edge for each outcome.
+                    if (parallel)
+                        throw new TeamConfigException($"{at}: a check step's edge goes to one agent or end; run agents in parallel from the next step.");
+                    switch (edge.When?.Trim().ToLowerInvariant())
+                    {
+                        case "passed" when passRoute is null: passRoute = signal; break;
+                        case "failed" when failRoute is null: failRoute = signal; break;
+                        case "passed" or "failed":
+                            throw new TeamConfigException($"{at}: '{step.Name}' already has an edge for when: {edge.When!.Trim().ToLowerInvariant()}; a check step has one edge for each outcome.");
+                        default:
+                            throw new TeamConfigException($"{at}.when: a check step's edges are chosen by its exit code, so when is 'passed' (exit 0) or 'failed'.");
+                    }
+                }
 
                 string? contractName = null;
                 var gateText = new List<CompiledCheck>();
@@ -321,6 +343,13 @@ public static class TeamCompiler
 
             if (transitions.Count == 0)
                 throw new TeamConfigException($"{stepAt}: needs at least one edge; use '- to: end' to finish the run here.");
+            if (isCheck)
+            {
+                if (passRoute is null || failRoute is null)
+                    throw new TeamConfigException(
+                        $"{stepAt}: a check step needs an edge with when: passed and one with when: failed, so a failed check never ends the run as if it passed.");
+                checkRoutes[step.Name] = (passRoute, failRoute);
+            }
 
             states[step.Name] = new StateConfig { Agent = step.Name, Transitions = transitions };
             routes[step.Name] = stepRoutes;
@@ -349,7 +378,7 @@ public static class TeamCompiler
             StateMachine = new StateMachineConfig { Initial = start, States = states },
         };
         var flowAgents = new HashSet<string>(states.Values.Select(v => v.Agent).Where(a => a.Length > 0), StringComparer.Ordinal);
-        return new(selection, contracts, routes, flowAgents);
+        return new(selection, contracts, routes, flowAgents, checkRoutes);
     }
 
     private static string GateLabel(JsonElement item, Dictionary<string, ArtifactConfig> artifacts) => item.ValueKind switch
@@ -462,6 +491,46 @@ public static class TeamCompiler
         if (agent.RemoteAgent is not null && (agent.Model is not null || agent.Tools.Count > 0 || agent.Advanced is not null || agent.Sees is not null))
             throw new TeamConfigException($"{at}: a remoteAgent runs on its own server, so model, tools, sees and advanced don't apply; remove them.");
 
+        if (agent.AcpAgent is { } acp)
+        {
+            if (agent.RemoteAgent is not null)
+                throw new TeamConfigException($"{at}: an agent is either a remoteAgent or an acpAgent, not both; keep one.");
+            if (agent.Model is not null || agent.Advanced is not null)
+                throw new TeamConfigException($"{at}: an acpAgent runs its own model, so model and advanced don't apply; remove them.");
+            if (string.IsNullOrWhiteSpace(acp.Command))
+                throw new TeamConfigException($"{at}.acpAgent.command: required; name the program to start, such as claude-agent-acp.");
+            if (acp.TimeoutSeconds <= 0)
+                throw new TeamConfigException($"{at}.acpAgent.timeoutSeconds: must be more than 0.");
+            if (acp.Sandbox is not ("os" or "none"))
+                throw new TeamConfigException($"{at}.acpAgent.sandbox: '{acp.Sandbox}' isn't one of os or none.");
+            foreach (var tool in agent.Tools)
+                if (!AcpTools.Contains(tool))
+                    throw new TeamConfigException(
+                        $"{at}.tools: '{tool}' can't be lent to an acpAgent. It uses its own tools; list FileSystem or Shell only to let it read and write files or run commands through fuseraft.");
+        }
+
+        if (agent.Check is { } check)
+        {
+            if (agent.RemoteAgent is not null || agent.AcpAgent is not null || agent.Model is not null || agent.Tools.Count > 0
+                || agent.Reads.Count > 0 || agent.Writes.Count > 0 || agent.Sees is not null || agent.Advanced is not null
+                || !string.IsNullOrWhiteSpace(agent.Instructions))
+                throw new TeamConfigException(
+                    $"{at}: a check runs a command instead of a model, so it takes only role and check; remove instructions, model, tools, reads, writes, sees, remoteAgent, acpAgent and advanced.");
+            if (string.IsNullOrWhiteSpace(check.Run))
+                throw new TeamConfigException($"{at}.check.run: required; give the command to run, such as 'dotnet test'.");
+            if (check.TimeoutSeconds <= 0)
+                throw new TeamConfigException($"{at}.check.timeoutSeconds: must be more than 0.");
+            if (!flow.CheckRoutes.TryGetValue(name, out var outcome))
+                throw new TeamConfigException($"{at}: a check runs as a step, so add it under flow.steps with a when: passed and a when: failed edge.");
+            return new AgentConfig
+            {
+                Name        = name,
+                Description = agent.Role,
+                Plugins     = [],
+                Check       = new CheckRun(check, outcome.Pass, outcome.Fail),
+            };
+        }
+
         foreach (var host in agent.RemoteAgent?.AllowedHosts ?? [])
             if (!Infrastructure.Agents.RemoteAgentHttpClient.IsHostEntry(host))
                 throw new TeamConfigException($"{at}.remoteAgent.allowedHosts: '{host}' isn't a host name or IP address with an optional port; leave out the scheme, path and wildcards.");
@@ -506,10 +575,10 @@ public static class TeamCompiler
 
         var tools = new List<string>(agent.Tools);
         var routes = flow.Routes.TryGetValue(name, out var r) ? r : null;
-        if (routes is { Count: > 0 } && agent.RemoteAgent is null && baseAgent.FunctionChoice.Equals("none", StringComparison.OrdinalIgnoreCase))
+        if (routes is { Count: > 0 } && agent.RemoteAgent is null && agent.AcpAgent is null && baseAgent.FunctionChoice.Equals("none", StringComparison.OrdinalIgnoreCase))
             throw new TeamConfigException(
                 $"{at}.advanced.functionChoice: 'none' stops {name} from calling handoff, so it could never leave its step. Remove it.");
-        if (routes is { Count: > 0 } && agent.RemoteAgent is null && !tools.Contains(Infrastructure.Plugins.HandoffPlugin.PluginName, StringComparer.OrdinalIgnoreCase))
+        if (routes is { Count: > 0 } && agent.RemoteAgent is null && agent.AcpAgent is null && !tools.Contains(Infrastructure.Plugins.HandoffPlugin.PluginName, StringComparer.OrdinalIgnoreCase))
             tools.Add(Infrastructure.Plugins.HandoffPlugin.PluginName);
 
         var context = agent.Reads
@@ -532,6 +601,7 @@ public static class TeamCompiler
             Isolation     = isolation,
             Context       = context.Count > 0 ? context : null,
             RemoteAgent   = agent.RemoteAgent,
+            AcpAgent      = agent.AcpAgent,
             HandoffRoutes = routes?.Select(x => x.Route).ToList() ?? [],
         };
     }

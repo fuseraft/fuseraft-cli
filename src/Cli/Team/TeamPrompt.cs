@@ -45,7 +45,7 @@ internal static class TeamPrompt
         if (routes is { Count: > 0 })
         {
             sb.Append("\n### Handing off\n")
-              .Append(agent.RemoteAgent is null
+              .Append((agent.RemoteAgent is null && agent.AcpAgent is null)
                   ? "When your work is done, make `handoff` your last tool call, with `route_keyword` set to one of:\n"
                   : "When your work is done, end your reply with one of these route names on its own line:\n");
             foreach (var (route, gates) in routes)
@@ -56,7 +56,7 @@ internal static class TeamPrompt
                 sb.Append('\n');
             }
             sb.Append("If a check fails, you'll get a message naming what's missing; fix it and hand off again.");
-            sb.Append(agent.RemoteAgent is null
+            sb.Append((agent.RemoteAgent is null && agent.AcpAgent is null)
                 ? " Fill in `goal`, `background` and `constraints` so the next agent can work without this conversation.\n"
                 : "\n");
 

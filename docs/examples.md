@@ -99,6 +99,14 @@ limits:
 
 ---
 
+## Governed Claude Code
+
+**File:** `config/examples/governed-claude-code.yaml`
+
+A fuseraft Planner writes a brief, Claude Code implements it as an [`acpAgent`](configuration.md#acpagent), a [`check`](configuration.md#check) step runs the tests and sends failures back, and a fuseraft Reviewer approves. fuseraft answers Claude Code's permission requests, checks the calls it makes without asking, and counts the files it changes as evidence. See [Governing Other Agents](external-agents.md). *Added in v1.56.0.*
+
+---
+
 ## Research team
 
 **File:** `config/examples/research-team.yaml`

@@ -141,6 +141,8 @@ agents:
 | `sees` | `handoff` (default), `conversation` or `fork`. See below. |
 | `instructions` | Required. What the agent does and how. |
 | `remoteAgent` | Run this agent on a remote A2A server. See [`remoteAgent`](#remoteagent). |
+| `acpAgent` | Run another agent program, such as Claude Code, under fuseraft's policy. See [`acpAgent`](#acpagent). *Added in v1.56.0.* |
+| `check` | Make this step run a command instead of a model. See [`check`](#check). *Added in v1.56.0.* |
 | `advanced` | Per-agent knobs. See [Advanced agent fields](#advanced-agent-fields). |
 
 ### What an agent sees
@@ -278,6 +280,65 @@ The agent card names the address each turn is sent to. It may name only `url`'s 
 A remote agent runs on its own server, so `model`, `tools`, `sees` and `advanced` don't apply and are rejected. It is sent only its own `instructions`; fuseraft's base prompt and local environment details never leave this machine. A remote agent hands off by writing a route name on its own line.
 
 The remote side can be another fuseraft team: `fuseraft serve --a2a` hosts each agent at `{host}:{port}/{AgentName}`. See [Serve — Hosting agents over A2A](serve.md#hosting-agents-over-a2a).
+
+### `acpAgent`
+
+*Added in v1.56.0.* Runs another agent program as a member of the team: Claude Code (through its ACP adapter), Codex, Gemini CLI or anything else that speaks the [Agent Client Protocol](https://agentclientprotocol.com) over stdio. fuseraft starts it inside the OS sandbox, sends it each turn, and governs it: every permission it asks for is answered by fuseraft's policy, Claude Code's own tool calls go through a fuseraft hook, the files it changes count as evidence for gates, and the tokens it reports count toward the run's. See [Governing other agents](external-agents.md).
+
+```yaml
+Coder:
+  role: Implements the brief with Claude Code.
+  reads: [brief]
+  instructions: Implement the brief. Don't commit.
+  acpAgent:
+    command: claude-agent-acp
+    sessionMeta:
+      claudeCode:
+        options:
+          settingSources: []
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `command` | — | Required. The program to start, on `PATH` or as a path. |
+| `args` | `[]` | Its arguments. |
+| `env` | `{}` | Environment variables set for it; values support `${ENV_VAR}`. |
+| `sessionMeta` | — | Sent as `_meta` when the session starts. For Claude Code, `claudeCode.options` passes options to it; `settingSources: []` stops it loading your own settings, whose allow-lists would let calls through without fuseraft seeing them. |
+| `mode` | — | The session mode to switch to once started. Unset, a session that starts in a mode that approves on its own (`auto`, `bypassPermissions`, `acceptEdits`) is moved to one that asks, so fuseraft decides. |
+| `sandbox` | `os` | `os` runs the program in the operating system's sandbox (bubblewrap on Linux, Seatbelt on macOS): files under a deny rule and credential folders are hidden from it, and it writes only to the workspace, its own state folders and `writable`. `none` runs it unsandboxed. On a machine without the sandbox (Windows, or Linux without `bwrap`), `os` stops the agent from starting; see [the OS sandbox](external-agents.md#the-os-sandbox). |
+| `writable` | `[]` | More files or folders the sandboxed program may write to (`~` is home). The workspace and the state folders of the agents fuseraft knows (`~/.claude`, `~/.claude.json`, `~/.codex`, `~/.gemini`, `~/.cache`, `~/.npm`, `~/.local/state`) are always writable. |
+| `timeoutSeconds` | `1800` | The longest one turn may take; past it the turn is cancelled. |
+
+The program runs its own model, so `model` and `advanced` don't apply and are rejected. `tools` may list only `FileSystem` and `Shell`: they let the agent read and write files and run commands *through fuseraft* (ACP's `fs/*` and `terminal/*` requests), recorded like fuseraft's own tool calls. Its own tools need neither. It's sent its own `instructions` and the spec, never fuseraft's base prompt, and hands off by writing a route name on its own line.
+
+### `check`
+
+*Added in v1.56.0.* Makes a step run a command instead of a model: tests, a linter, a build. Its edges are chosen by the exit code, so a check step has exactly one edge with `when: passed` (exit 0) and one with `when: failed`. The run is recorded like any shell command, so gates such as `commandSucceeded` see it, and the end of its output goes to the next agent.
+
+```yaml
+agents:
+  Tests:
+    role: Runs the tests.
+    check:
+      run: npm test
+      timeoutSeconds: 900
+flow:
+  steps:
+    Tests:
+      - to: Reviewer
+        when: passed
+        requires:
+          - commandSucceeded: npm test
+      - to: Coder
+        when: failed
+```
+
+| Field | Default | Description |
+|-------|---------|-------------|
+| `run` | — | Required. The shell command, run from the workspace. |
+| `timeoutSeconds` | `600` | The longest it may take; past it the command is stopped and counts as failed. |
+
+A check takes only `role` and `check`. Its command goes through the same shell policy as any other, but it's never put to a person for approval: the team file named it. Unlike a gate, a check is a step of its own, so gates stay free of side effects.
 
 ### `contextWindow`
 
@@ -882,6 +943,6 @@ Each event line looks like:
 { "ts": "2026-10-01T12:00:00Z", "session": "a3f92c1d", "agent": "Tester", "turn": 5, "event_type": "turn_end", "payload": { "input_tokens": 1200, "output_tokens": 340 } }
 ```
 
-Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `tool_blocked`, `tool_call`, `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
+Event types include: `session_start`, `session_end`, `session_summary`, `compaction`, `session_error`; `turn_start`, `turn_end`, `reasoning`, `context_assembly`; `selection_evaluated`, `back_edge_escalation`, `correction_injected`; `validation_fail`, `hitl_escalation`; `context_budget_warn`, `context_budget_cutover`; `tool_blocked`, `tool_call`, `policy_violation` (an [outside agent](external-agents.md) ran a call fuseraft's policy refuses, without asking), `circuit_breaker_open`; and `subagent_start`, `subagent_tool_call`, `subagent_end`.
 
 `context_assembly` reports how each agent's context was built: `context_strategy` is `artifact_spec` for `handoff` agents and `shared_history_fallback` for agents that see the conversation, and `empty_sources` lists declared sources that resolved to nothing, such as an artifact nobody wrote.

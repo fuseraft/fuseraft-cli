@@ -187,11 +187,25 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
                 else if (!names.Add(agent.Name))
                     issues.Add(("error", $"Duplicate agent name: '{agent.Name}'."));
 
-                if (string.IsNullOrWhiteSpace(agent.Instructions))
+                if (string.IsNullOrWhiteSpace(agent.Instructions) && agent.Check is null)
                     issues.Add(("warning", $"Agent '{agent.Name}' has no instructions."));
 
+                // A check step runs a command; it has no model to check.
+                if (agent.Check is not null) { }
+                // ACP agent: another program with its own model; check it can be found.
+                else if (agent.AcpAgent is { } acp)
+                {
+                    if (!CommandOnPath(acp.Command))
+                        issues.Add(("warning", $"Agent '{agent.Name}': acpAgent command '{acp.Command}' wasn't found on PATH; install it or give its full path."));
+                    if (acp.Sandbox == "os" && fuseraft.Infrastructure.Plugins.OsSandbox.Unavailable() is { } noSandbox)
+                        issues.Add(("warning", $"Agent '{agent.Name}': acpAgent.sandbox is os, which this machine can't run ({noSandbox.Replace("--sandbox os ", "it ")}), so the agent won't start here; set sandbox: none to run it unsandboxed."));
+                    foreach (var (name, value) in acp.Env)
+                        foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(value, @"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"))
+                            if (Environment.GetEnvironmentVariable(m.Groups[1].Value) is null)
+                                issues.Add(("warning", $"Agent '{agent.Name}': acpAgent env '{name}' uses ${{{m.Groups[1].Value}}}, which is not set; it will be empty."));
+                }
                 // Remote A2A agent: validate URL; skip local model checks.
-                if (agent.RemoteAgent is not null)
+                else if (agent.RemoteAgent is not null)
                 {
                     if (string.IsNullOrWhiteSpace(agent.RemoteAgent.Url))
                         issues.Add(("error", $"Agent '{agent.Name}': RemoteAgent.Url is required when RemoteAgent is set."));
@@ -733,5 +747,15 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
         }
 
         AnsiConsole.WriteLine();
+    }
+
+    private static bool CommandOnPath(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return false;
+        if (Path.IsPathRooted(command) || command.Contains('/') || command.Contains('\\')) return File.Exists(command);
+        var extensions = OperatingSystem.IsWindows() ? new[] { "", ".exe", ".cmd", ".bat" } : new[] { "" };
+        return (Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Any(dir => extensions.Any(ext => File.Exists(Path.Combine(dir, command + ext))));
     }
 }

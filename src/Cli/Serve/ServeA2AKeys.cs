@@ -63,7 +63,7 @@ internal sealed partial class ServeA2AKeys
 
         using (var resolver = new ChatClientFactory(config.Models.Count > 0 ? config.Models : null))
         {
-            var models = config.Agents.Where(a => a.RemoteAgent is null)
+            var models = config.Agents.Where(a => a.RemoteAgent is null && a.AcpAgent is null && a.Check is null)
                 .SelectMany(a => a.SubagentModel is { Length: > 0 } sub ? new[] { a.Model, new ModelConfig { ModelId = sub } } : [a.Model])
                 .Concat(config.Models.Keys.Select(k => new ModelConfig { ModelId = k }))
                 .Concat(config.Compaction?.Model is { } summarizer ? [summarizer] : [])

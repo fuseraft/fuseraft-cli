@@ -49,8 +49,20 @@ public sealed class AgentFactory(
     ToolResultArtifactStore? toolArtifactStore = null,
     AdaptiveTrimTracker? adaptiveTrimTracker = null,
     FileLedger? fileLedger = null,
-    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null)
+    fuseraft.Orchestration.Contracts.ArtifactWriteGuard? artifactGuard = null) : IAsyncDisposable
 {
+    // ACP agents are processes this factory started; they're stopped when the run that built them ends.
+    private readonly List<Acp.AcpClientAgent> _acpAgents = [];
+
+    /// <summary>Stops the ACP agent processes this factory started.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        Acp.AcpClientAgent[] agents;
+        lock (_acpAgents) { agents = [.. _acpAgents]; _acpAgents.Clear(); }
+        foreach (var agent in agents)
+            try { await agent.DisposeAsync(); } catch (Exception ex) { _logger.LogDebug(ex, "Stopping ACP agent '{Agent}' failed.", agent.Name); }
+    }
+
     private string? _sessionId;
     private readonly ILogger _logger =
         loggerFactory?.CreateLogger(nameof(AgentFactory))
@@ -206,6 +218,31 @@ public sealed class AgentFactory(
             return changeTracker is not null
                 ? changeTracker.WrapAgent(remoteAgent, config.Name)
                 : remoteAgent;
+        }
+
+        // A check step runs the team file's command; no model is involved.
+        if (config.Check is { } check)
+        {
+            if (!pluginRegistry.TryGet("Shell", out var plugin) || plugin is not ShellPlugin shell)
+                throw new AgentSetupException($"Check step '{config.Name}' needs the Shell plugin, which isn't registered.");
+            return new CheckAgent(config.Name, check, shell, changeTracker);
+        }
+
+        // An ACP agent is another program with its own model and tools. fuseraft answers its permission requests
+        // with its own policy, and lends it FileSystem and Shell only when the agent's tools name them.
+        if (config.AcpAgent is { Command.Length: > 0 } acpConfig)
+        {
+            var governor = new Acp.AcpGovernor(config.Name, pluginRegistry,
+                lendFiles:  config.Plugins.Contains("FileSystem", StringComparer.OrdinalIgnoreCase),
+                lendShell:  config.Plugins.Contains("Shell", StringComparer.OrdinalIgnoreCase),
+                changeTracker, eventEmitter, governanceKernel, () => GetDid(config.Name), () => _sessionId);
+            var cwd = securityConfig?.FileSystemSandboxPath is { Length: > 0 } sandbox
+                ? FuseraftPaths.ExpandPath(sandbox)
+                : Directory.GetCurrentDirectory();
+            var acpAgent = new Acp.AcpClientAgent(acpConfig, config.Name, cwd, governor, logger: loggerFactory?.CreateLogger("acp"),
+                security: securityConfig ?? new SecurityConfig());
+            lock (_acpAgents) _acpAgents.Add(acpAgent);
+            return acpAgent;
         }
 
         var resolvedModel = chatClientFactory.Resolve(config.Model);

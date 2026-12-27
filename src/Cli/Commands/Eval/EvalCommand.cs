@@ -234,6 +234,7 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
 
 
                 await using var _mcp = mcpManager;
+                await using var _agents = built.AgentFactory;
                 using  var _gov      = governanceKernel;
                 using  var _ccf      = chatClientFactory;
 

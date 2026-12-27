@@ -27,9 +27,10 @@ internal static class SystemPromptBuilder
     {
         // A remote agent has its own prompt and tools on another machine: the local base prompt,
         // paths and environment below are useless to it and must not leave this one. Only its own
-        // Instructions and the user's spec are sent.
+        // Instructions and the user's spec are sent. An ACP agent is another program with its own
+        // system prompt and tool names, so fuseraft's prompt and tool guidance would only mislead it.
         var remoteInstructions = config.Agents
-            .Where(a => a.RemoteAgent is not null)
+            .Where(a => a.RemoteAgent is not null || a.AcpAgent is not null)
             .ToDictionary(a => a.Name, a => a.Instructions, StringComparer.OrdinalIgnoreCase);
 
         // Prepend the base system prompt to every agent's instructions.

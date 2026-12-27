@@ -87,7 +87,7 @@ flowchart LR
     Reviewer -->|"approved"| Done(["✓ Done"])
 ```
 
-Teams run as a flow of gated steps: in sequence, with loops and parallel branches, under a manager agent that hands out the work, or as generator-and-critic pairs. Work over a list of items fans out, one agent per item, and joins. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points: `solo`, `brownfield`, `research`, `debate` and `manager`.
+Teams run as a flow of gated steps: in sequence, with loops and parallel branches, under a manager agent that hands out the work, or as generator-and-critic pairs. Work over a list of items fans out, one agent per item, and joins. Every turn is checkpointed. `fuseraft init --list-templates` shows the other starting points: `solo`, `brownfield`, `research`, `debate`, `manager` and `governed-agent`. A team can include agents fuseraft didn't build, such as Claude Code, under fuseraft's policy, gates and audit log ([Governing other agents](https://fuseraft.ai/fuseraft-cli/external-agents/)).
 
 ### Build and share your own templates
 

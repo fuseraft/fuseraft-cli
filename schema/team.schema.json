@@ -933,6 +933,64 @@
           },
           "additionalProperties": false
         },
+        "acpAgent": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "args": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "sessionMeta": true,
+            "mode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sandbox": {
+              "type": "string"
+            },
+            "writable": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
+        "check": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "run": {
+              "type": "string"
+            },
+            "timeoutSeconds": {
+              "type": "integer"
+            }
+          },
+          "additionalProperties": false
+        },
         "advanced": {
           "type": "object",
           "properties": {

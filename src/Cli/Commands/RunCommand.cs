@@ -268,6 +268,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             RedirectAnsiConsoleToStderr();
 
         await using var _mcp = mcpManager;
+        await using var _agents = built.AgentFactory;
         using var _governance = governanceKernel;
         using var _chatClientFactory = chatClientFactory;
 

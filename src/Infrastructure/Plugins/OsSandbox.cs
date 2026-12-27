@@ -14,6 +14,7 @@ public sealed class OsSandbox
     private readonly Func<IReadOnlyList<string>> _extraRoots;
     private readonly string _home;
     private readonly string? _runtimeDir;
+    private readonly IReadOnlyList<string> _hidden;
 
     public bool Network { get; }
 
@@ -27,8 +28,11 @@ public sealed class OsSandbox
     /// <summary>Files under home that hold secrets: fuseraft's own key and settings, and package-manager tokens.</summary>
     internal static readonly string[] HiddenHomeFiles = [".netrc", ".npmrc", ".pypirc", ".git-credentials", ".fuseraft/.key", ".fuseraft/settings.json"];
 
-    public OsSandbox(string workspace, bool network, Func<IReadOnlyList<string>>? extraRoots = null, string? home = null, string? runtimeDir = null)
+    /// <param name="hidden">More files or folders the program must not see, such as workspace files under a deny rule.</param>
+    public OsSandbox(string workspace, bool network, Func<IReadOnlyList<string>>? extraRoots = null, string? home = null, string? runtimeDir = null,
+        IReadOnlyList<string>? hidden = null)
     {
+        _hidden = hidden ?? [];
         _workspace = Path.GetFullPath(workspace);
         Network = network;
         _extraRoots = extraRoots ?? (() => []);
@@ -58,7 +62,9 @@ public sealed class OsSandbox
     }
 
     private IEnumerable<string> Writable() =>
-        new[] { _workspace }.Concat(_extraRoots()).Select(Path.GetFullPath).Where(Directory.Exists).Distinct();
+        new[] { _workspace }.Concat(_extraRoots()).Select(Path.GetFullPath).Where(p => Directory.Exists(p) || File.Exists(p)).Distinct();
+
+    private IEnumerable<string> Hidden() => _hidden.Select(Path.GetFullPath).Distinct();
 
     /// <summary>bubblewrap's arguments, before <c>--</c>: later mounts win over earlier ones.</summary>
     internal List<string> BwrapArgs(string workingDirectory)
@@ -80,6 +86,10 @@ public sealed class OsSandbox
         // shell_run_script's files, written outside before the command runs.
         Directory.CreateDirectory(FuseraftPaths.SystemTempRoot);
         a.AddRange(["--bind", FuseraftPaths.SystemTempRoot, FuseraftPaths.SystemTempRoot]);
+        // After the writable binds, so a secret inside the workspace stays hidden.
+        foreach (var path in Hidden())
+            if (Directory.Exists(path)) a.AddRange(["--tmpfs", path]);
+            else if (File.Exists(path)) a.AddRange(["--ro-bind", "/dev/null", path]);
         a.AddRange(["--chdir", Path.GetFullPath(workingDirectory)]);
         return a;
     }
@@ -101,7 +111,14 @@ public sealed class OsSandbox
         foreach (var folder in HiddenHomeFolders) sb.Append($" (subpath {Q(Path.Combine(_home, folder))})");
         foreach (var file in HiddenHomeFiles) sb.Append($" (literal {Q(Path.Combine(_home, file))})");
         sb.Append($" (subpath {Q(Path.Combine(_home, "Library", "Keychains"))})");
+        foreach (var path in Hidden()) sb.Append($" (subpath {Q(path)})");
         sb.AppendLine(")");
+        if (_hidden.Count > 0)
+        {
+            sb.Append("(deny file-write*");
+            foreach (var path in Hidden()) sb.Append($" (subpath {Q(path)})");
+            sb.AppendLine(")");
+        }
         // The keychain daemon: without this a command could read stored passwords through `security`.
         sb.AppendLine("(deny mach-lookup (global-name \"com.apple.SecurityServer\") (global-name \"com.apple.securityd.xpc\"))");
         return sb.ToString();

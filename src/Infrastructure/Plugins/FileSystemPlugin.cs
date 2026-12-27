@@ -172,9 +172,44 @@ public sealed class FileSystemPlugin : ITurnResettable
     // requiring every caller that constructs both objects to remember to pass it twice.
     internal Func<string, string, Task<bool>>? ApproveAction => _approveAction;
 
+    /// <summary>The diff-aware approval prompt write_file goes through, or null when writes run without asking.</summary>
+    internal Func<string, string, string, string, Task<bool>>? WriteApprover => _approveWrite;
+
     // Exposed so FileSystemManagementOps enforces the exact same deny policy as this class's
     // own read/write/patch pipeline, from one configured instance rather than two.
     internal Matcher? DenyMatcher => _denyMatcher;
+
+    /// <summary>The denial an access to <paramref name="path"/> gets under this plugin's sandbox and deny patterns, or null when it's allowed.</summary>
+    /// <summary>The refusal when <paramref name="path"/> falls under a deny rule (a secrets file), ignoring the sandbox.</summary>
+    internal string? DenyRuleDenial(string path)
+    {
+        var resolved = FileSystemSandbox.ResolveAgainstRoot(path, _sandboxRoot);
+        return FileSystemSandbox.MatchesDenyRule(_denyMatcher, resolved, _sandboxRoot) ? FileSystemSandbox.DenyRuleDenial(resolved) : null;
+    }
+
+    internal string? PathDenial(string path) =>
+        FileSystemSandbox.ResolveSafe(path, _sandboxRoot, _exemptedPrefixes, _includedRoots.Snapshot(), out _, _denyMatcher);
+
+    /// <summary>
+    /// A file's raw text for an ACP agent's <c>fs/read_text_file</c>, under the same sandbox, deny patterns and binary check as
+    /// <c>read_file</c>, without its paging, caching or line budget: the agent asked for the bytes, not a tool result.
+    /// </summary>
+    internal async Task<(string? Text, string? Denial)> ReadTextForClientAsync(string path, int? line, int? limit)
+    {
+        var denial = FileSystemSandbox.ResolveSafe(path, _sandboxRoot, _exemptedPrefixes, _includedRoots.Snapshot(), out var resolved, _denyMatcher);
+        denial = await _includedRoots.DenyOrEscalateAsync(denial, resolved, "read_file", _approveAction);
+        if (denial is not null) return (null, denial);
+        if (!File.Exists(resolved)) return (null, PluginResult.Error($"File not found: {resolved}"));
+        if (BinaryFileSniffer.LooksBinary(resolved)) return (null, PluginResult.Error($"'{resolved}' appears binary."));
+
+        var text = await File.ReadAllTextAsync(resolved);
+        NoteSeen(resolved);
+        if (line is null && limit is null) return (text, null);
+        var lines = text.Split('\n');
+        var start = Math.Clamp((line ?? 1) - 1, 0, lines.Length);
+        var count = limit is > 0 ? Math.Min(limit.Value, lines.Length - start) : lines.Length - start;
+        return (string.Join('\n', lines, start, count), null);
+    }
 
     [Description("Read text file content. With no range, a file that fits in one call comes back whole; most do. Pass startLine+maxLines only for a file too big for that. Binary files rejected.")]
     public async Task<string> ReadFileAsync(

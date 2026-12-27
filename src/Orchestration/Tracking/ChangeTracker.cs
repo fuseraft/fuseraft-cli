@@ -137,6 +137,17 @@ public sealed class ChangeTracker
              .Use((a, ctx, next, ct) => CapturingMiddleware(a, ctx, next, ct, agentName))
              .Build();
 
+    /// <summary>
+    /// Records files an outside agent changed with its own tools, found by comparing the workspace before and after its turn;
+    /// they count as written or deleted in the current turn, like files a shell command changed.
+    /// </summary>
+    public void RecordFileChanges(string agentName, IEnumerable<FileChange> changes)
+    {
+        foreach (var change in changes)
+            _pending.Enqueue(new InvocationRecord(change.Deleted ? ToolDeletedFile : ToolChangedFile,
+                new Dictionary<string, object?> { ["path"] = change.Path }, Succeeded: true, Agent: agentName, TurnIndex: _currentTurnIndex));
+    }
+
     // Flush
 
     /// <summary>
@@ -540,14 +551,33 @@ public sealed class ChangeTracker
     }
 
     // MAF function middleware — intercepts every tool call and records tracked ones.
-    private async ValueTask<object?> CapturingMiddleware(
+    private ValueTask<object?> CapturingMiddleware(
         AIAgent agent,
         FunctionInvocationContext context,
         Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> next,
         CancellationToken cancellationToken,
-        string agentName)
+        string agentName) =>
+        TrackCoreAsync(context.Function.Name, context.Arguments, ct => next(context, ct), agentName, cancellationToken);
+
+    /// <summary>
+    /// Runs a tool call made on another agent's behalf (an ACP agent's file write or command) and records it as if
+    /// that agent had called the tool itself, so gates see it like any other call.
+    /// </summary>
+    public ValueTask<object?> TrackAsync(
+        string functionName,
+        IReadOnlyDictionary<string, object?> arguments,
+        Func<CancellationToken, ValueTask<object?>> run,
+        string agentName,
+        CancellationToken cancellationToken = default) =>
+        TrackCoreAsync(functionName, arguments, run, agentName, cancellationToken);
+
+    private async ValueTask<object?> TrackCoreAsync(
+        string name,
+        IReadOnlyDictionary<string, object?> arguments,
+        Func<CancellationToken, ValueTask<object?>> run,
+        string agentName,
+        CancellationToken cancellationToken)
     {
-        var name = context.Function.Name;
         var isTracked = TrackedSubstrings.Any(s => FunctionNameMatches(name, s));
 
         // Record intent BEFORE execution so that interrupted sessions can replay
@@ -561,13 +591,13 @@ public sealed class ChangeTracker
                     agent:        agentName,
                     turnIndex:    _currentTurnIndex,
                     functionName: name,
-                    args:         context.Arguments,
+                    args:         arguments,
                     ct:           cancellationToken);
             }
             catch { /* intent log is best-effort; never block the tool call */ }
         }
 
-        var result = await next(context, cancellationToken);
+        var result = await run(cancellationToken);
 
         var resultText = result?.ToString() ?? string.Empty;
         var succeeded  = !resultText.StartsWith("[ERROR]",     StringComparison.Ordinal)
@@ -596,14 +626,14 @@ public sealed class ChangeTracker
         // Fire-and-forget — never block the tool call itself.
         if (_eventEmitter is not null)
         {
-            var arg = OrchestratorHelpers.GetArg(context.Arguments, "path")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "source")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "destination")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "command")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "script")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "message")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "directory")
-                   ?? OrchestratorHelpers.GetArg(context.Arguments, "query");
+            var arg = OrchestratorHelpers.GetArg(arguments, "path")
+                   ?? OrchestratorHelpers.GetArg(arguments, "source")
+                   ?? OrchestratorHelpers.GetArg(arguments, "destination")
+                   ?? OrchestratorHelpers.GetArg(arguments, "command")
+                   ?? OrchestratorHelpers.GetArg(arguments, "script")
+                   ?? OrchestratorHelpers.GetArg(arguments, "message")
+                   ?? OrchestratorHelpers.GetArg(arguments, "directory")
+                   ?? OrchestratorHelpers.GetArg(arguments, "query");
 
             string? shellOutput = null;
             if (FunctionNameMatches(name, "shell_run") && resultText.Length > 0)
@@ -648,7 +678,7 @@ public sealed class ChangeTracker
             && succeeded
             && SymbolTrackedSubstrings.Any(s => FunctionNameMatches(name, s)))
         {
-            var sym = OrchestratorHelpers.GetArg(context.Arguments, "symbol") ?? string.Empty;
+            var sym = OrchestratorHelpers.GetArg(arguments, "symbol") ?? string.Empty;
             _symbolPending.Enqueue(new SymbolSearchRecord(sym, resultText));
         }
 
@@ -659,7 +689,7 @@ public sealed class ChangeTracker
             && succeeded
             && CallerTrackedSubstrings.Any(s => FunctionNameMatches(name, s)))
         {
-            var sym = OrchestratorHelpers.GetArg(context.Arguments, "symbol") ?? string.Empty;
+            var sym = OrchestratorHelpers.GetArg(arguments, "symbol") ?? string.Empty;
             _callerPending.Enqueue(new CallerSearchRecord(sym, resultText));
         }
 
@@ -684,7 +714,7 @@ public sealed class ChangeTracker
                 : resultText;
         }
 
-        _pending.Enqueue(new InvocationRecord(name, context.Arguments, succeeded, output, agentName, _currentTurnIndex));
+        _pending.Enqueue(new InvocationRecord(name, arguments, succeeded, output, agentName, _currentTurnIndex));
         return result;
     }
 

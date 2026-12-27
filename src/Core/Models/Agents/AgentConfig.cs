@@ -260,6 +260,16 @@ public record AgentConfig
     /// </summary>
     public RemoteAgentConfig? RemoteAgent { get; init; }
 
+    /// <summary>
+    /// When set, this agent is another program that speaks the Agent Client Protocol over stdio. Its own model and
+    /// tools do the work; <see cref="Plugins"/> names which of fuseraft's (FileSystem, Shell) it may call through the
+    /// protocol, and every permission it asks for is answered by fuseraft's policy.
+    /// </summary>
+    public AcpAgentConfig? AcpAgent { get; init; }
+
+    /// <summary>When set, the agent is a check step: it runs this command instead of a model and routes on its exit code.</summary>
+    public CheckRun? Check { get; init; }
+
 }
 
 /// <summary>One route an agent may hand off on, with the text the model sees for it.</summary>
