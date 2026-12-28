@@ -666,7 +666,7 @@ public static class OrchestratorBuilder
         foreach (var warning in project.Warnings.Concat(sessionHeaders.Warnings))
             loggerFactory.CreateLogger(nameof(OrchestratorBuilder)).LogWarning("{Warning}", warning);
         var chatClientFactory = new ChatClientFactory(config.Models.Count > 0 ? config.Models : null, providerErrorLog, eventEmitter, loggerFactory,
-            transport);
+            transport, userConfig?.Prices);
 
         // Eagerly resolve every agent's model config so that undefined aliases
         // (e.g. "fast" not declared in the Models registry) fail here at startup

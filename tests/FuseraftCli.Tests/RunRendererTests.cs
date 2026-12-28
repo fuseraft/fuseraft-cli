@@ -111,6 +111,25 @@ public sealed class RunRendererTests
         Assert.StartsWith("■ Stopped", RunRenderer.SummaryLines(new RunSummary(messages, false, TimeSpan.Zero, "Cancelled.")).Select(Plain).ElementAt(1));
     }
 
+    [Fact]
+    public void Summary_gives_the_runs_cost_its_cache_share_and_marks_a_cost_an_agent_reported()
+    {
+        var messages = new List<AgentMessage>
+        {
+            Turn("Planner", 100, 400) with { Usage = new TokenUsage(100, 400) { PromptTokens = 10_000, CacheReadTokens = 9_000, CacheWriteTokens = 900, CostUsd = 0.0118m } },
+            Turn("Coder", 50_000, 500) with { Usage = new TokenUsage(50_000, 500) { PromptTokens = 50_000, CacheReadTokens = 45_000, CacheWriteTokens = 0, CostUsd = 0.141m, CostReported = true } },
+            Turn("Tests"),
+        };
+
+        var lines = RunRenderer.SummaryLines(new RunSummary(messages, true, TimeSpan.FromSeconds(89))).Select(Plain).ToList();
+
+        Assert.Equal("✓ Complete  1m 29s · 3 turns · 61k tokens · 90% of prompts from cache · $0.153", lines[1]);
+        Assert.Equal("  Planner 1× 10k $0.012   Coder 1× 51k $0.141 reported   Tests 1×", lines[2]);
+
+        var unpriced = RunRenderer.SummaryLines(new RunSummary([messages[1], Turn("Writer", 10, 10)], true, TimeSpan.Zero)).Select(Plain).ToList();
+        Assert.Contains("$0.141 (some turns unpriced)", unpriced[1]);
+    }
+
     [Theory]
     [InlineData(999, "999")]
     [InlineData(1_500, "1.5k")]

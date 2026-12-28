@@ -108,4 +108,14 @@ public sealed class ClaudeCodeHookTests : IDisposable
     [Fact]
     public void WithHook_WithNoMeta_MakesOne() =>
         Assert.NotNull(ClaudeCodeHook.WithHook(null, "/tmp/p.json")!["claudeCode"]!["options"]!["settings"]!["hooks"]!["PreToolUse"]);
+
+    [Fact]
+    public void Command_NamesAnUnpackFolderTheSandboxKeepsWritable()
+    {
+        var command = ClaudeCodeHook.Command("/tmp/p.json");
+
+        if (OperatingSystem.IsWindows()) Assert.DoesNotContain("DOTNET_BUNDLE_EXTRACT_BASE_DIR", command);
+        else Assert.StartsWith($"DOTNET_BUNDLE_EXTRACT_BASE_DIR='{ClaudeCodeHook.UnpackFolder}' ", command);
+        Assert.StartsWith(fuseraft.Core.FuseraftPaths.SystemTempRoot, ClaudeCodeHook.UnpackFolder);
+    }
 }

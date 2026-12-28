@@ -241,7 +241,14 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
 
                 if (string.IsNullOrWhiteSpace(resolved.ApiKeyEnvVar)
                     && !IsOllamaModel(resolved.ModelId))
-                    issues.Add(("warning", $"Agent '{agent.Name}': no apiKeyEnvVar set."));
+                {
+                    // Without one, the key comes from the provider's usual variable, which Command also sets from a profile.
+                    var usual = string.IsNullOrWhiteSpace(resolved.Endpoint) ? ChatClientFactory.DefaultKeyEnvVar(resolved.ModelId) : null;
+                    if (usual is null)
+                        issues.Add(("warning", $"Agent '{agent.Name}': no apiKeyEnvVar set."));
+                    else if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(usual)))
+                        issues.Add(("warning", $"Agent '{agent.Name}': no apiKeyEnvVar set, so its key comes from {usual}, which isn't set in this shell."));
+                }
                 else if (!string.IsNullOrWhiteSpace(resolved.ApiKeyEnvVar)
                     && string.IsNullOrEmpty(Environment.GetEnvironmentVariable(resolved.ApiKeyEnvVar)))
                     issues.Add(("warning", $"Agent '{agent.Name}': Env var '{resolved.ApiKeyEnvVar}' is not set in this shell."));

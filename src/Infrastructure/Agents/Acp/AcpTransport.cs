@@ -8,12 +8,18 @@ using Microsoft.Extensions.Logging;
 namespace fuseraft.Infrastructure.Agents.Acp;
 
 /// <summary>The two ends of an ACP connection and how to close them.</summary>
-public sealed class AcpTransport(TextReader fromAgent, TextWriter toAgent, Func<ValueTask> close) : IAsyncDisposable
+public sealed class AcpTransport(TextReader fromAgent, TextWriter toAgent, Func<ValueTask> close,
+    Func<Task<string?>>? errorTail = null) : IAsyncDisposable
 {
     public TextReader FromAgent { get; } = fromAgent;
     public TextWriter ToAgent { get; } = toAgent;
 
+    /// <summary>The last lines the agent wrote to stderr, once it has stopped writing (or after a second); null when none.</summary>
+    public Task<string?> ErrorTailAsync() => errorTail?.Invoke() ?? Task.FromResult<string?>(null);
+
     public ValueTask DisposeAsync() => close();
+
+    private const int TailLines = 10;
 
     /// <summary>
     /// Starts <paramref name="config"/>'s program in <paramref name="cwd"/>, inside <paramref name="sandbox"/> when given, and speaks ACP
@@ -46,11 +52,25 @@ public sealed class AcpTransport(TextReader fromAgent, TextWriter toAgent, Func<
                 "Install it, or give its full path in acpAgent.command.", ex);
         }
 
-        _ = Task.Run(async () =>
+        var tail = new Queue<string>();
+        var drained = Task.Run(async () =>
         {
             while (await process.StandardError.ReadLineAsync() is { } line)
+            {
                 logger?.LogDebug("[acp:{Agent}] {Line}", agentName, line);
+                lock (tail)
+                {
+                    tail.Enqueue(line.Length > 300 ? line[..300] + "…" : line);
+                    while (tail.Count > TailLines) tail.Dequeue();
+                }
+            }
         });
+
+        async Task<string?> ErrorTail()
+        {
+            await Task.WhenAny(drained, Task.Delay(TimeSpan.FromSeconds(1)));
+            lock (tail) return tail.Count == 0 ? null : string.Join("\n", tail);
+        }
 
         return new AcpTransport(process.StandardOutput, process.StandardInput, async () =>
         {
@@ -59,7 +79,7 @@ public sealed class AcpTransport(TextReader fromAgent, TextWriter toAgent, Func<
             try { await process.WaitForExitAsync(wait.Token); }
             catch (OperationCanceledException) { try { process.Kill(entireProcessTree: true); } catch { /* exited meanwhile */ } }
             process.Dispose();
-        });
+        }, ErrorTail);
     }
 
     private static readonly Regex EnvToken = new(@"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", RegexOptions.Compiled);

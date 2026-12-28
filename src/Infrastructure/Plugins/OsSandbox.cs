@@ -67,13 +67,17 @@ public sealed class OsSandbox
     private IEnumerable<string> Hidden() => _hidden.Select(Path.GetFullPath).Distinct();
 
     /// <summary>bubblewrap's arguments, before <c>--</c>: later mounts win over earlier ones.</summary>
+    private static readonly string[] TempFolders = ["/tmp", "/var/tmp"];
+
     internal List<string> BwrapArgs(string workingDirectory)
     {
         // No --die-with-parent: its signal follows the .NET thread that started bwrap, and the thread pool retires
         // threads, so it killed running commands. ProcessHelper kills the tree on timeout and cancel instead.
         var a = new List<string> { "--new-session", "--unshare-all" };
         if (Network) a.Add("--share-net");
-        a.AddRange(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/var/tmp"]);
+        a.AddRange(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]);
+        // Only where the folder exists: under a read-only root, as inside another sandbox or a slim container, bwrap can't make one.
+        foreach (var temp in TempFolders.Where(Directory.Exists)) a.AddRange(["--tmpfs", temp]);
 
         // The session bus and keyring sockets live here; through them a command could ask for stored keys.
         if (_runtimeDir is { Length: > 0 } run && Directory.Exists(run)) a.AddRange(["--tmpfs", run]);

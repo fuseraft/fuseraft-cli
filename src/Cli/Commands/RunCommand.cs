@@ -839,7 +839,8 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         {
             EmitBridgeResult(sessionId, task, configPath, result.Succeeded, result.ErrorMessage, exitCode,
                 result.Messages.Count(m => m.Role == MessageRole.Assistant), result.Elapsed,
-                result.Messages.Sum(m => m.Usage?.InputTokens ?? 0), result.Messages.Sum(m => m.Usage?.OutputTokens ?? 0));
+                result.Messages.Sum(m => m.Usage?.InputTokens ?? 0), result.Messages.Sum(m => m.Usage?.OutputTokens ?? 0),
+                RunCost(result.Messages));
             return;
         }
 
@@ -855,9 +856,12 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             elapsed_seconds = Math.Round(result.Elapsed.TotalSeconds, 2),
             tokens          = new
             {
-                input  = result.Messages.Sum(m => m.Usage?.InputTokens ?? 0),
-                output = result.Messages.Sum(m => m.Usage?.OutputTokens ?? 0),
+                input       = result.Messages.Sum(m => m.Usage?.InputTokens ?? 0),
+                output      = result.Messages.Sum(m => m.Usage?.OutputTokens ?? 0),
+                cache_read  = result.Messages.Sum(m => m.Usage?.CacheReadTokens ?? 0),
+                cache_write = result.Messages.Sum(m => m.Usage?.CacheWriteTokens ?? 0),
             },
+            cost_usd        = RunCost(result.Messages),
             transcript_path = transcriptPath,
             ci = ciCheck is null ? null : new
             {
@@ -873,7 +877,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
     // The bridge's last event: the --json summary's fields, in the protocol's camelCase.
     private static void EmitBridgeResult(
         string? sessionId, string? task, string? configPath, bool succeeded, string? errorMessage,
-        int exitCode, int turns, TimeSpan elapsed, int inputTokens, int outputTokens) =>
+        int exitCode, int turns, TimeSpan elapsed, int inputTokens, int outputTokens, decimal? costUsd = null) =>
         ReplJsonBridge.Emit(new
         {
             type           = "result",
@@ -887,9 +891,14 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             elapsedSeconds = Math.Round(elapsed.TotalSeconds, 2),
             inputTokens,
             outputTokens,
+            costUsd,
         });
 
     // Helpers
+
+    /// <summary>What the run's priced turns cost in dollars; null when none was priced.</summary>
+    internal static decimal? RunCost(IEnumerable<AgentMessage> messages) =>
+        messages.Select(m => m.Usage?.CostUsd).Where(c => c is not null).Aggregate((decimal?)null, (sum, c) => (sum ?? 0) + c);
 
     /// <summary>
     /// Searches the skill index for skills relevant to the current task and prepends

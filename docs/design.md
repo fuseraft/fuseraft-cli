@@ -331,7 +331,7 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 | `LastUpdatedAt` | UTC timestamp of last save (set by `SaveAsync`) |
 | `IsComplete` | Set to `true` after the session runs to completion; prevents re-resume |
 
-**`AgentMessage` fields:** `AgentName`, `Content`, `Role`, `TurnIndex`, `Timestamp`, `Usage` (`TokenUsage`: input/output token counts — no cost/pricing is tracked anywhere in this layer), `IsCompactionSummary`, `ToolCalls` (name, args summary, succeeded).
+**`AgentMessage` fields:** `AgentName`, `Content`, `Role`, `TurnIndex`, `Timestamp`, `Usage` (`TokenUsage`: input/output token counts, the whole prompt and its cache reads and writes when the provider reports them, and the turn's cost: list prices from `ModelPricing` for fuseraft's own model calls, the agent's own figure for an outside agent), `IsCompactionSummary`, `ToolCalls` (name, args summary, succeeded).
 
 **`SessionIndexEntry` fields:** `SessionId`, `Task` (first non-empty line, ≤120 chars), `WorkingDirectory`, `ConfigPath`, `StartedAt`, `LastUpdatedAt`, `IsComplete`, `TurnCount`. Written to `~/.fuseraft/sessions/index.json` (keyed by session ID) on every `SaveAsync` and `DeleteAsync` so listing never requires opening checkpoint files.
 

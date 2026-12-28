@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using fuseraft.Core.Exceptions;
 using fuseraft.Core.Models.Agents;
 using fuseraft.Infrastructure.Acp;
+using fuseraft.Infrastructure.Chat;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -43,10 +44,13 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
         public readonly object Gate = new();
         // The running total the agent's last usage_update reported this turn, for agents that report no usage per prompt.
         public long? CumulativeTokens;
+        // The running cost the agent's last usage_update reported (Claude Code's: its session's total so far).
+        public decimal? CumulativeCost;
     }
 
     private readonly Dictionary<string, JsonObject> _toolCalls = [];
     private long? _cumulativeTokens;
+    private decimal? _cumulativeCost;
 
     // The policy fuseraft's PreToolUse hook enforces in a Claude Code session, and where the hook reports refusals.
     private readonly SecurityConfig? _security;
@@ -63,8 +67,25 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
         _governor = governor;
         _logger   = logger;
         _security = security;
-        _connect  = connect ?? (() => AcpTransport.Start(config, name, cwd, logger,
-            AcpSandbox.For(config, name, cwd, security, logger, artifacts: artifactWrites?.Invoke())));
+        if (connect is null)
+        {
+            _sandboxFor = () => AcpSandbox.For(config, name, cwd, security, logger, artifacts: artifactWrites?.Invoke());
+            _checkHook  = !OperatingSystem.IsWindows();
+        }
+        _connect  = connect ?? (() => AcpTransport.Start(config, name, cwd, logger, Sandbox()));
+    }
+
+    // The OS sandbox the agent runs in, made once, so the hook check runs in the same one.
+    private readonly Func<Plugins.OsSandbox?>? _sandboxFor;
+    private Plugins.OsSandbox? _sandbox;
+    private bool _sandboxMade;
+    private readonly bool _checkHook;
+    private string? _policyPath;
+
+    private Plugins.OsSandbox? Sandbox()
+    {
+        if (!_sandboxMade) { _sandbox = _sandboxFor?.Invoke(); _sandboxMade = true; }
+        return _sandbox;
     }
 
     private string? DecisionsPath => _policyDir is null ? null : Path.Combine(_policyDir, "decisions.jsonl");
@@ -82,7 +103,8 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
         // Under the temp folder the OS sandbox keeps, so the hook can read the policy and record refusals from inside it.
         _policyDir = Path.Combine(Core.FuseraftPaths.SystemTempRoot, "govern-" + Guid.NewGuid().ToString("N")[..12]);
         Directory.CreateDirectory(_policyDir);
-        var policyPath = Path.Combine(_policyDir, "policy.json");
+        var policyPath = _policyPath = Path.Combine(_policyDir, "policy.json");
+        Directory.CreateDirectory(ClaudeCodeHook.UnpackFolder);
         var security   = _security with { FileSystemSandboxPath = _cwd };
         File.WriteAllText(policyPath, JsonSerializer.Serialize(new GovernPolicy { Security = security, Agent = _name, DecisionsPath = DecisionsPath }, GovernPolicy.Json));
 
@@ -184,7 +206,10 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
                 var stopReason = result?["stopReason"]?.GetValue<string>() ?? "end_turn";
                 var response = Respond(turn, stopReason);
                 response.Usage = UsageOf(result, turn.CumulativeTokens, _cumulativeTokens);
+                if (CostOf(turn.CumulativeCost, _cumulativeCost) is { } cost)
+                    (response.Usage ??= new UsageDetails { InputTokenCount = 0, OutputTokenCount = 0, TotalTokenCount = 0 }).SetCost(cost, reported: true);
                 if (turn.CumulativeTokens is { } total) _cumulativeTokens = total;
+                if (turn.CumulativeCost is { } spent) _cumulativeCost = spent;
                 return response;
             }
             finally
@@ -255,6 +280,10 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
 
         var newSession = new JsonObject { ["cwd"] = _cwd, ["mcpServers"] = new JsonArray() };
         if (SessionMeta() is { } meta) newSession["_meta"] = meta;
+        if (_checkHook && _policyPath is { } policy
+            && await HookProblemAsync(ClaudeCodeHook.Command(policy), _cwd, Sandbox(), _config.Env, ct) is { } problem)
+            throw new AgentSetupException($"Agent '{_name}': fuseraft's policy hook doesn't work in the agent's sandbox, so its tool calls " +
+                $"wouldn't be checked. The hook {problem}");
         var created = await WithStartupTimeout(_connection.RequestAsync("session/new", newSession), "session/new", ct);
         _sessionId = created?["sessionId"]?.GetValue<string>()
             ?? throw new AgentSetupException($"Agent '{_name}' answered session/new without a sessionId.");
@@ -291,7 +320,12 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
             throw new AgentSetupException($"Agent '{_name}' (acpAgent '{_config.Command}') didn't answer {step} within 60 seconds. Is it an ACP agent?");
         try { return await request; }
         catch (AcpException ex) { throw new AgentSetupException($"Agent '{_name}' refused {step}: {ex.Message}", ex); }
-        catch (IOException ex) { throw new AgentSetupException($"Agent '{_name}' (acpAgent '{_config.Command}') exited during {step}.", ex); }
+        catch (IOException ex)
+        {
+            var said = _transport is null ? null : await _transport.ErrorTailAsync();
+            throw new AgentSetupException($"Agent '{_name}' (acpAgent '{_config.Command}') exited during {step}."
+                + (said is null ? "" : $" Its last output:\n{said}"), ex);
+        }
     }
 
     private async Task<AcpReply> HandleRequestAsync(string method, JsonObject? request)
@@ -329,9 +363,21 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
             case "agent_message_chunk" when update["content"] is JsonObject { } content && content["type"]?.GetValue<string>() == "text":
                 if (_turn is { } turn) lock (turn.Gate) turn.Text.Append(content["text"]?.GetValue<string>());
                 break;
-            case "usage_update" when (update["cumulativeUsage"]?["totalTokens"] is JsonValue t && t.TryGetValue(out long total)):
-                if (_turn is { } usageTurn) lock (usageTurn.Gate) usageTurn.CumulativeTokens = total;
-                else _cumulativeTokens = total;
+            case "usage_update":
+                long? total = update["cumulativeUsage"]?["totalTokens"] is JsonValue t && t.TryGetValue(out long n) ? n : null;
+                decimal? spent = update["cost"] is JsonObject cost && cost["currency"]?.GetValue<string>() is "USD"
+                    && cost["amount"] is JsonValue a && a.TryGetValue(out decimal amount) ? amount : null;
+                if (_turn is { } usageTurn)
+                    lock (usageTurn.Gate)
+                    {
+                        usageTurn.CumulativeTokens = total ?? usageTurn.CumulativeTokens;
+                        usageTurn.CumulativeCost   = spent ?? usageTurn.CumulativeCost;
+                    }
+                else
+                {
+                    _cumulativeTokens = total ?? _cumulativeTokens;
+                    _cumulativeCost   = spent ?? _cumulativeCost;
+                }
                 break;
             case "tool_call" or "tool_call_update" when update["toolCallId"]?.GetValue<string>() is { } id:
                 // An update carries only what changed, so the call is merged across them and noted once it ends.
@@ -419,18 +465,73 @@ public sealed class AcpClientAgent : AIAgent, IAsyncDisposable
             var output = Count(usage, "outputTokens") ?? 0;
             // ACP counts cached tokens inside inputTokens, Claude Code's own tally beside it; the total settles which.
             var input  = Math.Max(total - output - (Count(usage, "thoughtTokens") ?? 0), Count(usage, "inputTokens") ?? 0);
-            return new UsageDetails
+            var details = new UsageDetails
             {
                 InputTokenCount       = input,
                 OutputTokenCount      = output,
                 TotalTokenCount       = input + output,
                 CachedInputTokenCount = Count(usage, "cachedReadTokens"),
             };
+            // Under the keys fuseraft's own model calls use, so a turn's cache use reads the same for every agent.
+            if (Count(usage, "cachedReadTokens") is > 0 and var read)
+                (details.AdditionalCounts ??= new())[CacheUsageBackfillChatClient.CacheReadInputTokensKey] = read;
+            if (Count(usage, "cachedWriteTokens") is > 0 and var written)
+                (details.AdditionalCounts ??= new())[CacheUsageBackfillChatClient.CacheWriteInputTokensKey] = written;
+            return details;
         }
         if (cumulativeNow is { } now && now > (cumulativeBefore ?? 0))
             return new UsageDetails { InputTokenCount = now - (cumulativeBefore ?? 0), OutputTokenCount = 0, TotalTokenCount = now - (cumulativeBefore ?? 0) };
         return null;
     }
+
+    /// <summary>
+    /// Runs the hook <paramref name="command"/> as Claude Code would, inside <paramref name="sandbox"/>, on a read of a file in
+    /// <paramref name="cwd"/>. Null when it answers (nothing, or a JSON decision); otherwise what went wrong, with its stderr.
+    /// </summary>
+    internal static async Task<string?> HookProblemAsync(string command, string cwd, Plugins.OsSandbox? sandbox,
+        IReadOnlyDictionary<string, string>? env, CancellationToken ct)
+    {
+        var (program, args) = sandbox is null ? ("/bin/sh", ["-c", command]) : sandbox.Wrap("/bin/sh", ["-c", command], cwd);
+        var info = new System.Diagnostics.ProcessStartInfo(program)
+        {
+            WorkingDirectory = cwd, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
+        };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        foreach (var (name, value) in env ?? new Dictionary<string, string>()) info.Environment[name] = AcpTransport.ExpandEnv(value);
+
+        using var process = System.Diagnostics.Process.Start(info) ?? throw new InvalidOperationException("the hook check didn't start");
+        var output = process.StandardOutput.ReadToEndAsync(ct);
+        var errors = process.StandardError.ReadToEndAsync(ct);
+        await process.StandardInput.WriteAsync(new JsonObject
+        {
+            ["hook_event_name"] = "PreToolUse", ["tool_name"] = "Read", ["cwd"] = cwd,
+            ["tool_input"]      = new JsonObject { ["file_path"] = Path.Combine(cwd, ".fuseraft-hook-check") },
+        }.ToJsonString());
+        process.StandardInput.Close();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        try { await process.WaitForExitAsync(limit.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { /* exited meanwhile */ }
+            return "didn't answer within 30 seconds.";
+        }
+
+        var said = (await errors).Trim();
+        var stderr = said.Length == 0 ? "" : $" Its output:\n{(said.Length > 1500 ? said[..1500] + "…" : said)}";
+        if (process.ExitCode != 0) return $"exited with code {process.ExitCode}.{stderr}";
+        var answer = (await output).Trim();
+        if (answer.Length == 0) return null;
+        try { return JsonNode.Parse(answer) is JsonObject ? null : $"printed something that isn't a decision.{stderr}"; }
+        catch (JsonException) { return $"printed something that isn't a decision.{stderr}"; }
+    }
+
+    /// <summary>
+    /// What the turn cost, in dollars: how far the agent's reported running cost moved since the last turn, or the whole of
+    /// it when it went down (a new agent session starts again from zero). Null when the agent reported no cost.
+    /// </summary>
+    internal static decimal? CostOf(decimal? now, decimal? before) =>
+        now is not { } spent ? null : spent >= (before ?? 0) ? spent - (before ?? 0) : spent;
 
     /// <summary>
     /// The turn's prompt. The first turn carries the instructions and everything in context; later turns carry only
