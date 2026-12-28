@@ -10,6 +10,7 @@ using fuseraft.Infrastructure.Agents.Acp;
 using fuseraft.Infrastructure.Plugins;
 using fuseraft.Orchestration.Tracking;
 using Microsoft.Extensions.AI;
+using fuseraft.Infrastructure.Chat;
 
 namespace FuseraftCli.Tests;
 
@@ -606,6 +607,103 @@ public sealed class AcpClientAgentTests : IDisposable
         Assert.Equal(400, first.Usage!.TotalTokenCount);
         Assert.Equal(400, second.Usage!.TotalTokenCount);
     }
+
+    [Theory]
+    [InlineData("", null)]
+    [InlineData("echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}'", null)]
+    [InlineData("echo 'Failure processing application bundle.' >&2; exit 159", "exited with code 159")]
+    [InlineData("echo not json", "isn't a decision")]
+    public async Task HookProblem_AcceptsSilenceOrADecision_AndNamesAnythingElse(string body, string? problem)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var hook = ExecutableScript.Write(Path.Combine(_dir, "hook"), "cat > /dev/null\n" + body + "\n");
+
+        var found = await AcpClientAgent.HookProblemAsync($"'{hook}'", _dir, null, null, CancellationToken.None);
+
+        if (problem is null) Assert.Null(found);
+        else Assert.Contains(problem, found);
+        if (body.Contains("bundle")) Assert.Contains("Failure processing application bundle", found);
+    }
+
+    [Fact]
+    public async Task HookProblem_RunsTheHookInTheAgentsSandbox_WhereHomeIsReadOnly()
+    {
+        if (!OperatingSystem.IsLinux() || OsSandbox.Unavailable() is not null) return;
+        // Outside the workspace, which the sandbox keeps writable, and outside /tmp, which it replaces with an empty one.
+        var home = Directory.CreateDirectory(Path.Combine(AppContext.BaseDirectory, "hookhome-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        var sandbox = new OsSandbox(_dir, network: false, home: home);
+        // What a single-file fuseraft does on every start: unpack itself under HOME.
+        var hook = ExecutableScript.Write(Path.Combine(_dir, "unpacking-hook"), "cat > /dev/null\nmkdir -p \"$HOME/.net\" || exit 159\n");
+
+        var inSandbox = await AcpClientAgent.HookProblemAsync($"HOME='{home}' '{hook}'", _dir, sandbox, null, CancellationToken.None);
+        var outside   = await AcpClientAgent.HookProblemAsync($"HOME='{home}' '{hook}'", _dir, null, null, CancellationToken.None);
+
+        try
+        {
+            Assert.Contains("exited with code 159", inSandbox);
+            Assert.Null(outside);
+        }
+        finally { Directory.Delete(home, true); }
+    }
+
+    [Fact]
+    public async Task AnAgentThatExitsWhileStarting_IsReportedWithWhatItLastWroteToStderr()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var script = ExecutableScript.Write(Path.Combine(_dir, "broken-agent"), "echo 'bwrap: No permissions to create a new namespace' >&2\nexit 1\n");
+        var registry = new PluginRegistry().RegisterDefaults().Configure(new SecurityConfig { FileSystemSandboxPath = _dir });
+        var config   = new AcpAgentConfig { Command = script, Sandbox = "none" };
+        await using var agent = new AcpClientAgent(config, "Coder", _dir, new AcpGovernor("Coder", registry, false, false, new ChangeTracker(LogPath)),
+            () => AcpTransport.Start(config, "Coder", _dir, null));
+
+        var ex = await Assert.ThrowsAsync<AgentSetupException>(() => agent.RunAsync(Context("x", ("User", "go"))));
+
+        Assert.Contains("exited during initialize", ex.Message);
+        Assert.Contains("No permissions to create a new namespace", ex.Message);
+    }
+
+    [Fact]
+    public async Task ReportedCost_IsEachTurnsShareOfTheAgentsRunningCost_AndItsCacheCountsReadLikeOurOwn()
+    {
+        var (agent, fake, _) = Build();
+        await using var _a = agent;
+        var spent = 0m;
+        fake.PromptResultExtras = new JsonObject
+        {
+            ["usage"] = new JsonObject { ["totalTokens"] = 1000, ["inputTokens"] = 950, ["outputTokens"] = 50, ["cachedReadTokens"] = 800, ["cachedWriteTokens"] = 100 },
+        };
+        fake.OnPrompt = async (a, _) =>
+        {
+            spent += 0.25m;
+            await a.Connection.NotifyAsync("session/update", new JsonObject
+            {
+                ["sessionId"] = "s1",
+                ["update"] = new JsonObject { ["sessionUpdate"] = "usage_update", ["used"] = 1, ["size"] = 2, ["cost"] = new JsonObject { ["amount"] = spent, ["currency"] = "USD" } },
+            });
+            await a.SayAsync("done");
+            return "end_turn";
+        };
+
+        var first  = await agent.RunAsync(Context("x", ("User", "go")));
+        var second = await agent.RunAsync(Context("x", ("User", "go"), ("Coder", "done"), ("User", "again")));
+
+        Assert.Equal(0.25m, first.Usage.CostUsd());
+        Assert.Equal(0.25m, second.Usage.CostUsd());
+        Assert.True(second.Usage.CostReported());
+        Assert.Equal(800, second.Usage.CacheReadTokens());
+        Assert.Equal(100, second.Usage.CacheWriteTokens());
+        Assert.Equal(950, second.Usage.PromptTokens());
+    }
+
+    [Theory]
+    [InlineData(null, null, null)]
+    [InlineData("0.40", null, "0.40")]
+    [InlineData("0.40", "0.15", "0.25")]
+    [InlineData("0.05", "0.40", "0.05")]
+    public void CostOf_IsHowFarTheRunningCostMoved_OrAllOfItAfterARestart(string? now, string? before, string? expected) =>
+        Assert.Equal(expected is null ? null : decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture),
+            AcpClientAgent.CostOf(now is null ? null : decimal.Parse(now, System.Globalization.CultureInfo.InvariantCulture),
+                before is null ? null : decimal.Parse(before, System.Globalization.CultureInfo.InvariantCulture)));
 
     [Fact]
     public void BuildPrompt_SkipsToolMessages_AndUsesRoleWhenThereIsNoAuthor()

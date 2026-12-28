@@ -72,6 +72,6 @@ public sealed class LocalOllamaRoutingChatClientTests
 
         using var client = factory.Create(new ModelConfig { ModelId = "qwen3:8b", Provider = "openai", Endpoint = endpoint, ApiKey = key });
 
-        Assert.Equal(wrapped, client is LocalOllamaRoutingChatClient);
+        Assert.Equal(wrapped, client.GetService<LocalOllamaRoutingChatClient>() is not null);
     }
 }

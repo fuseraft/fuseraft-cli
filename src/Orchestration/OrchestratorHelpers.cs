@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using fuseraft.Core.Models;
 using fuseraft.Core.Models.Agents;
 using fuseraft.Infrastructure;
+using fuseraft.Infrastructure.Chat;
 using fuseraft.Infrastructure.Plugins;
 
 namespace fuseraft.Orchestration;
@@ -22,12 +23,24 @@ internal static class OrchestratorHelpers
     {
         if (response.Usage is null) return null;
 
-        var inputTokens  = (int)(response.Usage.InputTokenCount  ?? 0L);
-        var outputTokens = (int)(response.Usage.OutputTokenCount ?? 0L);
+        var usage        = response.Usage;
+        var inputTokens  = (int)(usage.InputTokenCount  ?? 0L);
+        var outputTokens = (int)(usage.OutputTokenCount ?? 0L);
+        var cost         = usage.CostUsd();
 
-        if (inputTokens == 0 && outputTokens == 0) return null;
+        if (inputTokens == 0 && outputTokens == 0 && cost is null) return null;
 
-        return new TokenUsage(inputTokens, outputTokens);
+        var read  = usage.CacheReadTokens();
+        var write = usage.CacheWriteTokens();
+        var knowsCache = read > 0 || write > 0;
+        return new TokenUsage(inputTokens, outputTokens)
+        {
+            PromptTokens     = knowsCache ? usage.PromptTokens() : null,
+            CacheReadTokens  = knowsCache ? read : null,
+            CacheWriteTokens = knowsCache ? write : null,
+            CostUsd          = cost,
+            CostReported     = usage.CostReported(),
+        };
     }
 
     internal static IReadOnlyList<ToolCallRecord>? ExtractToolCalls(

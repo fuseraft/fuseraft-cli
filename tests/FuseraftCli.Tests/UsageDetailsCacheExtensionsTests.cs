@@ -63,4 +63,18 @@ public class UsageDetailsCacheExtensionsTests
         Assert.Equal(60_000, openAi.PromptTokens());
         Assert.Equal(60_000, anthropic.PromptTokens());
     }
+
+    [Fact]
+    public void SetCost_IsReadBackInDollars_KeepsAnEarlierCost_AndMarksAReportedOne()
+    {
+        var usage = new UsageDetails();
+        Assert.Null(usage.CostUsd());
+
+        usage.SetCost(0.012345m, reported: true);
+        usage.SetCost(9m, reported: false);
+
+        Assert.Equal(0.012345m, usage.CostUsd());
+        Assert.True(usage.CostReported());
+        Assert.False(new UsageDetails().CostReported());
+    }
 }

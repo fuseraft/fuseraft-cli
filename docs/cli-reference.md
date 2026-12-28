@@ -3236,6 +3236,8 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 
 `cacheRead` defaults to a tenth of `input`, and `cacheWrite` to 1.25 × `input`. A model with no price shows no cost; nothing is guessed. Subagent runs (`/explore`, `/review`, subagent tools) count toward the token totals but not the cost.
 
+*Added in v1.56.0.* Team runs show cost too: `fuseraft run`'s summary gives the run's cost, the share of prompt tokens its cache served, and each agent's cost; `--json` adds `cost_usd` and `tokens.cache_read`/`cache_write`; and on the bridge each `agent_message` carries `promptTokens`, `cacheReadTokens`, `cacheWriteTokens`, `costUsd` and `costReported`, and `result` carries `costUsd`. An [outside agent](external-agents.md#tokens-and-cost)'s cost is the one it reports.
+
 `provider.apiKey` is deliberately not a valid key — API keys are never written to this file. Set `FUSERAFT_API_KEY` and run `fuseraft keychain --set` instead. MCP servers (`/mcp add` in the REPL) and the rest of `skillCuration` (see [Skill curation](configuration.md#skill-curation)) also aren't exposed here yet — edit the file directly for those.
 
 **Examples**

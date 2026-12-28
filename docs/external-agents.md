@@ -75,9 +75,18 @@ With `acpAgent.sandbox: os`, the default, the agent's process and everything it 
 
 The sandbox needs Linux with bubblewrap (`bwrap`, in the `bubblewrap` package) or macOS. On Windows, run fuseraft inside WSL. Where it can't run, the agent doesn't start, and the error says so; `fuseraft validate` warns ahead of time. `sandbox: none` runs the agent without it, governed by its permission requests, the hook and the check after each call.
 
-## Tokens
+## Tokens and cost
 
 The agent's tokens count toward the run's totals and `limits.maxTokens`, from what it reports: ACP's `usage` on each prompt response (Claude Code's adapter sends it), or the per-model breakdown in its `_meta.quota`, or otherwise how far the running total in its `usage_update` notifications moved during the turn. An agent that reports none adds no tokens.
+
+*Added in v1.56.0.* Its cache use and cost show beside every other agent's: the cache reads and writes in its `usage`, and what the turn cost, which is how far the dollar cost in its `usage_update` moved. Claude Code reports the cost it works out for its own calls (the figure its `/cost` shows), so it comes from the agent rather than from fuseraft's prices, and the run summary marks it `reported`. On a Claude subscription it is what the calls would cost at API prices, not a charge:
+
+```
+✓ Complete · Reviewer ended the flow  25.1s · 4 turns · 116k tokens · 86% of prompts from cache · $0.101 · 16 tool calls
+  Planner 1× 23k $0.020   Coder 1× 58k $0.058 reported   Tests 1×   Reviewer 1× 35k $0.022
+```
+
+Command shows the same per turn and for the whole session. An agent that reports no cost adds none, and the summary says some turns are unpriced.
 
 ## What counts as evidence
 

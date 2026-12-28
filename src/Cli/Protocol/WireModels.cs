@@ -42,12 +42,15 @@ public sealed record WireSessionDetail(
 /// </summary>
 public sealed record WireAgentMessage(
     string AgentName, string Role, string Content, int TurnIndex, DateTime Timestamp,
-    int? InputTokens, int? OutputTokens, bool IsCompactionSummary, IReadOnlyList<WireToolCall> ToolCalls)
+    int? InputTokens, int? OutputTokens, bool IsCompactionSummary, IReadOnlyList<WireToolCall> ToolCalls,
+    long? PromptTokens = null, long? CacheReadTokens = null, long? CacheWriteTokens = null, decimal? CostUsd = null,
+    bool CostReported = false)
 {
     public static WireAgentMessage From(AgentMessage m) => new(
         m.AgentName, m.Role, m.Content, m.TurnIndex, m.Timestamp,
         m.Usage?.InputTokens, m.Usage?.OutputTokens, m.IsCompactionSummary,
-        [.. (m.ToolCalls ?? []).Select(t => new WireToolCall(t.Name, t.ArgsSummary, t.Succeeded))]);
+        [.. (m.ToolCalls ?? []).Select(t => new WireToolCall(t.Name, t.ArgsSummary, t.Succeeded))],
+        m.Usage?.PromptTokens, m.Usage?.CacheReadTokens, m.Usage?.CacheWriteTokens, m.Usage?.CostUsd, m.Usage?.CostReported == true);
 }
 
 public sealed record WireToolCall(string Name, string? ArgsSummary, bool Succeeded);

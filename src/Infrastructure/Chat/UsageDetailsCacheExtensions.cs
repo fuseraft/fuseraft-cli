@@ -32,6 +32,32 @@ internal static class UsageDetailsCacheExtensions
     private const string CacheCreationInputTokensKey = "CacheCreationInputTokens";
 
     /// <summary>
+    /// <see cref="UsageDetails.AdditionalCounts"/> key for what the usage cost, in millionths of a dollar: a model call's
+    /// list price (<see cref="PricedChatClient"/>) or what an outside agent reported. Counts add up across a turn's calls.
+    /// </summary>
+    internal const string CostMicroUsdKey = "CostMicroUsd";
+
+    /// <summary>Set (to 1) when the cost is what the agent itself reported rather than a list price fuseraft worked out.</summary>
+    internal const string CostReportedKey = "CostReportedByAgent";
+
+    /// <summary>What the usage cost in dollars, or null when nothing priced it.</summary>
+    public static decimal? CostUsd(this UsageDetails? details) =>
+        details?.AdditionalCounts?.TryGetValue(CostMicroUsdKey, out var v) == true ? v / 1_000_000m : null;
+
+    /// <summary>Whether <see cref="CostUsd"/> is the agent's own figure rather than a list price.</summary>
+    public static bool CostReported(this UsageDetails? details) =>
+        details?.AdditionalCounts?.TryGetValue(CostReportedKey, out var v) == true && v > 0;
+
+    /// <summary>Records <paramref name="dollars"/> as the usage's cost, unless it already has one.</summary>
+    public static void SetCost(this UsageDetails details, decimal dollars, bool reported)
+    {
+        var counts = details.AdditionalCounts ??= new();
+        if (counts.ContainsKey(CostMicroUsdKey)) return;
+        counts[CostMicroUsdKey] = (long)Math.Round(dollars * 1_000_000m, MidpointRounding.AwayFromZero);
+        if (reported) counts[CostReportedKey] = 1;
+    }
+
+    /// <summary>
     /// Prompt tokens this call paid full (or cache-write) price for — the input that was not
     /// served from cache. The two provider families disagree on what InputTokenCount means:
     /// OpenAI-compatible providers report the whole prompt, cached part included, while

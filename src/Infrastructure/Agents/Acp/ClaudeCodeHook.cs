@@ -106,8 +106,14 @@ public static class ClaudeCodeHook
         var prefix = Path.GetFileNameWithoutExtension(self).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
             ? $"{Quote(self)} {Quote(typeof(ClaudeCodeHook).Assembly.Location)}"
             : Quote(self);
-        return $"{prefix} govern --policy {Quote(policyPath)}";
+        // A single-file fuseraft unpacks itself under HOME on every start, and in an OS sandbox HOME is read-only: name a
+        // folder the sandbox keeps writable, or the hook dies before it decides and Claude Code runs the call unchecked.
+        var unpack = OperatingSystem.IsWindows() ? "" : $"DOTNET_BUNDLE_EXTRACT_BASE_DIR={Quote(UnpackFolder)} ";
+        return $"{unpack}{prefix} govern --policy {Quote(policyPath)}";
     }
+
+    /// <summary>Where a single-file fuseraft run as the hook unpacks itself: under the temp folder the OS sandbox keeps writable.</summary>
+    public static string UnpackFolder => Path.Combine(Core.FuseraftPaths.SystemTempRoot, "bundle");
 
     /// <summary>The settings fragment that runs the hook before every tool call.</summary>
     public static JsonObject HookSettings(string policyPath) => new()

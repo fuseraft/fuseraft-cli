@@ -1,6 +1,8 @@
 using System.Text.Json;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Cli.Protocol;
+using fuseraft.Core.Models;
+using fuseraft.Core.Models.Agents;
 using fuseraft.Core.Models.Config;
 using fuseraft.Core.Models.Memory;
 using fuseraft.Core.Models.Session;
@@ -189,5 +191,21 @@ public sealed class WireModelsTests
     public void WireModel_Fields()
     {
         Assert.Equal(["id", "current"], Keys(new WireModel("m", true)));
+    }
+
+    [Fact]
+    public void AgentMessage_CarriesTheTurnsCacheUseAndCost()
+    {
+        var wire = WireAgentMessage.From(new AgentMessage
+        {
+            AgentName = "Coder", Role = "assistant", Content = "done",
+            Usage = new TokenUsage(50_000, 500) { PromptTokens = 50_000, CacheReadTokens = 45_000, CacheWriteTokens = 1_000, CostUsd = 0.141m, CostReported = true },
+        });
+
+        Assert.Equal(45_000, wire.CacheReadTokens);
+        Assert.Equal(1_000, wire.CacheWriteTokens);
+        Assert.Equal(50_000, wire.PromptTokens);
+        Assert.Equal(0.141m, wire.CostUsd);
+        Assert.True(wire.CostReported);
     }
 }

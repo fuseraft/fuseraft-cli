@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using OllamaSharp;
 using OpenAI;
 using fuseraft.Core.Models;
+using fuseraft.Core.Models.Config;
 using fuseraft.Infrastructure.Http;
 using fuseraft.Infrastructure.KeyStore;
 
@@ -48,7 +49,8 @@ public sealed class ChatClientFactory(
     string? errorLogPath = null,
     EventEmitter? eventEmitter = null,
     ILoggerFactory? loggerFactory = null,
-    TransportOptions? transport = null) : IDisposable
+    TransportOptions? transport = null,
+    IReadOnlyDictionary<string, ModelPrice>? prices = null) : IDisposable
 {
     private readonly TransportOptions _transport = transport ?? TransportOptions.Default;
 
@@ -231,7 +233,7 @@ public sealed class ChatClientFactory(
         (config, var primaryKey) = ResolveForRequest(config);
 
         // Build a key pool when multiple keys are configured
-        var primary = BuildPool(config, primaryKey) ?? CreateCore(config, primaryKey);
+        IChatClient primary = new PricedChatClient(BuildPool(config, primaryKey) ?? CreateCore(config, primaryKey), config.ModelId, prices);
 
         // Wrap with a fallover chain when one or more fallover models are configured.
         // Each fallover entry goes through the full Create() pipeline (including its own
@@ -437,6 +439,10 @@ public sealed class ChatClientFactory(
     }
 
     // Helpers
+
+    /// <summary>The variable a model's key is read from when its config names none (<c>ANTHROPIC_API_KEY</c> for claude-…); null when unknown or keyless.</summary>
+    internal static string? DefaultKeyEnvVar(string modelId) =>
+        DetectFromPrefix(modelId)?.ApiKeyEnvVar is { Length: > 0 } name ? name : null;
 
     private static ProviderPreset? DetectFromPrefix(string modelId)
     {

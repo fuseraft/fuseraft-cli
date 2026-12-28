@@ -4,6 +4,7 @@ using Spectre.Console.Rendering;
 using fuseraft.Core.Models;
 using fuseraft.Core.Models.Agents;
 using fuseraft.Core.Models.Orchestration;
+using fuseraft.Infrastructure.Chat;
 
 namespace fuseraft.Cli.Display;
 
@@ -122,10 +123,15 @@ public static class RunRenderer
     internal static IEnumerable<string> SummaryLines(RunSummary s)
     {
         var turns  = s.Messages.Where(m => m.Role == MessageRole.Assistant).ToList();
-        var tokens = turns.Sum(m => (long)(m.Usage?.InputTokens ?? 0) + (m.Usage?.OutputTokens ?? 0));
+        var tokens = turns.Sum(Spent);
         var tools  = turns.Sum(m => m.ToolCalls?.Count ?? 0);
         var facts  = new List<string> { Duration(s.Elapsed), $"{turns.Count} turn{(turns.Count == 1 ? "" : "s")}" };
         if (tokens > 0) facts.Add($"{Tokens(tokens)} tokens");
+        var prompt = turns.Sum(m => m.Usage?.PromptTokens ?? 0);
+        var cached = turns.Sum(m => m.Usage?.CacheReadTokens ?? 0);
+        if (cached > 0 && prompt > 0) facts.Add($"{Percent(cached, prompt)} of prompts from cache");
+        if (Cost(turns) is { } cost)
+            facts.Add(ModelPricing.Format(cost) + (turns.Any(m => m.Usage is { CostUsd: null }) ? " (some turns unpriced)" : ""));
         if (tools > 0) facts.Add($"{tools} tool call{(tools == 1 ? "" : "s")}");
 
         yield return "[dim]" + new string('─', 3) + "[/]";
@@ -138,9 +144,11 @@ public static class RunRenderer
 
         var perAgent = turns.GroupBy(m => m.AgentName).Select(g =>
         {
-            var t = g.Sum(m => (long)(m.Usage?.InputTokens ?? 0) + (m.Usage?.OutputTokens ?? 0));
+            var t = g.Sum(Spent);
             var c = MessageRenderer.GetColor(g.Key).ToMarkup();
-            return $"[{c}]{Markup.Escape(g.Key)}[/] [dim]{g.Count()}×{(t > 0 ? $" {Tokens(t)}" : "")}[/]";
+            var price = Cost(g) is { } dollars
+                ? $" {ModelPricing.Format(dollars)}{(g.Any(m => m.Usage?.CostReported == true) ? " reported" : "")}" : "";
+            return $"[{c}]{Markup.Escape(g.Key)}[/] [dim]{g.Count()}×{(t > 0 ? $" {Tokens(t)}" : "")}{price}[/]";
         }).ToList();
         if (perAgent.Count > 1) yield return "  " + string.Join("   ", perAgent);
 
@@ -158,6 +166,14 @@ public static class RunRenderer
     }
 
     private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+    // The whole prompt where the provider said how much was cached (Anthropic's input count leaves the cache out), plus output.
+    private static long Spent(AgentMessage m) => (m.Usage?.PromptTokens ?? m.Usage?.InputTokens ?? 0) + (m.Usage?.OutputTokens ?? 0);
+
+    private static decimal? Cost(IEnumerable<AgentMessage> turns) =>
+        turns.Select(m => m.Usage?.CostUsd).Where(c => c is not null).Aggregate((decimal?)null, (sum, c) => (sum ?? 0) + c);
+
+    internal static string Percent(long part, long whole) => string.Create(Inv, $"{100.0 * part / whole:0}%");
 
     internal static string Tokens(long n) => n switch
     {

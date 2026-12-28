@@ -34,4 +34,12 @@ public sealed class ChatClientFactoryPresetKeyTests
     public void NamedVariable_IsKept() =>
         Assert.Equal("GATEWAY_KEY",
             Resolve(new ModelConfig { ModelId = "claude-sonnet-4-6", Endpoint = "https://gateway.example/v1", ApiKeyEnvVar = "GATEWAY_KEY" }).ApiKeyEnvVar);
+
+    [Theory]
+    [InlineData("claude-sonnet-5-5", "ANTHROPIC_API_KEY")]
+    [InlineData("grok-4.7", "XAI_API_KEY")]
+    [InlineData("qwen3:8b", null)]
+    [InlineData("my-own-model", null)]
+    public void DefaultKeyEnvVar_IsTheVariableAModelWithNoKeySettingReads(string model, string? expected) =>
+        Assert.Equal(expected, ChatClientFactory.DefaultKeyEnvVar(model));
 }
