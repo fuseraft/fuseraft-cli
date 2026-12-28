@@ -67,8 +67,17 @@ fuseraft subscribes to every governance event the kernel emits, so the log isn't
 | `AgentRegistered` | When an agent is created for a new session |
 | `PolicyViolation` | When a routing or termination validator blocks a handoff |
 | `ToolCallBlocked` | When the sandbox or injection detector denies a tool call |
+| `DriftDetected` | When a resumed session's team file, or an agent file it names, changed since the session last ran. The entry's decision is `drift`, so `fuseraft log audit --decision drift` lists them. *Added in v1.57.0.* |
 
-(The AGT SDK also defines `PolicyCheck`, `TrustVerified`, `TrustFailed`, `CheckpointCreated`, and `DriftDetected`, but fuseraft doesn't currently invoke the trust-verification or checkpoint APIs that would raise them.)
+**Resumed sessions.** A resumed run appends to the session's chain and starts its part with a `SessionResumed:prev=<hash>` entry naming the entry before it; `--verify` checks that claim, so the chain stays verifiable across resumes and an entry inserted or removed at the join still fails. Sessions resumed before v1.57.0 lack that entry, and `--verify` reports their chain as broken at the join. *Added in v1.57.0.*
+
+**Drift on resume.** Each session keeps a hash of its team file and the markdown agent files it names. When `fuseraft run --resume` finds a different one, the session still resumes, under the new rules. The run prints a warning, and the audit chain records the change, so a gate or policy loosened partway through a session is on the record. Sessions from before v1.57.0 have no hash, so their first resume records one without reporting drift.
+
+The AGT SDK defines a few more events that fuseraft doesn't raise, because they cover situations a fuseraft run doesn't have:
+
+- **`TrustVerified` and `TrustFailed`** report cryptographic identity checks: an agent proving, by challenge-response, that it holds the key behind the identity it claims. That's for agents run by different owners talking to each other. fuseraft creates every agent in a run from your team file and registers each one's identity (`AgentRegistered`), so no agent has an identity to prove. An [outside agent](external-agents.md) is a program fuseraft starts from a command in your team file and governs through its sandbox and policy hook, and a remote A2A agent authenticates over HTTPS; neither speaks AGT's challenge-response. If a `TrustFailed` ever arrived, the log would record it as `deny`.
+- **`CheckpointCreated`** reports the SDK's own checkpoints. fuseraft keeps its own: session checkpoints, and this hash chain, linked across a project's sessions.
+- **`PolicyCheck`** would add an entry for every allowed decision. fuseraft records the decisions that block something (`ToolCallBlocked`, `PolicyViolation`); an entry per allowed call would multiply the log's size without making it any harder to tamper with.
 
 Each turn's reasoning block is folded into the same chain: the reasoning text is SHA-256-hashed and only the first 16 hex characters of that hash are recorded, as a `ReasoningEmitted:<hash>` entry. This ties reasoning to the tamper-evident record without ever putting the raw reasoning text in the audit log.
 

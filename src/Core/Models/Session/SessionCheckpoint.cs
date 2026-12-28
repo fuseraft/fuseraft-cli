@@ -22,6 +22,12 @@ public record SessionCheckpoint
     public required string ConfigPath { get; init; }
 
     /// <summary>
+    /// A hash of the team file and the agent files it names, as the session last ran; a resume that finds another one
+    /// records the change in the audit chain. Null for sessions from before v1.57.0.
+    /// </summary>
+    public string? TeamDigest { get; init; }
+
+    /// <summary>
     /// Absolute working directory at session start. Used by the session index to
     /// group and filter sessions by project. Null for sessions created before this
     /// field was introduced (backward compatible).

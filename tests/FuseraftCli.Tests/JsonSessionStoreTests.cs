@@ -43,6 +43,16 @@ public sealed class JsonSessionStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task RoundTrip_KeepsTheTeamDigest_AndAnOldSessionHasNone()
+    {
+        await _store.SaveAsync(MakeCheckpoint("abc12301") with { TeamDigest = "0123456789abcdef" });
+        await _store.SaveAsync(MakeCheckpoint("abc12302"));
+
+        Assert.Equal("0123456789abcdef", (await _store.LoadAsync("abc12301"))!.TeamDigest);
+        Assert.Null((await _store.LoadAsync("abc12302"))!.TeamDigest);
+    }
+
+    [Fact]
     public async Task SaveAsync_UpdatesLastUpdatedAt()
     {
         var checkpoint = MakeCheckpoint("a5001000");

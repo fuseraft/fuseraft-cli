@@ -634,6 +634,10 @@ public static class OrchestratorBuilder
             if (previousTipHash is not null)
                 PersistAuditEntry(auditLogger.Log("system", $"SessionLinked:prev={previousTipHash}", "allow"));
         }
+        // A resume's logger starts a new chain at seq 0 in the same file; its first entry names the tip it follows,
+        // which `fuseraft log audit --verify` checks against the entry before it.
+        else if (ReadTipHash(auditLogPath) is { } resumedTipHash)
+            PersistAuditEntry(auditLogger.Log("system", $"{fuseraft.Cli.Commands.Log.AuditChainViewer.SessionResumePrefix}{resumedTipHash}", "allow"));
 
         governanceKernel.OnAllEvents(evt =>
         {
@@ -641,7 +645,8 @@ public static class OrchestratorBuilder
             var decision = evt.Type is GovernanceEventType.PolicyViolation
                                or GovernanceEventType.ToolCallBlocked
                                or GovernanceEventType.TrustFailed
-                ? "deny" : "allow";
+                ? "deny"
+                : evt.Type is GovernanceEventType.DriftDetected ? "drift" : "allow";
             PersistAuditEntry(auditLogger.Log(evt.AgentId, action, decision));
         });
 

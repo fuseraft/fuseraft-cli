@@ -658,7 +658,8 @@ public static class BotDefinitionLoader
         object? root;
         try { root = new DeserializerBuilder().Build().Deserialize<object?>(teamText); }
         catch (Exception) { yield break; }
-        if (Get(root, "team") is not { } team || Get(team, "agents") is not IDictionary<object, object?> agents) yield break;
+        // agents: sits at the top level beside team: <name>; a nested team: map holds it too.
+        if ((Get(root, "agents") ?? Get(Get(root, "team"), "agents")) is not IDictionary<object, object?> agents) yield break;
         foreach (var value in agents.Values)
             if (value is string s && s.Trim().EndsWith(".md", StringComparison.OrdinalIgnoreCase))
                 yield return s.Trim();
