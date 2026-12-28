@@ -149,4 +149,32 @@ public sealed class AcpSandboxTests : IDisposable
         await p.WaitForExitAsync();
         return await stdout + await stderr;
     }
+
+    [Theory]
+    [InlineData("claude-agent-acp", ".claude")]
+    [InlineData("/usr/local/bin/codex-acp", ".codex")]
+    [InlineData("gemini", ".gemini")]
+    public void AnAgentsMissingStateFolder_IsMade_SoItCanBeBoundWritable(string command, string folder)
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, "fresh")).FullName;
+
+        AcpSandbox.MakeStateFolder(command, home, null);
+
+        Assert.True(Directory.Exists(Path.Combine(home, folder)));
+        Assert.Single(Directory.GetFileSystemEntries(home));
+    }
+
+    [Fact]
+    public void AnUnknownAgent_GetsNoFolders_AndAnExistingFolderIsLeftAlone()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, "fresh")).FullName;
+        Directory.CreateDirectory(Path.Combine(home, ".claude"));
+        File.WriteAllText(Path.Combine(home, ".claude", "settings.json"), "{}");
+
+        AcpSandbox.MakeStateFolder("/opt/my-agent/bin/agent", home, null);
+        AcpSandbox.MakeStateFolder("claude-agent-acp", home, null);
+
+        Assert.Equal([Path.Combine(home, ".claude")], Directory.GetFileSystemEntries(home));
+        Assert.True(File.Exists(Path.Combine(home, ".claude", "settings.json")));
+    }
 }

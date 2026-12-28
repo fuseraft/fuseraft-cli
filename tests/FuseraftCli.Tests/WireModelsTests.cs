@@ -208,4 +208,16 @@ public sealed class WireModelsTests
         Assert.Equal(0.141m, wire.CostUsd);
         Assert.True(wire.CostReported);
     }
+
+    [Fact]
+    public void SessionDetail_LeavesTheRouteLineOutOfEachMessage()
+    {
+        var detail = WireSessionDetail.From(new SessionCheckpoint
+        {
+            SessionId = "s1", Task = "fix it", ConfigPath = "team.yaml",
+            Messages = [new AgentMessage { AgentName = "Coder", Role = "assistant", Content = "I fixed it.\n\nTests" }],
+        }, ["Tests"]);
+
+        Assert.Equal("I fixed it.", Assert.Single(detail.Messages).Content);
+    }
 }

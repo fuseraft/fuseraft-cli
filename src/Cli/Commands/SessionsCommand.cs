@@ -91,7 +91,7 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
                 AnsiConsole.MarkupLine($"[red]✗ Session not found:[/] {Markup.Escape(showId)}");
                 return 1;
             }
-            if (settings.Json) return WireProtocol.WriteItem(WireSessionDetail.From(session));
+            if (settings.Json) return WireProtocol.WriteItem(WireSessionDetail.From(session, RoutesOf(session.ConfigPath)));
 
             AnsiConsole.MarkupLine($"[bold]{Markup.Escape(session.SessionId)}[/]  [dim]{Markup.Escape(StringHelpers.Truncate(session.Task, 80))}[/]");
             foreach (var msg in session.Messages.Where(m => m.AgentName != AgentNames.Orchestrator))
@@ -425,5 +425,13 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             if (Directory.Exists(sub) && !Directory.EnumerateFileSystemEntries(sub).Any())
                 Directory.Delete(sub, recursive: false);
         }
+    }
+
+    // The team file may have moved or changed since the run; then the text is shown as it was.
+    private static IReadOnlyCollection<string> RoutesOf(string? configPath)
+    {
+        if (string.IsNullOrEmpty(configPath) || !File.Exists(configPath)) return [];
+        try { return RouteLine.Signals(OrchestratorConfigLoader.LoadConfig(configPath)); }
+        catch (Exception) { return []; }
     }
 }

@@ -47,7 +47,8 @@ public sealed class SessionRunner(
     bool quiet = false,
     SnapshotWriter? postmortemWriter = null,
     AdaptiveTrimTracker? adaptiveTrimTracker = null,
-    Action<AgentMessage, TimeSpan>? onMessage = null)
+    Action<AgentMessage, TimeSpan>? onMessage = null,
+    IReadOnlyCollection<string>? routeSignals = null)
 {
     // Session-lifetime assistant-turn counter. Only ever increments — never reset after
     // compaction. Used solely for the Limits.MaxTurns hard cap.
@@ -673,7 +674,7 @@ public sealed class SessionRunner(
             var elapsed = turnClock.Elapsed;
             turnClock.Restart();
 
-            if (msg.AgentName != AgentNames.Orchestrator) RunRenderer.RenderTurn(msg, elapsed, showTools);
+            if (msg.AgentName != AgentNames.Orchestrator) RunRenderer.RenderTurn(msg, elapsed, showTools, routeSignals);
             try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
             try { onMessage?.Invoke(msg, elapsed); } catch { }
             if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken))
@@ -839,7 +840,7 @@ public sealed class SessionRunner(
                 {
                     statusUpdate?.Invoke($"[dim]{Markup.Escape(msg.AgentName)} thinking...[/]");
                     if (statusUpdate is not null)
-                        RunRenderer.RenderTurn(msg, elapsed, showTools);
+                        RunRenderer.RenderTurn(msg, elapsed, showTools, routeSignals);
                 }
 
                 try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }

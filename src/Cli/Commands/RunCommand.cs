@@ -609,6 +609,8 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             });
         }
 
+        var routeSignals = RouteLine.Signals(config);
+
         // Run the session
         var runner = new SessionRunner(
             orchestrator, compactor, activeStore, approvalService,
@@ -620,11 +622,12 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             postmortemWriter: snapshotWriter,
             quiet: jsonMode,
             adaptiveTrimTracker: adaptiveTrimTracker,
+            routeSignals: routeSignals,
             onMessage: settings.Bridge
                 ? (msg, elapsed) => ReplJsonBridge.Emit(new
                     {
                         type      = "agent_message",
-                        message   = WireAgentMessage.From(msg),
+                        message   = WireAgentMessage.From(msg) with { Content = RouteLine.Hide(msg.Content ?? "", routeSignals) },
                         elapsedMs = (long)elapsed.TotalMilliseconds,
                     })
                 : null);
