@@ -12,6 +12,7 @@ using fuseraft.Cli.Display;
 using fuseraft.Cli.Protocol;
 using fuseraft.Cli.Telemetry;
 using fuseraft.Core;
+using fuseraft.Core.Bots;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
@@ -434,13 +435,35 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
 
         // Prepare checkpoint
         var isNewSession = checkpoint is null;
+        var teamDigest   = BotDefinitionLoader.TeamDigest(configPath);
         checkpoint ??= new SessionCheckpoint
         {
             SessionId        = pendingSessionId,
             Task             = task,
             ConfigPath       = configPath,
             WorkingDirectory = Directory.GetCurrentDirectory(),
+            TeamDigest       = teamDigest,
         };
+        if (!isNewSession)
+        {
+            if (TeamChanged(checkpoint.TeamDigest, teamDigest))
+            {
+                governanceKernel.AuditEmitter.Emit(
+                    GovernanceEventType.DriftDetected,
+                    agentId:   "did:fuseraft:team-file",
+                    sessionId: checkpoint.SessionId,
+                    data:      new Dictionary<string, object>
+                    {
+                        ["team_file"] = configPath,
+                        ["was"]       = checkpoint.TeamDigest!,
+                        ["now"]       = teamDigest!,
+                    });
+                AnsiConsole.MarkupLine(
+                    "[yellow]⚠ The team file or its agent files changed since this session last ran.[/] " +
+                    "[dim]It resumes under the new rules; the audit log records the change.[/]");
+            }
+            if (teamDigest is not null) checkpoint = checkpoint with { TeamDigest = teamDigest };
+        }
 
         // Write a seed checkpoint immediately so this session appears in the sessions list
         // even if the process dies before the first agent turn completes.
@@ -900,6 +923,10 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
     // Helpers
 
     /// <summary>What the run's priced turns cost in dollars; null when none was priced.</summary>
+    /// <summary>Whether the team changed between runs of a session; false when either side is unknown.</summary>
+    internal static bool TeamChanged(string? was, string? now) =>
+        was is not null && now is not null && !string.Equals(was, now, StringComparison.Ordinal);
+
     internal static decimal? RunCost(IEnumerable<AgentMessage> messages) =>
         messages.Select(m => m.Usage?.CostUsd).Where(c => c is not null).Aggregate((decimal?)null, (sum, c) => (sum ?? 0) + c);
 

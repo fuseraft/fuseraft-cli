@@ -278,4 +278,41 @@ public sealed class BotDefinitionTests
         Assert.Null(bot);
         Assert.Contains(problems, p => p.Contains("doesn't exist"));
     }
+
+    [Theory]
+    [InlineData("version: 1\nteam: T\nagents:\n  Greeter: agents/greeter.md\n")]
+    [InlineData("team:\n  agents:\n    Greeter: agents/greeter.md\n")]
+    public void TeamDigest_ChangesWhenAnAgentFileTheTeamNamesChanges(string team)
+    {
+        var dir = Directory.CreateTempSubdirectory("fuseraft-digest-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "agents"));
+            var path = Path.Combine(dir, "team.yaml");
+            File.WriteAllText(path, team);
+            File.WriteAllText(Path.Combine(dir, "agents", "greeter.md"), "Say hello.");
+            var before = BotDefinitionLoader.TeamDigest(path);
+
+            File.WriteAllText(Path.Combine(dir, "agents", "greeter.md"), "Say hello in French.");
+
+            Assert.NotNull(before);
+            Assert.NotEqual(before, BotDefinitionLoader.TeamDigest(path));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void TeamDigest_IsStable_AndNullForAMissingFile()
+    {
+        var dir = Directory.CreateTempSubdirectory("fuseraft-digest-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "team.yaml");
+            File.WriteAllText(path, "version: 1\nteam: T\nagents:\n  A:\n    role: r\n");
+
+            Assert.Equal(BotDefinitionLoader.TeamDigest(path), BotDefinitionLoader.TeamDigest(path));
+            Assert.Null(BotDefinitionLoader.TeamDigest(Path.Combine(dir, "missing.yaml")));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

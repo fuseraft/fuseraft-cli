@@ -21,7 +21,7 @@ public sealed class LogAuditSettings : CommandSettings
     public string? Agent { get; set; }
 
     [CommandOption("--decision")]
-    [Description("Filter by decision: allow or deny.")]
+    [Description("Filter by decision: allow, deny or drift.")]
     public string? Decision { get; set; }
 
     [CommandOption("--path")]

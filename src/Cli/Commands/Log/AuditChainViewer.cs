@@ -130,9 +130,10 @@ internal static class AuditChainViewer
         return anyFailed ? 1 : 0;
     }
 
-    private static async Task<(bool Ok, int Checked, string? Failure, string? ClaimedPredecessorHash)> VerifyFileAsync(string path, CancellationToken ct)
+    internal static async Task<(bool Ok, int Checked, string? Failure, string? ClaimedPredecessorHash)> VerifyFileAsync(string path, CancellationToken ct)
     {
         var seq = 0;
+        var lines = 0;
         var previousHash = string.Empty;
         string? claimedPredecessorHash = null;
 
@@ -145,6 +146,17 @@ internal static class AuditChainViewer
             catch (JsonException ex) { return (false, seq, $"line {seq + 1}: malformed JSON ({ex.Message})", null); }
 
             if (entry is null) return (false, seq, $"line {seq + 1}: malformed JSON", null);
+            lines++;
+
+            // A resumed run restarts the chain; its first entry must claim the hash of the entry right before it.
+            if (entry.Seq == 0 && seq > 0)
+            {
+                if (entry.Action is not { } restart || !restart.StartsWith(SessionResumePrefix, StringComparison.Ordinal)
+                    || restart[SessionResumePrefix.Length..] != previousHash)
+                    return (false, lines - 1, $"line {lines}: the chain restarts without naming the entry before it — an entry was inserted or the file was spliced", null);
+                seq = 0;
+                previousHash = string.Empty;
+            }
 
             if (entry.Seq != seq)
                 return (false, seq, $"seq {entry.Seq}: expected seq {seq} — an entry was reordered, inserted, or removed", null);
@@ -163,12 +175,15 @@ internal static class AuditChainViewer
             seq++;
         }
 
-        return (true, seq, null, claimedPredecessorHash);
+        return (true, lines, null, claimedPredecessorHash);
     }
 
     // Matches the action text OrchestratorBuilder.InitGovernanceKernel stamps into a new
     // session's first entry when it finds a prior session for the project to link to.
     private const string SessionLinkPrefix = "SessionLinked:prev=";
+
+    // The first entry of a resumed run's chain, appended to the same file; it names the tip it continues from.
+    internal const string SessionResumePrefix = "SessionResumed:prev=";
 
     private static string DescribeLink(string path, string claimedPredecessorHash)
     {
@@ -222,6 +237,7 @@ internal static class AuditChainViewer
     {
         "deny"  => "[red]deny[/]",
         "allow" => "[green]allow[/]",
+        "drift" => "[yellow]drift[/]",
         _       => Markup.Escape(decision ?? "-"),
     };
 
