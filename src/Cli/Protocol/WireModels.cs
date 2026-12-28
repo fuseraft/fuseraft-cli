@@ -8,6 +8,7 @@ using fuseraft.Core.Models.Memory;
 using fuseraft.Core.Models.Orchestration;
 using fuseraft.Core.Models.Session;
 using fuseraft.Infrastructure.Context;
+using fuseraft.Orchestration;
 
 namespace fuseraft.Cli.Protocol;
 
@@ -30,9 +31,10 @@ public sealed record WireSessionDetail(
     string SessionId, string Task, string? WorkingDirectory, string ConfigPath,
     DateTime StartedAt, DateTime LastUpdatedAt, bool IsComplete, IReadOnlyList<WireAgentMessage> Messages)
 {
-    public static WireSessionDetail From(SessionCheckpoint c) => new(
+    /// <param name="routes">The team's route names, left out of each message's text as a run's bridge does.</param>
+    public static WireSessionDetail From(SessionCheckpoint c, IReadOnlyCollection<string>? routes = null) => new(
         c.SessionId, c.Task, c.WorkingDirectory, c.ConfigPath, c.StartedAt, c.LastUpdatedAt, c.IsComplete,
-        [.. c.Messages.Select(WireAgentMessage.From)]);
+        [.. c.Messages.Select(m => WireAgentMessage.From(m) with { Content = RouteLine.Hide(m.Content ?? "", routes ?? []) })]);
 }
 
 /// <summary>

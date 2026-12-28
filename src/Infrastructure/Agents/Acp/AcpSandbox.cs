@@ -17,6 +17,10 @@ public static class AcpSandbox
     internal static readonly string[] AgentStatePaths =
         [".claude", ".claude.json", ".claude.json.backup", ".codex", ".gemini", ".cache", ".npm", ".local/state"];
 
+    /// <summary>The state folder each agent fuseraft knows needs, by a word in its command, made when it's missing.</summary>
+    internal static readonly (string Word, string Folder)[] AgentStateFolders =
+        [("claude", ".claude"), ("codex", ".codex"), ("gemini", ".gemini")];
+
     /// <summary>The most workspace entries checked against the deny rules when the sandbox starts.</summary>
     internal const int MaxEntries = 500_000;
 
@@ -37,12 +41,36 @@ public static class AcpSandbox
         // The agent's home, which acpAgent.env may set apart from fuseraft's, holds its state.
         home ??= config.Env.TryGetValue("HOME", out var set) && AcpTransport.ExpandEnv(set) is { Length: > 0 } h
             ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        MakeStateFolder(config.Command, home, logger);
         var writable = AgentStatePaths.Select(p => Path.Combine(home, p))
             .Concat(config.Writable.Select(p => ExpandHome(p, home, cwd)))
             .Concat(ArtifactFolders(artifacts ?? [], cwd))
             .ToList();
         var hidden = DeniedFiles(cwd, security ?? new SecurityConfig(), logger);
         return new OsSandbox(cwd, network: true, () => writable, home, hidden: hidden);
+    }
+
+    // Only a path that exists can be bound writable, so on an account the agent never ran on, its sessions and settings
+    // would otherwise go nowhere.
+    internal static void MakeStateFolder(string command, string home, ILogger? logger)
+    {
+        var name = Path.GetFileName(command.Trim());
+        foreach (var (word, folder) in AgentStateFolders)
+        {
+            if (!name.Contains(word, StringComparison.OrdinalIgnoreCase)) continue;
+            var path = Path.Combine(home, folder);
+            if (Directory.Exists(path) || File.Exists(path)) return;
+            try
+            {
+                if (OperatingSystem.IsWindows()) Directory.CreateDirectory(path);
+                else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                logger?.LogWarning("Couldn't make {Folder} for the outside agent's state, so it isn't kept between runs: {Error}", path, ex.Message);
+            }
+            return;
+        }
     }
 
     /// <summary>The files and folders in <paramref name="cwd"/> that fuseraft's deny rules refuse, such as <c>.env</c>.</summary>

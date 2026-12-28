@@ -59,12 +59,13 @@ public static class RunRenderer
             yield return $"      [dim]… {lines.Length - TaskLines} more lines[/]";
     }
 
-    public static void RenderTurn(AgentMessage message, TimeSpan elapsed, bool allTools)
+    public static void RenderTurn(AgentMessage message, TimeSpan elapsed, bool allTools, IReadOnlyCollection<string>? routes = null)
     {
         var color = MessageRenderer.GetColor(message.AgentName);
         AnsiConsole.MarkupLine(TurnHeader(message, elapsed, color));
-        if (!string.IsNullOrWhiteSpace(message.Content))
-            AnsiConsole.Write(new Padder(MarkdownRenderer.Render(message.Content.Trim()), new Padding(2, 0, 0, 0)));
+        var content = fuseraft.Orchestration.RouteLine.Hide(message.Content ?? "", routes ?? []);
+        if (!string.IsNullOrWhiteSpace(content))
+            AnsiConsole.Write(new Padder(MarkdownRenderer.Render(content.Trim()), new Padding(2, 0, 0, 0)));
         foreach (var line in ToolLinesFor(message.ToolCalls, allTools, Directory.GetCurrentDirectory()))
             AnsiConsole.MarkupLine(line);
     }
