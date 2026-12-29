@@ -470,14 +470,14 @@ internal sealed class AgentMiddlewareBuilder(
         // MaximumIterationsPerRequest per agent instead of accepting the framework default (40).
         // We always set this so the limit is explicit and visible, even when using the default.
         var maxIterations = config.MaxToolCallsPerTurn > 0 ? config.MaxToolCallsPerTurn : 40;
-        var functionInvokingClient = effectiveClient
+        var outputLimit = new OutputLimitWatcher(effectiveClient);
+        var functionInvokingClient = outputLimit
             .AsBuilder()
             .UseFunctionInvocation(configure: c =>
             {
                 c.MaximumIterationsPerRequest = maxIterations;
                 c.AllowConcurrentInvocation   = allowConcurrentInvocation;
-                if ((ledger is null ? functionInvoker : ChangeReportingInvoker(functionInvoker, ledger)) is { } invoker)
-                    c.FunctionInvoker = invoker;
+                c.FunctionInvoker = CutOffCallGuard(ledger is null ? functionInvoker : ChangeReportingInvoker(functionInvoker, ledger), outputLimit);
             })
             .Build();
 
@@ -489,6 +489,66 @@ internal sealed class AgentMiddlewareBuilder(
             : functionInvokingClient;
 
         return agentChatClient;
+    }
+
+    /// <summary>Notes whether the model's last reply stopped at its output limit, which cuts off a tool call it was writing.</summary>
+    internal sealed class OutputLimitWatcher(IChatClient inner) : DelegatingChatClient(inner)
+    {
+        public bool CutOff { get; private set; }
+
+        public override async Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+        {
+            CutOff = false;
+            var response = await base.GetResponseAsync(messages, options, cancellationToken);
+            CutOff = response.FinishReason == ChatFinishReason.Length;
+            return response;
+        }
+
+        public override async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            CutOff = false;
+            await foreach (var update in base.GetStreamingResponseAsync(messages, options, cancellationToken))
+            {
+                if (update.FinishReason == ChatFinishReason.Length)
+                    CutOff = true;
+                yield return update;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Refuses a tool call the output limit cut off, one whose arguments didn't parse or lack a required one, with a
+    /// result that says so. Run as it was, it failed with a missing-argument error that didn't say why, and a model
+    /// tended to send the same oversized call again.
+    /// </summary>
+    internal static Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> CutOffCallGuard(
+        Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>>? next, OutputLimitWatcher watcher) =>
+        async (context, cancellationToken) =>
+        {
+            if (watcher.CutOff && IsIncomplete(context))
+                return CutOffMessage(context.Function.Name);
+            return next is not null
+                ? await next(context, cancellationToken)
+                : await context.Function.InvokeAsync(context.Arguments, cancellationToken);
+        };
+
+    internal static string CutOffMessage(string tool) =>
+        $"[ERROR] Your reply reached the output token limit while writing this {tool} call, so its arguments were cut off. " +
+        "It did not run and nothing changed.\n" +
+        "1. Make the call again with less in it.\n" +
+        "2. For a large file: write_file a short first part, then add the rest in pieces with patch_file " +
+        "(oldText = the file's current last lines, newText = those lines plus the next part).";
+
+    static bool IsIncomplete(FunctionInvocationContext context)
+    {
+        if (context.CallContent?.Exception is not null)
+            return true;
+        if (!context.Function.JsonSchema.TryGetProperty("required", out var required) || required.ValueKind != System.Text.Json.JsonValueKind.Array)
+            return false;
+        return required.EnumerateArray().Any(name => name.GetString() is { } key && context.Arguments?.ContainsKey(key) != true);
     }
 
     /// <summary>

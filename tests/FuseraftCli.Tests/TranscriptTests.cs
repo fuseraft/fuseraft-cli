@@ -37,6 +37,21 @@ public sealed class TranscriptTests
     }
 
     [Fact]
+    public void InsertAfter_WritesTheLineUnderAnother_OrOnlyReturnsItWhenThatOneIsFoldedAway()
+    {
+        var t = new Transcript();
+        var a = t.AddLine("a");
+        var b = t.AddLine("b");
+
+        t.InsertAfter(a, "under a");
+        t.Fold([b], "folded");
+        var hidden = t.InsertAfter(b, "under b");
+
+        Assert.Equal(["a", "under a", "folded", ""], t.Lines().Select(l => string.Concat(l.Select(s => s.Text))));
+        Assert.Equal("under b", string.Concat(hidden.Select(s => s.Text)));
+    }
+
+    [Fact]
     public void Fold_KeepsTheMessageBeingStreamed()
     {
         var t = new Transcript();
