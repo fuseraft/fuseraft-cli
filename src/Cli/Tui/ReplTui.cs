@@ -249,7 +249,8 @@ internal sealed partial class ReplTui : IReplScreen
             }
         }
         consoleModes.Dispose();
-        Console.Out.Write(tui._transcript.Ansi(color: Colored));
+        // Spectre turns off newline auto-return on Windows, where a bare \n then moves down without going back to the first column.
+        Console.Out.Write(tui._transcript.Ansi(color: Colored).ReplaceLineEndings());
         Console.Out.Flush();
         failure?.Throw();
         return exit;

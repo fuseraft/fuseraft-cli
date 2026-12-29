@@ -18,6 +18,11 @@ public sealed class FileIndexTests
     public void Complete_leaves_out_what_is_already_typed() =>
         Assert.Empty(FileIndex.Complete(Files, "README.md"));
 
+    // Tab on a whole path used to offer every other file with the same name (each skill's SKILL.md) and swap to one.
+    [Fact]
+    public void Complete_offers_nothing_once_a_whole_file_is_typed() =>
+        Assert.Empty(FileIndex.Complete(["a/SKILL.md", "b/SKILL.md", "c/SKILL.md"], "b/SKILL.md"));
+
     [Fact]
     public async Task The_index_leaves_out_denied_files()
     {

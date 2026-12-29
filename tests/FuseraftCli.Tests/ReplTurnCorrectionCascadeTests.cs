@@ -138,6 +138,34 @@ public sealed class ReplTurnCorrectionCascadeTests : IDisposable
         Assert.Equal(1, client.Streams);
     }
 
+    // A question followed by one more sentence used to be nudged past: only a reply whose last
+    // character was ? counted as waiting on the user.
+    [Fact]
+    public async Task QuestionFollowedByASentence_IsNotNudged()
+    {
+        var todo   = new TodoPlugin();
+        var client = new FixedReplyClient(
+            "The audit found three issues.\n\nShould I apply any of those fixes? The README rows are the quickest.",
+            () => WriteOpenItem(todo));
+        var ctx = NewContext(client);
+        ctx.Todo = todo;
+
+        await RunAsync(ctx);
+
+        Assert.Equal(1, client.Streams);
+    }
+
+    [Theory]
+    [InlineData("Done. Want me to commit it?", true)]
+    [InlineData("Should I apply the fixes? The README rows are quickest.", true)]
+    [InlineData("Which one do you want?\n\n1. Remove it\n2. Restore it", true)]
+    [InlineData("Is it **ready?**", true)]
+    [InlineData("I wondered why it failed? No.\n\nThe build passes.\n\nAll done.", false)]
+    [InlineData("I used `a?.b` and fetched /search?q=x.", false)]
+    [InlineData("All five files are written.", false)]
+    public void AsksTheUser_FindsAQuestionNearTheEnd(string reply, bool asks) =>
+        Assert.Equal(asks, ReplTurn.AsksTheUser(reply));
+
     [Fact]
     public async Task ZeroTodoNudges_TurnsTheNudgesOff()
     {

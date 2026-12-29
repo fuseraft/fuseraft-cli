@@ -164,10 +164,19 @@ internal static class ReplTurn
         @"|\bdoes\s+\S.*\bexist\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    // Matches a response that ends by asking the user something, so the todo-completion
-    // correction (below) doesn't force the agent to barrel past a legitimate "should I
-    // proceed?" pause just because items are still open.
-    private static readonly Regex TrailingQuestionPattern = new(@"\?\s*$", RegexOptions.Compiled);
+    // A sentence that ends in a question mark: one followed by space, the end, a closing quote,
+    // bracket or Markdown emphasis. Not the ? of code or a URL (a?.b, ?q=).
+    private static readonly Regex QuestionPattern = new(@"\?(?=[\s""'\u201D\u2019)\]*_`]|$)", RegexOptions.Compiled);
+
+    // Whether a response ends by asking the user something, so the todo-completion correction
+    // (below) doesn't push the agent past a "should I proceed?" pause just because items are still
+    // open. A question is often followed by a sentence or a list of options, so the last two
+    // paragraphs count, not only the last character.
+    internal static bool AsksTheUser(string responseText)
+    {
+        var paragraphs = Regex.Split(responseText.Trim(), @"\n\s*\n");
+        return paragraphs.TakeLast(2).Any(p => QuestionPattern.IsMatch(p));
+    }
 
     // Matches a line that is (or starts with) fuseraft's own tool-result prefix — the exact
     // convention ProcessHelper.Ok/Error and PluginResult use across every plugin in the
@@ -1777,7 +1786,7 @@ internal static class ReplTurn
     // in_progress items when the agent stops calling tools and returns final text, nudge it to
     // keep going instead of silently abandoning the rest of the checklist — the system prompt
     // asks the model to track completeness itself, but nothing previously enforced it, unlike
-    // /execute's per-step VerifyStepAsync. Skipped when the response ends in a question — the
+    // /execute's per-step VerifyStepAsync. Skipped when the response asks the user something — the
     // agent may legitimately be waiting on the user before it can continue — and when the list
     // wasn't written during this request: a list left open by an earlier request (or restored
     // from a snapshot) would otherwise send nudges after every later answer, however unrelated.
@@ -1798,7 +1807,7 @@ internal static class ReplTurn
         if (isStepRequest || capturePlan || responseText.Length == 0 || ctx.Todo is null) return;
         var maxNudges = ctx.Limits.MaxTodoNudges;
         if (maxNudges == 0 || ctx.Todo.Version == ctx.TodoVersionAtRequestStart) return;
-        if (TrailingQuestionPattern.IsMatch(responseText.TrimEnd())) return;
+        if (AsksTheUser(responseText)) return;
 
         var incomplete = ctx.Todo.Snapshot()
             .Where(i => !i.Status.Equals("completed", StringComparison.OrdinalIgnoreCase))
