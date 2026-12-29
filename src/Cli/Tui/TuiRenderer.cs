@@ -14,8 +14,9 @@ internal sealed record ToolOutput(string Title, string Text, bool Diff, List<Spa
 /// <summary>
 /// Draws a turn's events in the transcript: the model's Markdown styled as it streams (the open part of the message
 /// redrawn as it grows), its thinking under a ∴ while it lasts, one line per tool call that counts up while it runs and
-/// turns ✓ or ✗ when it ends, and the files it changed. Everything else in the transcript comes from Spectre, as on a
-/// plain terminal.
+/// turns ✓ or ✗ when it ends, and the files it changed. When the model moves on to its next message or thought, those
+/// lines fold into one that counts them, which a click opens and closes. Everything else in the transcript comes from
+/// Spectre, as on a plain terminal.
 /// </summary>
 internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimeProvider? clock = null)
 {
@@ -28,12 +29,27 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
     /// <summary>How long a call runs before its line starts counting.</summary>
     public static readonly TimeSpan Counted = TimeSpan.FromSeconds(2);
 
+    /// <summary>How many folded groups are kept for a click to open; older ones stay as they were last drawn.</summary>
+    public const int KeptGroups = 500;
+
     // What a running call was started with, for its output, and its line, to redraw as it runs and when it ends.
     sealed record Call(string Title, string? Arguments, List<Span> Line, string Text, DateTime Started);
+
+    // The tool and file lines between two of the model's messages or thoughts, and the line they fold into.
+    sealed class Group
+    {
+        public readonly List<List<Span>> Lines = [];
+        public readonly HashSet<string> Files = [];
+        public int Calls, Added, Removed;
+        public bool Counted, Open;
+        public List<Span>? Summary;
+    }
 
     readonly Lock _lock = new();
     readonly List<ToolOutput> _outputs = [];
     readonly Dictionary<string, Call> _calls = [];
+    readonly List<Group> _folded = [];
+    Group _group = new();
     readonly TimeProvider _clock = clock ?? TimeProvider.System;
     Markdown? _message; // the model's message being streamed, while it's being redrawn
     System.Text.StringBuilder? _thought; // the model's thinking so far, until it moves on and the thinking is folded
@@ -54,6 +70,7 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
             {
                 if (delta.Trim().Length == 0)
                     return;
+                FoldGroup();
                 StartLine();
                 _message = new Markdown(width());
                 _marked = false;
@@ -90,7 +107,10 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
         {
             EndMessage();
             if (_thought is null)
+            {
+                FoldGroup();
                 StartLine();
+            }
             (_thought ??= new()).Append(delta);
             transcript.Stream("", ThinkingRowsOf(_thought.ToString()));
         }
@@ -109,6 +129,7 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
             foreach (var call in _calls.Values)
                 transcript.Rewrite(call.Line, call.Text + Paint(T.Muted, " · stopped"));
             _calls.Clear();
+            _group = new();
         }
     }
 
@@ -118,7 +139,8 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
         {
             End(turn: false);
             var text = (agent is null ? "  " : "    " + Paint(T.Agent, $"[{agent}]") + " ") + Paint(T.Tool, "↳ " + name) + (summary.Length == 0 ? "" : Paint(T.Muted, " " + summary));
-            var line = Line(text);
+            var line = Activity(text);
+            _group.Calls++;
             // A subagent's calls report no result here, so only the turn's own are remembered for their output.
             if (agent is null)
                 _calls[callId] = new((name + " " + summary).Trim(), arguments, line, text, _clock.GetUtcNow().UtcDateTime);
@@ -156,7 +178,7 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
             var text = string.IsNullOrEmpty(arguments) ? shown : $"Arguments\n{Indent(arguments)}\n\nResult\n{Indent(shown)}";
             Keep(new ToolOutput(ok ? title : title + " (failed)", text, Diff: false, call?.Line));
             if (!ok)
-                Line(Paint(T.Error, (agent is null ? "    " : "      ") + FirstLine(McpToolResult.Display(result))));
+                Activity(Paint(T.Error, (agent is null ? "    " : "      ") + FirstLine(McpToolResult.Display(result))));
         }
     }
 
@@ -165,8 +187,71 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
         lock (_lock)
         {
             End(turn: false);
-            Line(Paint(T.Muted, $"  ✎ {path}") + (added is null ? "" : " " + Paint(T.Success, $"+{added}") + " " + Paint(T.Error, $"-{removed}")));
+            _group.Files.Add(path);
+            if (added is not null)
+            {
+                _group.Counted = true;
+                _group.Added += added.Value;
+                _group.Removed += removed ?? 0;
+            }
+            Activity(Paint(T.Muted, $"  ✎ {path}") + (added is null ? "" : " " + Paint(T.Success, $"+{added}") + " " + Paint(T.Error, $"-{removed}")));
         }
+    }
+
+    /// <summary>What clicking <paramref name="line"/> does when it's a folded group's line: opens or closes the group.</summary>
+    public Action? ToggleOf(List<Span> line)
+    {
+        lock (_lock)
+            return _folded.FindLast(g => ReferenceEquals(g.Summary, line)) is { } group ? () => Toggle(group) : null;
+    }
+
+    void Toggle(Group group)
+    {
+        lock (_lock)
+        {
+            if (group.Summary is not { } summary)
+                return;
+            group.Open = !group.Open;
+            if (group.Open)
+            {
+                transcript.Rewrite(summary, SummaryText(group));
+                transcript.Unfold(summary, group.Lines);
+            }
+            else if (transcript.Fold([summary, .. group.Lines], SummaryText(group)) is { } folded)
+                group.Summary = folded;
+        }
+    }
+
+    // A tool or file line, one of those a group folds.
+    List<Span> Activity(string text)
+    {
+        var line = Line(text);
+        _group.Lines.Add(line);
+        return line;
+    }
+
+    // Folds the lines since the model's last message or thought into one, once there's more than one to fold.
+    void FoldGroup()
+    {
+        var group = _group;
+        _group = new();
+        if (group.Lines.Count < 2 || transcript.Fold(group.Lines, SummaryText(group)) is not { } summary)
+            return;
+        group.Summary = summary;
+        _folded.Add(group);
+        if (_folded.Count > KeptGroups)
+            _folded.RemoveAt(0);
+    }
+
+    static string SummaryText(Group group)
+    {
+        var parts = new List<string>();
+        if (group.Calls > 0)
+            parts.Add($"{group.Calls} tool call{(group.Calls == 1 ? "" : "s")}");
+        if (group.Files.Count > 0)
+            parts.Add($"{group.Files.Count} file{(group.Files.Count == 1 ? "" : "s")}");
+        return Paint(T.Muted, "  " + (group.Open ? "▾ " : "▸ ") + string.Join(" · ", parts))
+            + (group.Counted ? " " + Paint(T.Success, $"+{group.Added}") + " " + Paint(T.Error, $"-{group.Removed}") : "");
     }
 
     /// <summary>Keeps <paramref name="output"/> for the viewer.</summary>

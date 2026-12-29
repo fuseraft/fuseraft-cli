@@ -136,6 +136,61 @@ public sealed class TuiRendererTests
     }
 
     [Fact]
+    public void The_tool_and_file_lines_fold_into_one_when_the_model_moves_on()
+    {
+        _renderer.Text("Fixing it.");
+        _renderer.ToolStarted("c1", "patch_file", "a.cs");
+        _renderer.ToolFinished("c1", "patch_file", ok: true, "ok");
+        _renderer.FileChanged("a.cs", 4, 1);
+        _renderer.ToolStarted("c2", "patch_file", "b.cs");
+        _renderer.ToolFinished("c2", "patch_file", ok: true, "ok");
+        _renderer.FileChanged("b.cs", 2, 3);
+        _renderer.ToolStarted("c3", "patch_file", "a.cs");
+        _renderer.ToolFinished("c3", "patch_file", ok: true, "ok");
+        _renderer.FileChanged("a.cs", 1, 0);
+        _renderer.Text("Done.");
+
+        Assert.Equal(["◆ Fixing it.", "  ▸ 3 tool calls · 2 files +7 -4", "◆ Done."], Texts());
+    }
+
+    [Fact]
+    public void A_folded_group_opens_and_closes_on_a_click_and_its_calls_still_open_their_output()
+    {
+        _renderer.ToolStarted("c1", "read_file", "a.cs");
+        _renderer.ToolFinished("c1", "read_file", ok: true, "text");
+        _renderer.ToolStarted("c2", "shell_run", "make");
+        _renderer.ToolFinished("c2", "shell_run", ok: false, "[EXIT 2] no rule");
+        _renderer.Thinking("Hmm.");
+        _renderer.Text("Broken.");
+        Assert.Equal(["  ▸ 2 tool calls", "  ∴ thought · 1 word · Ctrl+O", "◆ Broken."], Texts());
+
+        _renderer.ToggleOf(_transcript.LineAt(0)!)!();
+        Assert.Equal(["  ▾ 2 tool calls", "  ↳ read_file a.cs ✓", "  ↳ shell_run make ✗", "    [EXIT 2] no rule", "  ∴ thought · 1 word · Ctrl+O", "◆ Broken."], Texts());
+        Assert.NotNull(_renderer.OutputOf(_transcript.LineAt(1)!));
+
+        _renderer.ToggleOf(_transcript.LineAt(0)!)!();
+        Assert.Equal(["  ▸ 2 tool calls", "  ∴ thought · 1 word · Ctrl+O", "◆ Broken."], Texts());
+        Assert.NotNull(_renderer.ToggleOf(_transcript.LineAt(0)!));
+    }
+
+    [Fact]
+    public void A_single_tool_line_or_a_turn_that_ends_on_tools_stays_unfolded()
+    {
+        _renderer.ToolStarted("c1", "read_file", "a.cs");
+        _renderer.ToolFinished("c1", "read_file", ok: true, "text");
+        _renderer.Text("One.");
+        _renderer.ToolStarted("c2", "read_file", "b.cs");
+        _renderer.ToolFinished("c2", "read_file", ok: true, "text");
+        _renderer.ToolStarted("c3", "read_file", "c.cs");
+        _renderer.ToolFinished("c3", "read_file", ok: true, "text");
+        _renderer.End(turn: true);
+        _renderer.Text("Next turn.");
+
+        Assert.Equal(["  ↳ read_file a.cs ✓", "◆ One.", "  ↳ read_file b.cs ✓", "  ↳ read_file c.cs ✓", "◆ Next turn."], Texts());
+        Assert.Null(_renderer.ToggleOf(_transcript.LineAt(0)!));
+    }
+
+    [Fact]
     public void A_subagent_call_is_nested_and_tagged()
     {
         _renderer.ToolStarted("x", "grep_file", "Parse", agent: "explore");
