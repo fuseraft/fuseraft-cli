@@ -18,7 +18,7 @@ fuseraft
 
 **[Documentation](https://fuseraft.ai/fuseraft-cli/)** · [Getting started](https://fuseraft.ai/fuseraft-cli/getting-started/) · [Releases](https://github.com/fuseraft/fuseraft-cli/releases)
 
-<img src="docs/.assets/fuseraft-demo.gif" alt="fuseraft fixing a failing test: it searches and reads the code, shows the fix as a diff for approval, asks to run the tests, and confirms both tests pass">
+<img src="docs/.assets/fuseraft-demo.gif" alt="fuseraft working a support ticket: it reads the ticket and the code, finds a float-truncation bug that billed a customer a cent short, shows each edit as a diff for approval, adds a regression test, runs the tests, commits the fix with a written message, and the commit shows up in !git log">
 
 ## Why fuseraft
 
