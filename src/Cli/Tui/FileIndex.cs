@@ -26,7 +26,7 @@ internal sealed class FileIndex(string root, Func<string, bool> denied)
 
     /// <summary>
     /// Paths that complete <paramref name="typed"/>: first the entries one level down from what's typed (directories end
-    /// in "/"), then files anywhere whose name starts with its last part.
+    /// in "/"), then files anywhere whose name starts with its last part; none once it's a whole file's path.
     /// </summary>
     public List<string> Complete(string typed)
     {
@@ -37,6 +37,9 @@ internal sealed class FileIndex(string root, Func<string, bool> denied)
 
     public static List<string> Complete(IReadOnlyList<string> files, string typed)
     {
+        // A whole file's path is done: offering other files named like its last part would swap it for one of them.
+        if (files.Contains(typed))
+            return [];
         var slash = typed.LastIndexOf('/');
         var (dir, name) = (typed[..(slash + 1)], typed[(slash + 1)..]);
         var level = new SortedSet<string>(StringComparer.Ordinal);

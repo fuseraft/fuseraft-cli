@@ -42,8 +42,8 @@ internal static class TerminalRestore
     }
 
     /// <summary>
-    /// Saves the Windows console's input and output modes and puts them back when disposed. Terminal.Gui leaves output
-    /// without newline auto-return, so what's printed after it closes would step right on every line; nothing elsewhere.
+    /// Saves the Windows console's input and output modes and puts them back when disposed, so the TUI leaves the console
+    /// as it found it; nothing elsewhere.
     /// </summary>
     public static IDisposable ConsoleModes()
     {

@@ -110,9 +110,11 @@ internal sealed class PromptView : Editor
     void Accept()
     {
         var item = Suggestions[Selected].Text;
-        // A skill's name is always followed by its arguments or sent as is. Not a /command: a space would list its
-        // subcommands, and Enter would take the first instead of sending the command.
-        if (item.StartsWith('$') && (CaretOffset >= Text.Length || Text[CaretOffset] != ' '))
+        // A skill's name is always followed by its arguments or sent as is, and a file's path by the rest of the
+        // message. Not a /command: a space would list its subcommands, and Enter would take the first instead of
+        // sending the command. Nor a directory, whose entries come next.
+        var done = item.StartsWith('$') || item.StartsWith('@') && !item.EndsWith('/');
+        if (done && (CaretOffset >= Text.Length || Text[CaretOffset] != ' '))
             item += " ";
         Document!.Replace(_start, CaretOffset - _start, item);
         CaretOffset = _start + item.Length;
@@ -157,6 +159,10 @@ internal sealed class PromptView : Editor
                 return true;
             }
         }
+        // Tab completes; with nothing to complete it does nothing, rather than typing a tab into the message. A paste
+        // keeps its tabs.
+        if (key.KeyCode == KeyCode.Tab)
+            return true;
         var handled = Vim is { Current: VimEngine.Mode.Normal } ? VimNormal(key) : Handle(key);
         Suggest(); // the caret may have moved without the text changing
         return handled;
