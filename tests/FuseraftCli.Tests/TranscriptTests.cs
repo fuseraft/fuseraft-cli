@@ -19,6 +19,37 @@ public sealed class TranscriptTests
     }
 
     [Fact]
+    public void Fold_ReplacesLinesWithOne_AndUnfoldPutsThemBackAfterIt()
+    {
+        var t = new Transcript();
+        var a = t.AddLine("a");
+        var b = t.AddLine("b");
+        t.AddLine("c");
+        var removals = t.Removals;
+
+        var folded = t.Fold([a, b], "ab")!;
+        Assert.Equal(["ab", "c", ""], t.Lines().Select(l => string.Concat(l.Select(s => s.Text))));
+        Assert.True(t.Removals > removals);
+
+        t.Rewrite(b, "b2");
+        t.Unfold(folded, [a, b]);
+        Assert.Equal(["ab", "a", "b2", "c", ""], t.Lines().Select(l => string.Concat(l.Select(s => s.Text))));
+    }
+
+    [Fact]
+    public void Fold_KeepsTheMessageBeingStreamed()
+    {
+        var t = new Transcript();
+        var a = t.AddLine("a");
+        var b = t.AddLine("b");
+        t.Stream("one\n", "tw");
+        t.Fold([a, b], "ab");
+        t.Stream("", "two");
+
+        Assert.Equal(["ab", "one", "two"], t.Lines().Select(l => string.Concat(l.Select(s => s.Text))));
+    }
+
+    [Fact]
     public void Write_Reads256And24BitColors()
     {
         var t = new Transcript();

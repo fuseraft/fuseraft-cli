@@ -40,4 +40,39 @@ internal static class TerminalRestore
         {
         }
     }
+
+    /// <summary>
+    /// Saves the Windows console's input and output modes and puts them back when disposed. Terminal.Gui leaves output
+    /// without newline auto-return, so what's printed after it closes would step right on every line; nothing elsewhere.
+    /// </summary>
+    public static IDisposable ConsoleModes()
+    {
+        if (!OperatingSystem.IsWindows())
+            return new Saved([]);
+        List<(nint Handle, uint Mode)> saved = [];
+        foreach (var std in new[] { StdInput, StdOutput, StdError })
+            if (GetStdHandle(std) is var handle and not 0 and not -1 && GetConsoleMode(handle, out var mode))
+                saved.Add((handle, mode));
+        return new Saved(saved);
+    }
+
+    sealed class Saved(List<(nint Handle, uint Mode)> modes) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (var (handle, mode) in modes)
+                SetConsoleMode(handle, mode);
+        }
+    }
+
+    const int StdInput = -10, StdOutput = -11, StdError = -12;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern nint GetStdHandle(int std);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetConsoleMode(nint handle, out uint mode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetConsoleMode(nint handle, uint mode);
 }

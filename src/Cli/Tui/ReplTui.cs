@@ -125,8 +125,9 @@ internal sealed partial class ReplTui : IReplScreen
             Y = 0,
             Width = Dim.Fill(),
             MousePositionTracking = true,
-            // A tool's line or the thinking's opens its output, however far back, so nobody has to catch it with Ctrl+O.
-            Opener = line => _renderer.OutputOf(line) is int output ? () => ShowOutput(output) : null,
+            // A tool's line or the thinking's opens its output, however far back, so nobody has to catch it with Ctrl+O;
+            // a folded group's line opens or closes the group.
+            Opener = line => _renderer.OutputOf(line) is int output ? () => ShowOutput(output) : _renderer.ToggleOf(line),
         };
         _redraw = new RedrawRequest(_app.Invoke, _view.SetNeedsDraw);
         _outputView = new TranscriptView(_outputText) { X = 0, Y = 0, Width = Dim.Fill(), Visible = false };
@@ -202,6 +203,7 @@ internal sealed partial class ReplTui : IReplScreen
         var colors = AnsiConsole.Profile.Capabilities.ColorSystem;
         var (savedConsole, savedError) = (AnsiConsole.Console, Console.Error);
         ReplTui tui;
+        var consoleModes = TerminalRestore.ConsoleModes();
         using (var app = Application.Create())
         {
             app.Init();
@@ -246,6 +248,7 @@ internal sealed partial class ReplTui : IReplScreen
                 Console.SetError(savedError);
             }
         }
+        consoleModes.Dispose();
         Console.Out.Write(tui._transcript.Ansi(color: Colored));
         Console.Out.Flush();
         failure?.Throw();

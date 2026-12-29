@@ -125,22 +125,80 @@ internal sealed class Transcript : TextWriter
         return written;
     }
 
-    /// <summary>Redraws <paramref name="line"/> as <paramref name="text"/>, if it's still in the transcript.</summary>
+    /// <summary>Redraws <paramref name="line"/> as <paramref name="text"/>; a line folded out of the transcript shows it once it's back.</summary>
     public void Rewrite(List<Span> line, string text)
     {
         var spans = new Transcript();
         spans.Write(text);
         lock (_lines)
         {
+            line.Clear();
+            line.AddRange(spans._lines[0]);
             var at = _lines.FindLastIndex(l => ReferenceEquals(l, line));
             if (at < 0)
                 return;
-            line.Clear();
-            line.AddRange(spans._lines[0]);
             _editedFrom = Math.Min(_editedFrom, at);
             Version++;
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="lines"/> with one line of <paramref name="text"/>, where the first of them was, and returns
+    /// it; null when none of them is in the transcript any more.
+    /// </summary>
+    public List<Span>? Fold(IReadOnlyList<List<Span>> lines, string text)
+    {
+        var spans = new Transcript();
+        spans.Write(text);
+        var folded = spans._lines[0];
+        lock (_lines)
+        {
+            var at = lines.Select(line => _lines.FindLastIndex(l => ReferenceEquals(l, line))).Where(i => i >= 0).Order().ToList();
+            if (at.Count == 0)
+                return null;
+            for (var i = at.Count - 1; i >= 0; i--)
+                RemoveLine(at[i]);
+            InsertLine(at[0], folded);
+            Removals++;
+            Version++;
+        }
+        Changed?.Invoke();
+        return folded;
+    }
+
+    /// <summary>Puts <paramref name="lines"/> back right after <paramref name="after"/>, if it's still in the transcript.</summary>
+    public void Unfold(List<Span> after, IReadOnlyList<List<Span>> lines)
+    {
+        lock (_lines)
+        {
+            var at = _lines.FindLastIndex(l => ReferenceEquals(l, after));
+            if (at < 0)
+                return;
+            foreach (var (line, i) in lines.Select((l, i) => (l, i)))
+                InsertLine(at + 1 + i, line);
+            Removals++;
+            Version++;
+        }
+        Changed?.Invoke();
+    }
+
+    // The open line always stays last, and the message being streamed keeps its start.
+    void RemoveLine(int at)
+    {
+        if (at >= _lines.Count - 1)
+            return;
+        _lines.RemoveAt(at);
+        if (_live > at)
+            _live--;
+    }
+
+    void InsertLine(int at, List<Span> line)
+    {
+        at = Math.Min(at, _lines.Count - 1);
+        _lines.Insert(at, line);
+        if (_live >= at)
+            _live++;
     }
 
     /// <summary>
