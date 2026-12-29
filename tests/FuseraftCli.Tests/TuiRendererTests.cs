@@ -174,6 +174,31 @@ public sealed class TuiRendererTests
     }
 
     [Fact]
+    public void A_failure_goes_under_its_own_call_when_calls_run_side_by_side()
+    {
+        _renderer.ToolStarted("c1", "shell_which", "pwsh");
+        _renderer.ToolStarted("c2", "shell_run", "type a.json");
+        _renderer.ToolFinished("c2", "shell_run", ok: true, "{}");
+        _renderer.ToolFinished("c1", "shell_which", ok: false, "[NOT FOUND] 'pwsh' is not in PATH.");
+
+        Assert.Equal(["  ↳ shell_which pwsh ✗", "    [NOT FOUND] 'pwsh' is not in PATH.", "  ↳ shell_run type a.json ✓"], Texts());
+    }
+
+    [Fact]
+    public void A_failure_after_its_group_folded_shows_under_its_call_when_the_group_opens()
+    {
+        _renderer.ToolStarted("c1", "shell_run", "make");
+        _renderer.ToolStarted("c2", "read_file", "a.cs");
+        _renderer.ToolFinished("c2", "read_file", ok: true, "text");
+        _renderer.Text("Waiting on make.");
+        _renderer.ToolFinished("c1", "shell_run", ok: false, "[EXIT 2] no rule");
+
+        Assert.Equal(["  ▸ 2 tool calls", "◆ Waiting on make."], Texts());
+        _renderer.ToggleOf(_transcript.LineAt(0)!)!();
+        Assert.Equal(["  ▾ 2 tool calls", "  ↳ shell_run make ✗", "    [EXIT 2] no rule", "  ↳ read_file a.cs ✓", "◆ Waiting on make."], Texts());
+    }
+
+    [Fact]
     public void A_single_tool_line_or_a_turn_that_ends_on_tools_stays_unfolded()
     {
         _renderer.ToolStarted("c1", "read_file", "a.cs");
@@ -246,7 +271,7 @@ public sealed class TuiRendererTests
 
         _clock.Now += TimeSpan.FromSeconds(9);
         _renderer.ToolFinished("c1", "shell_run", ok: false, "[EXIT 1] 2 failed");
-        Assert.Equal(["  ↳ shell_run dotnet test ✗ 14s", "  ↳ read_file a.txt ✓", "    [EXIT 1] 2 failed"], Texts());
+        Assert.Equal(["  ↳ shell_run dotnet test ✗ 14s", "    [EXIT 1] 2 failed", "  ↳ read_file a.txt ✓"], Texts());
     }
 
     [Fact]

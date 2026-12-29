@@ -183,6 +183,28 @@ internal sealed class Transcript : TextWriter
         Changed?.Invoke();
     }
 
+    /// <summary>
+    /// Writes <paramref name="text"/> as a line of its own right after <paramref name="after"/> and returns it. When
+    /// <paramref name="after"/> is folded out of the transcript the line isn't written, only returned, to fold with it.
+    /// </summary>
+    public List<Span> InsertAfter(List<Span> after, string text)
+    {
+        var spans = new Transcript();
+        spans.Write(text);
+        var line = spans._lines[0];
+        lock (_lines)
+        {
+            var at = _lines.FindLastIndex(l => ReferenceEquals(l, after));
+            if (at < 0)
+                return line;
+            InsertLine(at + 1, line);
+            Removals++;
+            Version++;
+        }
+        Changed?.Invoke();
+        return line;
+    }
+
     // The open line always stays last, and the message being streamed keeps its start.
     void RemoveLine(int at)
     {

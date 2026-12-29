@@ -178,7 +178,13 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
             var text = string.IsNullOrEmpty(arguments) ? shown : $"Arguments\n{Indent(arguments)}\n\nResult\n{Indent(shown)}";
             Keep(new ToolOutput(ok ? title : title + " (failed)", text, Diff: false, call?.Line));
             if (!ok)
-                Activity(Paint(T.Error, (agent is null ? "    " : "      ") + FirstLine(McpToolResult.Display(result))));
+            {
+                var failure = Paint(T.Error, (agent is null ? "    " : "      ") + FirstLine(McpToolResult.Display(result)));
+                if (call is null)
+                    Activity(failure);
+                else
+                    Under(call.Line, failure);
+            }
         }
     }
 
@@ -220,6 +226,17 @@ internal sealed class TuiRenderer(Transcript transcript, Func<int> width, TimePr
             else if (transcript.Fold([summary, .. group.Lines], SummaryText(group)) is { } folded)
                 group.Summary = folded;
         }
+    }
+
+    // A line right under a call's own, where calls run side by side have written more since, and in the same place in
+    // its group, folded or not.
+    void Under(List<Span> callLine, string text)
+    {
+        var line = transcript.InsertAfter(callLine, text);
+        var group = _group.Lines.Contains(callLine) ? _group : _folded.FindLast(g => g.Lines.Contains(callLine));
+        if (group is null)
+            return;
+        group.Lines.Insert(group.Lines.IndexOf(callLine) + 1, line);
     }
 
     // A tool or file line, one of those a group folds.
