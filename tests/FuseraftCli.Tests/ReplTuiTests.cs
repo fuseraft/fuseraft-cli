@@ -87,4 +87,11 @@ public sealed class ReplTuiTests
         Assert.Equal("  queued · 2 more", QueueView.Row(queued, 2));
         Assert.Equal("  queued › c", QueueView.Row(queued[..3], 2));
     }
+
+    [Theory]
+    [InlineData(1, new string[0])]
+    [InlineData(2, new[] { "1 turn" })]
+    [InlineData(5, new[] { "4 turns" })]
+    public void TheStatusLine_CountsTurnsFinished_LikeTheLastFooter(int upcoming, string[] shown) =>
+        Assert.Equal(shown, ReplTui.TurnsDone(upcoming));
 }

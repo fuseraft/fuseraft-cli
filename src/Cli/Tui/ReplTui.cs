@@ -405,8 +405,16 @@ internal sealed partial class ReplTui : IReplScreen
         string[] tokens = s.Tokens == 0 ? []
             : [$"{Count(s.Tokens)} tokens" + (s.Cached > 0 && s.Input > 0 ? $" ({s.Cached * 100 / s.Input}% cached)" : "")
                 + (s.CostUsd is { } cost ? $" · {fuseraft.Infrastructure.Chat.ModelPricing.Format(cost)}" : "")];
-        return string.Join(" · ", [Paint(t.Accent, s.Model), $"turn {s.Turn}", used, .. tokens, .. s.Modes]);
+        return string.Join(" · ", [Paint(t.Accent, s.Model), .. TurnsDone(s.Turn), used, .. tokens, .. s.Modes]);
     }
+
+    // Turns finished, like the last turn footer, rather than the number of the one being typed ("turn 5" beside "turn 4").
+    internal static string[] TurnsDone(int upcoming) => (upcoming - 1) switch
+    {
+        <= 0 => [],
+        1 => ["1 turn"],
+        var n => [$"{n} turns"],
+    };
 
     public void Text(string delta) => _renderer.Text(delta);
 

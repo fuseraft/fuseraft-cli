@@ -614,26 +614,25 @@ Each accepts 1–240 minutes, or `""` to reset. A run that hits its limit report
 fuseraft settings set subagent.maxParallelExplores 16
 ```
 
-**Prompt format**
+**Prompt and status line**
 
-The prompt displays the current turn number followed by `>`:
-
-```
-1> your message here
-```
-
-When safe mode or HITL mode is active the prompt gains a `[safe]`, `[hitl]`, or combined `[safe·hitl]` prefix:
+In the full-screen REPL (the default at a terminal) you type at the `›` prompt at the bottom. Under it the status line shows the model, the turns finished so far, how full the context is (green, yellow when a turn like the last one would start compaction, red once past it), the chat's tokens and how many came from the cache, and the modes that are on:
 
 ```
-[safe] 1> your message here
-[hitl] 1> your message here
-[safe·hitl] 1> your message here
+›
+grok-4.7 · 4 turns · 2% context · 148k tokens (85% cached) · hitl
 ```
 
-After each response a compact status line is printed showing the turn number, estimated token usage, and the number of tool calls made:
+With `--plain`, or when input or output is piped, the prompt is the number of the turn you're typing, with `[safe]`, `[hitl]` or `[safe·hitl]` in front when those modes are on:
 
 ```
-  ── turn 1 · ~3,200 tok · 2 tools
+[hitl] 2> your message here
+```
+
+After each reply, both show a line with the turn's number, its estimated tokens, the tool calls it made and how long it took:
+
+```
+  ── turn 1 · ~3,200 tok · 2 tools · 9s
 ```
 
 **Shell/FileSystem/Git/Http write approval (`/hitl`)**
