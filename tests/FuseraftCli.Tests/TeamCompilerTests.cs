@@ -409,6 +409,18 @@ public class TeamCompilerTests : IDisposable
         Assert.Contains("'RequireBreif' is neither", Fails(Minimal.Replace("- To: end", "- To: end\n        Requires: [RequireBreif]")).Message);
 
     [Fact]
+    public void UnknownCheck_Misspelt_SuggestsTheCheck() =>
+        Assert.Contains("Did you mean 'filesWritten'?", Fails(Minimal.Replace("- To: end", "- To: end\n        Requires: [filesWriten]")).Message);
+
+    [Fact]
+    public void UnknownAgentField_Misspelt_SuggestsTheField() =>
+        Assert.Contains("Did you mean 'tools'?", Fails(Minimal.Replace("Instructions: Write it.", "Instructions: Write it.\n    Tols: [Shell]")).Message);
+
+    [Fact]
+    public void UnknownTopLevelField_Misspelt_SuggestsTheField() =>
+        Assert.Contains("Did you mean 'agents'?", Fails(Minimal.Replace("Agents:", "Agnets:")).Message);
+
+    [Fact]
     public void UnknownCheckOption_IsRejected() =>
         Assert.Contains("'Strict' isn't an option of testReport",
             Fails(DevTeam.Replace("- TestReport: testResults", "- TestReport: testResults\n            Strict: true")).Message);

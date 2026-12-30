@@ -206,6 +206,7 @@ app.Configure(cfg =>
 {
     cfg.SetApplicationName("fuseraft");
     cfg.SetApplicationVersion(version);
+    cfg.SetInterceptor(new fuseraft.Cli.UnknownOptionWarning());
 
     var helpStyle = ThemeDetector.HelpStyle;
     if (helpStyle is not null)
@@ -216,7 +217,9 @@ app.Configure(cfg =>
 
         if (ex is CommandParseException or CommandRuntimeException { InnerException: null })
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
+            // Pretty points at the bad word and carries Spectre's "Did you mean …?"; the message alone drops both.
+            if (ex is CommandAppException { Pretty: { } pretty }) AnsiConsole.Write(pretty);
+            else AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
             AnsiConsole.MarkupLine($"[grey]Run [{ThemeDetector.Human}]fuseraft --help[/] for usage information.[/]");
             return 1;
         }

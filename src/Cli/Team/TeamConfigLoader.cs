@@ -120,7 +120,7 @@ public static class TeamConfigLoader
         }
         catch (JsonException ex)
         {
-            throw new TeamConfigException($"{where}: {Explain(ex)}", ex);
+            throw new TeamConfigException($"{where}: {Explain(ex, typeof(T))}", ex);
         }
     }
 
@@ -134,11 +134,11 @@ public static class TeamConfigLoader
         }
         catch (JsonException ex)
         {
-            throw new TeamConfigException($"{where}: {Explain(ex)}", ex);
+            throw new TeamConfigException($"{where}: {Explain(ex, typeof(T))}", ex);
         }
     }
 
-    private static string Explain(JsonException ex)
+    private static string Explain(JsonException ex, Type root)
     {
         var at = string.IsNullOrEmpty(ex.Path) || ex.Path == "$" ? "" : $" at {ex.Path.TrimStart('$', '.')}";
         if (ex.Message.Contains("could not be mapped", StringComparison.Ordinal))
@@ -146,11 +146,61 @@ public static class TeamConfigLoader
             var start = ex.Message.IndexOf('\'');
             var end   = start >= 0 ? ex.Message.IndexOf('\'', start + 1) : -1;
             var field = start >= 0 && end > start ? ex.Message[(start + 1)..end] : "?";
-            return $"unknown field '{field}'{at}. Check the spelling, or see docs/configuration.md for the fields this section accepts.";
+            var near  = fuseraft.Core.NearMiss.Suggest(field, FieldsAt(root, ex.Path));
+            return near is null
+                ? $"unknown field '{field}'{at}. Check the spelling, or see docs/configuration.md for the fields this section accepts."
+                : $"unknown field '{field}'{at}. Did you mean '{near}'?";
         }
         var firstLine = ex.Message.Split('.', 2)[0];
         return $"{firstLine}{at}.";
     }
+
+    /// <summary>The field names the map at <paramref name="path"/> (a JSON path such as <c>$.agents.Dev</c>) accepts.</summary>
+    internal static IEnumerable<string> FieldsAt(Type root, string? path)
+    {
+        // By reflection, not JsonTypeInfo: a type with its own converter (an agent that may be a file path) has no properties there.
+        var type     = root;
+        var segments = Segments(path).ToList();
+        for (var i = 0; i < segments.Count; i++)
+        {
+            if (ElementOf(type) is { } element) { type = element; continue; }
+            if (Fields(type).Where(f => f.Name.Equals(segments[i], StringComparison.OrdinalIgnoreCase)).Select(f => f.Property).FirstOrDefault() is { } property)
+            {
+                type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                continue;
+            }
+            // The path can end at the unknown field itself: its map is the one we're in.
+            if (i == segments.Count - 1) break;
+            return [];
+        }
+        return ElementOf(type) is null ? Fields(type).Select(f => f.Name) : [];
+    }
+
+    private static Type? ElementOf(Type type)
+    {
+        if (type == typeof(string)) return null;
+        if (type.IsArray) return type.GetElementType();
+        foreach (var i in type.GetInterfaces().Prepend(type).Where(t => t.IsGenericType))
+        {
+            var def = i.GetGenericTypeDefinition();
+            if (def == typeof(IDictionary<,>) || def == typeof(IReadOnlyDictionary<,>)) return i.GetGenericArguments()[1];
+        }
+        foreach (var i in type.GetInterfaces().Prepend(type).Where(t => t.IsGenericType))
+            if (i.GetGenericTypeDefinition() == typeof(IEnumerable<>)) return i.GetGenericArguments()[0];
+        return null;
+    }
+
+    private static IEnumerable<(string Name, System.Reflection.PropertyInfo Property)> Fields(Type type) =>
+        type.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.CanWrite && p.GetCustomAttributes(typeof(JsonIgnoreAttribute), true).Length == 0)
+            .Select(p => ((p.GetCustomAttributes(typeof(JsonPropertyNameAttribute), true).FirstOrDefault() as JsonPropertyNameAttribute)?.Name
+                          ?? JsonNamingPolicy.CamelCase.ConvertName(p.Name), p));
+
+    // "$.agents['Dev'].tools[0]" → agents, Dev, tools, 0
+    private static IEnumerable<string> Segments(string? path) =>
+        (path ?? "").TrimStart('$')
+            .Replace("['", ".").Replace("']", "").Replace("[", ".").Replace("]", "")
+            .Split('.', StringSplitOptions.RemoveEmptyEntries);
 
     internal static JsonObject ReadObject(string path)
     {

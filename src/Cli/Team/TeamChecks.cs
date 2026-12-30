@@ -173,7 +173,9 @@ internal static class TeamChecks
             case "noRepeatedShellFailures":
                 return Validator(ValidatorNames.BlockOnConsecutiveFail, Text(), "your last shell runs are not failing repeatedly");
         }
-        throw new TeamConfigException($"{at}: unknown check '{check}'.");
+        throw new TeamConfigException(fuseraft.Core.NearMiss.Suggest(check, Names.Concat(team.Artifacts.Keys)) is { } near
+            ? $"{at}: unknown check '{check}'. Did you mean '{near}'?"
+            : $"{at}: unknown check '{check}'.");
     }
 
     // RequireReviewJudgementValidator parses this mechanically; looser wording let models drift from the
@@ -234,6 +236,7 @@ internal static class TeamChecks
 
     private static TeamConfigException Unknown(string name, TeamConfig team, string at) =>
         new($"{at}: '{name}' is neither a declared artifact nor a check. " +
+            (fuseraft.Core.NearMiss.Suggest(name, Names.Concat(team.Artifacts.Keys)) is { } near ? $"Did you mean '{near}'? " : "") +
             (team.Artifacts.Count > 0 ? $"Artifacts: {string.Join(", ", team.Artifacts.Keys)}. " : "") +
             $"Checks: {string.Join(", ", Names)}.");
 }

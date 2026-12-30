@@ -740,9 +740,7 @@ internal static class ReplTurn
                     var available = ctx.Skills.Count > 0
                         ? $"Available: {string.Join(", ", ctx.Skills.Select(s => s.Frontmatter.Name).Take(10))}"
                         : "No skills are loaded in this session.";
-                    var errMsg = string.IsNullOrEmpty(slug)
-                        ? $"Usage: $<skill-name> [args]. {available}"
-                        : $"Skill '{slug}' not found. {available}";
+                    var errMsg = UnknownSkillMessage(slug, ctx.Skills.Select(s => s.Frontmatter.Name), available);
                     if (ctx.JsonMode)
                         ReplJsonBridge.Emit(new { type = "error", text = errMsg });
                     else
@@ -905,6 +903,12 @@ internal static class ReplTurn
     }
 
     // The TUI's status line: the model, the turn, how full the context is (and how near auto-compaction), and the modes.
+    /// <summary>What a <c>$name</c> that matches no skill answers: the closest skill when one is near, else the ones there are.</summary>
+    internal static string UnknownSkillMessage(string slug, IEnumerable<string> skillNames, string available) =>
+        string.IsNullOrEmpty(slug) ? $"Usage: $<skill-name> [args]. {available}"
+        : fuseraft.Core.NearMiss.Suggest(slug, skillNames) is { } near ? $"Skill '{slug}' not found. Did you mean ${near}?"
+        : $"Skill '{slug}' not found. {available}";
+
     private static Microsoft.Agents.AI.AgentSkill? FindSkill(ReplSessionContext ctx, string slug) =>
         ctx.Skills.FirstOrDefault(s => string.Equals(s.Frontmatter.Name, slug, StringComparison.OrdinalIgnoreCase));
 

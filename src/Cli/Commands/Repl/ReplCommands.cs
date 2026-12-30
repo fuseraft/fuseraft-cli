@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using Spectre.Console;
 
 namespace fuseraft.Cli.Commands.Repl;
@@ -72,19 +73,23 @@ internal static partial class ReplCommands
             case "/dock":          return CmdDock(arg);
             default:
                 if (TryCustomCommand(ctx, command, arg) is { } custom) return custom;
-                AnsiConsole.MarkupLine(UnknownCommandMarkup(command, ctx.Skills.Select(s => s.Frontmatter.Name)));
+                AnsiConsole.MarkupLine(UnknownCommandMarkup(command, AllCommandNames, ctx.Skills.Select(s => s.Frontmatter.Name)));
                 return CommandResult.Continue;
         }
     }
 
-    /// <summary>The reply to a command nobody defines, pointing at the skill of that name when one is loaded.</summary>
-    internal static string UnknownCommandMarkup(string command, IEnumerable<string> skillNames)
+    /// <summary>The reply to a command nobody defines: the skill of that name, else the closest command or skill.</summary>
+    internal static string UnknownCommandMarkup(string command, IEnumerable<string> commandNames, IEnumerable<string> skillNames)
     {
-        var name  = command.TrimStart('/');
-        var skill = skillNames.FirstOrDefault(s => s.Equals(name, StringComparison.OrdinalIgnoreCase));
-        var hint  = skill is null
-            ? "type /help for commands"
-            : $"did you mean ${skill}? Skills start with $";
+        var name   = command.TrimStart('/');
+        var skills = skillNames.ToList();
+        var hint   = skills.FirstOrDefault(s => s.Equals(name, StringComparison.OrdinalIgnoreCase)) is { } skill
+            ? $"did you mean ${skill}? Skills start with $"
+            : NearMiss.Suggest(name, commandNames.Select(c => c.TrimStart('/')).Where(c => !c.Contains(' '))) is { } near
+                ? $"did you mean /{near}?"
+                : NearMiss.Suggest(name, skills) is { } nearSkill
+                    ? $"did you mean ${nearSkill}? Skills start with $"
+                    : "type /help for commands";
         return $"[yellow]Unknown command:[/] {Markup.Escape(command)}  [dim]({Markup.Escape(hint)})[/]";
     }
 
