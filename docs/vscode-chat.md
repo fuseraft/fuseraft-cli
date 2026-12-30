@@ -19,6 +19,8 @@ A new chat offers up to three places to start, depending on what's open:
 
 Clicking one fills in the prompt for you to edit. **Continue** resumes that chat in the same panel.
 
+![A new chat beside invoice.py offering Explain billing/invoice.py, Review my uncommitted changes (2 files changed) and Continue "Fix invoice rounding bug with Decimal", above "Sandboxed to billing"](src/assets/vscode-start.png)
+
 Below them, a line shows where the agent may work: the folder it's sandboxed to, or a warning when `repl.yolo` has turned the sandbox off, and "shell in a container" when `repl.sandbox` is `container` (see [Shell in a Container](shell-container.md)). See [Security & Sandbox](security.md).
 
 A chat that's open when VS Code closes or reloads is resumed in its tab when it comes back.
@@ -26,6 +28,8 @@ A chat that's open when VS Code closes or reloads is resumed in its tab when it 
 ---
 
 ## Following a turn
+
+![A finished turn: the user asks it to commit, the git_status and git_commit tool lines are checked off with git_commit marked Allowed, and the reply names the commit. The status line shows the model, turn 3, 1% context, the cost, hitl and 46 tools](src/assets/vscode-turn.png)
 
 - **Thinking** streams in dimmed under `∴`, and folds to one line when the model moves on.
 - **Tool calls** are one line each. A line counts up while the call runs and turns ✓ or ✗ with how long it took. A sub-agent's calls are nested under it.
@@ -54,13 +58,15 @@ Switch models from the panel's header at any time without losing the conversatio
 
 **Ctrl+Shift+Alt+F** in the chat takes you back to your file.
 
+![Lines 23-26 of invoice.py selected and added to the chat as an invoice.py:23-26 chip, next to two attached screenshots shown as thumbnails, with a question typed in the prompt](src/assets/vscode-attachments.png)
+
 ---
 
 ## Talking to it
 
 - **Type while it works.** **Send** holds a message as a chip above the prompt until the work is done. The chip's send arrow (or Ctrl+Enter instead of Enter) hands it to the model at its next call without stopping anything: after its current tool calls, or as the next turn of a `/goal` run starts. Its pencil (or **↑** on an empty prompt, for the last chip) takes it back into the prompt. `/title` and `/hitl on|off` apply at once, for the whole of a `/goal` run too. Other `/commands`, `!commands`, and `$skills` wait as a chip. Stopping the turn drops the chips.
 - **Completions** for `/commands`, `$skills`, and `@paths`.
-- **Images:** paste a screenshot, or attach images with the paperclip.
+- **Images:** paste a screenshot, or attach images with the paperclip. Each image shows a thumbnail above the prompt; click it to see the image full size.
 - **Long pastes** (more than 10 lines or 2,000 characters) show as `[pasted #1 · 40 lines]` and are sent in full. **Ctrl+O** shows them.
 - **History:** **↑/↓** walk your earlier messages, **Ctrl+R** searches them.
 - **Long drafts:** **Ctrl+G** opens the draft in an editor tab beside the panel. Each save puts it back in the prompt.
@@ -76,7 +82,7 @@ The REPL's `/commands` work here too, except the few that need a terminal, such 
 
 **Tools.** Click the tools count in the status line to choose what the model can use in this chat. Each category (Shell, Git, an MCP server, …) has a switch, and expanding it gives each tool its own, so you can keep Git but turn off `git_commit`. Optional tools such as Http turn on here too. A tool that's off isn't offered to the model at all. A change made while a reply is running applies once it finishes.
 
-![The tools menu over a chat: Git expanded, with git_commit switched off and 35 of 76 tools on](src/assets/vscode-tools.png)
+![The tools menu over a chat: the orders MCP server expanded, with lookup_order on and list_tickets switched off, and 45 of 98 tools on](src/assets/vscode-tools.png)
 
 **Save as default** makes new chats start with the tools on now, and **Reset** goes back to those defaults. The **Tools** section of **fuseraft: Settings** has the same switches for new chats, and `/tools` does the same from the prompt. See [CLI Reference — `fuseraft repl`](cli-reference.md#fuseraft-repl).
 

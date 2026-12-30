@@ -5,7 +5,7 @@ description: "The fuseraft extension puts the REPL in a VS Code panel: chat with
 
 The fuseraft extension puts the [REPL](repl.md) in a VS Code panel. You chat with any model — Claude, GPT, Grok, Gemini, Mistral, DeepSeek, a local model through Ollama, or any OpenAI-compatible server — and it reads and edits your code and runs commands, asking first. It's the same agent as `fuseraft repl` in a terminal, with the editor wired in: you can hand it a selection or an error, approve its file changes as real diffs, and click the paths in its replies.
 
-![The fuseraft chat panel beside an editor in VS Code](src/assets/vscode-chat.png)
+![fuseraft in VS Code: the agent's edit to invoice.py open as a diff on the left, and the chat on the right waiting for approval with Allow, Always and Deny](src/assets/vscode-chat.png)
 
 These pages cover:
 
