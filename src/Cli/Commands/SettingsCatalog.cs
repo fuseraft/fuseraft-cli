@@ -62,6 +62,7 @@ public static class SettingsCatalog
         new("repl.saveChats", SettingKind.Bool, "Save chats so they can be resumed and listed. Off: nothing is kept; each chat's files are deleted when it ends.", c => Bool(c.Repl.SaveChats), "true"),
         new("repl.keepChatsDays", SettingKind.Integer, "Delete saved chats, with their logs and tool output, once unused this many days; checked when the REPL starts. Empty keeps them.",
             c => Int(c.Repl.KeepChatsDays), null, 1, 3650),
+        new("repl.tips", SettingKind.Bool, "Show a one-line tip the first time a feature would have helped (each tip once).", c => Bool(c.Repl.Tips), "true"),
         new("repl.showReasoning", SettingKind.Bool, "Show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel.", c => Bool(c.Repl.ShowReasoning), "true"),
         new("repl.persistReasoning", SettingKind.Bool, "Keep the model's reasoning with each saved chat, so /save and exports show it after the REPL exits. It is never sent back to the model.", c => Bool(c.Repl.PersistReasoning), "true"),
         new("repl.autoTitle", SettingKind.Bool, "Name each chat from its first exchange, using memory.model if set.", c => Bool(c.Repl.AutoTitle), "true"),

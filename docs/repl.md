@@ -37,6 +37,8 @@ While a turn runs you can keep typing: a message joins the turn right after its 
 
 `/help` shows the dozen commands most chats need, grouped by what you want to do, and what the prompt's prefixes mean: `@file` attaches a file, `$skill` runs a skill, `!cmd` runs a shell command. `/help all` lists every command, `/help <topic>` one group (`chats`, `work`, `plans`, `agents`, `tools`, `safety`, `context`, `memory`, `output`, `shell`, `yours`) and `/help <command>` one command. A mistyped command (`/hlep`) or skill (`$comit`) suggests the one you meant.
 
+The REPL also shows a one-line tip the first time a feature would have helped: `/diff` and `/undo` after the first turn that changes files, `/hitl smart` after several one-off approvals, `$name` when the model loads a skill you could run yourself, `/goal` after a long turn, and `fuseraft --resume` when a folder already has several chats. Each tip shows once; `fuseraft settings set repl.tips false` turns them off.
+
 In the line-based REPL each message you send follows a marker:
 
 ```

@@ -1061,6 +1061,7 @@ internal static class ReplTurn
             _ = SaveSnapshotAsync(ctx);
 
         var turnStart = DateTime.UtcNow;
+        var historyAtStart = ctx.History.Count;
         var stream = await StreamTurnResponseAsync(ctx, input, isStepRequest, capturePlan, turnStart, cancellationToken, toolsOff);
         if (!stream.Success)
         {
@@ -1230,6 +1231,14 @@ internal static class ReplTurn
                 }
             }
         }
+
+        if (!isStepRequest && !capturePlan && responseText.Length > 0)
+            ReplTips.Show(ctx, ReplTips.AfterTurn(new ReplTips.TurnFacts(
+                ChangedFiles:        fileChanges.Count > 0,
+                OneOffApprovals:     ConsoleHumanApprovalService.OneOffYeses,
+                PlainHitl:           ctx.HitlMode && !ctx.Hitl.AutoApproveReadOnly && ctx.Approvals?.Policy?.Active != true,
+                SkillTheModelLoaded: ReplTips.SkillLoaded(ctx.History.Skip(Math.Min(historyAtStart, ctx.History.Count))),
+                ToolCalls:           toolCallsThisTurn.Count), ReplTips.Seen()));
 
         // Tool-iteration cap warning. Step turns already get an equivalent notice via
         // HandleStepResult above; free-form and plan-capture turns run on ctx.Client, whose

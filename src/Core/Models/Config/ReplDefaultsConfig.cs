@@ -47,6 +47,10 @@ public sealed class ReplDefaultsConfig
     [JsonPropertyName("showReasoning")]
     public bool? ShowReasoning { get; set; }
 
+    /// <summary>Whether the REPL shows a one-line tip the first time a feature would have helped, each once; on unless false.</summary>
+    [JsonPropertyName("tips")]
+    public bool? Tips { get; set; }
+
     /// <summary>Whether a saved chat keeps the model's reasoning text, so /save and exports show it after the REPL exits; on unless false.</summary>
     [JsonPropertyName("persistReasoning")]
     public bool? PersistReasoning { get; set; }

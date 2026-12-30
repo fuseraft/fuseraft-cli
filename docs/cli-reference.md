@@ -3179,6 +3179,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.bell` | `true`/`false`: ring the bell when a turn ends or a question waits while you're away (default `true`) |
 | `repl.saveChats` | `true`/`false`: save chats for resuming and the chat list (default `true`). Off, nothing is kept and each chat's log and tool output are deleted when it ends. See [Sessions — What a chat leaves on disk](sessions.md#repl-sessions). Added in v1.52.0 |
 | `repl.keepChatsDays` | Delete saved chats, with their logs and tool output, once unused this many days, 1–3650, checked when the REPL starts; `""` keeps them. Added in v1.52.0 |
+| `repl.tips` | `true`/`false`: show a one-line tip the first time a feature would have helped, such as `/undo` after the first edit or `/hitl smart` after several approvals; each tip shows once (default `true`). Added in v1.62.0 |
 | `repl.showReasoning` | `true`/`false`: show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel (default `true`). Added in v1.52.0 |
 | `repl.persistReasoning` | `true`/`false`: keep the model's reasoning with each saved chat, in `~/.fuseraft/repl-sessions/reasoning/`, so `/save` and `sessions --repl --export` show it after the REPL exits. It is never sent back to the model (default `true`). See [Sessions](sessions.md#repl-sessions). Added in v1.53.0 |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |

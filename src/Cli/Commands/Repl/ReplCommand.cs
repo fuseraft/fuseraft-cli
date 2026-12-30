@@ -1151,6 +1151,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             Profile        = profile,
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
+        if (!noBanner && !ReplTips.Seen().Contains("resume"))
+        {
+            var earlierHere = (await ReplSessionSnapshot.ListAsync(cancellationToken))
+                .Count(s => s.Bot is null && s.SessionId != sessionId && string.Equals(s.Cwd, cwd, PathComparison));
+            ReplTips.Show(ctx, ReplTips.AtStart(earlierHere, resumed: settings.Resume is { IsSet: true }, ReplTips.Seen()));
+        }
         approvalPolicy.Emitter      = emitter;
         approvalPolicy.CreateClient = () => ReplFactory.CreateSideCallClient(ctx);
         ctx.DisabledCategories.UnionWith(startOffCategories);
