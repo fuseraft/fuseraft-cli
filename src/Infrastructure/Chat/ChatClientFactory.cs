@@ -444,6 +444,9 @@ public sealed class ChatClientFactory(
     internal static string? DefaultKeyEnvVar(string modelId) =>
         DetectFromPrefix(modelId)?.ApiKeyEnvVar is { Length: > 0 } name ? name : null;
 
+    /// <summary>The endpoint a model goes to when its config names none (xAI's API for grok-…); null when unknown.</summary>
+    internal static string? DefaultEndpointFor(string modelId) => DetectFromPrefix(modelId)?.Endpoint;
+
     private static ProviderPreset? DetectFromPrefix(string modelId)
     {
         var lower = modelId.ToLowerInvariant();

@@ -135,16 +135,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         commands        = ReplCommands.HostCommands,
     };
 
-    private static readonly (string EnvVar, string ModelId)[] AutoDetectOrder =
-    [
-        ("ANTHROPIC_API_KEY",  "claude-sonnet-5-5"),
-        ("OPENAI_API_KEY",     "gpt-6.2-sol"),
-        ("XAI_API_KEY",        "grok-4.7"),
-        ("GOOGLE_AI_API_KEY",  "gemini-helium"),
-        ("MISTRAL_API_KEY",    "mistral-small-latest"),
-        ("DEEPSEEK_API_KEY",   "deepseek-flash"),
-    ];
-
     private static HashSet<string> CoreFileSystemTools    => ReplToolCatalog.CoreFileSystemTools;
     private static HashSet<string> CoreShellTools         => ReplToolCatalog.CoreShellTools;
     private static HashSet<string> CoreGitTools           => ReplToolCatalog.CoreGitTools;
@@ -376,6 +366,15 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         else if (userCfg is not null && await TryLoadKeyAsync(keyStore, userCfg) is { } keyError)
         {
             return KeychainFailed(keyError, jsonMode);
+        }
+
+        if ((userCfg is null || !userCfg.IsConfigured)
+            && fuseraft.Cli.EnvironmentKey.Adopt(userCfg, settings.Model, Environment.GetEnvironmentVariable) is { } fromEnv)
+        {
+            userCfg = fromEnv.Config;
+            if (!jsonMode)
+                AnsiConsole.MarkupLine($"[dim]Using {fromEnv.EnvVar} from your environment with {Markup.Escape(userCfg.ModelId)}. " +
+                                       "/provider setup saves a provider and key instead.[/]");
         }
 
         var modelId = ResolveModelId(settings, userCfg);
@@ -1465,7 +1464,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var modelId = settings.Model?.Trim();
         if (!string.IsNullOrEmpty(modelId)) return modelId;
         if (userCfg?.IsConfigured == true) return userCfg.ModelId;
-        foreach (var (env, id) in AutoDetectOrder)
+        foreach (var (env, id) in fuseraft.Cli.EnvironmentKey.Recommended)
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(env)))
                 return id;
         return null;

@@ -155,4 +155,18 @@ public sealed class ReplReplayTests
             "4 tool calls: read_file ×3, patch_file",
             ReplReplay.SummarizeTools([C("read_file"), C("patch_file"), C("read_file"), C("read_file")]));
     }
+
+    private const string SkillBody = "---\nname: commit\ndescription: \"Commit.\"\n---\n\n# Git Commit\n\nSteps.\n\n\n<available_resources />\n\n<available_scripts />";
+
+    [Fact]
+    public void AsTyped_ASkillTurn_ShowsWhatWasTyped() =>
+        Assert.Equal("$commit", ReplReplay.AsTyped(SkillBody));
+
+    [Fact]
+    public void AsTyped_ASkillTurnWithWords_KeepsTheWords() =>
+        Assert.Equal("$commit the tax fix", ReplReplay.AsTyped(SkillBody + "\n\nthe tax fix"));
+
+    [Fact]
+    public void AsTyped_AnOrdinaryMessage_IsUnchanged() =>
+        Assert.Equal("---\nname: not a skill", ReplReplay.AsTyped("---\nname: not a skill"));
 }

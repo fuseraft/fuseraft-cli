@@ -383,7 +383,7 @@ internal static partial class ReplCommands
     // /sessions
     // -------------------------------------------------------------------------
 
-    private static async Task CmdSessionsAsync(bool jsonMode, CancellationToken cancellationToken)
+    private static async Task CmdSessionsAsync(bool jsonMode, string currentId, CancellationToken cancellationToken)
     {
         var sessions = (await ReplSessionSnapshot.ListAsync(cancellationToken)).Where(s => s.Bot is null).ToList();
         if (sessions.Count == 0)
@@ -404,11 +404,12 @@ internal static partial class ReplCommands
                           : $"{(int)age.TotalMinutes}m ago";
                 var turns = $"{s.TurnIndex} turn{(s.TurnIndex == 1 ? "" : "s")}";
                 var title = (s.Title ?? s.AutoTitle) is { } shown ? $" — {shown}" : string.Empty;
+                if (s.SessionId == currentId) title += " (this chat)";
                 sb.AppendLine(
                     $"- **`{s.SessionId}`**{title} — {s.ModelId}, {turns}, {label} *({Path.GetFileName(s.Cwd)})*");
             }
             sb.AppendLine();
-            sb.AppendLine("Resume a session with `/resume` if it's already loaded, or restart the panel and select the session.");
+            sb.AppendLine("Continue one here with `/switch <id>`.");
             ReplJsonBridge.Emit(new { type = "text", text = sb.ToString() });
             return;
         }
@@ -443,6 +444,7 @@ internal static partial class ReplCommands
             var cwd     = Path.GetFileName(s.Cwd);
             var shown   = s.Title ?? s.AutoTitle;
             var title   = shown is { Length: > 40 } t ? t[..39] + "…" : shown ?? string.Empty;
+            if (s.SessionId == currentId) title = (title + " (this chat)").TrimStart();
 
             grid.AddRow(
                 $"[bold cyan]{Markup.Escape(s.SessionId)}[/]",
@@ -455,7 +457,7 @@ internal static partial class ReplCommands
 
         AnsiConsole.Write(grid);
         AnsiConsole.WriteLine();
-        AnsiConsole.MarkupLine("[dim]  Resume with:[/] [bold]fuseraft repl --resume <id>[/]");
+        AnsiConsole.MarkupLine("[dim]  Continue one here with[/] [bold]/switch <id>[/][dim], or start fuseraft with[/] [bold]--resume <id>[/]");
     }
 
     // -------------------------------------------------------------------------

@@ -45,7 +45,7 @@ internal static partial class ReplCommands
             case "/delegate":   return await CmdDelegateAsync(ctx, arg, cancellationToken);
             case "/agents":     return CmdAgents(ctx);
             case "/agent":      return await CmdAgentAsync(ctx, arg, cancellationToken);
-            case "/sessions":      await CmdSessionsAsync(ctx.JsonMode, cancellationToken); return CommandResult.Continue;
+            case "/sessions":      await CmdSessionsAsync(ctx.JsonMode, ctx.SessionId, cancellationToken); return CommandResult.Continue;
             case "/fork":          return await CmdForkAsync(ctx, arg, cancellationToken);
             case "/title":         return await CmdTitleAsync(ctx, arg);
             case "/switch":        return await CmdSwitchAsync(ctx, arg, cancellationToken);

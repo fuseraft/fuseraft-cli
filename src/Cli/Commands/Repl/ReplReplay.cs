@@ -84,7 +84,8 @@ internal static class ReplReplay
                 {
                     Close();
                     var images = m.Contents.Count(ImageAttachments.IsImage);
-                    user = images > 0 ? $"{t}\n{ImageAttachments.TranscriptMarker(images)}" : t;
+                    var typed  = AsTyped(t);
+                    user = images > 0 ? $"{typed}\n{ImageAttachments.TranscriptMarker(images)}" : typed;
                 }
                 continue;
             }
@@ -120,6 +121,19 @@ internal static class ReplReplay
     {
         var count = ConfiguredTurns(ctx);
         if (count > 0) Show(ctx, count);
+    }
+
+    /// <summary>A <c>$skill args</c> turn as it was typed, not the skill's whole body it was sent as; any other message as is.</summary>
+    internal static string AsTyped(string message)
+    {
+        if (!message.StartsWith("---\nname: ", StringComparison.Ordinal)) return message;
+        var nameEnd = message.IndexOf('\n', 10);
+        var name    = nameEnd < 0 ? "" : message[10..nameEnd].Trim().Trim('"', '\'');
+        string[] ends = ["</available_scripts>", "<available_scripts />"];
+        var end = ends.Select(e => (Marker: e, At: message.LastIndexOf(e, StringComparison.Ordinal))).MaxBy(e => e.At);
+        if (name.Length == 0 || end.At < 0) return message;
+        var args = message[(end.At + end.Marker.Length)..].Trim();
+        return args.Length == 0 ? $"${name}" : $"${name} {args}";
     }
 
     /// <summary>Displays the last <paramref name="count"/> turns. Returns false when there was nothing to show.</summary>

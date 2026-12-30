@@ -49,6 +49,10 @@ public sealed class ModelsCommand : AsyncCommand<ModelsSettings>
             await KeyStorePersistence.LoadAsync(keyStore, userCfg);
         }
 
+        if ((userCfg is null || !userCfg.IsConfigured)
+            && fuseraft.Cli.EnvironmentKey.Adopt(userCfg, null, Environment.GetEnvironmentVariable) is { } fromEnv)
+            userCfg = fromEnv.Config;
+
         bool pendingSave = false;
         if (userCfg is null || !userCfg.IsConfigured)
         {
