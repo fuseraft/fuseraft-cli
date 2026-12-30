@@ -218,6 +218,9 @@ internal sealed class ReplSkillLibrary
             var result = library.Tool(Name) is { } tool
                 ? await tool.InvokeAsync(arguments, cancellationToken)
                 : "Error: no skills are installed.";
+            // Nobody typed arguments for a skill the model loads, so its $ARGUMENTS and $1… are empty, not literal.
+            if (Name == "load_skill" && result is not null)
+                result = fuseraft.Core.Skills.SkillArguments.Clear(ToolResultText.ToStringOrDefault(result));
             // A skill installed this turn: the call that finds it says what changed, so the model needn't wait a turn.
             return changed && library.TakeModelNotice() is { } notice
                 ? ToolResultText.ToStringOrDefault(result) + "\n\n" + notice

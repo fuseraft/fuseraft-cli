@@ -477,7 +477,7 @@ internal sealed class AgentMiddlewareBuilder(
             {
                 c.MaximumIterationsPerRequest = maxIterations;
                 c.AllowConcurrentInvocation   = allowConcurrentInvocation;
-                c.FunctionInvoker = CutOffCallGuard(ledger is null ? functionInvoker : ChangeReportingInvoker(functionInvoker, ledger), outputLimit);
+                c.FunctionInvoker = ClearSkillPlaceholders(CutOffCallGuard(ledger is null ? functionInvoker : ChangeReportingInvoker(functionInvoker, ledger), outputLimit));
             })
             .Build();
 
@@ -533,6 +533,17 @@ internal sealed class AgentMiddlewareBuilder(
             return next is not null
                 ? await next(context, cancellationToken)
                 : await context.Function.InvokeAsync(context.Arguments, cancellationToken);
+        };
+
+    /// <summary>A skill an agent loads gets no typed arguments, so its <c>$ARGUMENTS</c> and <c>$1</c>… are emptied, not left literal.</summary>
+    internal static Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> ClearSkillPlaceholders(
+        Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> next) =>
+        async (context, cancellationToken) =>
+        {
+            var result = await next(context, cancellationToken);
+            return context.Function.Name == "load_skill" && result is not null
+                ? fuseraft.Core.Skills.SkillArguments.Clear(ToolResultText.ToStringOrDefault(result))
+                : result;
         };
 
     internal static string CutOffMessage(string tool) =>

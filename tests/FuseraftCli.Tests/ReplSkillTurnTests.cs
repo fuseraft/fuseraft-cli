@@ -49,11 +49,11 @@ public sealed class ReplSkillTurnTests : IDisposable
         public void Dispose() { }
     }
 
-    private async Task<AgentSkill> Skill(string body)
+    private async Task<AgentSkill> Skill(string body, string frontmatter = "")
     {
         var dir = Path.Combine(_root, "skills", "review");
         Directory.CreateDirectory(dir);
-        await File.WriteAllTextAsync(Path.Combine(dir, "SKILL.md"), $"---\nname: review\ndescription: Review a change.\n---\n\n{body}");
+        await File.WriteAllTextAsync(Path.Combine(dir, "SKILL.md"), $"---\nname: review\ndescription: Review a change.\n{frontmatter}---\n\n{body}");
         var result = await ReplSkillsLoader.BuildAsync(new NonInvocableStubChatClient(), NullLoggerFactory.Instance,
             [Path.Combine(_root, "skills")], skillsConfig: null, CancellationToken.None);
         return Assert.Single(result.Skills);
@@ -128,5 +128,46 @@ public sealed class ReplSkillTurnTests : IDisposable
         Assert.Equal(await skill.GetContentAsync(CancellationToken.None), turn.Input);
         Assert.Null(turn.Mentioned);
         Assert.Empty(turn.Attachments);
+    }
+
+    [Fact]
+    public async Task Arguments_placeholder_is_filled_and_the_words_still_follow()
+    {
+        var skill = await Skill("Review PR $ARGUMENTS carefully.");
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "418", [], CancellationToken.None);
+
+        Assert.Contains("Review PR 418 carefully.", turn.Input);
+        Assert.EndsWith("\n\n418", turn.Input);
+        Assert.Equal("$review 418", ReplReplay.AsTyped(turn.Input));
+    }
+
+    [Fact]
+    public async Task Positional_placeholders_need_an_argument_hint()
+    {
+        var hinted = await Skill("Compare $1 with $2.", "argument-hint: <old> <new>\n");
+        Assert.Contains("Compare main with dev.", (await ReplTurn.BuildSkillTurnAsync(NewContext(), hinted, "main dev", [], CancellationToken.None)).Input);
+
+        var plain = await Skill("Costs $5; compare $1.");
+        Assert.Contains("Costs $5; compare $1.", (await ReplTurn.BuildSkillTurnAsync(NewContext(), plain, "main", [], CancellationToken.None)).Input);
+    }
+
+    [Fact]
+    public async Task No_args_empties_the_placeholders()
+    {
+        var skill = await Skill("Review PR $ARGUMENTS now.");
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "", [], CancellationToken.None);
+
+        Assert.Contains("Review PR  now.", turn.Input);
+        Assert.DoesNotContain("$ARGUMENTS", turn.Input);
+    }
+
+    [Fact]
+    public async Task The_hint_is_read_from_the_frontmatter()
+    {
+        Assert.Equal("<pr>", ReplSkillHints.For(await Skill("x", "argument-hint: <pr>\n")));
+        Assert.Equal("<pr>", ReplSkillHints.For(await Skill("x", "metadata:\n  argument-hint: <pr>\n")));
+        Assert.Null(ReplSkillHints.For(await Skill("y")));
     }
 }

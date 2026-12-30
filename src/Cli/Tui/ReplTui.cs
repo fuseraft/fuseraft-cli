@@ -88,6 +88,7 @@ internal sealed partial class ReplTui : IReplScreen
 
     /// <summary>The session's skills, for $name completion.</summary>
     public Func<IReadOnlyList<string>>? Skills { set => _completion.Skills = value; }
+    public Func<string, string?>? SkillHint { set => _completion.SkillHint = value; }
 
     /// <summary>The workspace's files, for @ completion.</summary>
     public FileIndex? Files { set => _completion.Files = value; }

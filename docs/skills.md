@@ -28,7 +28,7 @@ fuseraft uses a progressive-disclosure pattern to keep context lean:
 2. **On-demand load** — When the model decides a skill is relevant, it calls `load_skill("<slug>")` to retrieve the full `SKILL.md` content, then follows those step-by-step instructions using its other tools.
 3. **Resource reading** — If a skill ships supplementary reference material (e.g. under `references/`), the model reads it with `read_skill_resource("<slug>", "<path>")`, e.g. `read_skill_resource("craft-orchestration", "references/schema-cheatsheet.md")`.
 4. **Script execution** — If a skill bundles executable scripts alongside its `SKILL.md`, the model can run them with `run_skill_script("<slug>", "scripts/<file>")` — the script is named by its path relative to the skill directory. See [Bundled scripts](#bundled-scripts).
-5. **Direct invocation** — Type `$<slug>` at the REPL prompt to invoke a skill immediately without describing what you want. The `SKILL.md` content is loaded directly into the turn so the model applies the skill right away. Append arguments after the slug to pass context: `$commit fix typo in readme`. They reach the model as written, after the skill's instructions, so a skill that takes arguments or flags says in its body how to read them. Files named with `@` in the arguments are attached as in any message (`$review check @src/app.py`), and so are images; the skill's own text is never scanned for them. Tab completion cycles through matching skill slugs. Skills start with `$`, not `/`: typing `/commit` when no command has that name answers `Unknown command: /commit (did you mean $commit? Skills start with $)`.
+5. **Direct invocation** — Type `$<slug>` at the REPL prompt to invoke a skill immediately without describing what you want. The `SKILL.md` content is loaded directly into the turn so the model applies the skill right away. Words after the slug are the skill's arguments: `$commit fix typo in readme`, `$review @src/app.py`. See [Passing arguments](#passing-arguments). Tab completion cycles through matching skill slugs. Skills start with `$`, not `/`: typing `/commit` when no command has that name answers `Unknown command: /commit (did you mean $commit? Skills start with $)`.
 
 At startup, the skill count appears in the compact info line alongside the active tool categories (e.g. `… · 3 skills · …`). Run `/tools` at any time to list all active tools by category, including the `Skills` category.
 
@@ -258,6 +258,31 @@ fuseraft follows the [Agent Skills specification](https://agentskills.io/specifi
 | `compatibility` | No | Max 500 characters. Environment requirements (e.g. `Requires docker and jq`) — shown in the REPL's skill catalog as a `[requires: ...]` hint. |
 | `metadata` | No | Arbitrary string-to-string map for your own bookkeeping (author, version, etc.). Not surfaced to the model. |
 | `allowed-tools` | No | Space-separated list of pre-approved tools (experimental, per spec — fuseraft parses but does not currently act on this field). |
+| `argument-hint` | No | What the skill takes after its name, such as `<pr-number>`; see [Passing arguments](#passing-arguments). Not part of the spec, which allows extra fields; put it under `metadata` instead if you prefer. *Added in v1.63.0.* |
+
+### Passing arguments
+
+Everything typed after `$name` is the skill's arguments. They always reach the model after the skill's instructions, exactly as typed, so a skill can just say how to read them ("the words after the skill name are the commit subject"). Files named with `@` in the arguments are attached as in any message (`$review check @src/app.py`), and so are images; the skill's own text is never scanned for them.
+
+*Added in v1.63.0:* a skill can also put its arguments where it needs them, the way [custom commands](repl.md) do:
+
+- **`$ARGUMENTS`** becomes everything typed after the name.
+- **`$1`** to **`$9`** become the words one at a time, with quotes grouping words (`$compare "old api" new` makes `$1` `old api`). They are filled only in a skill that declares an `argument-hint`, so a skill written without one keeps its `$5` prices and shell `$1`s as they are.
+
+```markdown
+---
+name: fix-issue
+description: Fix a GitHub issue by number, with a test that reproduces it first.
+argument-hint: <issue-number> [notes]
+---
+
+Fix issue #$1. Read it with `gh issue view $1`, write a failing test, then make it pass.
+Everything the user typed: $ARGUMENTS
+```
+
+`$fix-issue 42 "keep the API"` makes `$1` `42`, and `$ARGUMENTS` `42 "keep the API"`. In a skill with an `argument-hint`, write a literal `$1` (in a shell example, say) some other way, such as `${1}`. The hint shows next to the name in `/skills` and in completion.
+
+When the model loads a skill itself, or an agent in `fuseraft run` does, nobody typed arguments, so `$ARGUMENTS` and `$1`–`$9` are left empty rather than literal.
 
 If your instructions are long, move reference material into a `references/` subdirectory inside the skill folder. The agent loads those files on demand — with `read_skill_resource` — rather than all at once. `scripts/` and `assets/` are supported the same way.
 

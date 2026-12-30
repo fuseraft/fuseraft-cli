@@ -847,12 +847,16 @@ internal static class ReplTurn
         return joined is null ? withMentions : withMentions + "\n\n" + joined;
     }
 
-    /// <summary>A <c>$skill args</c> turn: the skill's body, then the user's words, with what those words name with @ attached like any message's.</summary>
+    /// <summary>
+    /// A <c>$skill args</c> turn: the skill's body with its placeholders filled from the user's words, then those words as
+    /// typed (so a replay shows them), with what they name with @ attached like any message's.
+    /// </summary>
     internal static async Task<(string Input, IReadOnlyList<DataContent> Attachments, string? Mentioned)> BuildSkillTurnAsync(
         ReplSessionContext ctx, Microsoft.Agents.AI.AgentSkill skill, string args, IReadOnlyList<DataContent> bridgeImages, CancellationToken ct)
     {
         var content = await skill.GetContentAsync(ct);
-        var input = string.IsNullOrEmpty(args) ? content : $"{content}\n\n{args}";
+        var filled = fuseraft.Core.Skills.SkillArguments.Fill(content, args, positional: ReplSkillHints.For(skill) is not null);
+        var input = string.IsNullOrEmpty(args) ? filled : $"{filled}\n\n{args}";
 
         // Only the user's words: a skill body can hold @ that isn't a mention, such as git's @{upstream}.
         var inline = ImageAttachments.ExtractInlineReferences(args, ctx.Cwd);
