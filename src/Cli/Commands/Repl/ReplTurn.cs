@@ -324,13 +324,14 @@ internal static class ReplTurn
     }
 
     /// <summary>The user message for a turn: plain text, or text followed by its image attachments.</summary>
-    internal static ChatMessage BuildUserMessage(string input, IReadOnlyList<DataContent>? attachments, string? mentioned = null)
+    internal static ChatMessage BuildUserMessage(string input, IReadOnlyList<DataContent>? attachments, string? mentioned = null, string? typed = null)
     {
-        if (attachments is not { Count: > 0 } && mentioned is null) return new ChatMessage(ChatRole.User, input);
-        var contents = new List<AIContent> { new TextContent(input) };
-        if (mentioned is not null) contents.Add(new TextContent("\n\n" + mentioned));
-        contents.AddRange(attachments ?? []);
-        return new ChatMessage(ChatRole.User, contents);
+        var message = attachments is not { Count: > 0 } && mentioned is null
+            ? new ChatMessage(ChatRole.User, input)
+            : new ChatMessage(ChatRole.User, [new TextContent(input), .. mentioned is null ? [] : new AIContent[] { new TextContent("\n\n" + mentioned) }, .. attachments ?? []]);
+        // Kept beside the message, never sent: providers don't read a message's additional properties.
+        if (typed is not null) message.AdditionalProperties = new() { [ReplSerializedMessage.TypedKey] = typed };
+        return message;
     }
 
     /// <summary>
@@ -754,7 +755,8 @@ internal static class ReplTurn
                 await ExecuteAsync(
                     ctx, skillInput,
                     isStepRequest: false, capturePlan: false, activeStep: null,
-                    cancellationToken, attachments: turn.Attachments, mentioned: turn.Mentioned);
+                    cancellationToken, attachments: turn.Attachments, mentioned: turn.Mentioned,
+                    typed: string.IsNullOrEmpty(args) ? $"${skill.Frontmatter.Name}" : $"${skill.Frontmatter.Name} {args}");
                 ctx.LastTurnGrowth = Math.Max(0, ctx.EstimateTokens() - growthFrom);
                 _ = SaveSnapshotAsync(ctx);
                 continue;
@@ -1001,7 +1003,8 @@ internal static class ReplTurn
         bool emptyResponseRetried = false,
         IReadOnlyList<DataContent>? attachments = null,
         string? mentioned = null,
-        bool toolsOff = false)
+        bool toolsOff = false,
+        string? typed = null)
     {
         // Every request this turn makes, its subagents' included, names the session (see SessionAffinityHandler).
         fuseraft.Infrastructure.Context.RequestSession.Id.Value = ctx.SessionId;
@@ -1027,8 +1030,10 @@ internal static class ReplTurn
         ctx.Emitter.SetTurn(ctx.TurnIndex);
         // Image bytes never go into the event log — only how many were attached.
         await ctx.Emitter.EmitAsync(EventTypes.UserInput, turn: ctx.TurnIndex,
-            payload: new { content = input, images = attachments?.Count ?? 0 });
-        ctx.History.Add(BuildUserMessage(input, attachments, mentioned));
+            payload: typed is null
+                ? new { content = input, images = attachments?.Count ?? 0 }
+                : (object)new { content = input, images = attachments?.Count ?? 0, typed });
+        ctx.History.Add(BuildUserMessage(input, attachments, mentioned, typed));
         if (originalInput is null && !isStepRequest
             && LargeMessageWarning(input.Length + (mentioned?.Length ?? 0), ctx.ContextTokenBudget) is { } large)
         {

@@ -84,7 +84,7 @@ internal static class ReplReplay
                 {
                     Close();
                     var images = m.Contents.Count(ImageAttachments.IsImage);
-                    var typed  = AsTyped(t);
+                    var typed  = ReplSerializedMessage.TypedOf(m) ?? AsTyped(t);
                     user = images > 0 ? $"{typed}\n{ImageAttachments.TranscriptMarker(images)}" : typed;
                 }
                 continue;

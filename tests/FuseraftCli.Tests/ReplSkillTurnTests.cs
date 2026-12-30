@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using fuseraft.Cli.Commands.Repl;
 using fuseraft.Core;
 using fuseraft.Core.Images;
+using fuseraft.Core.Models.Session;
 using fuseraft.Infrastructure.Chat;
 using fuseraft.Infrastructure.KeyStore;
 
@@ -178,5 +179,63 @@ public sealed class ReplSkillTurnTests : IDisposable
         Assert.Equal("<pr>", ReplSkillHints.For(await Skill("x", "argument-hint: <pr>\n")));
         Assert.Equal("<pr>", ReplSkillHints.For(await Skill("x", "metadata:\n  argument-hint: <pr>\n")));
         Assert.Null(ReplSkillHints.For(await Skill("y")));
+    }
+
+    private static ChatMessage Typed(string text) => ReplTurn.BuildUserMessage(text, null, typed: "$review 418");
+
+    [Fact]
+    public void The_typed_line_survives_a_save_and_replays_as_typed()
+    {
+        var restored = ReplSerializedMessage.From(Typed("---\nname: review\n---\nReview PR 418.")).Restore()!;
+
+        Assert.Equal("$review 418", ReplSerializedMessage.TypedOf(restored));
+        var turn = Assert.Single(ReplReplay.BuildTranscript([restored, new ChatMessage(ChatRole.Assistant, "ok")]).Turns);
+        Assert.Equal("$review 418", turn.User);
+    }
+
+    [Fact]
+    public void A_message_without_a_typed_line_saves_none() =>
+        Assert.Null(ReplSerializedMessage.From(new ChatMessage(ChatRole.User, "hi")).Typed);
+
+    // The typed line is kept beside the message: a provider sent it would see a different request and miss its cache.
+    [Fact]
+    public async Task The_typed_line_never_reaches_Anthropic()
+    {
+        Assert.Equal(await AnthropicBody(new ChatMessage(ChatRole.User, "Review PR 418.")), await AnthropicBody(Typed("Review PR 418.")));
+    }
+
+    [Fact]
+    public async Task The_typed_line_never_reaches_an_OpenAI_compatible_server()
+    {
+        Assert.Equal(await OpenAiBody(new ChatMessage(ChatRole.User, "Review PR 418.")), await OpenAiBody(Typed("Review PR 418.")));
+    }
+
+    private static async Task<string> AnthropicBody(ChatMessage message)
+    {
+        var handler = new BodyHandler("""{"id":"m","type":"message","role":"assistant","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}""");
+        using var client = new AnthropicPromptCachingChatClient(new Anthropic.SDK.AnthropicClient("test-key", new HttpClient(handler)), "claude-test");
+        await client.GetResponseAsync([message], new ChatOptions { MaxOutputTokens = 10 });
+        return handler.Body!;
+    }
+
+    private static async Task<string> OpenAiBody(ChatMessage message)
+    {
+        var handler = new BodyHandler("""{"id":"c","object":"chat.completion","created":1,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}""");
+        var openAi = new OpenAI.OpenAIClient(new System.ClientModel.ApiKeyCredential("test-key"),
+            new OpenAI.OpenAIClientOptions { Endpoint = new Uri("http://localhost/v1"), Transport = new System.ClientModel.Primitives.HttpClientPipelineTransport(new HttpClient(handler)) });
+        using var client = openAi.GetChatClient("m").AsIChatClient();
+        await client.GetResponseAsync([message]);
+        return handler.Body!;
+    }
+
+    private sealed class BodyHandler(string reply) : HttpMessageHandler
+    {
+        public string? Body { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(reply, System.Text.Encoding.UTF8, "application/json") };
+        }
     }
 }
