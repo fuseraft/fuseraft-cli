@@ -124,6 +124,8 @@ export ANTHROPIC_API_KEY=<your-key>
 # or OPENAI_API_KEY, XAI_API_KEY, GOOGLE_AI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY
 ```
 
+With nothing saved yet, `fuseraft` then starts straight away with that provider's recommended model, and skips setup. A saved endpoint of another server never gets the key.
+
 For other providers see [Models & Providers](models.md).
 
 ### Option C — VS Code extension
@@ -140,7 +142,7 @@ For quick questions or single-model chat, run fuseraft with no subcommand:
 fuseraft
 ```
 
-No config file needed. The REPL auto-detects your provider from the API key stored in `~/.fuseraft/settings.json` (or runs the setup wizard on first use). Type a message and press Enter. Use `/help` inside the session to see available commands.
+No config file needed. The REPL auto-detects your provider from the API key stored in `~/.fuseraft/settings.json` (or runs the setup wizard on first use). Type a message and press Enter. `/help` inside the session shows the everyday commands; [Your First Hour](first-hour.md) walks through them.
 
 Every session is auto-saved after each turn. Resume a previous session at any time:
 
@@ -264,6 +266,7 @@ The command shows what it will remove and what it leaves, then asks before chang
 
 ## Next steps
 
+- Read [Your First Hour](first-hour.md): from a first chat to a first team, the commands most chats need in the order you'll want them
 - Read [REPL](repl.md) for the full walkthrough of interactive chat sessions — tools, the safety model, the `!` shell escape, skills, memory
 - Edit `.fuseraft/config/orchestration.yaml` to change agent instructions, models, or plugins
 - Read [Writing Effective Tasks](writing-tasks.md) to learn how to write task descriptions that produce correct, verifiable results
