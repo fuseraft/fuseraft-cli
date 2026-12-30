@@ -258,31 +258,44 @@ fuseraft follows the [Agent Skills specification](https://agentskills.io/specifi
 | `compatibility` | No | Max 500 characters. Environment requirements (e.g. `Requires docker and jq`) — shown in the REPL's skill catalog as a `[requires: ...]` hint. |
 | `metadata` | No | Arbitrary string-to-string map for your own bookkeeping (author, version, etc.). Not surfaced to the model. |
 | `allowed-tools` | No | Space-separated list of pre-approved tools (experimental, per spec — fuseraft parses but does not currently act on this field). |
-| `argument-hint` | No | What the skill takes after its name, such as `<pr-number>`; see [Passing arguments](#passing-arguments). Not part of the spec, which allows extra fields; put it under `metadata` instead if you prefer. *Added in v1.63.0.* |
+| `argument-hint` | No | What the skill takes after its name, such as `<pr-number>`, shown in `/skills` and completion; see [Passing arguments](#passing-arguments). Not part of the spec; can go under `metadata` instead. *Added in v1.63.0.* |
+| `arguments` | No | Names for the skill's arguments, in order (`[issue, branch]`), used as `$issue` and `$branch`; see [Passing arguments](#passing-arguments). Not part of the spec; can go under `metadata` instead. *Added in v1.63.0.* |
 
 ### Passing arguments
 
-Everything typed after `$name` is the skill's arguments. They always reach the model after the skill's instructions, exactly as typed, so a skill can just say how to read them ("the words after the skill name are the commit subject"). Files named with `@` in the arguments are attached as in any message (`$review check @src/app.py`), and so are images; the skill's own text is never scanned for them.
+Everything typed after `$name` is the skill's arguments. Files named with `@` in them are attached as in any message (`$review check @src/app.py`), and so are images; the skill's own text is never scanned for them.
 
-*Added in v1.63.0:* a skill can also put its arguments where it needs them, the way [custom commands](repl.md) do:
+*Added in v1.63.0:* arguments work the way they do in [Claude Code skills](https://code.claude.com/docs/en/skills), so a skill written for one works the same in the other:
 
-- **`$ARGUMENTS`** becomes everything typed after the name.
-- **`$1`** to **`$9`** become the words one at a time, with quotes grouping words (`$compare "old api" new` makes `$1` `old api`). They are filled only in a skill that declares an `argument-hint`, so a skill written without one keeps its `$5` prices and shell `$1`s as they are.
+| In the skill | Becomes |
+|--------------|---------|
+| `$ARGUMENTS` | Everything typed after the name, exactly as typed. |
+| `$ARGUMENTS[N]`, or `$N` for short | One word, counted from 0: `$0` is the first, `$1` the second. Quotes group words, so `$compare "old api" new` makes `$0` `old api`. |
+| `$issue` | With `arguments: [issue, branch]` in the frontmatter, the word at that name's place: `$issue` is the first, `$branch` the second. |
+
+- An index with no word for it stays as written, so `$2` with one word stays `$2`, and "costs $5" stays as is. A named placeholder with no word becomes empty.
+- A placeholder after a backslash isn't filled: `\$1` reaches the model as written, which it reads as a literal `$1`.
+- When no placeholder takes the words (the skill has none, or only indexes past the last word), they're added after the skill as `ARGUMENTS: <what you typed>`, so they always reach the model.
+- When the model loads a skill itself, or an agent in `fuseraft run` does, nobody typed arguments: `$ARGUMENTS` and named placeholders are empty, and `$0`, `$1`… stay as written.
+- Codex skills have no placeholders: the words after `$name` simply stay in the message. A skill without placeholders behaves alike in all three, because the words reach the model either way.
 
 ```markdown
 ---
 name: fix-issue
 description: Fix a GitHub issue by number, with a test that reproduces it first.
 argument-hint: <issue-number> [notes]
+arguments: [issue]
 ---
 
-Fix issue #$1. Read it with `gh issue view $1`, write a failing test, then make it pass.
+Fix issue #$issue. Read it with `gh issue view $issue`, write a failing test, then make it pass.
 Everything the user typed: $ARGUMENTS
 ```
 
-`$fix-issue 42 "keep the API"` makes `$1` `42`, and `$ARGUMENTS` `42 "keep the API"`. In a skill with an `argument-hint`, write a literal `$1` (in a shell example, say) some other way, such as `${1}`. The hint shows next to the name in `/skills` and in completion.
+`$fix-issue 42 "keep the API"` makes `$issue` `42`, and `$ARGUMENTS` `42 "keep the API"`. The `argument-hint` shows next to the name in `/skills` and in completion.
 
-**Flags.** fuseraft doesn't parse `--flags`: they are words like any other, so they're part of `$ARGUMENTS` and of the text after the skill. Say in the skill what each one means and let the model read them:
+`argument-hint` and `arguments` aren't in the Agent Skills specification. Claude Code reads them at the top of the frontmatter, as fuseraft does; fuseraft also reads them under `metadata` (`arguments` there as a space-separated string), for a skill that must pass a strict spec check, such as claude.ai's skill upload.
+
+**Flags.** fuseraft doesn't parse `--flags`, and neither does Claude Code: they are words like any other, so they're part of `$ARGUMENTS`. Say in the skill what each one means and let the model read them:
 
 ```markdown
 ---
@@ -296,9 +309,7 @@ Review the file named in: $ARGUMENTS
 - With `--base <branch>`, review only what changed since that branch; otherwise since `main`.
 ```
 
-`$review-file --strict --base dev @src/app.py` attaches the file and leaves the model to read the two flags. Don't mix flags with `$1`–`$9`: a flag counts as a word, so `--strict` would become `$1`. Use positional placeholders for arguments with a fixed shape, and `$ARGUMENTS` when flags may appear. When a skill needs exact parsing, have it pass `$ARGUMENTS` to one of its [bundled scripts](#bundled-scripts), which gets them as real command-line arguments.
-
-When the model loads a skill itself, or an agent in `fuseraft run` does, nobody typed arguments, so `$ARGUMENTS` and `$1`–`$9` are left empty rather than literal.
+`$review-file --strict --base dev @src/app.py` attaches the file and leaves the model to read the two flags. Don't mix flags with `$0`–`$9` or named placeholders: a flag counts as a word, so `--strict` would become `$0`. Use indexes and names for arguments with a fixed shape, and `$ARGUMENTS` when flags may appear. When a skill needs exact parsing, have it pass `$ARGUMENTS` to one of its [bundled scripts](#bundled-scripts), which gets them as real command-line arguments.
 
 If your instructions are long, move reference material into a `references/` subdirectory inside the skill folder. The agent loads those files on demand — with `read_skill_resource` — rather than all at once. `scripts/` and `assets/` are supported the same way.
 

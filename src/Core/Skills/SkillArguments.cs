@@ -4,48 +4,121 @@ using fuseraft.Core.Commands;
 namespace fuseraft.Core.Skills;
 
 /// <summary>
-/// The words typed after <c>$name</c>, put into a skill's text: <c>$ARGUMENTS</c> becomes all of them, and, in a skill that
-/// declares an <c>argument-hint</c>, <c>$1</c>…<c>$9</c> each one (quotes group words). Without the hint, "$5" in a skill
-/// written before placeholders existed is a price or a shell variable, so it's left alone.
+/// The words typed after <c>$name</c>, put into a skill's text the way Claude Code does it, so a skill behaves the same in
+/// both: <c>$ARGUMENTS</c> is everything as typed, <c>$ARGUMENTS[N]</c> and <c>$N</c> are one word counted from 0 (quotes
+/// group words), and <c>$issue</c> is the word at that name's place in the skill's <c>arguments</c> list. A <c>$N</c> with no
+/// word stays as written, so "$5" in prose survives; a named one becomes empty. When nothing took the words, they're added
+/// after the skill as <c>ARGUMENTS: …</c>.
 /// </summary>
 public static class SkillArguments
 {
-    private static readonly Regex All = new(@"\$ARGUMENTS\b", RegexOptions.Compiled);
-    private static readonly Regex Positional = new(@"\$([1-9])(?![0-9])", RegexOptions.Compiled);
-    private static readonly Regex Frontmatter = new(@"\A---[ \t]*\r?\n(.*?)^---[ \t]*$", RegexOptions.Singleline | RegexOptions.Multiline | RegexOptions.Compiled);
-    private static readonly Regex IndentedHint = new(@"^[ \t]+argument-hint[ \t]*:[ \t]*\S", RegexOptions.Multiline | RegexOptions.Compiled);
-
-    /// <summary>Whether <paramref name="text"/> has a placeholder this fills.</summary>
-    public static bool UsesPlaceholders(string text, bool positional) =>
-        All.IsMatch(text) || (positional && Positional.IsMatch(text));
-
-    /// <summary><paramref name="text"/> with its placeholders filled from <paramref name="arguments"/>.</summary>
-    public static string Fill(string text, string arguments, bool positional)
+    /// <summary>What a skill says about its arguments: the hint shown beside its name, and the names its placeholders use.</summary>
+    public sealed record Spec(string? Hint, IReadOnlyList<string> Names)
     {
-        var args = arguments.Trim();
-        var words = CustomCommand.SplitArguments(args);
-        var filled = !positional ? text : Positional.Replace(text, m =>
-        {
-            var index = m.Groups[1].Value[0] - '1';
-            return index < words.Count ? words[index] : string.Empty;
-        });
-        return All.Replace(filled, _ => args);
+        public static readonly Spec None = new(null, []);
     }
 
-    /// <summary><paramref name="text"/> with its placeholders emptied, for a skill nobody typed arguments for.</summary>
-    public static string Clear(string text, bool positional) =>
-        UsesPlaceholders(text, positional) ? Fill(text, string.Empty, positional) : text;
+    // \$ is left exactly as written: Claude Code neither fills nor unescapes it.
+    private static readonly Regex Placeholder = new(
+        @"\\\$|\$ARGUMENTS\[(\d+)\]|\$ARGUMENTS(?![A-Za-z0-9_])|\$(\d+)|\$([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
+    private static readonly Regex Frontmatter = new(@"\A---[ \t]*\r?\n.*?^---[ \t]*$", RegexOptions.Singleline | RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly Regex FrontmatterBody = new(@"\A---[ \t]*\r?\n(.*?)^---[ \t]*$", RegexOptions.Singleline | RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly Regex ArgumentsKey = new(@"^([ \t]*)arguments[ \t]*:[ \t]*(.*?)[ \t]*$", RegexOptions.Multiline | RegexOptions.Compiled);
+    private static readonly Regex IndentedHint = new(@"^[ \t]+argument-hint[ \t]*:[ \t]*(?:""([^""]*)""|'([^']*)'|(\S.*?))[ \t]*$", RegexOptions.Multiline | RegexOptions.Compiled);
 
-    /// <summary><see cref="Clear(string, bool)"/> for a skill's whole SKILL.md text, reading its hint from the frontmatter.</summary>
-    public static string Clear(string skillMarkdown) =>
-        Clear(skillMarkdown, positional: Hint(skillMarkdown, null) is not null || HasMetadataHint(skillMarkdown));
+    /// <summary>A <c>$name args</c> turn's text: the skill with its placeholders filled, or with the words added after it when none took them.</summary>
+    public static string Expand(string skillText, string arguments, Spec spec)
+    {
+        var args = arguments.Trim();
+        var (text, received) = Fill(skillText, args, spec.Names);
+        return args.Length == 0 || received ? text : $"{text.TrimEnd()}\n\nARGUMENTS: {args}";
+    }
 
-    /// <summary>The hint a skill gives for its arguments: top-level <c>argument-hint</c>, else under <c>metadata</c>.</summary>
-    public static string? Hint(string? skillMarkdown, IDictionary<string, string>? metadata) =>
-        FrontmatterFieldReader.ExtractField(skillMarkdown, "argument-hint")
-        ?? (metadata is not null && metadata.TryGetValue("argument-hint", out var hint) && !string.IsNullOrWhiteSpace(hint) ? hint.Trim() : null);
+    /// <summary>A skill the model loaded itself, given no words: <c>$ARGUMENTS</c> and named placeholders empty, <c>$N</c> as written.</summary>
+    public static string Clear(string skillText, Spec spec) => Fill(skillText, string.Empty, spec.Names).Text;
 
-    // load_skill's result is the SKILL.md text, so a hint under metadata is read from its indented line.
-    private static bool HasMetadataHint(string text) =>
-        Frontmatter.Match(text) is { Success: true } block && IndentedHint.IsMatch(block.Groups[1].Value);
+    /// <summary><see cref="Clear(string, Spec)"/> for a whole SKILL.md text, reading its argument names from its frontmatter.</summary>
+    public static string Clear(string skillMarkdown) => Clear(skillMarkdown, Read(skillMarkdown, null));
+
+    /// <summary>A skill's <c>argument-hint</c> and <c>arguments</c>, at the top of its frontmatter or under <c>metadata</c>.</summary>
+    public static Spec Read(string? skillMarkdown, IDictionary<string, string>? metadata)
+    {
+        var block = skillMarkdown is null ? null : FrontmatterBody.Match(skillMarkdown) is { Success: true } m ? m.Groups[1].Value : null;
+        var hint = FrontmatterFieldReader.ExtractField(skillMarkdown, "argument-hint")
+            ?? (block is not null && IndentedHint.Match(block) is { Success: true } h ? FirstGroup(h) : null)
+            ?? Meta(metadata, "argument-hint");
+        var names = block is not null ? Names(block) : [];
+        if (names.Count == 0 && Meta(metadata, "arguments") is { } listed) names = SplitNames(listed);
+        return hint is null && names.Count == 0 ? Spec.None : new Spec(hint, names);
+    }
+
+    private static (string Text, bool Received) Fill(string skillText, string args, IReadOnlyList<string> names)
+    {
+        // The frontmatter is the skill's metadata, not its instructions: a "$5" in its description stays.
+        var head = Frontmatter.Match(skillText) is { Success: true } fm ? fm.Length : 0;
+        var words = args.Length == 0 ? [] : CustomCommand.SplitArguments(args);
+        var received = false;
+        var body = Placeholder.Replace(skillText[head..], m =>
+        {
+            if (m.Value == "\\$") return m.Value;
+            if (m.Groups[1].Success || m.Groups[2].Success)
+            {
+                var digits = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                if (!int.TryParse(digits, out var index) || index >= words.Count) return m.Value;
+                received = true;
+                return words[index];
+            }
+            if (m.Groups[3].Success)
+            {
+                var at = IndexOf(names, m.Groups[3].Value);
+                if (at < 0) return m.Value;
+                received = true;
+                return at < words.Count ? words[at] : string.Empty;
+            }
+            if (args.Length > 0) received = true;
+            return args;
+        });
+        return (skillText[..head] + body, received);
+    }
+
+    private static int IndexOf(IReadOnlyList<string> names, string name)
+    {
+        for (var i = 0; i < names.Count; i++)
+            if (names[i] == name) return i;
+        return -1;
+    }
+
+    // arguments: issue branch | arguments: [issue, branch] | arguments: then "- issue" lines; top level or under metadata.
+    private static IReadOnlyList<string> Names(string block)
+    {
+        foreach (Match key in ArgumentsKey.Matches(block))
+        {
+            var inline = key.Groups[2].Value;
+            if (inline.Length > 0) return SplitNames(inline);
+            var indent = key.Groups[1].Value.Length;
+            var items = new List<string>();
+            foreach (var line in block[(key.Index + key.Length)..].Split('\n').Skip(1))
+            {
+                var trimmed = line.TrimStart();
+                if (trimmed.Length == 0) continue;
+                if (line.Length - trimmed.Length < indent || !trimmed.StartsWith('-')) break;
+                if (Unquote(trimmed[1..].Trim()) is { Length: > 0 } item) items.Add(item);
+            }
+            if (items.Count > 0) return items;
+        }
+        return [];
+    }
+
+    private static IReadOnlyList<string> SplitNames(string value) =>
+        [.. value.Trim().TrimStart('[').TrimEnd(']')
+            .Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(Unquote).Where(n => n.Length > 0)];
+
+    private static string Unquote(string value) => value.Trim().Trim('"', '\'');
+
+    private static string? FirstGroup(Match m) =>
+        (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Success ? m.Groups[2].Value : m.Groups[3].Value) is { Length: > 0 } v ? v.Trim() : null;
+
+    private static string? Meta(IDictionary<string, string>? metadata, string key) =>
+        metadata is not null && metadata.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
 }

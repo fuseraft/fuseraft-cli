@@ -87,7 +87,7 @@ public sealed class ReplSkillTurnTests : IDisposable
         var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "check @notes.md --strict", [], CancellationToken.None);
 
         Assert.Contains("1. Review it.", turn.Input);
-        Assert.EndsWith("\n\ncheck @notes.md --strict", turn.Input);
+        Assert.EndsWith("\n\nARGUMENTS: check @notes.md --strict", turn.Input);
         Assert.Equal(["notes.md"], _reads);
         Assert.Contains("<file path=\"notes.md\">\n1 | the notes\n</file>", turn.Mentioned);
         Assert.Empty(turn.Attachments);
@@ -131,25 +131,35 @@ public sealed class ReplSkillTurnTests : IDisposable
     }
 
     [Fact]
-    public async Task Arguments_placeholder_is_filled_and_the_words_still_follow()
+    public async Task A_placeholder_takes_the_words_so_they_are_not_repeated()
     {
         var skill = await Skill("Review PR $ARGUMENTS carefully.");
 
         var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "418", [], CancellationToken.None);
 
         Assert.Contains("Review PR 418 carefully.", turn.Input);
-        Assert.EndsWith("\n\n418", turn.Input);
-        Assert.Equal("$review 418", ReplReplay.AsTyped(turn.Input));
+        Assert.DoesNotContain("ARGUMENTS:", turn.Input);
     }
 
     [Fact]
-    public async Task Positional_placeholders_need_an_argument_hint()
+    public async Task Without_placeholders_the_words_follow_as_arguments_and_replay_as_typed()
     {
-        var hinted = await Skill("Compare $1 with $2.", "argument-hint: <old> <new>\n");
-        Assert.Contains("Compare main with dev.", (await ReplTurn.BuildSkillTurnAsync(NewContext(), hinted, "main dev", [], CancellationToken.None)).Input);
+        var skill = await Skill("## Steps\n1. Review it.");
 
-        var plain = await Skill("Costs $5; compare $1.");
-        Assert.Contains("Costs $5; compare $1.", (await ReplTurn.BuildSkillTurnAsync(NewContext(), plain, "main", [], CancellationToken.None)).Input);
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "the tax fix", [], CancellationToken.None);
+
+        Assert.EndsWith("\n\nARGUMENTS: the tax fix", turn.Input);
+        Assert.Equal("$review the tax fix", ReplReplay.AsTyped(turn.Input));
+    }
+
+    [Fact]
+    public async Task Indexes_and_names_come_from_the_skill()
+    {
+        var skill = await Skill("Compare $0 with $base.", "arguments: [old, base]\n");
+
+        var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "main dev", [], CancellationToken.None);
+
+        Assert.Contains("Compare main with dev.", turn.Input);
     }
 
     [Fact]
@@ -160,7 +170,6 @@ public sealed class ReplSkillTurnTests : IDisposable
         var turn = await ReplTurn.BuildSkillTurnAsync(NewContext(), skill, "", [], CancellationToken.None);
 
         Assert.Contains("Review PR  now.", turn.Input);
-        Assert.DoesNotContain("$ARGUMENTS", turn.Input);
     }
 
     [Fact]
