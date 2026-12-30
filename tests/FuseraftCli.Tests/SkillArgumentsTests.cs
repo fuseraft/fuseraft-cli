@@ -53,4 +53,10 @@ public sealed class SkillArgumentsTests
         Assert.Equal("<pr>", SkillArguments.Hint("---\nname: x\n---\nbody", new Dictionary<string, string> { ["argument-hint"] = "<pr>" }));
         Assert.Null(SkillArguments.Hint("---\nname: x\n---\nbody", null));
     }
+
+    // An unquoted [ starts a YAML list, so a hint with optional flags is written in quotes.
+    [Fact]
+    public void Hint_InQuotes_IsReadWithoutThem() =>
+        Assert.Equal("[--strict] [--base <branch>] <file>",
+            SkillArguments.Hint("---\nname: x\nargument-hint: \"[--strict] [--base <branch>] <file>\"\n---\nbody", null));
 }

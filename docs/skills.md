@@ -282,6 +282,22 @@ Everything the user typed: $ARGUMENTS
 
 `$fix-issue 42 "keep the API"` makes `$1` `42`, and `$ARGUMENTS` `42 "keep the API"`. In a skill with an `argument-hint`, write a literal `$1` (in a shell example, say) some other way, such as `${1}`. The hint shows next to the name in `/skills` and in completion.
 
+**Flags.** fuseraft doesn't parse `--flags`: they are words like any other, so they're part of `$ARGUMENTS` and of the text after the skill. Say in the skill what each one means and let the model read them:
+
+```markdown
+---
+name: review-file
+description: Review one file for bugs and risky changes.
+argument-hint: "[--strict] [--base <branch>] <file>"
+---
+
+Review the file named in: $ARGUMENTS
+- With `--strict`, treat every warning as a finding.
+- With `--base <branch>`, review only what changed since that branch; otherwise since `main`.
+```
+
+`$review-file --strict --base dev @src/app.py` attaches the file and leaves the model to read the two flags. Don't mix flags with `$1`–`$9`: a flag counts as a word, so `--strict` would become `$1`. Use positional placeholders for arguments with a fixed shape, and `$ARGUMENTS` when flags may appear. When a skill needs exact parsing, have it pass `$ARGUMENTS` to one of its [bundled scripts](#bundled-scripts), which gets them as real command-line arguments.
+
 When the model loads a skill itself, or an agent in `fuseraft run` does, nobody typed arguments, so `$ARGUMENTS` and `$1`–`$9` are left empty rather than literal.
 
 If your instructions are long, move reference material into a `references/` subdirectory inside the skill folder. The agent loads those files on demand — with `read_skill_resource` — rather than all at once. `scripts/` and `assets/` are supported the same way.
