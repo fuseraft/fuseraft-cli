@@ -27,7 +27,7 @@ namespace fuseraft.Cli.Commands.Repl;
 public class ReplSettings : CommandSettings
 {
     [CommandOption("-m|--model <ID>")]
-    [Description("Model to chat with (e.g. claude-sonnet-4-6, gpt-4o, grok-4), for this session. Add --save to make it the default.")]
+    [Description("Model to chat with (e.g. claude-sonnet-5-5, gpt-6.2-sol, grok-4.7), for this session. Add --save to make it the default.")]
     public string? Model { get; set; }
 
     [CommandOption("--endpoint <URL>")]
@@ -137,12 +137,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
 
     private static readonly (string EnvVar, string ModelId)[] AutoDetectOrder =
     [
-        ("ANTHROPIC_API_KEY",  "claude-sonnet-4-6"),
-        ("OPENAI_API_KEY",     "gpt-4o-mini"),
-        ("XAI_API_KEY",        "grok-4.3"),
-        ("GOOGLE_AI_API_KEY",  "gemini-2.0-flash"),
+        ("ANTHROPIC_API_KEY",  "claude-sonnet-5-5"),
+        ("OPENAI_API_KEY",     "gpt-6.2-sol"),
+        ("XAI_API_KEY",        "grok-4.7"),
+        ("GOOGLE_AI_API_KEY",  "gemini-helium"),
         ("MISTRAL_API_KEY",    "mistral-small-latest"),
-        ("DEEPSEEK_API_KEY",   "deepseek-chat"),
+        ("DEEPSEEK_API_KEY",   "deepseek-flash"),
     ];
 
     private static HashSet<string> CoreFileSystemTools    => ReplToolCatalog.CoreFileSystemTools;

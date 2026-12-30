@@ -55,7 +55,7 @@ Options after `acp` apply to every chat the editor opens. Put them in `args`:
 | `--plugins <list>` | Optional plugins to turn on, as for `fuseraft repl --plugins`. |
 | `--yolo` | No approval prompts and no sandbox. Not recommended in an editor. |
 
-For example, `"args": ["acp", "--model", "claude-sonnet-4-6"]`.
+For example, `"args": ["acp", "--model", "claude-sonnet-5-5"]`.
 
 ## What the editor shows
 

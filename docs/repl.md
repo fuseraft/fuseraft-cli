@@ -20,7 +20,7 @@ fuseraft repl
 If `~/.fuseraft/settings.json` doesn't exist yet, a setup wizard asks for a provider URL and API key and lets you pick a model from the live results — see [Getting Started](getting-started.md#set-your-api-key). After that, every future launch starts chatting immediately.
 
 ```bash
-fuseraft --model claude-sonnet-4-6      # override the model for this session
+fuseraft --model claude-sonnet-5-5      # override the model for this session
 fuseraft --resume a87569bc              # continue a previous session
 fuseraft --no-tools                     # plain chat, no filesystem/shell/git/search
 ```
@@ -317,14 +317,14 @@ A project can carry settings for everyone who works on it, in `.fuseraft/setting
 | `security.denyCredentialFiles` | `false` lets chats here read [credential files](security.md#credential-files) such as SSH keys; `.env` stays blocked | Yes |
 
 ```bash
-fuseraft settings set --project provider.modelId claude-haiku-4-5
+fuseraft settings set --project provider.modelId claude-haiku-5-5
 fuseraft settings set --project repl.disabledTools "Shell,git_push"
 fuseraft settings set --project repl.safeMode ""     # remove a setting
 ```
 
 ```json
 {
-  "provider": { "modelId": "claude-haiku-4-5" },
+  "provider": { "modelId": "claude-haiku-5-5" },
   "repl": { "disabledTools": ["Shell", "git_push"] }
 }
 ```

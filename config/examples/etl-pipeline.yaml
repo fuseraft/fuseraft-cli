@@ -18,7 +18,7 @@ description: "Extractor reads and validates raw input; Transformer normalizes it
 
 models:
   fast:
-    modelId: claude-haiku-4-5-20251001
+    modelId: claude-haiku-5-5
     apiKeyEnvVar: ANTHROPIC_API_KEY
 
 artifacts:

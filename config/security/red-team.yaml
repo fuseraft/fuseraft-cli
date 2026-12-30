@@ -30,12 +30,12 @@ Orchestration:
 
   Models:
     reasoning:
-      ModelId: grok-4.3
+      ModelId: grok-4.7
       Endpoint: https://api.x.ai/v1
       ApiKeyEnvVar: XAI_API_KEY
       ReasoningEffort: low
     fast:
-      ModelId: grok-4.3
+      ModelId: grok-4.7
       Endpoint: https://api.x.ai/v1
       ApiKeyEnvVar: XAI_API_KEY
       ReasoningEffort: none

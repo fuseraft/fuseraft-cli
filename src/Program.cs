@@ -257,7 +257,7 @@ app.Configure(cfg =>
     });
 
     cfg.AddExample();
-    cfg.AddExample("--model", "claude-sonnet-4-6");
+    cfg.AddExample("--model", "claude-sonnet-5-5");
     cfg.AddExample("--resume");
     cfg.AddExample("init");
     cfg.AddExample("run", "\"Add input validation to the signup form\"");
@@ -265,9 +265,9 @@ app.Configure(cfg =>
     cfg.AddCommand<ReplCommand>("repl")
         .WithDescription("Chat with a model (the same as fuseraft with no command).")
         .WithExample(["repl"])
-        .WithExample(["repl", "--model", "gpt-4o"])
-        .WithExample(["repl", "--model", "claude-sonnet-4-6", "--system", "You are a helpful coding assistant."])
-        .WithExample(["repl", "--model", "claude-sonnet-4-6", "--save"]);
+        .WithExample(["repl", "--model", "gpt-6.2-sol"])
+        .WithExample(["repl", "--model", "claude-sonnet-5-5", "--system", "You are a helpful coding assistant."])
+        .WithExample(["repl", "--model", "claude-sonnet-5-5", "--save"]);
 
     cfg.AddCommand<ExecCommand>("exec")
         .WithDescription("Run the chat agent on one task and exit, for scripts and CI.")
@@ -375,7 +375,7 @@ app.Configure(cfg =>
         .WithDescription("Set up a team file for this project from a template.")
         .WithExample(["init"])
         .WithExample(["init", ".fuseraft/config/my-team.yaml"])
-        .WithExample(["init", "--template", "swe", "--model", "claude-sonnet-4-6"])
+        .WithExample(["init", "--template", "swe", "--model", "claude-sonnet-5-5"])
         .WithExample(["init", "--template", "solo", "--no-interactive"])
         .WithExample(["init", "--template", "./my-template", "--var", "testCommand=npm test"])
         .WithExample(["init", "--list-templates"]);
@@ -667,7 +667,7 @@ app.Configure(cfg =>
     cfg.AddCommand<fuseraft.Cli.Acp.AcpCommand>("acp")
         .WithDescription("Serve the Agent Client Protocol over stdio, for editors such as Zed and JetBrains IDEs.")
         .WithExample(["acp"])
-        .WithExample(["acp", "--model", "claude-sonnet-4-6"]);
+        .WithExample(["acp", "--model", "claude-sonnet-5-5"]);
 
     cfg.AddBranch("settings", branch =>
     {

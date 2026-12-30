@@ -190,8 +190,8 @@ Different agents on different providers: one model for planning, another for imp
 ```yaml
 team: MixedProviderTeam
 models:
-  planner:  { modelId: gpt-4o, apiKeyEnvVar: OPENAI_API_KEY }
-  builder:  { modelId: claude-sonnet-4-6, apiKeyEnvVar: ANTHROPIC_API_KEY }
+  planner:  { modelId: gpt-6.2-sol, apiKeyEnvVar: OPENAI_API_KEY }
+  builder:  { modelId: claude-sonnet-5-5, apiKeyEnvVar: ANTHROPIC_API_KEY }
   reviewer: { modelId: "llama3.1:70b" }
 artifacts:
   brief:
@@ -295,10 +295,10 @@ Two local agents work with a reviewer hosted as an independent A2A service. A re
 team: FederatedReview
 agents:
   Planner:
-    model: { modelId: gpt-4o-mini }
+    model: { modelId: gpt-6-luna }
     instructions: Break the task into clear steps for the Developer.
   Developer:
-    model: { modelId: gpt-4o-mini }
+    model: { modelId: gpt-6-luna }
     tools: [FileSystem, Shell, Git]
     instructions: Implement what the Planner specifies.
   Reviewer:

@@ -31,14 +31,14 @@ internal static class ModelContextWindow
     private const int MediumBudget = 100_000;
 
     private static readonly string[] LargeFamilyMarkers =
-        ["claude", "gemini", "gpt-5", "gpt-4.1", "o1", "o3"];
+        ["claude", "gemini", "gpt-6", "gpt-5", "gpt-4.1", "o1", "o3"];
 
     private static readonly string[] MediumFamilyMarkers =
         ["gpt-4o", "gpt-4", "mistral", "deepseek"];
 
     /// <summary>
     /// Returns the working token budget for <paramref name="modelId"/>, matched by substring
-    /// so both bare model IDs (e.g. <c>claude-sonnet-4-6</c>) and provider-prefixed deployment
+    /// so both bare model IDs (e.g. <c>claude-sonnet-5-5</c>) and provider-prefixed deployment
     /// IDs (e.g. Bedrock's <c>anthropic.claude-sonnet-4-6-20250929-v1:0</c>) resolve correctly.
     /// </summary>
     /// <param name="modelId">The model ID whose family determines the heuristic budget.</param>

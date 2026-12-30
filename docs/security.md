@@ -545,7 +545,7 @@ When you configure the REPL via the first-run wizard or `/provider setup`, the A
 ```json
 {
   "provider": {
-    "modelId": "claude-sonnet-4-6",
+    "modelId": "claude-sonnet-5-5",
     "endpoint": "https://api.anthropic.com",
     "type": "anthropic"
   }

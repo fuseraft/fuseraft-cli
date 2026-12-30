@@ -7,7 +7,7 @@ A template is a team file with a few blanks in it, plus any agent files that go 
 
 ```bash
 fuseraft init                                   # pick one in a short wizard
-fuseraft init --template swe --model claude-sonnet-4-6
+fuseraft init --template swe --model claude-sonnet-5-5
 fuseraft init --template ./review-team --var ticket=SHOP-12
 fuseraft init --list-templates
 ```

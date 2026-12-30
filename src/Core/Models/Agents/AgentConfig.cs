@@ -210,8 +210,8 @@ public record AgentConfig
     /// <summary>
     /// Optional model override for the subagent spawned by the <c>Subagent</c> plugin.
     /// When set, the subagent uses this model instead of inheriting the parent agent's model.
-    /// Useful for cost control: a parent running on <c>claude-opus-4-7</c> can delegate
-    /// exploration tasks to a cheaper <c>claude-haiku-4-5-20251001</c> subagent.
+    /// Useful for cost control: a parent running on <c>claude-opus-5-5</c> can delegate
+    /// exploration tasks to a cheaper <c>claude-haiku-5-5</c> subagent.
     ///
     /// <para>
     /// Accepts the same model identifier syntax as <see cref="ModelConfig.ModelId"/> — either
