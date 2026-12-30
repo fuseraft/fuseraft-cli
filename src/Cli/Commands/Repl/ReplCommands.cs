@@ -31,7 +31,7 @@ internal static partial class ReplCommands
             case "/hitl":         return await CmdHitlAsync(ctx, arg);
             case "/sandbox":      CmdSandbox(ctx); return CommandResult.Continue;
             case "/adversarial":  return CmdAdversarial(ctx, arg);
-            case "/assist":       return await CmdAssistAsync(ctx, cancellationToken);
+            case "/assist":       Tell(ctx, "/assist was removed in v1.62.0: tell the model what's going wrong, or use /rewind or /retry."); return CommandResult.Continue;
             case "/goal":         return await CmdGoalAsync(ctx, arg, cancellationToken);
             case "/image":        return CmdImage(ctx, arg);
             case "/memory":     return await CmdMemoryAsync(ctx, arg, cancellationToken);
@@ -153,7 +153,6 @@ internal static partial class ReplCommands
             new("/undo", "Revert files written, patched, copied, moved, or deleted in the most recent turn (repeatable; walks back one turn at a time — not the same as /rewind, which only affects conversation history)"),
             new("/image <path> [message]", "Send an image (PNG, JPEG, GIF, WebP) with your message — or just mention it inline as @shot.png. Needs a vision-capable model"),
             new("/paste", "Enter paste mode (multi-line input; type .done or press Ctrl+D to finish)"),
-            new("/assist", "Diagnose the conversation and inject a corrective message"),
             new("/run <task>", "Run a task using fuseraft run and inject the result as conversation context"),
             new("/run <file>", "Load task from a file and run it (prompts for config if multiple exist)"),
         ]),
@@ -183,7 +182,7 @@ internal static partial class ReplCommands
             new("/skills reload", "Scan the skill folders now"),
             new("/tools disable <category>", "Disable a tool category (FileSystem Shell Search Git Http)"),
             new("/tools enable <category>", "Re-enable a disabled tool category"),
-            new("/tools restrict <plugin> <tag…>", "Allow only tools tagged with one of <tag…> for that plugin (e.g. /tools restrict Git read), using the same capability vocabulary as orchestration's AgentConfig.Capabilities"),
+            new("/tools restrict <plugin> <tag…>", "Allow only tools tagged with one of <tag…> for that plugin (e.g. /tools restrict Git read), using the same capability vocabulary as a team agent's capabilities"),
             new("/tools unrestrict <plugin>", "Remove a plugin's capability restriction"),
             new("/mcp", "List connected MCP servers and their tools"),
             new("/mcp add", "Interactive wizard to connect an MCP server (persists for future sessions)"),

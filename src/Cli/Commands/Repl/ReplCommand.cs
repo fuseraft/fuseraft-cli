@@ -139,7 +139,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
     private static HashSet<string> CoreShellTools         => ReplToolCatalog.CoreShellTools;
     private static HashSet<string> CoreGitTools           => ReplToolCatalog.CoreGitTools;
     private static HashSet<string> CoreSessionTools       => ReplToolCatalog.CoreSessionTools;
-    private static HashSet<string> SessionDiagnosticTools => ReplToolCatalog.SessionDiagnosticTools;
 
     private static readonly HashSet<string> ShellCommandTools = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -736,7 +735,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         string?         skillsCatalog   = null;
         ReplSkillLibrary? skillLibrary  = null;
         List<AIFunction>? explorerTools = null;
-        List<AIFunction> sessionDiagnosticTools = [];
         TodoPlugin?     todoPlugin      = null;
         FileSystemPlugin? fsPluginForCategory = null;
         McpSessionManager? mcpManager          = null;
@@ -882,7 +880,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             replSessionPlugin = new ReplSessionPlugin(sessionId, startedAt, modelId, cwd);
             var sessionFunctions = PluginRegistry.GetFunctionsFromObject(replSessionPlugin).ToList();
             toolsByCategory["Session"] = sessionFunctions.Where(f => CoreSessionTools.Contains(f.Name)).ToList();
-            sessionDiagnosticTools = sessionFunctions.Where(f => SessionDiagnosticTools.Contains(f.Name)).ToList();
 
             var enabled = enabledPlugins;
             var slug    = FuseraftPaths.ProjectSlug(cwd);
@@ -1028,7 +1025,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 delegateTimeoutMinutes: userCfg?.Subagent?.DelegateTimeoutMinutes ?? 0,
                 maxParallelExplores:    userCfg?.Subagent?.MaxParallelExplores ?? 0,
                 delegateTools:    hooks?.Wrap(delegateTools) ?? delegateTools,
-                diagnosticTools:  sessionDiagnosticTools,
                 customAgents:     agentLoad.Definitions,
                 customAgentClientFactory: model => ReplFactory.BuildClient(
                     factory.Resolve(new ModelConfig { ModelId = model }), factory,

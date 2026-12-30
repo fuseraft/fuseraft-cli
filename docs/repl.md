@@ -432,7 +432,7 @@ When a step halts, `/resume` retries it as-is; `/recover` retries it with a cont
 
 Need a specialist — a reviewer, a test writer, a docs agent — with its own instructions, tools and even model? Define it as a Markdown file in `.fuseraft/agents/` and the model can call it (or you can, with `/agent <name> <task>`). See [Subagents](subagents.md).
 
-When a session has stalled — repeating a mistake, stuck in a loop, drifted off-task — `/assist` has a subagent read the whole conversation, diagnose the root cause, and inject a corrective message addressed to the main agent, so you don't have to.
+When a session has stalled (repeating a mistake, stuck in a loop, drifted off-task), say what's going wrong in your next message: the model sees every tool call and result, so "you've run the same failing test three times; read the error first" is usually enough. `/rewind` drops the turns that went wrong, and `/retry` runs the last one again.
 
 ### Working until it's really done: `/goal`
 

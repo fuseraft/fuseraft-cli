@@ -43,17 +43,10 @@ internal static class ReplToolCatalog
     // threshold), a compaction mid-turn can't shrink the request in flight, and models called it unprompted after
     // answering, which cost a round and repeated the answer.
     // current/list/read_event_log/read_log let the model enumerate and read a *different*
-    // session's full event log by ID/prefix match — real cross-session data exposure with no
-    // turn-to-turn value for the primary agent, so they're withheld from the default set and
-    // handed only to /assist's diagnose loop instead (see SubagentPlugin's diagnosticTools).
+    // session's full event log by ID/prefix match, so the REPL gives them to no model.
     internal static readonly HashSet<string> CoreSessionTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "repl_session_get_context_status",
-    };
-
-    internal static readonly HashSet<string> SessionDiagnosticTools = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "repl_session_current", "repl_session_list", "repl_session_read_event_log", "repl_session_read_log",
     };
 
     /// <summary>Every built-in category and optional plugin, in the order the tools menu lists them.</summary>

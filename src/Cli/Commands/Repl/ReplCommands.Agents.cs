@@ -1,71 +1,9 @@
-using fuseraft.Cli.Display;
 using Spectre.Console;
 
 namespace fuseraft.Cli.Commands.Repl;
 
 internal static partial class ReplCommands
 {
-    // -------------------------------------------------------------------------
-    // /assist
-    // -------------------------------------------------------------------------
-
-    private static async Task<CommandResult> CmdAssistAsync(
-        ReplSessionContext ctx, CancellationToken cancellationToken)
-    {
-        if (ctx.Subagent is null)
-        {
-            AnsiConsole.MarkupLine("[dim]Subagent not available (started with --no-tools).[/]");
-            return CommandResult.Continue;
-        }
-        if (ctx.TurnIndex == 0)
-        {
-            AnsiConsole.MarkupLine("[dim]No conversation yet — nothing to diagnose.[/]");
-            return CommandResult.Continue;
-        }
-
-        // Spinner pollutes the captured JSON-mode output — skip it entirely there.
-        var spinCts  = ctx.JsonMode ? null : new CancellationTokenSource();
-        var spinTask = spinCts is not null
-            ? ReplConsole.RunSpinnerAsync("diagnosing…", spinCts.Token)
-            : Task.CompletedTask;
-        try
-        {
-            var (correction, error, inputTok, outputTok) = await ctx.Subagent.DiagnoseAsync(ctx.History, cancellationToken);
-            ctx.CumulativeInputTokens  += inputTok  ?? 0;
-            ctx.CumulativeOutputTokens += outputTok ?? 0;
-            if (spinCts is not null) { spinCts.Cancel(); await spinTask; ReplConsole.ClearSpinnerLine(); }
-
-            if (correction is null)
-            {
-                AnsiConsole.MarkupLine(error is null ? "[dim]Diagnosis returned no output.[/]" : $"[red]✗ {Markup.Escape(error)}[/]");
-                return CommandResult.Continue;
-            }
-
-            // In JSON mode the correction text is injected silently; the webview will see the
-            // AI's streamed response as a fresh assistant bubble via the SendInput path.
-            if (!ctx.JsonMode)
-            {
-                AnsiConsole.MarkupLine("[dim]assist →[/]");
-                AnsiConsole.Write(MarkdownRenderer.Render(correction, lead: ReplConsole.ReplyMarkup));
-                AnsiConsole.WriteLine();
-            }
-            await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/assist" });
-            return CommandResult.Send(correction);
-        }
-        catch (OperationCanceledException)
-        {
-            if (spinCts is not null) { spinCts.Cancel(); await spinTask; ReplConsole.ClearSpinnerLine(); }
-            AnsiConsole.MarkupLine("[dim](cancelled)[/]");
-            return CommandResult.Continue;
-        }
-        catch (Exception ex)
-        {
-            if (spinCts is not null) { spinCts.Cancel(); await spinTask; ReplConsole.ClearSpinnerLine(); }
-            AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(ex.Message)}[/]");
-            return CommandResult.Continue;
-        }
-    }
-
     // -------------------------------------------------------------------------
     // /explore
     // -------------------------------------------------------------------------

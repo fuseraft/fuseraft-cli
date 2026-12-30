@@ -372,7 +372,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time (`subagent.maxParallelExplores` changes the number); `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
 | WebSearch | `web_search`, when a search backend is available: a Brave or Tavily key, a SearXNG server, or the search a Claude model has on the Anthropic API (see [WebSearch](plugins.md#websearch) and `webSearch.provider`). Added in v1.54.0. |
 | Lsp | `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_diagnostics` from the language servers in `lsp.servers`; offered only when that names one (see [Lsp](plugins.md#lsp)). Added in v1.54.0. |
-| Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) go only to `/assist`; see [Session](plugins.md#session). |
+| Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) are given to no model; see [Session](plugins.md#session). |
 | Skills | `load_skill`, `run_skill_script` (only when skills are installed — see [Skills](skills.md)) |
 
 **Optional plugins** — not loaded by default; pass `--plugins <name>,<name>` (comma-separated) to enable them. Kept opt-in because every registered tool adds its schema to every request — a smaller default tool surface means smaller, faster requests and less chance of tripping a provider's tool-schema limits. Persist a set of plugins you always want with `fuseraft settings set repl.plugins <name>,<name>` — they're unioned with whatever `--plugins` passes for that invocation. Every chat still builds them, switched off, so `/tools enable Http` (or the tools menu in VS Code) can turn one on partway through a chat.
@@ -475,7 +475,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/execute` | Run each plan step as a separate turn. After each step the REPL verifies postconditions (tool called, artifact created) and halts with a warning if a step fails. |
 | `/resume` | Retry the halted step and continue the remaining steps as-is. Use this after manually fixing the issue. |
 | `/recover` | Inject a failure context hint into the step prompt and retry from the halted step. The agent is told which tool was expected, which tools were actually called, and why the step failed — giving it a better chance of self-correcting. |
-| `/assist` | Diagnose a stalled or broken conversation. A subagent reads the history, identifies the root cause, and injects a corrective instruction to redirect the REPL agent. |
+| `/assist` | *Removed in v1.62.0.* Say what's going wrong in your next message, or use `/rewind` or `/retry`. |
 | `/goal [--max N] <objective>` | Work until an independent audit confirms the objective is provably met. After each turn a separate tool-less model call reads the transcript, and anything the agent only *claims* counts as unverified; if something is missing the agent is re-prompted with exactly what. Stops on `complete`, `paused` (needs your input), `not verified` (budget of `N` audits, default 5 or `goal.maxIterations`, max 50), `token budget reached` (`goal.maxTokenBudget`), `stalled` (same gap 3 audits running), `interrupted` (Ctrl+C) or a failed audit. See [REPL — `/goal`](repl.md#working-until-its-really-done-goal). |
 | `/goal resume [--max N]` | Pick up the last goal that did not complete, with a fresh audit budget (the same `N` it had, unless `--max` gives a new one). The goal is saved with the session, so this also works after `--resume` or `/switch`. A goal that is `paused` on a question doesn't need this: your next plain message answers it and continues the goal (the agent may ask again if the answer doesn't settle it). |
 | `/goal drop` | Forget the last goal, so the next message is an ordinary turn instead of the answer to a paused goal. |
@@ -1041,23 +1041,6 @@ For ordinary chat turns (outside `/execute`): the critic reviews the question, t
 ```
 
 The critic runs in an isolated context with no shared history from the main session — the same subagent infrastructure used by `/explore` and `/locate`. It requires tools to be active; `/adversarial on` will warn if `--no-tools` was set at startup. On timeout or error the critic degrades to approved so a transient failure never blocks execution. Every free-form turn under adversarial mode costs one extra LLM call for the critic review.
-
-**Getting unstuck with /assist**
-
-When a session has stalled — the agent keeps making the same mistake, misunderstood the task early on, or is caught in a loop — run `/assist`. A subagent reads the conversation history, identifies the root cause, and writes a corrective instruction addressed to the REPL agent. That instruction is shown to you and then injected into the conversation as a user message, redirecting the main agent without requiring you to diagnose the problem yourself.
-
-```
-> /assist
-  diagnosing…
-  assist →
-  You have been repeatedly patching src/Auth/Handler.cs but the interface mismatch is
-  in src/Auth/IHandler.cs. Update the interface definition first, then re-patch the
-  implementation to match.
-
-  assistant: You're right — I missed the interface. Let me fix IHandler.cs first...
-```
-
-`/assist` does not modify the plan queue or halted state. It injects one message and then the session continues normally. Use it at any point — during plan execution, after a halt, or in a free-form conversation that has drifted off track.
 
 ### Memory commands
 
@@ -3232,7 +3215,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `subagent.exploreMaxIterations` | Round cap for `/explore` and `subagent_explore`, 1–100 (default `20`), or `""` to reset |
 | `subagent.delegateMaxIterations` | Round cap for `/delegate` and `subagent_delegate`, 1–100 (default `40`), or `""` to reset |
 | `subagent.maxParallelExplores` | Most explorations one `subagent_explore_many` call runs at once, 1–128 (default `4`), or `""` to reset. Added in v1.52.0 |
-| `subagent.exploreTimeoutMinutes` | Wall-clock limit for `/explore`, and for `/assist`'s diagnosis (*added in v1.62.0*), 1–240 minutes (default `8`), or `""` to reset |
+| `subagent.exploreTimeoutMinutes` | Wall-clock limit for `/explore`, 1–240 minutes (default `8`), or `""` to reset |
 | `subagent.locateTimeoutMinutes` | Wall-clock limit for `/locate`, 1–240 minutes (default `2`), or `""` to reset |
 | `subagent.reasoningEffort` | Reasoning effort for `/explore`, `/locate`, `/delegate` and their tools, or `""` to use the chat's when they run on its model. Added in v1.52.0 |
 | `subagent.delegateTimeoutMinutes` | Wall-clock limit for `/delegate` and custom subagents, 1–240 minutes (default `15`), or `""` to reset |

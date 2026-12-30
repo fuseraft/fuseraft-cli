@@ -440,17 +440,17 @@ Root cause found:        investigation_identify_root_cause("SessionReadCache doe
 
 ## Session
 
-REPL-only tools for the agent's own session: its context budget, and its session metadata and diagnostic logs. Not applicable to `fuseraft run` orchestrations.
+REPL-only tools for the agent's own session: its context budget, and its session metadata and diagnostic logs. Not given to `fuseraft run` teams.
 
-The chat model gets only `repl_session_get_context_status`. The four diagnostic tools can read another session's full event log, so they're kept out of the default set and given only to `/assist`'s diagnose loop. The plugin also defines `repl_session_compact_context`, but no agent is given it: fuseraft compacts between turns on its own, and `/compact` does it on demand.
+The chat model gets only `repl_session_get_context_status`. The four diagnostic tools can read another session's full event log, so no REPL model is given them (until v1.62.0, `/assist`'s diagnosis was). The plugin also defines `repl_session_compact_context`, but no agent is given it: fuseraft compacts between turns on its own, and `/compact` does it on demand.
 
 | Function | Parameters | Who gets it | Description |
 |----------|-----------|-------------|-------------|
 | `repl_session_get_context_status` | — | the chat model | Return the current context budget: `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and `turn`. Call before a multi-file investigation or whenever you want to check how much headroom remains. |
-| `repl_session_current` | — | `/assist` | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
-| `repl_session_list` | — | `/assist` | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
-| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | `/assist` | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
-| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | `/assist` | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
+| `repl_session_current` | — | no model | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
+| `repl_session_list` | — | no model | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
+| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | no model | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
+| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | no model | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
 
 **Session context in system prompt:** The current session ID, start time, snapshot path, and event log path are injected into the system prompt automatically — the agent always knows its session without needing to call a tool first.
 

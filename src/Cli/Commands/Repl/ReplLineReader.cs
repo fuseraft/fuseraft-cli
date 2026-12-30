@@ -25,7 +25,7 @@ internal sealed class ReplLineReader
 
     internal static readonly string[] SlashCommands =
     [
-        "/adversarial", "/agent", "/agents", "/apply", "/approvals", "/assist", "/clear", "/compact", "/context",
+        "/adversarial", "/agent", "/agents", "/apply", "/approvals", "/clear", "/compact", "/context",
         "/conversation", "/copy", "/cost", "/delegate", "/diff", "/dock", "/events", "/execute", "/exit", "/explore",
         "/fork", "/goal", "/help", "/hitl", "/history", "/image", "/init", "/last", "/locate",
         "/max-tokens", "/mcp", "/memory", "/model", "/models", "/paste", "/plan",

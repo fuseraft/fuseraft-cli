@@ -115,12 +115,12 @@ The current session ID, start time, snapshot path, and event log path are inject
 | Tool | Who gets it | What it returns |
 |------|-------------|----------------|
 | `repl_session_get_context_status` | the chat model | `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and current `turn` index |
-| `repl_session_current` | `/assist` | Session ID, model, start time, working directory, snapshot path, and all log file locations |
-| `repl_session_list` | `/assist` | All saved sessions newest-first — the active session is marked `◄ current` |
-| `repl_session_read_event_log` | `/assist` | Entries from a session's `repl_events/{session_id}.jsonl` (current session by default; an ID or prefix reads another session's log) |
-| `repl_session_read_log` | `/assist` | Tail of any diagnostic log: `repl_events`, `events`, `provider_errors`, or `app` |
+| `repl_session_current` | no model | Session ID, model, start time, working directory, snapshot path, and all log file locations |
+| `repl_session_list` | no model | All saved sessions newest-first — the active session is marked `◄ current` |
+| `repl_session_read_event_log` | no model | Entries from a session's `repl_events/{session_id}.jsonl` (current session by default; an ID or prefix reads another session's log) |
+| `repl_session_read_log` | no model | Tail of any diagnostic log: `repl_events`, `events`, `provider_errors`, or `app` |
 
-The four diagnostic tools can read another session's log, so the chat model doesn't get them; `/assist`'s diagnose loop does. To compact, use `/compact` — fuseraft also compacts on its own between turns.
+The four diagnostic tools can read another session's log, so no REPL model gets them (until v1.62.0, `/assist` did). To compact, use `/compact` — fuseraft also compacts on its own between turns.
 
 **Log files (global, keyed by `{project_slug}` and — for `repl_events`/`events` — `{session_id}`):**
 
