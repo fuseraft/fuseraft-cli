@@ -293,12 +293,13 @@ public sealed class SubagentPlugin(
     // Single-turn session diagnosis — not a model tool (no [Description]).
     // Reads the REPL conversation history, identifies where things are going wrong, and returns
     // a corrective instruction addressed to the REPL agent for injection as a user message.
-    // Returns null when the diagnoser produces no output or the call fails/times out.
-    public async Task<(string? Result, int? InputTokens, int? OutputTokens)> DiagnoseAsync(
+    // Result is null when the diagnoser produced no text; Error says why when the call failed or ran out of time.
+    // It may read the session's logs over several rounds, so it gets the /explore time limit.
+    public async Task<(string? Result, string? Error, int? InputTokens, int? OutputTokens)> DiagnoseAsync(
         IReadOnlyList<ChatMessage> history,
         CancellationToken cancellationToken = default)
     {
-        if (chatClient is null) return (null, null, null);
+        if (chatClient is null) return (null, null, null, null);
 
         var diagnosticSystem =
             "You are a session diagnostician. You will receive a transcript of a conversation " +
@@ -340,21 +341,28 @@ public sealed class SubagentPlugin(
             options.Tools = [.. _diagnosticTools];
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(TimeSpan.FromMinutes(2));
+        cts.CancelAfter(TimeSpan.FromMinutes(_exploreTimeoutMinutes));
         try
         {
             var response  = await chatClient.GetResponseAsync(messages, options, cts.Token);
             var text      = (response.Text ?? string.Empty).Trim();
             var inputTok  = (int?)response.Usage?.InputTokenCount;
             var outputTok = (int?)response.Usage?.OutputTokenCount;
-            return (string.IsNullOrEmpty(text) ? null : text, inputTok, outputTok);
+            return (string.IsNullOrEmpty(text) ? null : text, null, inputTok, outputTok);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (Exception ex)
         {
+            var error = ex is OperationCanceledException
+                ? $"Diagnosis timed out after {_exploreTimeoutMinutes} minutes (subagent.exploreTimeoutMinutes)."
+                : ex.Message;
             if (eventEmitter is not null)
                 try { await eventEmitter.EmitAsync(EventTypes.SubagentEnd, agent: parentAgentName,
-                    payload: new { outcome = "error", error = ex.Message, mode = "diagnose" }); } catch { }
-            return (null, null, null);
+                    payload: new { outcome = "error", error, mode = "diagnose" }); } catch { }
+            return (null, error, null, null);
         }
     }
 
@@ -736,6 +744,7 @@ public sealed class SubagentPlugin(
                 var sb = new StringBuilder();
                 long streamedInputTok = 0, streamedOutputTok = 0;
                 var endedOnToolCall = false;
+                var toolSinceText = false;
                 await foreach (var update in loopClient.GetStreamingResponseAsync(messages, options, cts.Token))
                 {
                     foreach (var content in update.Contents)
@@ -755,9 +764,20 @@ public sealed class SubagentPlugin(
                     var text = update.Text;
                     if (!string.IsNullOrEmpty(text))
                     {
+                        // Each round's text is its own paragraph: run together, "…calculated.## Totals" isn't a heading.
+                        if (toolSinceText && sb.Length > 0 && !sb.ToString().EndsWith("\n\n", StringComparison.Ordinal))
+                        {
+                            var gap = sb[^1] == '\n' ? "\n" : "\n\n";
+                            sb.Append(gap);
+                            await onChunk(gap);
+                        }
+                        toolSinceText = false;
                         sb.Append(text);
                         await onChunk(text);
                     }
+                    // After this update's text: a round's narration arrives with the call it leads up to.
+                    if (update.Contents.Any(c => c is FunctionCallContent))
+                        toolSinceText = true;
                 }
                 var streamed = sb.ToString();
                 if (endedOnToolCall)

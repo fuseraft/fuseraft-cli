@@ -3232,7 +3232,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `subagent.exploreMaxIterations` | Round cap for `/explore` and `subagent_explore`, 1–100 (default `20`), or `""` to reset |
 | `subagent.delegateMaxIterations` | Round cap for `/delegate` and `subagent_delegate`, 1–100 (default `40`), or `""` to reset |
 | `subagent.maxParallelExplores` | Most explorations one `subagent_explore_many` call runs at once, 1–128 (default `4`), or `""` to reset. Added in v1.52.0 |
-| `subagent.exploreTimeoutMinutes` | Wall-clock limit for `/explore`, 1–240 minutes (default `8`), or `""` to reset |
+| `subagent.exploreTimeoutMinutes` | Wall-clock limit for `/explore`, and for `/assist`'s diagnosis (*added in v1.62.0*), 1–240 minutes (default `8`), or `""` to reset |
 | `subagent.locateTimeoutMinutes` | Wall-clock limit for `/locate`, 1–240 minutes (default `2`), or `""` to reset |
 | `subagent.reasoningEffort` | Reasoning effort for `/explore`, `/locate`, `/delegate` and their tools, or `""` to use the chat's when they run on its model. Added in v1.52.0 |
 | `subagent.delegateTimeoutMinutes` | Wall-clock limit for `/delegate` and custom subagents, 1–240 minutes (default `15`), or `""` to reset |

@@ -57,6 +57,19 @@ public sealed class SubagentPluginIterationLimitTests
     }
 
     [Fact]
+    public async Task Streaming_TextAfterAToolRound_StartsANewParagraph()
+    {
+        var plugin = new SubagentPlugin(new ToolLoopClient(answerAfterCalls: 1, narrate: true),
+            explorerTools: [FakeTool], maxToolCalls: Cap);
+        var chunks = new List<string>();
+
+        var (result, _, _) = await plugin.ExploreStreamingAsync("q", c => { chunks.Add(c); return Task.CompletedTask; });
+
+        Assert.Equal("looking at file-1\n\nAll done.", string.Concat(chunks));
+        Assert.Equal("looking at file-1\n\nAll done.", result);
+    }
+
+    [Fact]
     public async Task Streaming_HitsCapWithNoNarration_StillSendsNotice()
     {
         var plugin = new SubagentPlugin(new ToolLoopClient(answerAfterCalls: null, narrate: false),

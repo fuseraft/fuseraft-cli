@@ -51,6 +51,17 @@ public sealed class SubagentPluginTimeoutTests
         Assert.Contains($"timed out after {TinyMinutes} minutes", result);
     }
 
+    // /assist used to stop at a fixed 2 minutes and report it as "no output".
+    [Fact]
+    public async Task Diagnose_UsesTheExploreTimeout_AndSaysItTimedOut()
+    {
+        var (result, error, _, _) = await Plugin(explore: TinyMinutes)
+            .DiagnoseAsync([new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, "hi")], Backstop());
+
+        Assert.Null(result);
+        Assert.Contains($"timed out after {TinyMinutes} minutes", error);
+    }
+
     [Fact]
     public async Task Locate_HonoursItsConfiguredTimeout()
     {
