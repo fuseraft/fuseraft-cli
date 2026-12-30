@@ -124,6 +124,8 @@ export ANTHROPIC_API_KEY=<your-key>
 # or OPENAI_API_KEY, XAI_API_KEY, GOOGLE_AI_API_KEY, MISTRAL_API_KEY, DEEPSEEK_API_KEY
 ```
 
+With nothing saved yet, `fuseraft` then starts straight away with that provider's recommended model, and skips setup. A saved endpoint of another server never gets the key.
+
 For other providers see [Models & Providers](models.md).
 
 ### Option C — VS Code extension
@@ -140,7 +142,7 @@ For quick questions or single-model chat, run fuseraft with no subcommand:
 fuseraft
 ```
 
-No config file needed. The REPL auto-detects your provider from the API key stored in `~/.fuseraft/settings.json` (or runs the setup wizard on first use). Type a message and press Enter. Use `/help` inside the session to see available commands.
+No config file needed. The REPL auto-detects your provider from the API key stored in `~/.fuseraft/settings.json` (or runs the setup wizard on first use). Type a message and press Enter. `/help` inside the session shows the everyday commands; [Your First Hour](first-hour.md) walks through them.
 
 Every session is auto-saved after each turn. Resume a previous session at any time:
 
@@ -178,14 +180,14 @@ fuseraft init
 You'll be prompted to pick a team template, confirm a model (auto-detected from your API keys), confirm a provider URL (defaults to the endpoint saved in `~/.fuseraft/settings.json`), and choose an output path. Start with **Solo Agent** if you're new; **Software Engineering Team** is the full evidence-gated team. Then:
 
 ```bash
-fuseraft run -c .fuseraft/config/orchestration.yaml "Add a hello-world endpoint to this project"
+fuseraft run -c .fuseraft/config/team.yaml "Add a hello-world endpoint to this project"
 ```
 
 For non-interactive or CI use:
 
 ```bash
 fuseraft init --template solo --no-interactive
-fuseraft run -c .fuseraft/config/orchestration.yaml "Your task here"
+fuseraft run -c .fuseraft/config/team.yaml "Your task here"
 ```
 
 Once a team works well for you, turn it into a template your whole team can start from: see [Templates](templates.md).
@@ -195,8 +197,8 @@ To invoke fuseraft from a script or trigger it from an external event (a webhook
 ### Option B — copy an example config
 
 ```bash
-cp config/examples/orchestration.yaml .fuseraft/config/orchestration.yaml
-fuseraft run -c .fuseraft/config/orchestration.yaml "Add a hello-world endpoint to this project"
+cp config/examples/team.yaml .fuseraft/config/team.yaml
+fuseraft run -c .fuseraft/config/team.yaml "Add a hello-world endpoint to this project"
 ```
 
 ---
@@ -204,7 +206,7 @@ fuseraft run -c .fuseraft/config/orchestration.yaml "Add a hello-world endpoint 
 If no task is given you are prompted interactively:
 
 ```bash
-fuseraft run -c .fuseraft/config/orchestration.yaml
+fuseraft run -c .fuseraft/config/team.yaml
 ```
 
 The orchestrator loads the config, prints a summary of the team, and streams agent responses as they arrive.
@@ -237,7 +239,7 @@ You are shown a list of incomplete sessions; select one and the run picks up exa
 Before running an unfamiliar config:
 
 ```bash
-fuseraft validate .fuseraft/config/orchestration.yaml
+fuseraft validate .fuseraft/config/team.yaml
 ```
 
 This checks field types, agent names, strategy references, and plugin names without making any API calls.
@@ -264,8 +266,9 @@ The command shows what it will remove and what it leaves, then asks before chang
 
 ## Next steps
 
+- Read [Your First Hour](first-hour.md): from a first chat to a first team, the commands most chats need in the order you'll want them
 - Read [REPL](repl.md) for the full walkthrough of interactive chat sessions — tools, the safety model, the `!` shell escape, skills, memory
-- Edit `.fuseraft/config/orchestration.yaml` to change agent instructions, models, or plugins
+- Edit `.fuseraft/config/team.yaml` to change agent instructions, models, or plugins
 - Read [Writing Effective Tasks](writing-tasks.md) to learn how to write task descriptions that produce correct, verifiable results
 - Read [Configuration](configuration.md) for the complete schema reference
 - Read [Plugins](plugins.md) for every tool agents can call

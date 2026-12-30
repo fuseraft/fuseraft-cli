@@ -126,56 +126,29 @@ internal static partial class ReplCommands
             return CommandResult.Continue;
         }
 
-        var spinCts       = ctx.JsonMode ? null : new CancellationTokenSource();
-        var spinTask      = spinCts is not null
-            ? ReplConsole.RunSpinnerAsync($"{name} working…", spinCts.Token)
-            : Task.CompletedTask;
-        bool spinStopped  = false;
-        bool headerPrinted = false;
-
-        async Task StopSpinner()
-        {
-            if (spinStopped || spinCts is null) return;
-            spinStopped = true;
-            spinCts.Cancel();
-            await spinTask;
-            ReplConsole.ClearSpinnerLine();
-        }
+        var view = new SubagentReport(ctx.JsonMode, $"{name} working…", $"[dim]{Markup.Escape(name)}:[/]");
 
         try
         {
             var (report, inputTok, outputTok) = await ctx.Subagent.RunAgentStreamingAsync(name, task,
-                async chunk =>
-                {
-                    if (!headerPrinted)
-                    {
-                        headerPrinted = true;
-                        await StopSpinner();
-                        if (!ctx.JsonMode) AnsiConsole.MarkupLine($"[dim]{Markup.Escape(name)}:[/]");
-                    }
-                    if (ctx.JsonMode)
-                        ReplJsonBridge.Emit(new { type = "token", text = chunk });
-                    else
-                        await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
-                },
+                chunk => view.ChunkAsync(chunk, cancellationToken),
                 cancellationToken);
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.Hooks?.SubagentStopped(name, task, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
 
-            await StopSpinner();
-            if (headerPrinted) { if (!ctx.JsonMode) AnsiConsole.WriteLine(); }
+            if (await view.EndAsync()) { if (!ctx.JsonMode) AnsiConsole.WriteLine(); }
             else AnsiConsole.MarkupLine("[dim](no output)[/]");
             await ctx.Emitter.EmitAsync(EventTypes.Command, payload: new { command = "/agent", agent = name, task });
         }
         catch (OperationCanceledException)
         {
-            await StopSpinner();
+            await view.EndAsync();
             AnsiConsole.MarkupLine("[dim](cancelled)[/]");
         }
         catch (Exception ex)
         {
-            await StopSpinner();
+            await view.EndAsync();
             AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(ex.Message)}[/]");
         }
 

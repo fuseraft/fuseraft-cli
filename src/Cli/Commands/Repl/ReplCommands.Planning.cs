@@ -103,7 +103,9 @@ internal static partial class ReplCommands
     {
         if (ctx.HaltedAt is null)
         {
-            AnsiConsole.MarkupLine("[dim]No halted plan to resume.[/]");
+            // Not a chat's resume: someone who knows fuseraft --resume types this to get yesterday's chat back.
+            AnsiConsole.MarkupLine("[dim]/resume continues a halted /plan step, and no plan is halted. " +
+                                   "To continue an earlier chat: /sessions, then /switch <id>.[/]");
             return CommandResult.Continue;
         }
         var (step, total) = ctx.HaltedAt.Value;

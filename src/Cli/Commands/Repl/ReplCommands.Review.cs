@@ -211,31 +211,17 @@ internal static partial class ReplCommands
         }
 
         if (!ctx.JsonMode) AnsiConsole.MarkupLine($"[dim]Reviewing {Markup.Escape(target.Label)}…[/]");
-        var spinCts  = ctx.JsonMode ? null : new CancellationTokenSource();
-        var spinTask = spinCts is not null ? ReplConsole.RunSpinnerAsync("reviewing…", spinCts.Token) : Task.CompletedTask;
-        var started  = false;
-        async Task StopSpinner()
-        {
-            if (spinCts is null || spinCts.IsCancellationRequested) return;
-            spinCts.Cancel();
-            await spinTask;
-            ReplConsole.ClearSpinnerLine();
-        }
+        var view = new SubagentReport(ctx.JsonMode, "reviewing…", null);
 
         try
         {
             var (report, inputTok, outputTok) = await ctx.Subagent.ExploreStreamingAsync(
                 BuildReviewPrompt(target, diff, ReviewRules(ctx.Cwd)),
-                async chunk =>
-                {
-                    if (!started) { started = true; await StopSpinner(); }
-                    if (ctx.JsonMode) ReplJsonBridge.Emit(new { type = "token", text = chunk });
-                    else await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
-                },
+                chunk => view.ChunkAsync(chunk, cancellationToken),
                 cancellationToken: cancellationToken);
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.CumulativeOutputTokens += outputTok ?? 0;
-            await StopSpinner();
+            await view.EndAsync();
             ctx.Hooks?.SubagentStopped("/review", target.Label, report);
             if (ctx.Exec is { } exec) exec.LastReply = report.Trim();
             if (!string.IsNullOrWhiteSpace(report))
@@ -249,12 +235,12 @@ internal static partial class ReplCommands
         }
         catch (OperationCanceledException)
         {
-            await StopSpinner();
+            await view.EndAsync();
             AnsiConsole.MarkupLine("[dim](cancelled)[/]");
         }
         catch (Exception ex)
         {
-            await StopSpinner();
+            await view.EndAsync();
             AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(ex.Message)}[/]");
         }
         if (!ctx.JsonMode) AnsiConsole.WriteLine();

@@ -279,6 +279,18 @@ internal static class ReplFactory
         return (budgetChars, budgetChars);
     }
 
+    /// <summary>The model the setup list starts on: the saved one, else the one recommended for this provider, else the first.</summary>
+    internal static string DefaultModel(IReadOnlyList<string> available, string endpoint, string? savedModel, string? detectedModel)
+    {
+        var origin      = fuseraft.Infrastructure.KeyStore.ProviderKeys.Origin(endpoint);
+        var recommended = fuseraft.Cli.EnvironmentKey.Recommended
+            .Select(r => r.ModelId)
+            .FirstOrDefault(m => fuseraft.Infrastructure.KeyStore.ProviderKeys.Origin(
+                fuseraft.Infrastructure.Chat.ChatClientFactory.DefaultEndpointFor(m)) == origin);
+        return new[] { savedModel, recommended, detectedModel }
+            .FirstOrDefault(m => !string.IsNullOrEmpty(m) && available.Contains(m)) ?? available[0];
+    }
+
     internal static async Task<(UserConfig? Config, string? ApiKey, bool SelectedFromList)> RunSetupWizardAsync(
         string? currentModelId, UserConfig? currentCfg)
     {
@@ -320,9 +332,7 @@ internal static class ReplFactory
         if (modelIds is { Count: > 0 })
         {
             provider = detectedProvider;
-            var defaultModel = !string.IsNullOrEmpty(currentCfg?.ModelId) && modelIds.Contains(currentCfg.ModelId)
-                ? currentCfg.ModelId
-                : modelIds[0];
+            var defaultModel = DefaultModel(modelIds, endpoint, currentCfg?.ModelId, currentModelId);
 
             var chosen = ReplInput.Select(
                 $"[dim]Model[/] [dim]({modelIds.Count} available from {Markup.Escape(endpoint)})[/]",

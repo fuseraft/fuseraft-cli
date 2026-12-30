@@ -23,6 +23,46 @@ public sealed class FileIndexTests
     public void Complete_offers_nothing_once_a_whole_file_is_typed() =>
         Assert.Empty(FileIndex.Complete(["a/SKILL.md", "b/SKILL.md", "c/SKILL.md"], "b/SKILL.md"));
 
+    [Theory]
+    [InlineData("__pycache__/invoice.cpython-313.pyc", true)]
+    [InlineData("src/node_modules/x/index.js", true)]
+    [InlineData(".venv/lib/site.py", true)]
+    [InlineData("src/pycache_notes.md", false)]
+    [InlineData("__pycache__", false)]
+    public void InGeneratedDir_LooksAtFoldersOnly(string path, bool generated) =>
+        Assert.Equal(generated, FileIndex.InGeneratedDir(path));
+
+    [Fact]
+    public async Task The_index_offers_tracked_files_but_not_untracked_generated_ones()
+    {
+        var root = Directory.CreateTempSubdirectory("fuseraft-index-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "__pycache__"));
+            Directory.CreateDirectory(Path.Combine(root, "bin"));
+            File.WriteAllText(Path.Combine(root, "app.py"), "");
+            File.WriteAllText(Path.Combine(root, "__pycache__", "app.cpython-313.pyc"), "");
+            File.WriteAllText(Path.Combine(root, "bin", "tool.sh"), "");
+            Git(root, "init", "-q");
+            Git(root, "add", "bin/tool.sh");
+            var index = new FileIndex(root, _ => false).Warm();
+            for (var i = 0; i < 200 && index.Complete("").Count == 0; i++)
+                await Task.Delay(20);
+
+            Assert.Equal(["app.py", "bin/"], index.Complete(""));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    static void Git(string root, params string[] args)
+    {
+        using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", args) { WorkingDirectory = root, RedirectStandardError = true })!;
+        p.WaitForExit();
+    }
+
     [Fact]
     public async Task The_index_leaves_out_denied_files()
     {

@@ -100,7 +100,7 @@ public sealed class ConsoleHumanApprovalService : IHumanApprovalService
         AnsiConsole.MarkupLine($"[{ThemeDetector.Warning}]⏸ Shell command requested:[/]");
         AnsiConsole.MarkupLine($"  [dim]{Markup.Escape(command)}[/]");
         ShowReason(offer);
-        var answer = ReplInput.Approve("Allow?", offer);
+        var answer = Counted(ReplInput.Approve("Allow?", offer));
         AnsiConsole.MarkupLine(Allowed(answer) ? "[dim]Command allowed.[/]" : "[dim]Command blocked.[/]");
         return Task.FromResult(answer);
     }
@@ -116,7 +116,7 @@ public sealed class ConsoleHumanApprovalService : IHumanApprovalService
         AnsiConsole.MarkupLine($"[{ThemeDetector.Warning}]⏸ {Markup.Escape(plugin)} action requested:[/]");
         AnsiConsole.MarkupLine($"  [dim]{Markup.Escape(action)} — {Markup.Escape(detail)}[/]");
         ShowReason(offer);
-        var answer = ReplInput.Approve("Allow?", offer);
+        var answer = Counted(ReplInput.Approve("Allow?", offer));
         AnsiConsole.MarkupLine(Allowed(answer) ? "[dim]Action allowed.[/]" : "[dim]Action blocked.[/]");
         return Task.FromResult(answer);
     }
@@ -133,12 +133,23 @@ public sealed class ConsoleHumanApprovalService : IHumanApprovalService
         AnsiConsole.Write(DiffRenderer.Render(DisplayPath.Relative(path, Directory.GetCurrentDirectory()), oldContent, newContent));
         ReplInput.Screen?.Keep($"{action} {path}", Tui.UnifiedDiff.Build(oldContent, newContent).Text, diff: true);
         ShowReason(offer);
-        var answer = ReplInput.Approve("Allow?", offer);
+        var answer = Counted(ReplInput.Approve("Allow?", offer));
         AnsiConsole.MarkupLine(Allowed(answer) ? "[dim]Action allowed.[/]" : "[dim]Action blocked.[/]");
         return Task.FromResult(answer);
     }
 
     private static bool Allowed(ApprovalAnswer answer) => answer is ApprovalAnswer.Yes or ApprovalAnswer.Always;
+
+    private static int _oneOffYeses;
+
+    /// <summary>How many times this process answered a single yes (not "always"): enough of them earns the /hitl smart tip.</summary>
+    internal static int OneOffYeses => Volatile.Read(ref _oneOffYeses);
+
+    private static ApprovalAnswer Counted(ApprovalAnswer answer)
+    {
+        if (answer == ApprovalAnswer.Yes) Interlocked.Increment(ref _oneOffYeses);
+        return answer;
+    }
 
     private static void ShowReason(ApprovalOffer offer)
     {

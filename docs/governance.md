@@ -138,11 +138,11 @@ DIDs are regenerated fresh for each `StreamAsync` call (each session). They are 
 
 ## Policy files
 
-YAML policy files extend or override the default governance rules. When a file exists at `policies/default.yaml` in the same directory as the orchestration config, it is loaded automatically.
+YAML policy files extend or override the default governance rules. When a file exists at `policies/default.yaml` in the same directory as the team file, it is loaded automatically.
 
 ```
 .fuseraft/config/
-  orchestration.yaml
+  team.yaml
   policies/
     default.yaml
 ```

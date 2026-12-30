@@ -41,6 +41,13 @@ internal static class ReplConsole
     // Skips the delay when output is redirected (e.g. piped to a file).
     internal static async Task WriteChunkSmoothAsync(string text, CancellationToken ct)
     {
+        // The full-screen REPL owns the terminal: stdout bypasses its transcript, so a subagent's report was painted
+        // over the screen and lost. It streams into the transcript as Markdown, like a reply.
+        if (ReplInput.Screen is { } screen)
+        {
+            screen.Text(text);
+            return;
+        }
         if (Console.IsOutputRedirected || text.Length == 0)
         {
             Console.Write(text);
@@ -52,6 +59,9 @@ internal static class ReplConsole
             await Task.Delay(2, ct);
         }
     }
+
+    /// <summary>Ends a report streamed with <see cref="WriteChunkSmoothAsync"/>, so what follows starts its own line.</summary>
+    internal static void EndStreamedReport() => ReplInput.Screen?.EndMessage(turn: false);
 
     // Set while some other code path (a human-approval prompt, most notably) needs
     // exclusive, uncorrupted control of the terminal. RunSpinnerAsync polls this every

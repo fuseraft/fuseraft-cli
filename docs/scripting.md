@@ -1,9 +1,9 @@
 ---
 title: "Scripting & Automation"
-description: "fuseraft orchestrations are not limited to interactive terminal use. fuseraft run is a normal CLI command with a task argument, a real exit code, and (with --json) a single machine-parseable result…"
+description: "fuseraft teams are not limited to interactive terminal use. fuseraft run is a normal CLI command with a task argument, a real exit code, and (with --json) a single machine-parseable result…"
 ---
 
-fuseraft orchestrations are not limited to interactive terminal use. `fuseraft run` is a normal CLI command with a task argument, a real exit code, and (with `--json`) a single machine-parseable result on stdout — the same shape as any other tool you'd shell out to from a script. This page covers running fuseraft from bash or Python, wiring it to external events (a webhook, a queue, a cron tick, a file landing in a watched directory), and the exact contract you can rely on when doing so.
+fuseraft teams are not limited to interactive terminal use. `fuseraft run` is a normal CLI command with a task argument, a real exit code, and (with `--json`) a single machine-parseable result on stdout — the same shape as any other tool you'd shell out to from a script. This page covers running fuseraft from bash or Python, wiring it to external events (a webhook, a queue, a cron tick, a file landing in a watched directory), and the exact contract you can rely on when doing so.
 
 ---
 
@@ -32,7 +32,7 @@ These are the `fuseraft run` flags relevant to scripted invocations. Full flag r
 |------|------------------------------|
 | `-f, --task-file <path>` | Pass a long or multi-line task without shell-quoting gymnastics. Build the task text yourself (e.g. from an event payload) and write it to a temp file. |
 | `--json` | Stdout carries only the JSON summary; see [The `--json` contract](#the---json-contract) below. |
-| `--ci` | Fails the process (exit `2`) when the orchestration's own acceptance criteria didn't pass — not just when the session crashed. |
+| `--ci` | Fails the process (exit `2`) when the team's own acceptance criteria didn't pass — not just when the session crashed. |
 | `--no-banner` | Skip the ASCII banner. Redundant with `--json` (which already suppresses it) but harmless to include; useful on its own if you're not using `--json`. |
 | `--work-dir <path>` | Pin the session to a specific directory instead of relying on the process's CWD — important when a single long-running handler processes events for multiple projects/directories. |
 | `-o, --output <path>` | Save a Markdown transcript alongside the JSON summary, for audit trails. |
@@ -116,7 +116,7 @@ For anything else — a webhook payload, a message off a queue, a file landing i
 Shelling out to `fuseraft run` per event is simple, but it pays the cost of rebuilding the whole agent team — including reconnecting every configured MCP server — on every single event. If events arrive frequently enough for that to matter, start `fuseraft serve` once and dispatch into it instead: it builds the orchestrator a single time and stays resident, so each event becomes a cheap `dispatch_task` MCP call (or a line written to its Unix socket) rather than a new process.
 
 ```bash
-fuseraft serve --config .fuseraft/config/orchestration.yaml &
+fuseraft serve --config .fuseraft/config/team.yaml &
 ```
 
 ```python
@@ -238,4 +238,4 @@ cat output/normalized.json
 - [CLI Reference → `fuseraft schedule`](cli-reference.md#fuseraft-schedule) — cron-driven sessions
 - [CLI Reference → `fuseraft validate`](cli-reference.md#fuseraft-validate) — pre-flight config and API-key checks
 - [Configuration → Output](configuration.md#output) — the `output.json` config field
-- [Examples](examples.md) — more ready-to-use orchestration configs
+- [Examples](examples.md) — more ready-to-use team files

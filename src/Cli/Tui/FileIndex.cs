@@ -13,6 +13,17 @@ internal sealed class FileIndex(string root, Func<string, bool> denied)
     static readonly TimeSpan Fresh = TimeSpan.FromSeconds(10);
     static readonly HashSet<string> SkippedDirs = new(StringComparer.OrdinalIgnoreCase) { ".git", "node_modules", "bin", "obj", ".fuseraft" };
 
+    // Folders tools generate, so a file in one is never something you'd mention unless git tracks it.
+    static readonly HashSet<string> GeneratedDirs = new(StringComparer.OrdinalIgnoreCase)
+        { ".git", "node_modules", "bin", "obj", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".next", ".gradle", ".idea", ".vs" };
+
+    /// <summary>Whether a path relative to the root lies inside a folder tools generate.</summary>
+    public static bool InGeneratedDir(string path)
+    {
+        var parts = path.Split('/');
+        return parts.Take(parts.Length - 1).Any(GeneratedDirs.Contains);
+    }
+
     volatile List<string> _files = [];
     DateTime _loaded = DateTime.MinValue;
     int _loading;
@@ -86,20 +97,29 @@ internal sealed class FileIndex(string root, Func<string, bool> denied)
         });
     }
 
-    // Tracked and untracked files git doesn't ignore, relative to the root; null outside a repository.
+    // Tracked files, and untracked ones git doesn't ignore outside generated folders (a project with no .gitignore
+    // would offer every __pycache__/*.pyc); relative to the root, null outside a repository.
     List<string>? GitFiles()
+    {
+        var tracked = Git("--cached");
+        var untracked = tracked is null ? null : Git("--others", "--exclude-standard");
+        if (tracked is null || untracked is null)
+            return null;
+        return [.. tracked.Concat(untracked.Where(f => !InGeneratedDir(f))).Where(f => File.Exists(Path.Combine(root, f))).Distinct()];
+    }
+
+    string[]? Git(params string[] which)
     {
         try
         {
-            var psi = new ProcessStartInfo("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+            var psi = new ProcessStartInfo("git", ["ls-files", .. which, "-z"])
             {
                 WorkingDirectory = root, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
             };
             using var process = Process.Start(psi)!;
             var output = process.StandardOutput.ReadToEnd();
             process.WaitForExit();
-            return process.ExitCode != 0 ? null
-                : [.. output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(f => File.Exists(Path.Combine(root, f))).Distinct()];
+            return process.ExitCode != 0 ? null : output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
@@ -115,7 +135,7 @@ internal sealed class FileIndex(string root, Func<string, bool> denied)
         while (dirs.TryPop(out var dir) && count < 20_000)
         {
             foreach (var sub in Directory.EnumerateDirectories(dir, "*", options))
-                if (!SkippedDirs.Contains(Path.GetFileName(sub)))
+                if (!SkippedDirs.Contains(Path.GetFileName(sub)) && !GeneratedDirs.Contains(Path.GetFileName(sub)))
                     dirs.Push(sub);
             foreach (var file in Directory.EnumerateFiles(dir, "*", options))
             {

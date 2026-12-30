@@ -70,7 +70,7 @@ More in the [REPL guide](https://fuseraft.ai/fuseraft-cli/repl/).
 
 ```bash
 fuseraft init --template swe         # Planner → Developer → Tester → Reviewer, gated on evidence
-fuseraft run -c .fuseraft/config/orchestration.yaml "Add JWT auth to the API"
+fuseraft run -c .fuseraft/config/team.yaml "Add JWT auth to the API"
 fuseraft run --resume                # continue the last unfinished session
 ```
 

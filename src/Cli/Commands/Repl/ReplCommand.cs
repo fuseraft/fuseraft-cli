@@ -135,21 +135,10 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         commands        = ReplCommands.HostCommands,
     };
 
-    private static readonly (string EnvVar, string ModelId)[] AutoDetectOrder =
-    [
-        ("ANTHROPIC_API_KEY",  "claude-sonnet-5-5"),
-        ("OPENAI_API_KEY",     "gpt-6.2-sol"),
-        ("XAI_API_KEY",        "grok-4.7"),
-        ("GOOGLE_AI_API_KEY",  "gemini-helium"),
-        ("MISTRAL_API_KEY",    "mistral-small-latest"),
-        ("DEEPSEEK_API_KEY",   "deepseek-flash"),
-    ];
-
     private static HashSet<string> CoreFileSystemTools    => ReplToolCatalog.CoreFileSystemTools;
     private static HashSet<string> CoreShellTools         => ReplToolCatalog.CoreShellTools;
     private static HashSet<string> CoreGitTools           => ReplToolCatalog.CoreGitTools;
     private static HashSet<string> CoreSessionTools       => ReplToolCatalog.CoreSessionTools;
-    private static HashSet<string> SessionDiagnosticTools => ReplToolCatalog.SessionDiagnosticTools;
 
     private static readonly HashSet<string> ShellCommandTools = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -376,6 +365,15 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         else if (userCfg is not null && await TryLoadKeyAsync(keyStore, userCfg) is { } keyError)
         {
             return KeychainFailed(keyError, jsonMode);
+        }
+
+        if ((userCfg is null || !userCfg.IsConfigured)
+            && fuseraft.Cli.EnvironmentKey.Adopt(userCfg, settings.Model, Environment.GetEnvironmentVariable) is { } fromEnv)
+        {
+            userCfg = fromEnv.Config;
+            if (!jsonMode)
+                AnsiConsole.MarkupLine($"[dim]Using {fromEnv.EnvVar} from your environment with {Markup.Escape(userCfg.ModelId)}. " +
+                                       "/provider setup saves a provider and key instead.[/]");
         }
 
         var modelId = ResolveModelId(settings, userCfg);
@@ -610,7 +608,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var hookedApproval = new HookedApprovalService(approvalService);
         approvalService = hookedApproval;
         // Loaded once and reused below for both ShellPlugin and FileSystemPlugin so a single
-        // Security block in .fuseraft/config/orchestration.yaml governs both surfaces.
+        // Security block in the project's team file governs both surfaces.
         // DefaultSecurityPolicy is merged in unconditionally (not just when that file exists)
         // so "don't leak secrets into context" holds even for a project with no security
         // config at all — the same baseline PluginRegistry.Configure applies for orchestration.
@@ -737,7 +735,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         string?         skillsCatalog   = null;
         ReplSkillLibrary? skillLibrary  = null;
         List<AIFunction>? explorerTools = null;
-        List<AIFunction> sessionDiagnosticTools = [];
         TodoPlugin?     todoPlugin      = null;
         FileSystemPlugin? fsPluginForCategory = null;
         McpSessionManager? mcpManager          = null;
@@ -883,7 +880,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             replSessionPlugin = new ReplSessionPlugin(sessionId, startedAt, modelId, cwd);
             var sessionFunctions = PluginRegistry.GetFunctionsFromObject(replSessionPlugin).ToList();
             toolsByCategory["Session"] = sessionFunctions.Where(f => CoreSessionTools.Contains(f.Name)).ToList();
-            sessionDiagnosticTools = sessionFunctions.Where(f => SessionDiagnosticTools.Contains(f.Name)).ToList();
 
             var enabled = enabledPlugins;
             var slug    = FuseraftPaths.ProjectSlug(cwd);
@@ -1029,7 +1025,6 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 delegateTimeoutMinutes: userCfg?.Subagent?.DelegateTimeoutMinutes ?? 0,
                 maxParallelExplores:    userCfg?.Subagent?.MaxParallelExplores ?? 0,
                 delegateTools:    hooks?.Wrap(delegateTools) ?? delegateTools,
-                diagnosticTools:  sessionDiagnosticTools,
                 customAgents:     agentLoad.Definitions,
                 customAgentClientFactory: model => ReplFactory.BuildClient(
                     factory.Resolve(new ModelConfig { ModelId = model }), factory,
@@ -1152,6 +1147,12 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
             Profile        = profile,
         };
         toolArtifactStore.ThresholdProvider = () => adaptiveTrimTracker.Policy.OffloadThresholdChars(ctx.ContextTokenBudget);
+        if (!noBanner && !ReplTips.Seen().Contains("resume"))
+        {
+            var earlierHere = (await ReplSessionSnapshot.ListAsync(cancellationToken))
+                .Count(s => s.Bot is null && s.SessionId != sessionId && string.Equals(s.Cwd, cwd, PathComparison));
+            ReplTips.Show(ctx, ReplTips.AtStart(earlierHere, resumed: settings.Resume is { IsSet: true }, ReplTips.Seen()));
+        }
         approvalPolicy.Emitter      = emitter;
         approvalPolicy.CreateClient = () => ReplFactory.CreateSideCallClient(ctx);
         ctx.DisabledCategories.UnionWith(startOffCategories);
@@ -1410,11 +1411,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
     // file therefore cannot silently drop the policy.
     private SecurityConfig? TryLoadDefaultSecurityConfig()
     {
-        var candidates = new[]
-        {
-            Path.Combine(Directory.GetCurrentDirectory(), ".fuseraft", "config", "orchestration.yaml"),
-            Path.Combine(Directory.GetCurrentDirectory(), ".fuseraft", "config", "orchestration.json"),
-        };
+        var candidates = new[] { fuseraft.Cli.Team.DefaultTeamFile.In(Directory.GetCurrentDirectory()) };
 
         foreach (var path in candidates)
         {
@@ -1465,7 +1462,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var modelId = settings.Model?.Trim();
         if (!string.IsNullOrEmpty(modelId)) return modelId;
         if (userCfg?.IsConfigured == true) return userCfg.ModelId;
-        foreach (var (env, id) in AutoDetectOrder)
+        foreach (var (env, id) in fuseraft.Cli.EnvironmentKey.Recommended)
             if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable(env)))
                 return id;
         return null;

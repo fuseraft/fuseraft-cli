@@ -154,7 +154,7 @@ All HTTP functions accept an optional `profile` parameter. When provided, the pl
 - **Timeout** — the profile's `timeoutSeconds` is used when the caller does not supply an explicit timeout (i.e. when `timeoutSeconds` equals the default of 30).
 
 ```yaml
-# .fuseraft/config/orchestration.yaml snippet
+# .fuseraft/config/team.yaml snippet
 apiProfiles:
   snow:
     baseUrl: "https://mycompany.service-now.com/api/now"
@@ -440,17 +440,17 @@ Root cause found:        investigation_identify_root_cause("SessionReadCache doe
 
 ## Session
 
-REPL-only tools for the agent's own session: its context budget, and its session metadata and diagnostic logs. Not applicable to `fuseraft run` orchestrations.
+REPL-only tools for the agent's own session: its context budget, and its session metadata and diagnostic logs. Not given to `fuseraft run` teams.
 
-The chat model gets only `repl_session_get_context_status`. The four diagnostic tools can read another session's full event log, so they're kept out of the default set and given only to `/assist`'s diagnose loop. The plugin also defines `repl_session_compact_context`, but no agent is given it: fuseraft compacts between turns on its own, and `/compact` does it on demand.
+The chat model gets only `repl_session_get_context_status`. The four diagnostic tools can read another session's full event log, so no REPL model is given them (until v1.62.0, `/assist`'s diagnosis was). The plugin also defines `repl_session_compact_context`, but no agent is given it: fuseraft compacts between turns on its own, and `/compact` does it on demand.
 
 | Function | Parameters | Who gets it | Description |
 |----------|-----------|-------------|-------------|
 | `repl_session_get_context_status` | — | the chat model | Return the current context budget: `estimated_tokens`, `budget`, `pct_used`, `tokens_remaining`, and `turn`. Call before a multi-file investigation or whenever you want to check how much headroom remains. |
-| `repl_session_current` | — | `/assist` | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
-| `repl_session_list` | — | `/assist` | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
-| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | `/assist` | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
-| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | `/assist` | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
+| `repl_session_current` | — | no model | Return the current session's ID, model, start time, working directory, snapshot path, and log file locations. |
+| `repl_session_list` | — | no model | List all saved REPL sessions newest-first. The active session is marked with `◄ current`. |
+| `repl_session_read_event_log` | `targetSessionId` (optional), `maxLines` (default 50) | no model | Read entries from that session's `repl_events/{session_id}.jsonl`. Defaults to the current session; accepts a full ID or unique prefix for another session. |
+| `repl_session_read_log` | `logName` (default `"repl_events"`), `maxLines` (default 100) | no model | Read the tail of a named diagnostic log. Valid names: `repl_events`, `events`, `provider_errors`, `app`. |
 
 **Session context in system prompt:** The current session ID, start time, snapshot path, and event log path are injected into the system prompt automatically — the agent always knows its session without needing to call a tool first.
 
@@ -473,7 +473,7 @@ When the model ends a turn with items it wrote during the current request still 
 
 ## Ask
 
-Lets the model ask you a multiple-choice question when it's blocked on a decision that is genuinely yours — a preference, or intent the request and the code don't settle. REPL only: it's offered in an interactive terminal and in the VS Code extension's REPL panel, but not when stdin is piped, where no one can answer, and never to subagents. Not applicable to `fuseraft run` orchestrations.
+Lets the model ask you a multiple-choice question when it's blocked on a decision that is genuinely yours — a preference, or intent the request and the code don't settle. REPL only: it's offered in an interactive terminal and in the VS Code extension's REPL panel, but not when stdin is piped, where no one can answer, and never to subagents. Not given to `fuseraft run` teams.
 
 In the terminal the question shows as a picker: move with ↑/↓ and press Enter. Unless `allow_other` is false, a "Something else" entry lets you type your own answer. "Skip" dismisses the question, and the model continues on its own judgment and says what it assumed. Ctrl+C cancels the turn as usual. In the VS Code panel it shows above the composer as a row of buttons, with a text field for your own answer.
 
@@ -666,7 +666,7 @@ In `fuseraft repl`, the `Documents` tool group (on in `--profile work`, else `--
 
 ## Objective
 
-Long-horizon objective tracking — record multi-session goals, attach tasks, and track progress across orchestration runs.
+Long-horizon objective tracking — record multi-session goals, attach tasks, and track progress across team runs.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|
@@ -680,7 +680,7 @@ Long-horizon objective tracking — record multi-session goals, attach tasks, an
 
 ## SessionContext
 
-Shared writable context summary for the current orchestration session. Agents write a plain-text summary before handing off; the successor reads it to catch up without re-reading every source file. The summary is stored at `~/.fuseraft/sessions/{project_slug}/{session_id}/context_summary.md` — each `session_context_write` call replaces the previous content so the file always reflects current state.
+Shared writable context summary for the current team run. Agents write a plain-text summary before handing off; the successor reads it to catch up without re-reading every source file. The summary is stored at `~/.fuseraft/sessions/{project_slug}/{session_id}/context_summary.md` — each `session_context_write` call replaces the previous content so the file always reflects current state.
 
 | Function | Parameters | Description |
 |----------|-----------|-------------|

@@ -3,7 +3,7 @@ title: "REPL"
 description: "fuseraft repl (or just fuseraft with no subcommand) is a terminal chat session with a single model that can read and edit files, run shell commands, search your codebase, and use git — no config file…"
 ---
 
-`fuseraft repl` (or just `fuseraft` with no subcommand) is a terminal chat session with a single model that can read and edit files, run shell commands, search your codebase, and use git — no config file required. It's the fastest way to get fuseraft doing real work; reach for [multi-agent orchestration](getting-started.md) (`fuseraft run`) once a task genuinely needs more than one agent working from a declarative plan.
+`fuseraft repl` (or just `fuseraft` with no subcommand) is a terminal chat session with a single model that can read and edit files, run shell commands, search your codebase, and use git — no config file required. It's the fastest way to get fuseraft doing real work; reach for [a team of agents](getting-started.md) (`fuseraft run`) once a task genuinely needs more than one agent working from a declarative plan.
 
 This page is a guided walkthrough of what the REPL can do and how its pieces fit together. For the exhaustive flag-by-flag and command-by-command listing, see [CLI Reference — `fuseraft repl`](cli-reference.md#fuseraft-repl).
 
@@ -34,6 +34,10 @@ Every session gets an 8-character session ID (shown in the startup header) and a
 The REPL fills the terminal: the conversation scrolls above a prompt editor, and a status line at the bottom shows the model, the turn, how full the context is (green, then yellow as auto-compaction nears, red once it's past), the tokens the session has used (and how many of its input tokens came from the provider's cache), and whether HITL or safe mode is on. Replies stream in styled as Markdown, with highlighted code blocks; each tool call shows as a line of its own (`↳ shell_run dotnet test`) that counts up while it runs and turns ✓ or ✗ with how long it took, each changed file as `✎ src/app.cs +4 -1`, and the model's thinking dims under a `∴` while it lasts. Click a tool or thought line to read its output in full (it underlines under the mouse), however far back it is; Ctrl+O opens the latest of the last 100 tool outputs (each beside the arguments it was called with), approval diffs or thoughts, and ←/→ steps through the rest.
 
 While a turn runs you can keep typing: a message joins the turn right after its current tool calls, and a `/command` waits for the turn to end, queued above the prompt. Approvals and questions appear in place of the prompt. Name files with `@` (`explain @src/parser.py`) to attach them to your message, read through the same tools and rules the model uses. `/copy` copies the last reply (`/copy code` a code block from it), `/theme` changes the colors, and `/dock top` moves the prompt to the top. `--plain` (or piped input or output) gives you the line-based REPL instead.
+
+`/help` shows the dozen commands most chats need, grouped by what you want to do, and what the prompt's prefixes mean: `@file` attaches a file, `$skill` runs a skill, `!cmd` runs a shell command. `/help all` lists every command, `/help <topic>` one group (`chats`, `work`, `plans`, `agents`, `tools`, `safety`, `context`, `memory`, `output`, `shell`, `yours`) and `/help <command>` one command. A mistyped command (`/hlep`) or skill (`$comit`) suggests the one you meant.
+
+The REPL also shows a one-line tip the first time a feature would have helped: `/diff` and `/undo` after the first turn that changes files, `/hitl smart` after several one-off approvals, `$name` when the model loads a skill you could run yourself, `/goal` after a long turn, and `fuseraft --resume` when a folder already has several chats. Each tip shows once; `fuseraft settings set repl.tips false` turns them off.
 
 In the line-based REPL each message you send follows a marker:
 
@@ -428,7 +432,7 @@ When a step halts, `/resume` retries it as-is; `/recover` retries it with a cont
 
 Need a specialist — a reviewer, a test writer, a docs agent — with its own instructions, tools and even model? Define it as a Markdown file in `.fuseraft/agents/` and the model can call it (or you can, with `/agent <name> <task>`). See [Subagents](subagents.md).
 
-When a session has stalled — repeating a mistake, stuck in a loop, drifted off-task — `/assist` has a subagent read the whole conversation, diagnose the root cause, and inject a corrective message addressed to the main agent, so you don't have to.
+When a session has stalled (repeating a mistake, stuck in a loop, drifted off-task), say what's going wrong in your next message: the model sees every tool call and result, so "you've run the same failing test three times; read the error first" is usually enough. `/rewind` drops the turns that went wrong, and `/retry` runs the last one again.
 
 ### Working until it's really done: `/goal`
 
@@ -489,7 +493,7 @@ A turn has no fixed cap on tool-call rounds — a long run of *successful* calls
 | Two calls **alternating** — `read a` / `run tests` / `read a` / `run tests` … — with nothing changing in between | after 6 calls | after 10 calls |
 | Consecutive tool **failures** (an `[ERROR]`, `[DENIED]`, non-zero exit, or thrown error) | on the 2nd | on the 3rd |
 
-Any call with different arguments — a different `patch_file` body, a different path — breaks a repeat or alternation, so a genuine edit-and-verify cycle never trips them, and a single success resets the failure count. Each nudge fires once per streak. In `fuseraft run`, orchestration agents get the same repeat and alternation checks and record them as `tool_loop_warning` events (`kind`: `soft` or `hard`; `pattern`: `identical` or `alternating`).
+Any call with different arguments — a different `patch_file` body, a different path — breaks a repeat or alternation, so a genuine edit-and-verify cycle never trips them, and a single success resets the failure count. Each nudge fires once per streak. In `fuseraft run`, team agents get the same repeat and alternation checks and record them as `tool_loop_warning` events (`kind`: `soft` or `hard`; `pattern`: `identical` or `alternating`).
 
 ---
 

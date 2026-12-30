@@ -130,7 +130,7 @@ Only files people keep remain project-local; everything session- or state-scoped
 
 | Path | Contents |
 |------|----------|
-| `.fuseraft/config/orchestration.yaml` | Team file (default path passed to `fuseraft run`) |
+| `.fuseraft/config/team.yaml` | Team file (default path passed to `fuseraft run`) |
 | `.fuseraft/skills/`, `.fuseraft/bots/`, `.fuseraft/evals/` | Project skills, bots and eval suites |
 | `.fuseraft/settings.json` | Project settings (used once approved with `fuseraft settings trust`) |
 | `.fuseraft/artifacts/test-report.json` | Tester report (validator input) |

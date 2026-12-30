@@ -202,7 +202,7 @@ public sealed class ChatClientFactory(
                 throw new InvalidOperationException(
                     $"Cannot determine the LLM provider for model '{config.ModelId}'. " +
                     $"Specify 'Provider', 'Endpoint', and 'ApiKeyEnvVar' explicitly, " +
-                    $"or add the model to the 'Models' registry in orchestration.yaml.");
+                    $"or add the model to the 'Models' registry in the team file.");
 
             return config;
         }
@@ -443,6 +443,9 @@ public sealed class ChatClientFactory(
     /// <summary>The variable a model's key is read from when its config names none (<c>ANTHROPIC_API_KEY</c> for claude-…); null when unknown or keyless.</summary>
     internal static string? DefaultKeyEnvVar(string modelId) =>
         DetectFromPrefix(modelId)?.ApiKeyEnvVar is { Length: > 0 } name ? name : null;
+
+    /// <summary>The endpoint a model goes to when its config names none (xAI's API for grok-…); null when unknown.</summary>
+    internal static string? DefaultEndpointFor(string modelId) => DetectFromPrefix(modelId)?.Endpoint;
 
     private static ProviderPreset? DetectFromPrefix(string modelId)
     {

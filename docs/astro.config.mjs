@@ -36,6 +36,7 @@ export default defineConfig({
 					label: 'Start here',
 					items: [
 						{ label: 'Getting Started', link: '/getting-started/' },
+						{ label: 'Your First Hour', link: '/first-hour/' },
 						{ label: 'REPL', link: '/repl/' },
 						{ label: 'Serve (Daemon Mode)', link: '/serve/' },
 						{ label: 'Editors (ACP)', link: '/acp/' },

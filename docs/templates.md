@@ -102,7 +102,7 @@ Fields are checked strictly, like a team file's: a misspelled field is an error.
 
 ### What gets written
 
-The team file goes where `fuseraft init` is told to write it (by default `.fuseraft/config/orchestration.yaml`). Every other file keeps its path relative to the template folder and lands relative to the team file's folder, so `agents/reviewer.md` above becomes `.fuseraft/config/agents/reviewer.md`, right where `Reviewer: agents/reviewer.md` looks for it.
+The team file goes where `fuseraft init` is told to write it (by default `.fuseraft/config/team.yaml`). Every other file keeps its path relative to the template folder and lands relative to the team file's folder, so `agents/reviewer.md` above becomes `.fuseraft/config/agents/reviewer.md`, right where `Reviewer: agents/reviewer.md` looks for it.
 
 These are never written into a project: `template.yaml`; `README` and `LICENSE` files at the top of the folder; and anything whose name starts with a dot, such as `.git/` or `.github/`. Symbolic links aren't followed. Every file is rendered, so a file that isn't text doesn't belong in a template.
 

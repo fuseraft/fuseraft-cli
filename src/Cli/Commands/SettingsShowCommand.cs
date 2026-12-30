@@ -156,7 +156,7 @@ public sealed class SettingsShowCommand : AsyncCommand<SettingsShowSettings>
         if (config.Telemetry is { } tel)
         {
             Row("telemetry.otlpEndpoint", Markup.Escape(tel.OtlpEndpoint));
-            Row("telemetry.serviceName",  Str(tel.ServiceName, "(orchestration name)"));
+            Row("telemetry.serviceName",  Str(tel.ServiceName, "(team name)"));
         }
         else
         {

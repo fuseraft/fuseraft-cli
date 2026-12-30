@@ -34,6 +34,7 @@ internal static partial class ReplCommands
         if (ctx.Skills.Count == 0)
         {
             AnsiConsole.MarkupLine("[dim]No skills. Install one with[/] fuseraft skills add <folder or git URL>[dim], or put a folder with a SKILL.md in ~/.fuseraft/skills.[/]");
+            AnsiConsole.MarkupLine("[dim]To start from fuseraft's own:[/] !fuseraft skills add https://github.com/fuseraft/skills.git --path commit[dim], then[/] $commit");
             return CommandResult.Continue;
         }
 

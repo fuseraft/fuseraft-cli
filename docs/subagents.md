@@ -96,7 +96,7 @@ Every run emits `subagent_start` / `subagent_tool_call` / `subagent_end` events 
 
 ## Scope
 
-User-defined agents are a REPL feature. `fuseraft run` orchestration configs keep their own `Subagent` plugin (see [Plugins](plugins.md)); they do not read these files.
+User-defined agents are a REPL feature. `fuseraft run` team files keep their own `Subagent` plugin (see [Plugins](plugins.md)); they do not read these files.
 
 ---
 

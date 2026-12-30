@@ -735,7 +735,7 @@ public sealed class SessionRunner(
         {
             // Not Spectre's Status: a live display can't be paused, so a route or tool approval
             // asked mid-turn would be drawn over. This spinner stops while a prompt is up.
-            var label = "Starting orchestration...";
+            var label = "Starting the team...";
             using var spinCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var spinner = ReplConsole.RunSpinnerAsync(() => Volatile.Read(ref label), spinCts.Token);
             try

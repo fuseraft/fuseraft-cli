@@ -52,7 +52,6 @@ public sealed class SubagentPlugin(
     int maxToolCalls = 0,
     string? workspaceRoot = null,
     IReadOnlyList<AIFunction>? delegateTools = null,
-    IReadOnlyList<AIFunction>? diagnosticTools = null,
     IReadOnlyList<SubagentDefinition>? customAgents = null,
     Func<string, IChatClient?>? customAgentClientFactory = null,
     int delegateMaxToolCalls = 0,
@@ -61,11 +60,6 @@ public sealed class SubagentPlugin(
     double delegateTimeoutMinutes = 0,
     int maxParallelExplores = 0)
 {
-    // Session-introspection tools (current session metadata, saved-session list, event/log
-    // file reads) withheld from the REPL agent's own default tool set — they let a caller
-    // read a *different* session's full event log by ID, real cross-session data exposure
-    // with no turn-to-turn value for the primary loop — but useful for /assist's diagnosis.
-    private readonly IReadOnlyList<AIFunction> _diagnosticTools = diagnosticTools ?? [];
     private const double DefaultExploreTimeoutMinutes  = 8.0;
     private const double DefaultLocateTimeoutMinutes   = 2.0;
     private const double DefaultDelegateTimeoutMinutes = 15.0;
@@ -288,74 +282,6 @@ public sealed class SubagentPlugin(
             _delegateTimeoutMinutes,
             cancellationToken);
         return text;
-    }
-
-    // Single-turn session diagnosis — not a model tool (no [Description]).
-    // Reads the REPL conversation history, identifies where things are going wrong, and returns
-    // a corrective instruction addressed to the REPL agent for injection as a user message.
-    // Returns null when the diagnoser produces no output or the call fails/times out.
-    public async Task<(string? Result, int? InputTokens, int? OutputTokens)> DiagnoseAsync(
-        IReadOnlyList<ChatMessage> history,
-        CancellationToken cancellationToken = default)
-    {
-        if (chatClient is null) return (null, null, null);
-
-        var diagnosticSystem =
-            "You are a session diagnostician. You will receive a transcript of a conversation " +
-            "between a user and an AI coding assistant that has stalled or gone off track.\n\n" +
-            "Identify the root cause: repeated failures, fabricated tool output, " +
-            "misunderstood task, wrong approach, stuck in a loop, or anything else explaining " +
-            "why progress has stalled.\n\n" +
-            "Write a short, direct corrective instruction addressed TO the assistant — not to " +
-            "the user. Tell it exactly what it is doing wrong and what to do differently. " +
-            "Be specific and concrete. Reference file paths or symbols where relevant.\n\n" +
-            "Output ONLY the corrective instruction. No preamble, no diagnosis header, " +
-            "no explanation to the user — just the message to inject.";
-        if (_diagnosticTools.Count > 0)
-            diagnosticSystem +=
-                "\n\nThe transcript below is truncated. If it doesn't give you enough to go on, " +
-                "call the available session tools first (e.g. read the event log for the full " +
-                "tool-call history) before writing the corrective instruction.";
-
-        const int msgCap = 800;
-        var transcript = new StringBuilder();
-        foreach (var m in history.TakeLast(40))
-        {
-            var role    = m.Role == ChatRole.System    ? "system"
-                        : m.Role == ChatRole.User      ? "user"
-                        : "assistant";
-            var text    = m.Text ?? string.Empty;
-            var excerpt = text.Length > msgCap ? text[..msgCap] + "…" : text;
-            transcript.AppendLine($"[{role}]: {excerpt}");
-            transcript.AppendLine();
-        }
-
-        var messages = new List<ChatMessage>
-        {
-            new(ChatRole.System, diagnosticSystem),
-            new(ChatRole.User,   $"Conversation transcript:\n\n{transcript}"),
-        };
-        var options = new ChatOptions { MaxOutputTokens = 512 };
-        if (_diagnosticTools.Count > 0)
-            options.Tools = [.. _diagnosticTools];
-
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(TimeSpan.FromMinutes(2));
-        try
-        {
-            var response  = await chatClient.GetResponseAsync(messages, options, cts.Token);
-            var text      = (response.Text ?? string.Empty).Trim();
-            var inputTok  = (int?)response.Usage?.InputTokenCount;
-            var outputTok = (int?)response.Usage?.OutputTokenCount;
-            return (string.IsNullOrEmpty(text) ? null : text, inputTok, outputTok);
-        }
-        catch (Exception ex)
-        {
-            if (eventEmitter is not null)
-                try { await eventEmitter.EmitAsync(EventTypes.SubagentEnd, agent: parentAgentName,
-                    payload: new { outcome = "error", error = ex.Message, mode = "diagnose" }); } catch { }
-            return (null, null, null);
-        }
     }
 
     // Single-turn critic review — not a model tool (no [Description]).
@@ -736,6 +662,7 @@ public sealed class SubagentPlugin(
                 var sb = new StringBuilder();
                 long streamedInputTok = 0, streamedOutputTok = 0;
                 var endedOnToolCall = false;
+                var toolSinceText = false;
                 await foreach (var update in loopClient.GetStreamingResponseAsync(messages, options, cts.Token))
                 {
                     foreach (var content in update.Contents)
@@ -755,9 +682,20 @@ public sealed class SubagentPlugin(
                     var text = update.Text;
                     if (!string.IsNullOrEmpty(text))
                     {
+                        // Each round's text is its own paragraph: run together, "…calculated.## Totals" isn't a heading.
+                        if (toolSinceText && sb.Length > 0 && !sb.ToString().EndsWith("\n\n", StringComparison.Ordinal))
+                        {
+                            var gap = sb[^1] == '\n' ? "\n" : "\n\n";
+                            sb.Append(gap);
+                            await onChunk(gap);
+                        }
+                        toolSinceText = false;
                         sb.Append(text);
                         await onChunk(text);
                     }
+                    // After this update's text: a round's narration arrives with the call it leads up to.
+                    if (update.Contents.Any(c => c is FunctionCallContent))
+                        toolSinceText = true;
                 }
                 var streamed = sb.ToString();
                 if (endedOnToolCall)

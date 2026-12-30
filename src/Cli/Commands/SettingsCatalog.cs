@@ -62,6 +62,7 @@ public static class SettingsCatalog
         new("repl.saveChats", SettingKind.Bool, "Save chats so they can be resumed and listed. Off: nothing is kept; each chat's files are deleted when it ends.", c => Bool(c.Repl.SaveChats), "true"),
         new("repl.keepChatsDays", SettingKind.Integer, "Delete saved chats, with their logs and tool output, once unused this many days; checked when the REPL starts. Empty keeps them.",
             c => Int(c.Repl.KeepChatsDays), null, 1, 3650),
+        new("repl.tips", SettingKind.Bool, "Show a one-line tip the first time a feature would have helped (each tip once).", c => Bool(c.Repl.Tips), "true"),
         new("repl.showReasoning", SettingKind.Bool, "Show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel.", c => Bool(c.Repl.ShowReasoning), "true"),
         new("repl.persistReasoning", SettingKind.Bool, "Keep the model's reasoning with each saved chat, so /save and exports show it after the REPL exits. It is never sent back to the model.", c => Bool(c.Repl.PersistReasoning), "true"),
         new("repl.autoTitle", SettingKind.Bool, "Name each chat from its first exchange, using memory.model if set.", c => Bool(c.Repl.AutoTitle), "true"),
@@ -152,7 +153,7 @@ public static class SettingsCatalog
         new("telemetry.otlpEndpoint", SettingKind.Text, "OTLP endpoint to send traces to. Empty turns telemetry off.", c => c.Telemetry?.OtlpEndpoint),
         new("telemetry.serviceName",  SettingKind.Text, "Service name on exported traces. Needs telemetry.otlpEndpoint.", c => c.Telemetry?.ServiceName),
 
-        new("skillCuration.enabled", SettingKind.Bool, "After a successful orchestration session, save reusable procedures from it as skills.", c => Bool(c.SkillCuration?.Enabled), "false"),
+        new("skillCuration.enabled", SettingKind.Bool, "After a successful team run, save reusable procedures from it as skills.", c => Bool(c.SkillCuration?.Enabled), "false"),
         new("files.trackedFiles", SettingKind.Integer, "Recently read or written files checked for changes around each tool call. Lower it on a slow network share; 0 turns change tracking off.",
             c => Int(c.Files?.TrackedFiles), Int(FilesConfig.DefaultTrackedFiles), 0, FilesConfig.MaxTrackedFiles),
         new("context.policy", SettingKind.Choice,

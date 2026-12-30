@@ -206,6 +206,8 @@ app.Configure(cfg =>
 {
     cfg.SetApplicationName("fuseraft");
     cfg.SetApplicationVersion(version);
+    cfg.SetInterceptor(new fuseraft.Cli.UnknownOptionWarning());
+    cfg.SetHelpProvider(new fuseraft.Cli.GroupedHelpProvider(cfg.Settings));
 
     var helpStyle = ThemeDetector.HelpStyle;
     if (helpStyle is not null)
@@ -216,7 +218,9 @@ app.Configure(cfg =>
 
         if (ex is CommandParseException or CommandRuntimeException { InnerException: null })
         {
-            AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
+            // Pretty points at the bad word and carries Spectre's "Did you mean …?"; the message alone drops both.
+            if (ex is CommandAppException { Pretty: { } pretty }) AnsiConsole.Write(pretty);
+            else AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(ex.Message)}");
             AnsiConsole.MarkupLine($"[grey]Run [{ThemeDetector.Human}]fuseraft --help[/] for usage information.[/]");
             return 1;
         }
@@ -388,7 +392,7 @@ app.Configure(cfg =>
 
     cfg.AddCommand<ValidateConfigCommand>("validate")
         .WithDescription("Check a team file and list every problem in it.")
-        .WithExample(["validate", ".fuseraft/config/orchestration.yaml"])
+        .WithExample(["validate", ".fuseraft/config/team.yaml"])
         .WithExample(["validate", ".fuseraft/config/my-team.yaml", "--strict"]);
 
     cfg.AddCommand<ShowConfigCommand>("config")
@@ -512,7 +516,7 @@ app.Configure(cfg =>
             .WithDescription("Scaffold a new eval suite YAML with annotated example cases.")
             .WithExample(["eval", "init"])
             .WithExample(["eval", "init", ".fuseraft/evals/my-suite.yaml"])
-            .WithExample(["eval", "init", "--name", "Smoke Tests", "--config", ".fuseraft/config/orchestration.yaml"])
+            .WithExample(["eval", "init", "--name", "Smoke Tests", "--config", ".fuseraft/config/team.yaml"])
             .WithExample(["eval", "init", "--no-interactive"]);
     });
 
@@ -655,7 +659,7 @@ app.Configure(cfg =>
     cfg.AddCommand<ServeCommand>("serve")
         .WithDescription("Keep a team running in the background, taking tasks from you (fuseraft attach) or from other agents (MCP).")
         .WithExample(["serve"])
-        .WithExample(["serve", "--config", ".fuseraft/config/orchestration.yaml"])
+        .WithExample(["serve", "--config", ".fuseraft/config/team.yaml"])
         .WithExample(["serve", "--unattended-policy", "allow"])
         .WithExample(["serve", "--bind", "0.0.0.0"]);
 
@@ -707,7 +711,7 @@ app.Configure(cfg =>
         branch.SetDescription("Read fuseraft's logs: runs, chats, prompt caching, audit.");
 
         branch.AddCommand<LogEventsCommand>("events")
-            .WithDescription("View orchestration event logs (.fuseraft/sessions/{id}/events.jsonl).")
+            .WithDescription("View team run event logs (.fuseraft/sessions/{id}/events.jsonl).")
             .WithExample(["log", "events"])
             .WithExample(["log", "events", "--last", "50"])
             .WithExample(["log", "events", "--event", "session_error"])

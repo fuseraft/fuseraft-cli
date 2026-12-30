@@ -76,4 +76,4 @@ The panel starts `fuseraft repl --vscode` in your workspace and talks to it over
 
 Extra folders in a multi-root workspace are passed to the agent with `--include`, so it can work across all of them.
 
-Multi-agent orchestration (`fuseraft run`) isn't part of the extension. Run it from a terminal; see [Getting Started](getting-started.md).
+Teams of agents (`fuseraft run`) isn't part of the extension. Run it from a terminal; see [Getting Started](getting-started.md).

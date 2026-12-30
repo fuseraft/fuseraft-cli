@@ -163,7 +163,7 @@ public sealed class SkillsAddCommand : AsyncCommand<SkillsAddSettings>
             AnsiConsole.MarkupLine(
                 $"[yellow]⚠[/] '{Markup.Escape(slug)}' does not fully conform to the Agent Skills specification " +
                 $"(name matches its directory, but check description/compatibility). It will work in the REPL but " +
-                $"'fuseraft run' orchestration sessions will silently drop it — run [bold]fuseraft skills validate {Markup.Escape(slug)}[/] for details.");
+                $"'fuseraft run' team runs will silently drop it — run [bold]fuseraft skills validate {Markup.Escape(slug)}[/] for details.");
 
         return 0;
     }

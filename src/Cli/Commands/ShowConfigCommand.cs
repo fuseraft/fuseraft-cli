@@ -8,8 +8,8 @@ namespace fuseraft.Cli.Commands;
 public sealed class ShowConfigSettings : CommandSettings
 {
     [CommandArgument(0, "[path]")]
-    [Description("Config file to display. Defaults to .fuseraft/config/orchestration.yaml.")]
-    public string Path { get; set; } = ".fuseraft/config/orchestration.yaml";
+    [Description("Config file to display. Defaults to .fuseraft/config/team.yaml.")]
+    public string? Path { get; set; }
 
     [CommandOption("-l|--list")]
     [Description("List all config files (.json, .yaml, .yml) found under .fuseraft/config/.")]
@@ -39,7 +39,7 @@ public sealed class ShowConfigCommand : Command<ShowConfigSettings>
                 ? ListConfigsJson(settings.Dir ?? DefaultConfigDir)
                 : ListConfigs(settings.Dir ?? DefaultConfigDir);
 
-        return ShowConfig(settings.Path);
+        return ShowConfig(settings.Path ?? fuseraft.Cli.Team.DefaultTeamFile.Here());
     }
 
     private const string DefaultConfigDir = ".fuseraft/config";

@@ -46,7 +46,7 @@ public sealed class AgentOrchestrator(
         var start = DateTime.UtcNow;
 
         logger.LogInformation(
-            "Session {SessionId} | Starting orchestration '{Name}' | Task: {TaskPreview}",
+            "Session {SessionId} | Starting team '{Name}' | Task: {TaskPreview}",
             sessionId, config.Name, StringHelpers.Truncate(task, 120));
 
         try
@@ -218,7 +218,7 @@ public sealed class AgentOrchestrator(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (config.Agents.Count == 0)
-            throw new InvalidOperationException("Orchestration config has no agents defined.");
+            throw new InvalidOperationException("The team file defines no agents.");
 
         // Capture pre-session configuration into a session object, consuming the one-shot
         // resume fields immediately so a subsequent StreamAsync call cannot re-apply them.

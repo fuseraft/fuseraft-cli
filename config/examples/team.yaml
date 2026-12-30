@@ -1,7 +1,7 @@
 ## Software development team: Planner scopes, Developer implements, Tester verifies,
 ## Reviewer approves. Every handoff is gated on real evidence on disk.
-## Run:      fuseraft run --config config/examples/orchestration.yaml "Your task"
-## Validate: fuseraft validate config/examples/orchestration.yaml
+## Run:      fuseraft run --config config/examples/team.yaml "Your task"
+## Validate: fuseraft validate config/examples/team.yaml
 
 version: 1
 team: SoftwareDevelopmentTeam

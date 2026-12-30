@@ -470,7 +470,7 @@ public static class FuseraftPaths
         var artifacts = new System.Text.StringBuilder();
         if (includeLogs)
         {
-            artifacts.AppendLine($"  {Expand(LocalEventsLog),-70} — agent/orchestration event log (JSONL)");
+            artifacts.AppendLine($"  {Expand(LocalEventsLog),-70} — team run event log (JSONL)");
             artifacts.AppendLine($"  {Expand(LocalReplEventsLog),-70} — REPL event log for this session (JSONL)");
             artifacts.AppendLine($"  {ExpandP(LocalAppLog),-70} — application log");
         }

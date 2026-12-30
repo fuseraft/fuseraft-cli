@@ -108,7 +108,7 @@ public sealed class EvalInitCommand : AsyncCommand<EvalInitSettings>
 
     private static string ResolveConfigPath(EvalInitSettings settings)
     {
-        const string defaultConfig = ".fuseraft/config/orchestration.yaml";
+        var defaultConfig = fuseraft.Cli.Team.DefaultTeamFile.Here();
 
         if (settings.ConfigPath is not null) return settings.ConfigPath;
         if (settings.NoInteractive) return defaultConfig;

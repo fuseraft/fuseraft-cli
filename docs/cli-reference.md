@@ -1,11 +1,23 @@
 ---
 title: "CLI Reference"
-description: "Run a task against the orchestration team."
+description: "Run a task with a team of agents."
 ---
+
+## Commands by purpose
+
+`fuseraft --help` lists the commands in these groups; `fuseraft <command> --help` shows one. A mistyped command (`fuseraft sesions`) suggests the one meant, and an option a command doesn't know is named in a warning rather than ignored without a word.
+
+| Group | Commands |
+|-------|----------|
+| Chat | `repl` (the same as `fuseraft` alone), `exec`, `sessions`, `models`, `memory`, `skills`, `extensions` |
+| Teams of agents | `init`, `run`, `validate`, `config`, `templates`, `context`, `eval`, `schema` |
+| Running unattended | `serve`, `attach`, `bot`, `crew`, `work`, `schedule`, `objective`. A bot works toward a goal on its own; the crew decides which machine runs a project's bots; `work` shows what they're doing and what waits on you. |
+| Editors and other agents | `acp`, `govern` |
+| Setup | `settings`, `doctor`, `plugins`, `log`, `policy`, `completion`, `update`, `uninstall` |
 
 ## `fuseraft run`
 
-Run a task against the orchestration team.
+Run a task with a team of agents.
 
 ```
 fuseraft run [task] [options]
@@ -21,7 +33,7 @@ fuseraft run [task] [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-c, --config <path>` | `.fuseraft/config/orchestration.yaml` | Path to the orchestration config file. YAML (`.yaml` / `.yml`) and JSON (`.json`) are both accepted. |
+| `-c, --config <path>` | `.fuseraft/config/team.yaml` | Path to the team file. YAML (`.yaml` / `.yml`) and JSON (`.json`) are both accepted. |
 | `-f, --task-file <path>` | — | Read the task from a plain-text file instead of the command line. Useful for long or multi-line tasks. Ignored when resuming. |
 | `-r, --resume [sessionId]` | — | Resume an incomplete session. Omit the ID to choose from a list. |
 | `--hitl` | off | Human-in-the-loop mode. Pauses after every agent turn; you can inject a message, press Enter to continue, or type `q` to quit. |
@@ -220,7 +232,7 @@ Redirect Developer (Enter to abort session):
 
 ### `--json` output
 
-For scripts and event-driven invocations that need a structured result instead of parsing the transcript or console output. Enable it per-invocation with `--json`, or set `output.json: true` in the config to make it the default for every run of that orchestration (see [Output](configuration.md#output)) — the CLI flag always takes precedence. See [Scripting & Automation](scripting.md) for a full walkthrough with wrapper-script examples.
+For scripts and event-driven invocations that need a structured result instead of parsing the transcript or console output. Enable it per-invocation with `--json`, or set `output.json: true` in the config to make it the default for every run of that team (see [Output](configuration.md#output)) — the CLI flag always takes precedence. See [Scripting & Automation](scripting.md) for a full walkthrough with wrapper-script examples.
 
 **Stream contract:** stdout carries *only* the final JSON summary — no banner, no turn panels, no spinner. Every human-readable status line, including setup diagnostics (bad config, missing work dir, spec file not found) is written to stderr instead, regardless of whether JSON mode is even active — this makes `stdout` safe to pipe straight into `jq` or `json.loads()` in every case, never just the happy path.
 
@@ -240,7 +252,7 @@ $ fuseraft run -c pipeline.yaml -f task.md --json --ci --no-banner
 | `session_id` | string | The session's ID — pass to `--resume` if the caller wants to continue it later. |
 | `task` | string | The resolved task text (after `--task-file` / `--context-file` / `--spec` expansion). |
 | `config` | string | Absolute path to the config file used. |
-| `succeeded` | bool | Whether the orchestration session itself completed successfully. |
+| `succeeded` | bool | Whether the team run itself completed successfully. |
 | `error_message` | string \| null | Set when `succeeded` is `false`. |
 | `exit_code` | int | The process's own exit code (`0`, `1`, or `2` — same meaning as [`--ci`](#fuseraft-run) and the non-JSON path). Redundant with the shell's `$?`, included so the summary is self-contained when captured by a caller that only sees stdout. |
 | `turns` | int | Number of assistant turns in the session. |
@@ -360,7 +372,7 @@ common, low-risk operations that cover a typical session (read, edit, search, st
 | Subagent | `subagent_explore`, `subagent_locate`, `subagent_delegate` — the same tools behind `/explore`, `/locate` and `/delegate` (see below), also callable by the model directly mid-turn; `subagent_explore_many` runs up to 4 read-only explorations at the same time (`subagent.maxParallelExplores` changes the number); `subagent_run` appears too when [custom subagents](subagents.md) are defined. Explore/locate are built from the full, unfiltered FileSystem/Shell/Git read tools regardless of whether `Extended` is enabled; delegate gets the same write-capable tool set as the main REPL agent (never the Subagent category, so it can't recurse). |
 | WebSearch | `web_search`, when a search backend is available: a Brave or Tavily key, a SearXNG server, or the search a Claude model has on the Anthropic API (see [WebSearch](plugins.md#websearch) and `webSearch.provider`). Added in v1.54.0. |
 | Lsp | `lsp_definition`, `lsp_references`, `lsp_hover`, `lsp_diagnostics` from the language servers in `lsp.servers`; offered only when that names one (see [Lsp](plugins.md#lsp)). Added in v1.54.0. |
-| Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) go only to `/assist`; see [Session](plugins.md#session). |
+| Session | `repl_session_get_context_status`. The diagnostic tools (`repl_session_current`, `repl_session_list`, `repl_session_read_event_log`, `repl_session_read_log`) are given to no model; see [Session](plugins.md#session). |
 | Skills | `load_skill`, `run_skill_script` (only when skills are installed — see [Skills](skills.md)) |
 
 **Optional plugins** — not loaded by default; pass `--plugins <name>,<name>` (comma-separated) to enable them. Kept opt-in because every registered tool adds its schema to every request — a smaller default tool surface means smaller, faster requests and less chance of tripping a provider's tool-schema limits. Persist a set of plugins you always want with `fuseraft settings set repl.plugins <name>,<name>` — they're unioned with whatever `--plugins` passes for that invocation. Every chat still builds them, switched off, so `/tools enable Http` (or the tools menu in VS Code) can turn one on partway through a chat.
@@ -412,8 +424,8 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 
 | Command | Description |
 |---------|-------------|
-| `/help` | Show all slash commands |
-| `/sessions` | List resumable REPL sessions with their IDs, model, turn count, age, and title. Resume with `fuseraft repl --resume <id>`. |
+| `/help` | Show the everyday commands and what `@`, `$` and `!` do. `/help all` lists every command; `/help <topic>` one group of them (`chats`, `work`, `plans`, `agents`, `tools`, `safety`, `context`, `memory`, `output`, `shell`, `yours`); `/help <command>` one command. A mistyped command or topic suggests the one meant. |
+| `/sessions` | List resumable REPL sessions with their IDs, model, turn count, age, and title, marking this chat. Continue one here with `/switch <id>`, or start fuseraft with `--resume <id>`. |
 | `/title [name]` | Name the chat. The title is saved with the session and shown by `/sessions` and the VS Code Chats list, which otherwise shows the chat's first message. `/title` alone shows the current title; `/title --clear` removes it. `/clear` starts a new chat, which has none. Without one, a chat is named automatically from its first prompt and reply — one short extra model call, made in the background on `memory.model` if set, and never repeated — and `/title --clear` falls back to that name. `fuseraft settings set repl.autoTitle false` turns this off. Unlike other commands, `/title` doesn't wait for a running reply to finish — it takes effect at once. |
 | `/fork` | Snapshot the current session to a new ID. The snapshot is saved immediately; the current session continues unchanged. Use `fuseraft repl --resume <id>` to open the fork later. |
 | `/fork switch` | Fork and immediately become the fork. The original session is already checkpointed on disk; the live session continues under the new ID. |
@@ -435,7 +447,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/tools enable <category\|tool>` | Turn it back on. Optional plugins (`Http`, `Extended`, `Scratchpad`, …) can be turned on mid-chat this way too. A tool in a category that's off stays unavailable until the category is on. |
 | `/tools save` | Make new chats start with the tools this chat has on now (writes `repl.plugins` and `repl.disabledTools`) |
 | `/tools reset` | Put this chat's tools back to the saved defaults |
-| `/tools restrict <plugin> <tag…>` | Allow only tools tagged with one of `<tag…>` for that plugin (e.g. `/tools restrict Git read`), using the same capability vocabulary as orchestration's [`capabilities`](configuration.md#capabilities) |
+| `/tools restrict <plugin> <tag…>` | Allow only tools tagged with one of `<tag…>` for that plugin (e.g. `/tools restrict Git read`), using the same capability vocabulary as a team agent's [`capabilities`](configuration.md#capabilities) |
 | `/tools unrestrict <plugin>` | Remove a plugin's capability restriction |
 | `/undo` | Revert files written, patched, copied, moved, or deleted in the most recent turn. Repeatable — walks back one turn at a time. Only affects the filesystem; use `/rewind` to also roll back conversation history. |
 | `/init [notes]` | Explore the project and write its instructions file (`AGENTS.md`, or the first of `instructions.files`), or improve the one already in this folder. The model reads first, then writes, and the write shows its diff for your approval like any other. Words after it are extra notes for the file. *Added in v1.54.0.* |
@@ -463,7 +475,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 | `/execute` | Run each plan step as a separate turn. After each step the REPL verifies postconditions (tool called, artifact created) and halts with a warning if a step fails. |
 | `/resume` | Retry the halted step and continue the remaining steps as-is. Use this after manually fixing the issue. |
 | `/recover` | Inject a failure context hint into the step prompt and retry from the halted step. The agent is told which tool was expected, which tools were actually called, and why the step failed — giving it a better chance of self-correcting. |
-| `/assist` | Diagnose a stalled or broken conversation. A subagent reads the history, identifies the root cause, and injects a corrective instruction to redirect the REPL agent. |
+| `/assist` | *Removed in v1.62.0.* Say what's going wrong in your next message, or use `/rewind` or `/retry`. |
 | `/goal [--max N] <objective>` | Work until an independent audit confirms the objective is provably met. After each turn a separate tool-less model call reads the transcript, and anything the agent only *claims* counts as unverified; if something is missing the agent is re-prompted with exactly what. Stops on `complete`, `paused` (needs your input), `not verified` (budget of `N` audits, default 5 or `goal.maxIterations`, max 50), `token budget reached` (`goal.maxTokenBudget`), `stalled` (same gap 3 audits running), `interrupted` (Ctrl+C) or a failed audit. See [REPL — `/goal`](repl.md#working-until-its-really-done-goal). |
 | `/goal resume [--max N]` | Pick up the last goal that did not complete, with a fresh audit budget (the same `N` it had, unless `--max` gives a new one). The goal is saved with the session, so this also works after `--resume` or `/switch`. A goal that is `paused` on a question doesn't need this: your next plain message answers it and continues the goal (the agent may ask again if the answer doesn't settle it). |
 | `/goal drop` | Forget the last goal, so the next message is an ordinary turn instead of the answer to a paused goal. |
@@ -530,7 +542,7 @@ Reasoning effort support and accepted values vary by provider and model — e.g.
 
 These three, along with `/max-tokens`, are runtime settings applied to every request's `ChatOptions` for the rest of the session (or until changed again). A session starts from the `sampling` defaults in `~/.fuseraft/settings.json`, if any are set (`fuseraft settings set sampling.temperature 0.7`, etc. — see [`fuseraft settings`](#fuseraft-settings)); these four commands only ever change the *current session's* values in memory and never write back to that file. Run with no argument to see the current value; `reset` clears it back to the provider's default (unset for `/seed`, since there's no "default" seed to restore). Some models reject `temperature` or `top_p` outright (e.g. reasoning models tuned to always sample at a fixed setting) — the provider's error surfaces immediately on the next turn if so.
 
-This is distinct from `fuseraft run`, where `temperature` is set per-model in `orchestration.yaml`'s `models` registry (see [`fuseraft run`](#fuseraft-run) above) — the REPL has no equivalent registry and does not read that file.
+This is distinct from `fuseraft run`, where `temperature` is set per-model in the team file's `models` registry (see [`fuseraft run`](#fuseraft-run) above) — the REPL has no equivalent registry and does not read that file.
 
 **Connecting an MCP server (`/mcp`)**
 
@@ -573,7 +585,7 @@ fuseraft settings set subagent.endpoint https://litellm.example/v1   # reuses th
 fuseraft settings set subagent.apiKeyEnvVar LITELLM_KEY              # …unless you name another
 ```
 
-`subagent.provider` (`openai`, `anthropic`, …) overrides the detected provider. These three only take effect together with `subagent.model`; `""` clears each. See [`fuseraft settings`](#fuseraft-settings). This mirrors `subagentModel` in orchestration YAML (see [Agent configuration](configuration.md#advanced-agent-fields)), which does the same for `fuseraft run` agents.
+`subagent.provider` (`openai`, `anthropic`, …) overrides the detected provider. These three only take effect together with `subagent.model`; `""` clears each. See [`fuseraft settings`](#fuseraft-settings). This mirrors `subagentModel` in a team file (see [Agent configuration](configuration.md#advanced-agent-fields)), which does the same for `fuseraft run` agents.
 
 **Subagent round caps and timeouts**
 
@@ -602,26 +614,25 @@ Each accepts 1–240 minutes, or `""` to reset. A run that hits its limit report
 fuseraft settings set subagent.maxParallelExplores 16
 ```
 
-**Prompt format**
+**Prompt and status line**
 
-The prompt displays the current turn number followed by `>`:
-
-```
-1> your message here
-```
-
-When safe mode or HITL mode is active the prompt gains a `[safe]`, `[hitl]`, or combined `[safe·hitl]` prefix:
+In the full-screen REPL (the default at a terminal) you type at the `›` prompt at the bottom. Under it the status line shows the model, the turns finished so far, how full the context is (green, yellow when a turn like the last one would start compaction, red once past it), the chat's tokens and how many came from the cache, and the modes that are on:
 
 ```
-[safe] 1> your message here
-[hitl] 1> your message here
-[safe·hitl] 1> your message here
+›
+grok-4.7 · 4 turns · 2% context · 148k tokens (85% cached) · hitl
 ```
 
-After each response a compact status line is printed showing the turn number, estimated token usage, and the number of tool calls made:
+With `--plain`, or when input or output is piped, the prompt is the number of the turn you're typing, with `[safe]`, `[hitl]` or `[safe·hitl]` in front when those modes are on:
 
 ```
-  ── turn 1 · ~3,200 tok · 2 tools
+[hitl] 2> your message here
+```
+
+After each reply, both show a line with the turn's number, its estimated tokens, the tool calls it made and how long it took:
+
+```
+  ── turn 1 · ~3,200 tok · 2 tools · 9s
 ```
 
 **Shell/FileSystem/Git/Http write approval (`/hitl`)**
@@ -724,7 +735,7 @@ Safe mode itself (`/safe-mode`, distinct from HITL) is off by default; engage it
 
 **Capability restriction (`/tools restrict`)**
 
-`/safe-mode` and `/tools disable` work at the category level — a category is either fully on or fully off. `/tools restrict <plugin> <tag…>` is finer-grained: it filters a plugin's tools down to only those tagged with one of the given capability tags, using the exact tag vocabulary and enforcement function (`PluginCapabilityMap.IsAllowed`) that orchestration's per-agent [`capabilities`](configuration.md#capabilities) config is filtered through.
+`/safe-mode` and `/tools disable` work at the category level — a category is either fully on or fully off. `/tools restrict <plugin> <tag…>` is finer-grained: it filters a plugin's tools down to only those tagged with one of the given capability tags, using the exact tag vocabulary and enforcement function (`PluginCapabilityMap.IsAllowed`) that a team's per-agent [`capabilities`](configuration.md#capabilities) config is filtered through.
 
 ```
 1> /tools restrict Git read
@@ -1031,23 +1042,6 @@ For ordinary chat turns (outside `/execute`): the critic reviews the question, t
 
 The critic runs in an isolated context with no shared history from the main session — the same subagent infrastructure used by `/explore` and `/locate`. It requires tools to be active; `/adversarial on` will warn if `--no-tools` was set at startup. On timeout or error the critic degrades to approved so a transient failure never blocks execution. Every free-form turn under adversarial mode costs one extra LLM call for the critic review.
 
-**Getting unstuck with /assist**
-
-When a session has stalled — the agent keeps making the same mistake, misunderstood the task early on, or is caught in a loop — run `/assist`. A subagent reads the conversation history, identifies the root cause, and writes a corrective instruction addressed to the REPL agent. That instruction is shown to you and then injected into the conversation as a user message, redirecting the main agent without requiring you to diagnose the problem yourself.
-
-```
-> /assist
-  diagnosing…
-  assist →
-  You have been repeatedly patching src/Auth/Handler.cs but the interface mismatch is
-  in src/Auth/IHandler.cs. Update the interface definition first, then re-patch the
-  implementation to match.
-
-  assistant: You're right — I missed the interface. Let me fix IHandler.cs first...
-```
-
-`/assist` does not modify the plan queue or halted state. It injects one message and then the session continues normally. Use it at any point — during plan execution, after a halt, or in a free-form conversation that has drifted off track.
-
 ### Memory commands
 
 The REPL maintains a persistent memory store at `~/.fuseraft/memory/repl/`. Each entry is identified by a UUID and stored as `memory_{guid}.md`. Memories are **scoped to the working directory** where they were created: when a memory is saved, its GUID is registered in `~/.fuseraft/sessions/{project_slug}/{session_id}/memory_refs.json`, and a session loads the memories registered by every session of its directory. Memories from other directories are never loaded.
@@ -1335,8 +1329,8 @@ fuseraft sessions [options]
 | `--project <fragment>` | — | Filter by working directory fragment (e.g. `brewer` or `fuseraft-cli`). |
 | `--cleanup` | off | Delete sessions older than `--older-than`, removing both index entries and session artifact directories. With `--repl`, deletes REPL chats unused for that long, completely (added in v1.52.0). |
 | `--older-than <age>` | `30d` | Age threshold for `--cleanup`. Accepts `Nd` (days), `Nw` (weeks), `Nh` (hours). |
-| `--show <id>` | — | Show one orchestration session's messages. With `--json`, prints the session and its messages as one JSON object. |
-| `--repl` | off | List REPL chats instead of orchestration sessions. Can't be combined with `--prune`, `--cleanup` or `--delete`. |
+| `--show <id>` | — | Show one team run's messages. With `--json`, prints the session and its messages as one JSON object. |
+| `--repl` | off | List REPL chats instead of team runs. Can't be combined with `--prune`, `--cleanup` or `--delete`. |
 | `--export <id>` | — | Write one REPL chat as Markdown, the same transcript `/save` writes: every message, and each tool call with its arguments and the start of its result. Editor context the VS Code chat panel sent with a message is shown after it, labelled. To stdout as UTF-8, unless `--output` is given; errors go to stderr with exit code 1. Can't be combined with the other options. |
 | `-o`, `--output <file>` | — | With `--export`: write the transcript to this file (its directory is created) instead of stdout. |
 | `--json` | off | Print the listing as one JSON object (see [Wire Protocol](protocol.md#resource-queries)). Listing only. |
@@ -1419,7 +1413,7 @@ Output shows built-in plugins (C# methods decorated with `[Description]`) and MC
 Validate a config file without starting a session.
 
 ```
-fuseraft validate <path> [options]
+fuseraft validate [path] [options]   # path defaults to .fuseraft/config/team.yaml
 ```
 
 **Arguments**
@@ -1460,8 +1454,8 @@ fuseraft validate <path> [options]
 After all static checks, makes a 1-token chat request to each unique provider endpoint. Providers are deduplicated by `(endpoint, modelId, apiKey)` so a config with five agents on the same Claude model only hits Anthropic once. Covers every model slot: agent models and the compaction model.
 
 ```bash
-fuseraft validate .fuseraft/config/orchestration.yaml --check-connectivity
-fuseraft validate .fuseraft/config/orchestration.yaml -c
+fuseraft validate .fuseraft/config/team.yaml --check-connectivity
+fuseraft validate .fuseraft/config/team.yaml -c
 ```
 
 Sample output:
@@ -1480,7 +1474,7 @@ Models with no resolvable API key (env var unset and no literal `apiKey`) are sk
 Prints a Mermaid `flowchart LR` after the validation result. Each flow edge becomes an arrow labelled with its gates; an edge's route name is shown only when it differs from the target.
 
 ```bash
-fuseraft validate config/examples/orchestration.yaml --diagram
+fuseraft validate config/examples/team.yaml --diagram
 ```
 
 ```
@@ -1542,7 +1536,7 @@ It reads the hook's JSON on stdin. A call the policy refuses (a path outside the
 
 ## `fuseraft config`
 
-Display or list *project* team files (`orchestration.yaml`/`.json`). For the machine-wide `~/.fuseraft/settings.json` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.
+Display or list *project* team files (`.fuseraft/config/team.yaml` and any others under `.fuseraft/config/`). For the machine-wide `~/.fuseraft/settings.json` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.
 
 ```
 fuseraft config [path] [options]
@@ -1552,7 +1546,7 @@ fuseraft config [path] [options]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `[path]` | `.fuseraft/config/orchestration.yaml` | Config file to display. |
+| `[path]` | `.fuseraft/config/team.yaml` | Config file to display. |
 
 **Options**
 
@@ -1589,7 +1583,7 @@ fuseraft init [output] [options]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `[output]` | `.fuseraft/config/orchestration.yaml` | Where to write the team file. The template's other files (such as `agents/*.md`) go next to it. |
+| `[output]` | `.fuseraft/config/team.yaml` | Where to write the team file. The template's other files (such as `agents/*.md`) go next to it. |
 
 **Options**
 
@@ -1668,9 +1662,9 @@ fuseraft init --template swe --model claude-sonnet-5-5 --no-interactive --force
 After generating, `init` prints the next steps:
 
 ```
-Review:   fuseraft config .fuseraft/config/orchestration.yaml
-Validate: fuseraft validate .fuseraft/config/orchestration.yaml
-Run:      fuseraft run --config .fuseraft/config/orchestration.yaml "Your task"
+Review:   fuseraft config .fuseraft/config/team.yaml
+Validate: fuseraft validate .fuseraft/config/team.yaml
+Run:      fuseraft run --config .fuseraft/config/team.yaml "Your task"
 ```
 
 `init` also writes `.fuseraft/.fuseraftignore` the first time it runs in a directory, marking which session files `fuseraft sessions --cleanup` may prune. An existing one is left alone.
@@ -1736,7 +1730,7 @@ fuseraft memory delete [name] [options]
 |------|---------|-------------|
 | `--all` | off | Delete every stored memory instead of a single named entry. |
 | `--agent <agent>` | — | Target the named agent's memory store (`~/.fuseraft/memory/agents/<agent>`) instead of the REPL memory store. |
-| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories, session checkpoints and snapshots, orchestration run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept, including the objectives of a project in your home folder, which live in `~/.fuseraft/knowledge/objectives`. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
+| `--everything` | off | Clear all generated history under `~/.fuseraft/` for **every project**: logs, memories, session checkpoints and snapshots, team run state, crash dumps and scratchpad. Provider config, API keys, schedules, installed skills and each project's own `.fuseraft/` are kept, including the objectives of a project in your home folder, which live in `~/.fuseraft/knowledge/objectives`. Lists what it will delete and asks first. Can't be combined with a name, `--all` or `--agent`. |
 | `-y, --yes` | off | Skip the confirmation prompt for `--all` or `--everything`. Without it, a non-interactive session is refused. |
 
 **Examples**
@@ -2000,7 +1994,7 @@ fuseraft schedule add <name> --cron <expr> --task <description> [options]
 |------|---------|-------------|
 | `--cron <expr>` | — | **Required.** Standard 5-field cron expression (minute hour day month weekday). Example: `"0 2 * * *"` for 2 AM UTC daily. |
 | `-t, --task <text>` | — | **Required.** Task description passed to `fuseraft run` as the session goal. |
-| `-c, --config <path>` | `.fuseraft/config/orchestration.yaml` | Path to the orchestration config YAML used for this job. |
+| `-c, --config <path>` | `.fuseraft/config/team.yaml` | Path to the team file used for this job. |
 | `--work-dir <path>` | — | Working directory passed to `fuseraft run --work-dir`. |
 | `-o, --output <path>` | — | Output transcript path template. Supports `{name}`, `{date}` (`yyyy-MM-dd`), and `{time}` (`HHmm`) substitutions. `~` is expanded. Example: `~/.fuseraft/logs/{name}-{date}.txt`. |
 | `-d, --description <text>` | — | Human-readable description shown in `fuseraft schedule list`. |
@@ -2384,7 +2378,7 @@ fuseraft policy [--json]
 
 ## `fuseraft serve`
 
-Starts a long-lived idle-mode daemon: the agent team is built once, then the process waits for a human (`fuseraft attach`) or another agent (over MCP) to dispatch a task, instead of exiting after a single run the way `fuseraft run`/`fuseraft schedule run` do. One daemon serves one working directory and one orchestration config for its whole lifetime; tasks are processed one at a time (fuseraft's orchestrators assume a single shared conversation history), so dispatching is fire-and-forget — poll for the result.
+Starts a long-lived idle-mode daemon: the agent team is built once, then the process waits for a human (`fuseraft attach`) or another agent (over MCP) to dispatch a task, instead of exiting after a single run the way `fuseraft run`/`fuseraft schedule run` do. One daemon serves one working directory and one team file for its whole lifetime; tasks are processed one at a time (fuseraft's orchestrators assume a single shared conversation history), so dispatching is fire-and-forget — poll for the result.
 
 ```
 fuseraft serve [options]
@@ -2394,7 +2388,7 @@ fuseraft serve [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-c, --config <path>` | `.fuseraft/config/orchestration.yaml` | Orchestration config the daemon runs for its whole lifetime. |
+| `-c, --config <path>` | `.fuseraft/config/team.yaml` | Team file the daemon runs for its whole lifetime. |
 | `--work-dir <path>` | config's `security.fileSystemSandboxPath`, else current directory | Working directory for the daemon's whole lifetime. |
 | `--http-port <port>` | derived from the project path (like `--socket`) | Port for the MCP (streamable-HTTP) endpoint at `/mcp`. Fixed rather than OS-assigned because another agent needs a stable address to configure ahead of time, unlike a human who can read a printed URL — but per-project rather than one hardcoded number for every project, so two daemons for two different projects don't collide on the same default port. |
 | `--bind <address>` | `localhost` | Address the HTTP listener (MCP at `/mcp`, attach WebSocket at `/attach`) listens on: `localhost`, an interface IP, or `0.0.0.0` for every interface. Anything but loopback requires the `FUSERAFT_SERVE_TOKEN` environment variable. When it's set, every request to `/mcp` and `/attach` must send `Authorization: Bearer <token>`. |
@@ -2720,7 +2714,7 @@ See [Configuration → Skill curation](configuration.md#skill-curation) for the 
 
 ### `fuseraft skills validate`
 
-Validate a `SKILL.md`'s frontmatter against the [Agent Skills specification](https://agentskills.io/specification) — fuseraft's equivalent of the spec's own recommended `skills-ref validate` tool. Checks the `name` field's format, length, and match against its parent directory name; the `description` field's presence and length; and the `compatibility` field's length. Uses the same validator fuseraft's orchestration skills provider applies at load time, so a skill that passes here is guaranteed to load identically in both the REPL and `fuseraft run` sessions.
+Validate a `SKILL.md`'s frontmatter against the [Agent Skills specification](https://agentskills.io/specification) — fuseraft's equivalent of the spec's own recommended `skills-ref validate` tool. Checks the `name` field's format, length, and match against its parent directory name; the `description` field's presence and length; and the `compatibility` field's length. Uses the same validator fuseraft's skills provider applies at load time, so a skill that passes here is guaranteed to load identically in both the REPL and `fuseraft run` sessions.
 
 ```
 fuseraft skills validate [path]
@@ -2748,11 +2742,11 @@ fuseraft skills validate ../skills/sandbox-test
 
 ## `fuseraft log`
 
-View fuseraft log files. Orchestration session logs (`fuseraft log events`) are read from the global `~/.fuseraft/logs/sessions/` directory. REPL and application logs are read from the current project's `.fuseraft/logs/` directory.
+View fuseraft log files. Team run logs (`fuseraft log events`) are read from the global `~/.fuseraft/logs/sessions/` directory. REPL and application logs are read from the current project's `.fuseraft/logs/` directory.
 
 ### `fuseraft log events`
 
-View the orchestration event log produced by `fuseraft run` sessions.
+View the event log a `fuseraft run` team run writes.
 
 ```
 fuseraft log events [options]
@@ -3095,7 +3089,7 @@ export SOME_OTHER_TOOL_KEY=$(fuseraft keychain --get)
 
 ## `fuseraft settings`
 
-View or edit the global `~/.fuseraft/settings.json` file — provider, sampling, REPL, telemetry, skill-curation, and model-override defaults shared by every project on the machine. For a project's own `orchestration.yaml`/`.json`, see [`fuseraft config`](#fuseraft-config) instead.
+View or edit the global `~/.fuseraft/settings.json` file — provider, sampling, REPL, telemetry, skill-curation, and model-override defaults shared by every project on the machine. For a project's own team file, see [`fuseraft config`](#fuseraft-config) instead.
 
 ```
 fuseraft settings show [--json]
@@ -3167,6 +3161,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 | `repl.bell` | `true`/`false`: ring the bell when a turn ends or a question waits while you're away (default `true`) |
 | `repl.saveChats` | `true`/`false`: save chats for resuming and the chat list (default `true`). Off, nothing is kept and each chat's log and tool output are deleted when it ends. See [Sessions — What a chat leaves on disk](sessions.md#repl-sessions). Added in v1.52.0 |
 | `repl.keepChatsDays` | Delete saved chats, with their logs and tool output, once unused this many days, 1–3650, checked when the REPL starts; `""` keeps them. Added in v1.52.0 |
+| `repl.tips` | `true`/`false`: show a one-line tip the first time a feature would have helped, such as `/undo` after the first edit or `/hitl smart` after several approvals; each tip shows once (default `true`). Added in v1.62.0 |
 | `repl.showReasoning` | `true`/`false`: show the model's reasoning as it streams, in the full-screen REPL and the VS Code panel (default `true`). Added in v1.52.0 |
 | `repl.persistReasoning` | `true`/`false`: keep the model's reasoning with each saved chat, in `~/.fuseraft/repl-sessions/reasoning/`, so `/save` and `sessions --repl --export` show it after the REPL exits. It is never sent back to the model (default `true`). See [Sessions](sessions.md#repl-sessions). Added in v1.53.0 |
 | `repl.autoTitle` | `true`/`false`: name each chat from its first exchange, using `memory.model` if set (default `true`) |
