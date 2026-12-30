@@ -207,6 +207,7 @@ app.Configure(cfg =>
     cfg.SetApplicationName("fuseraft");
     cfg.SetApplicationVersion(version);
     cfg.SetInterceptor(new fuseraft.Cli.UnknownOptionWarning());
+    cfg.SetHelpProvider(new fuseraft.Cli.GroupedHelpProvider(cfg.Settings));
 
     var helpStyle = ThemeDetector.HelpStyle;
     if (helpStyle is not null)

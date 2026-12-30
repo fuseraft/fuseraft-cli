@@ -3,6 +3,18 @@ title: "CLI Reference"
 description: "Run a task against the orchestration team."
 ---
 
+## Commands by purpose
+
+`fuseraft --help` lists the commands in these groups; `fuseraft <command> --help` shows one. A mistyped command (`fuseraft sesions`) suggests the one meant, and an option a command doesn't know is named in a warning rather than ignored without a word.
+
+| Group | Commands |
+|-------|----------|
+| Chat | `repl` (the same as `fuseraft` alone), `exec`, `sessions`, `models`, `memory`, `skills`, `extensions` |
+| Teams of agents | `init`, `run`, `validate`, `config`, `templates`, `context`, `eval`, `schema` |
+| Running unattended | `serve`, `attach`, `bot`, `crew`, `work`, `schedule`, `objective`. A bot works toward a goal on its own; the crew decides which machine runs a project's bots; `work` shows what they're doing and what waits on you. |
+| Editors and other agents | `acp`, `govern` |
+| Setup | `settings`, `doctor`, `plugins`, `log`, `policy`, `completion`, `update`, `uninstall` |
+
 ## `fuseraft run`
 
 Run a task against the orchestration team.
