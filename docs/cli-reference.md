@@ -412,8 +412,8 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 
 | Command | Description |
 |---------|-------------|
-| `/help` | Show all slash commands |
-| `/sessions` | List resumable REPL sessions with their IDs, model, turn count, age, and title. Resume with `fuseraft repl --resume <id>`. |
+| `/help` | Show the everyday commands and what `@`, `$` and `!` do. `/help all` lists every command; `/help <topic>` one group of them (`chats`, `work`, `plans`, `agents`, `tools`, `safety`, `context`, `memory`, `output`, `shell`, `yours`); `/help <command>` one command. A mistyped command or topic suggests the one meant. |
+| `/sessions` | List resumable REPL sessions with their IDs, model, turn count, age, and title, marking this chat. Continue one here with `/switch <id>`, or start fuseraft with `--resume <id>`. |
 | `/title [name]` | Name the chat. The title is saved with the session and shown by `/sessions` and the VS Code Chats list, which otherwise shows the chat's first message. `/title` alone shows the current title; `/title --clear` removes it. `/clear` starts a new chat, which has none. Without one, a chat is named automatically from its first prompt and reply — one short extra model call, made in the background on `memory.model` if set, and never repeated — and `/title --clear` falls back to that name. `fuseraft settings set repl.autoTitle false` turns this off. Unlike other commands, `/title` doesn't wait for a running reply to finish — it takes effect at once. |
 | `/fork` | Snapshot the current session to a new ID. The snapshot is saved immediately; the current session continues unchanged. Use `fuseraft repl --resume <id>` to open the fork later. |
 | `/fork switch` | Fork and immediately become the fork. The original session is already checkpointed on disk; the live session continues under the new ID. |

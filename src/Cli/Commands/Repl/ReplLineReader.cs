@@ -43,6 +43,7 @@ internal sealed class ReplLineReader
         ["/dock"]        = ["bottom", "top"],
         ["/fork"]        = ["switch"],
         ["/goal"]        = ["drop", "resume"],
+        ["/help"]        = ["agents", "all", "chats", "context", "memory", "output", "plans", "safety", "shell", "tools", "work", "yours"],
         ["/hitl"]        = ["auto", "off", "on", "policy", "smart"],
         ["/max-tokens"]  = ["reset"],
         ["/mcp"]         = ["add", "log", "login", "logout", "reconnect", "remove"],

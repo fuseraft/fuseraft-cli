@@ -35,6 +35,8 @@ The REPL fills the terminal: the conversation scrolls above a prompt editor, and
 
 While a turn runs you can keep typing: a message joins the turn right after its current tool calls, and a `/command` waits for the turn to end, queued above the prompt. Approvals and questions appear in place of the prompt. Name files with `@` (`explain @src/parser.py`) to attach them to your message, read through the same tools and rules the model uses. `/copy` copies the last reply (`/copy code` a code block from it), `/theme` changes the colors, and `/dock top` moves the prompt to the top. `--plain` (or piped input or output) gives you the line-based REPL instead.
 
+`/help` shows the dozen commands most chats need, grouped by what you want to do, and what the prompt's prefixes mean: `@file` attaches a file, `$skill` runs a skill, `!cmd` runs a shell command. `/help all` lists every command, `/help <topic>` one group (`chats`, `work`, `plans`, `agents`, `tools`, `safety`, `context`, `memory`, `output`, `shell`, `yours`) and `/help <command>` one command. A mistyped command (`/hlep`) or skill (`$comit`) suggests the one you meant.
+
 In the line-based REPL each message you send follows a marker:
 
 ```

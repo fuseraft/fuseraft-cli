@@ -38,7 +38,7 @@ internal static partial class ReplCommands
     }
 
     private static HelpSection? CustomHelpSection() =>
-        CustomCommands.Count == 0 ? null : new HelpSection("Your commands", [.. CustomCommands.Select(c => new HelpEntry(
+        CustomCommands.Count == 0 ? null : new HelpSection("Your commands", "yours", [.. CustomCommands.Select(c => new HelpEntry(
             string.IsNullOrWhiteSpace(c.ArgumentHint) ? "/" + c.Name : $"/{c.Name} {c.ArgumentHint}",
             $"{c.Description} ({c.Scope})"))]);
 }
