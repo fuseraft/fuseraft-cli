@@ -116,6 +116,7 @@ internal static partial class ReplCommands
                         await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
                 },
                 cancellationToken: cancellationToken);
+            ReplConsole.EndStreamedReport();
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.Hooks?.SubagentStopped("/explore", arg, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
@@ -193,6 +194,7 @@ internal static partial class ReplCommands
                         await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
                 },
                 cancellationToken: cancellationToken);
+            ReplConsole.EndStreamedReport();
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.Hooks?.SubagentStopped("/delegate", arg, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
@@ -267,6 +269,7 @@ internal static partial class ReplCommands
                         await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
                 },
                 cancellationToken: cancellationToken);
+            ReplConsole.EndStreamedReport();
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.Hooks?.SubagentStopped("/locate", arg, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;

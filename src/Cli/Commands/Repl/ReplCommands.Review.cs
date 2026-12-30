@@ -233,6 +233,7 @@ internal static partial class ReplCommands
                     else await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
                 },
                 cancellationToken: cancellationToken);
+            ReplConsole.EndStreamedReport();
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.CumulativeOutputTokens += outputTok ?? 0;
             await StopSpinner();

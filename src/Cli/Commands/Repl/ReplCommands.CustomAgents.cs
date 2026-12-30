@@ -159,6 +159,7 @@ internal static partial class ReplCommands
                         await ReplConsole.WriteChunkSmoothAsync(chunk, cancellationToken);
                 },
                 cancellationToken);
+            ReplConsole.EndStreamedReport();
             ctx.CumulativeInputTokens  += inputTok  ?? 0;
             ctx.Hooks?.SubagentStopped(name, task, report);
             ctx.CumulativeOutputTokens += outputTok ?? 0;
