@@ -42,7 +42,8 @@ internal static partial class ReplCommands
         foreach (var skill in ctx.Skills.OrderBy(s => s.Frontmatter.Name, StringComparer.Ordinal))
         {
             var where = skill is AgentFileSkill file && IsUnder(file.Path, ctx.Cwd) ? "  [dim](this project)[/]" : string.Empty;
-            AnsiConsole.MarkupLine($"  [bold]{Markup.Escape(skill.Frontmatter.Name)}[/]  {Markup.Escape(Shorten(skill.Frontmatter.Description ?? string.Empty, 90))}{where}");
+            var hint = ReplSkillHints.For(skill) is { } h ? $" [dim]{Markup.Escape(h)}[/]" : string.Empty;
+            AnsiConsole.MarkupLine($"  [bold]{Markup.Escape(skill.Frontmatter.Name)}[/]{hint}  {Markup.Escape(Shorten(skill.Frontmatter.Description ?? string.Empty, 90))}{where}");
         }
         return CommandResult.Continue;
     }

@@ -196,4 +196,12 @@ public sealed class ReplTranscriptExportTests
         Assert.Contains("_Reasoning:_\n\n> Need a shell.\n\nLooking.", md);
         Assert.Contains("_Reasoning: redacted by the provider._\n\nDone.", md);
     }
+
+    [Fact]
+    public void ASkillTurn_ShowsWhatWasTyped_ThenTheTextItWasSentAs()
+    {
+        var md = Render(ReplTurn.BuildUserMessage("Review PR 418.", null, typed: "$review 418"), new ChatMessage(ChatRole.Assistant, "ok"));
+
+        Assert.Contains("## You\n\n$review 418\n\n_Sent as the skill's instructions:_\n\n> Review PR 418.", md.ReplaceLineEndings("\n"));
+    }
 }

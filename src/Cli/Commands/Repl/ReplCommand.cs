@@ -1174,6 +1174,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         if (tui is not null)
         {
             tui.Skills = () => ctx.LineReader.SkillSlugs;
+            tui.SkillHint = name => ReplSkillHints.For(ctx, name);
             var keys = fuseraft.Cli.Tui.PromptKeyBindings.FromFile();
             foreach (var problem in keys.Problems)
                 AnsiConsole.MarkupLine($"[yellow]⚠ {Markup.Escape(problem)}[/]");

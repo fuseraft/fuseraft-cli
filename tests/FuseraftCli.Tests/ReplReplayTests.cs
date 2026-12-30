@@ -167,6 +167,10 @@ public sealed class ReplReplayTests
         Assert.Equal("$commit the tax fix", ReplReplay.AsTyped(SkillBody + "\n\nthe tax fix"));
 
     [Fact]
+    public void AsTyped_ASkillTurnWithLabelledWords_DropsTheLabel() =>
+        Assert.Equal("$commit the tax fix", ReplReplay.AsTyped(SkillBody + "\n\nARGUMENTS: the tax fix"));
+
+    [Fact]
     public void AsTyped_AnOrdinaryMessage_IsUnchanged() =>
         Assert.Equal("---\nname: not a skill", ReplReplay.AsTyped("---\nname: not a skill"));
 }

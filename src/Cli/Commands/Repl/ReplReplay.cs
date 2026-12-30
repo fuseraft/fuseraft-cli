@@ -84,7 +84,7 @@ internal static class ReplReplay
                 {
                     Close();
                     var images = m.Contents.Count(ImageAttachments.IsImage);
-                    var typed  = AsTyped(t);
+                    var typed  = ReplSerializedMessage.TypedOf(m) ?? AsTyped(t);
                     user = images > 0 ? $"{typed}\n{ImageAttachments.TranscriptMarker(images)}" : typed;
                 }
                 continue;
@@ -123,6 +123,8 @@ internal static class ReplReplay
         if (count > 0) Show(ctx, count);
     }
 
+    private const string ArgumentsLabel = "ARGUMENTS:";
+
     /// <summary>A <c>$skill args</c> turn as it was typed, not the skill's whole body it was sent as; any other message as is.</summary>
     internal static string AsTyped(string message)
     {
@@ -133,6 +135,7 @@ internal static class ReplReplay
         var end = ends.Select(e => (Marker: e, At: message.LastIndexOf(e, StringComparison.Ordinal))).MaxBy(e => e.At);
         if (name.Length == 0 || end.At < 0) return message;
         var args = message[(end.At + end.Marker.Length)..].Trim();
+        if (args.StartsWith(ArgumentsLabel, StringComparison.Ordinal)) args = args[ArgumentsLabel.Length..].Trim();
         return args.Length == 0 ? $"${name}" : $"${name} {args}";
     }
 

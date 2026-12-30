@@ -81,6 +81,14 @@ internal static class ReplTranscriptExport
             {
                 section = null;
                 Section("You");
+                if (ReplSerializedMessage.TypedOf(message) is { } typed)
+                {
+                    // A $skill turn: what was typed, then the skill's text it was sent as.
+                    sb.AppendLine().AppendLine(typed);
+                    sb.AppendLine().AppendLine("_Sent as the skill's instructions:_");
+                    sb.AppendLine().AppendLine(Quote(text.Trim()));
+                    return;
+                }
                 var (said, context) = ReplEditorContext.Split(text);
                 var images = message.Contents.Count(ImageAttachments.IsImage);
                 if (said.Trim().Length > 0)

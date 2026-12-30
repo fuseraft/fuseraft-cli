@@ -238,6 +238,9 @@ internal sealed class PromptCompletion
     /// <summary>The session's skills, for $name.</summary>
     public Func<IReadOnlyList<string>>? Skills { get; set; }
 
+    /// <summary>What a skill takes after its name (its argument-hint), shown beside it.</summary>
+    public Func<string, string?>? SkillHint { get; set; }
+
     public FileIndex? Files { get; set; }
 
     /// <summary>
@@ -262,9 +265,8 @@ internal sealed class PromptCompletion
         }
         if (typed.StartsWith('$') && !typed.Contains(' ') && !typed.Contains('\n'))
             return (0, [.. (Skills?.Invoke() ?? [])
-                .Select(s => "$" + s)
-                .Where(s => s.StartsWith(typed, StringComparison.OrdinalIgnoreCase) && s != typed)
-                .Select(s => new Suggestion(s))]);
+                .Where(s => ("$" + s).StartsWith(typed, StringComparison.OrdinalIgnoreCase) && "$" + s != typed)
+                .Select(s => new Suggestion("$" + s, SkillHint?.Invoke(s) ?? ""))]);
         var start = typed.LastIndexOfAny([' ', '\n', '\t']) + 1;
         if (Files is null || start >= typed.Length || typed[start] != '@')
             return (0, []);

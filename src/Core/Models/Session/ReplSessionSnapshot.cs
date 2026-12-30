@@ -200,14 +200,25 @@ public sealed record ReplSessionSnapshot
 /// <summary>JSON-serializable form of a ChatMessage.</summary>
 public sealed record ReplSerializedMessage
 {
+    /// <summary>The message property that holds what the user typed, when the model was sent something else (a skill's text).</summary>
+    public const string TypedKey = "fuseraft.typed";
+
     public string Role { get; init; } = "";
     public List<ReplSerializedContent> Contents { get; init; } = [];
+
+    /// <summary>What the user typed for this message, such as <c>$fix-issue 42</c>; absent when it's what was sent.</summary>
+    public string? Typed { get; init; }
 
     public static ReplSerializedMessage From(ChatMessage msg) => new()
     {
         Role     = msg.Role.Value,
         Contents = [.. msg.Contents.Select(ReplSerializedContent.From)],
+        Typed    = TypedOf(msg),
     };
+
+    /// <summary>What the user typed for <paramref name="msg"/>, when it was recorded.</summary>
+    public static string? TypedOf(ChatMessage msg) =>
+        msg.AdditionalProperties?.TryGetValue(TypedKey, out var v) == true && v is string s && s.Length > 0 ? s : null;
 
     public ChatMessage? Restore()
     {
@@ -217,7 +228,10 @@ public sealed record ReplSerializedMessage
             .Where(c => c is not null)
             .Cast<AIContent>()
             .ToList();
-        return contents.Count > 0 ? new ChatMessage(role, contents) : null;
+        if (contents.Count == 0) return null;
+        var message = new ChatMessage(role, contents);
+        if (!string.IsNullOrEmpty(Typed)) message.AdditionalProperties = new() { [TypedKey] = Typed };
+        return message;
     }
 }
 
