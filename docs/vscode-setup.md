@@ -5,7 +5,7 @@ description: "Connect the fuseraft VS Code extension to a model: the setup scree
 
 The setup screen connects the extension to a model. It opens by itself the first time, once the CLI is found, and any time after that from **fuseraft: Configure fuseraft** in the Command Palette or the **…** menu of the **Chats** view.
 
-![The setup screen: the CLI step done, Anthropic selected, an API key field with a Get a key link, and a model list](src/assets/vscode-setup.png)
+![The setup screen: fuseraft CLI 1.60.0 installed, Anthropic selected, an API key field with a Get a key link, and claude-sonnet-5-5 picked from the model list](src/assets/vscode-setup.png)
 
 It walks through four steps. Each gets a check mark once it's done, and the footer keeps your current choice in view next to **Test connection** and **Save**.
 

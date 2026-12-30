@@ -9,7 +9,9 @@ The fuseraft extension's sidebar views, commands, keybindings, and settings, and
 
 ## The sidebar
 
-The fuseraft icon in the activity bar opens three views.
+The fuseraft icon in the activity bar opens four views.
+
+![The fuseraft sidebar: two chats, two memories (money_math and test_command), two skills (release-notes and sql-review), and two MCP servers, orders and linear, which is off](src/assets/vscode-sidebar.png)
 
 **Chats** lists your chats in this workspace, newest first: those started in one of its folders, from the panel or from `fuseraft repl` in a terminal.
 
@@ -22,7 +24,9 @@ The fuseraft icon in the activity bar opens three views.
 
 **Skills** lists reusable instructions the agent can load when it needs them. Click one to open its `SKILL.md`; **+** adds one and right-click removes it. See [Skills](skills.md).
 
-Chats, memories, and skills live in the fuseraft home directory, `~/.fuseraft` by default (see `fuseraft.homeDir` below).
+**MCP Servers** lists the MCP servers every new chat connects, with each one's URL or command; a server that's switched off is shown as *off*. **+** runs `/mcp add` in the chat, which asks for the details. Each server's buttons and right-click menu run the chat's own `/mcp` commands for it: **Reconnect**, **Remove**, **Turn On** and **Turn Off**, **Log In** and **Log Out** for an OAuth server, and **Show Server Log** for one that runs as a command. A server listed as *provided by the launcher* comes from `FUSERAFT_MCP_SERVERS` in the environment VS Code was started with: it can be reconnected here, but not removed. See [MCP](mcp.md).
+
+Chats, memories, skills, and MCP servers live in the fuseraft home directory, `~/.fuseraft` by default (see `fuseraft.homeDir` below).
 
 ---
 
@@ -72,7 +76,7 @@ Change them in **Keyboard Shortcuts** by searching for `fuseraft`. The panel's o
 
 Everything else — model, provider, sampling, REPL behaviour, MCP servers — is the CLI's configuration, shared with the terminal. **fuseraft: Settings** edits it in a panel, including a **Tools** section for the tools new chats start with. See [`fuseraft settings`](cli-reference.md#fuseraft-settings).
 
-![The Tools section of fuseraft settings with Changed only checked: Git expanded with git_commit off, and the optional Http plugin on](src/assets/vscode-settings-tools.png)
+![The Tools section of fuseraft settings: a switch for each tool category, with counts such as Git 9/9, and the optional Extended category off](src/assets/vscode-settings-tools.png)
 
 ---
 
