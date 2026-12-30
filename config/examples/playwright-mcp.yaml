@@ -5,8 +5,8 @@
 ##               find ~/.npm/_npx -name "cli.js" -path "*/playwright-core/*" | head -1) install chromium
 ##      Or more simply, find the cli.js path and run: node <path> install chromium
 ##   2. Ensure XAI_API_KEY is set in your environment.
-## Run:      fuseraft run --config config/examples/orchestration.yaml "Navigate to https://example.com and take a screenshot"
-## Validate: fuseraft validate config/examples/orchestration.yaml
+## Run:      fuseraft run --config config/examples/playwright-mcp.yaml "Navigate to https://example.com and take a screenshot"
+## Validate: fuseraft validate config/examples/playwright-mcp.yaml
 
 version: 1
 team: PlaywrightExample

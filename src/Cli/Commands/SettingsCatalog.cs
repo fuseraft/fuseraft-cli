@@ -153,7 +153,7 @@ public static class SettingsCatalog
         new("telemetry.otlpEndpoint", SettingKind.Text, "OTLP endpoint to send traces to. Empty turns telemetry off.", c => c.Telemetry?.OtlpEndpoint),
         new("telemetry.serviceName",  SettingKind.Text, "Service name on exported traces. Needs telemetry.otlpEndpoint.", c => c.Telemetry?.ServiceName),
 
-        new("skillCuration.enabled", SettingKind.Bool, "After a successful orchestration session, save reusable procedures from it as skills.", c => Bool(c.SkillCuration?.Enabled), "false"),
+        new("skillCuration.enabled", SettingKind.Bool, "After a successful team run, save reusable procedures from it as skills.", c => Bool(c.SkillCuration?.Enabled), "false"),
         new("files.trackedFiles", SettingKind.Integer, "Recently read or written files checked for changes around each tool call. Lower it on a slow network share; 0 turns change tracking off.",
             c => Int(c.Files?.TrackedFiles), Int(FilesConfig.DefaultTrackedFiles), 0, FilesConfig.MaxTrackedFiles),
         new("context.policy", SettingKind.Choice,

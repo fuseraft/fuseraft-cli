@@ -3,7 +3,7 @@ title: "REPL"
 description: "fuseraft repl (or just fuseraft with no subcommand) is a terminal chat session with a single model that can read and edit files, run shell commands, search your codebase, and use git — no config file…"
 ---
 
-`fuseraft repl` (or just `fuseraft` with no subcommand) is a terminal chat session with a single model that can read and edit files, run shell commands, search your codebase, and use git — no config file required. It's the fastest way to get fuseraft doing real work; reach for [multi-agent orchestration](getting-started.md) (`fuseraft run`) once a task genuinely needs more than one agent working from a declarative plan.
+`fuseraft repl` (or just `fuseraft` with no subcommand) is a terminal chat session with a single model that can read and edit files, run shell commands, search your codebase, and use git — no config file required. It's the fastest way to get fuseraft doing real work; reach for [a team of agents](getting-started.md) (`fuseraft run`) once a task genuinely needs more than one agent working from a declarative plan.
 
 This page is a guided walkthrough of what the REPL can do and how its pieces fit together. For the exhaustive flag-by-flag and command-by-command listing, see [CLI Reference — `fuseraft repl`](cli-reference.md#fuseraft-repl).
 
@@ -493,7 +493,7 @@ A turn has no fixed cap on tool-call rounds — a long run of *successful* calls
 | Two calls **alternating** — `read a` / `run tests` / `read a` / `run tests` … — with nothing changing in between | after 6 calls | after 10 calls |
 | Consecutive tool **failures** (an `[ERROR]`, `[DENIED]`, non-zero exit, or thrown error) | on the 2nd | on the 3rd |
 
-Any call with different arguments — a different `patch_file` body, a different path — breaks a repeat or alternation, so a genuine edit-and-verify cycle never trips them, and a single success resets the failure count. Each nudge fires once per streak. In `fuseraft run`, orchestration agents get the same repeat and alternation checks and record them as `tool_loop_warning` events (`kind`: `soft` or `hard`; `pattern`: `identical` or `alternating`).
+Any call with different arguments — a different `patch_file` body, a different path — breaks a repeat or alternation, so a genuine edit-and-verify cycle never trips them, and a single success resets the failure count. Each nudge fires once per streak. In `fuseraft run`, team agents get the same repeat and alternation checks and record them as `tool_loop_warning` events (`kind`: `soft` or `hard`; `pattern`: `identical` or `alternating`).
 
 ---
 

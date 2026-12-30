@@ -8,7 +8,7 @@ Tools built on fuseraft talk to it **out of process**: they spawn the CLI or con
 There are two parts:
 
 - **[Resource queries](#resource-queries)** — one-shot `--json` flags on the list commands (sessions, memory, context, schedules, plugins, models).
-- **[Live sessions](#live-sessions)** — a JSONL event stream for driving a chat (`fuseraft repl --vscode`), an orchestration run (`fuseraft run --bridge`), or a daemon (the `fuseraft serve` Unix socket).
+- **[Live sessions](#live-sessions)** — a JSONL event stream for driving a chat (`fuseraft repl --vscode`), a team run (`fuseraft run --bridge`), or a daemon (the `fuseraft serve` Unix socket).
 
 ## Versioning
 
@@ -69,14 +69,14 @@ Commands that only change something report success by exit status: `memory delet
 
 ### Session
 
-An orchestration session (`fuseraft run`).
+A team run (`fuseraft run`).
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `sessionId` | string | Pass to `fuseraft run --resume <id>`. |
 | `task` | string | First line of the task, up to 120 characters. |
 | `workingDirectory` | string \| null | Directory the session ran in. Null for very old sessions. |
-| `configPath` | string \| null | The orchestration config it ran with. |
+| `configPath` | string \| null | The team file it ran with. |
 | `startedAt`, `lastUpdatedAt` | timestamp | |
 | `isComplete` | bool | |
 | `turnCount` | int | |
@@ -87,7 +87,7 @@ A [Session](#session)'s `sessionId`, `task`, `workingDirectory`, `configPath`, `
 
 ### AgentMessage
 
-One message in an orchestration session. It's used both in [SessionDetail](#sessiondetail) and in `run --bridge`'s `agent_message` event.
+One message in a team run. It's used both in [SessionDetail](#sessiondetail) and in `run --bridge`'s `agent_message` event.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -383,7 +383,7 @@ A live session is a stream of JSONL: one JSON object per line, each with a `type
 | Transport | How to connect | First event |
 |-----------|----------------|-------------|
 | **stdio** | Spawn `fuseraft repl --vscode --no-banner` with piped stdin/stdout. One process is one chat. | `ready` |
-| **run bridge** | Spawn `fuseraft run --bridge -c <config> "<task>"` (or `--resume <id>`) with piped stdin/stdout. One process is one orchestration session, and it exits when the session ends. | `ready` |
+| **run bridge** | Spawn `fuseraft run --bridge -c <config> "<task>"` (or `--resume <id>`) with piped stdin/stdout. One process is one team run, and it exits when the session ends. | `ready` |
 | **serve socket** | Connect to the Unix socket of a running `fuseraft serve` (the path `fuseraft attach` uses). Many clients can attach to one daemon. | `hello` |
 | **serve WebSocket** | Open a WebSocket to `ws://<host>:<port>/attach` (`wss://` when the daemon has `--tls-cert`) on a running `fuseraft serve` (the MCP port). Same events and inputs as the serve socket; each text message is one line. Send `Authorization: Bearer <token>` when the daemon has `FUSERAFT_SERVE_TOKEN` set. A handshake with an `Origin` header is refused. Send `Fuseraft-Client-Id: <id>` (1–64 of `A-Z a-z 0-9 - _`, the same every time) to keep your tasks across reconnects; see `hello`. | `hello` |
 

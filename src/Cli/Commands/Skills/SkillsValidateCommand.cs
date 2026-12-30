@@ -89,7 +89,7 @@ public sealed class SkillsValidateCommand : AsyncCommand<SkillsValidateSettings>
         if (!allValid)
             AnsiConsole.MarkupLine(
                 "\n[yellow]A skill listed above works fine in the REPL's lenient loader but is silently dropped " +
-                "by 'fuseraft run' orchestration sessions, which require full spec conformance.[/]");
+                "by 'fuseraft run' team runs, which require full spec conformance.[/]");
 
         return allValid ? 0 : 1;
     }

@@ -36,11 +36,11 @@ public sealed class SessionsSettings : CommandSettings
     public string? OlderThan { get; set; }
 
     [CommandOption("--show <id>")]
-    [Description("Show one orchestration session's messages.")]
+    [Description("Show one team run's messages.")]
     public string? Show { get; set; }
 
     [CommandOption("--repl")]
-    [Description("Work on REPL chats instead of orchestration sessions: list them, or with --delete or --cleanup, delete them completely.")]
+    [Description("Work on REPL chats instead of team runs: list them, or with --delete or --cleanup, delete them completely.")]
     public bool Repl { get; set; }
 
     [CommandOption("--export <id>")]

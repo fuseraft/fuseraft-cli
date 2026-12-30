@@ -22,7 +22,7 @@ internal static class MemoryWipe
             "Session checkpoints, REPL session snapshots, and postmortem snapshots, for every project",
             [FuseraftPaths.GlobalSessions, FuseraftPaths.GlobalReplSessions, FuseraftPaths.GlobalSnapshotsRoot], []),
         new("run state",
-            "Orchestration run state — evidence graphs and change logs",
+            "Team run state — evidence graphs and change logs",
             [FuseraftPaths.GlobalStateRoot], []),
         new("crash dumps",
             "Crash dump JSON files",

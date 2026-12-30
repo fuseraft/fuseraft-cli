@@ -711,7 +711,7 @@ app.Configure(cfg =>
         branch.SetDescription("Read fuseraft's logs: runs, chats, prompt caching, audit.");
 
         branch.AddCommand<LogEventsCommand>("events")
-            .WithDescription("View orchestration event logs (.fuseraft/sessions/{id}/events.jsonl).")
+            .WithDescription("View team run event logs (.fuseraft/sessions/{id}/events.jsonl).")
             .WithExample(["log", "events"])
             .WithExample(["log", "events", "--last", "50"])
             .WithExample(["log", "events", "--event", "session_error"])

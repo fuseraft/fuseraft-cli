@@ -183,7 +183,7 @@ When adding a gate check, add it to `TeamChecks` (name, options, compiled predic
 
 `config/examples/` contains runnable examples. Built-in `fuseraft init` templates are plain files in `templates/<name>/` (`template.yaml` + `team.yaml`), embedded in the binary; the engine is `src/Cli/Templates/` (`TemplateLoader`, `TemplateCatalog`, `TemplateRenderer`, `TemplateScaffolder`). Template variables are `{{name}}` and are filled once by `init`; runtime tokens are `{session_id}`-style. Every placeholder and special string is documented in `docs/variables.md`: add a new one there. `BuiltinTemplatesTests` compiles every example and every template, runs the template check on each, and uses `TeamLint` to check that no agent's instructions name a route it doesn't have. Keep them passing when the schema changes.
 
-Don't put tool-use or gate-format rules in a template: tool rules shared by the REPL and orchestration live in `AgentGuidance` (added per plugin by `SystemPromptBuilder.BuildPluginGuidanceBlock`), and a gate that parses what an agent writes carries its format as `CompiledCheck.Guidance`, which `TeamPrompt` prints under "What the checks need".
+Don't put tool-use or gate-format rules in a template: tool rules shared by the REPL and team runs live in `AgentGuidance` (added per plugin by `SystemPromptBuilder.BuildPluginGuidanceBlock`), and a gate that parses what an agent writes carries its format as `CompiledCheck.Guidance`, which `TeamPrompt` prints under "What the checks need".
 
 When adding a new `FailureAction` or `FailureType` value, update:
 - `FailureHandlingConfig.cs` (enum + default config + `GetConfig` switch)
@@ -206,7 +206,7 @@ When adding a new `FailureAction` or `FailureType` value, update:
 
 ## What not to do
 
-- **Do not edit files in the Kiwi repo** — only fix fuseraft-cli orchestration configs
+- **Do not edit files in the Kiwi repo** — only fix fuseraft-cli team files
 - **Do not add `CorrectRoute` or `TriggerAudit`** — these enum values were removed as dead code; use `Reinstruct` instead
 - **Do not call `dotnet test --no-build`** on a fresh change — always let the build run
 - **Do not add verbose multi-paragraph docstrings** — one-line summaries only; the `<summary>` tag is enough

@@ -127,7 +127,7 @@ The four diagnostic tools can read another session's log, so no REPL model gets 
 | Log name | Path | Contents |
 |----------|------|----------|
 | `repl_events` | `~/.fuseraft/logs/{project_slug}/repl_events/{session_id}.jsonl` | REPL lifecycle events tagged with session ID and turn index — one file per session, so no single file grows unbounded across sessions |
-| `events` | `~/.fuseraft/sessions/{project_slug}/{session_id}/events.jsonl` | Orchestration events from `fuseraft run` sessions |
+| `events` | `~/.fuseraft/sessions/{project_slug}/{session_id}/events.jsonl` | Events from `fuseraft run` team runs |
 | `provider_errors` | `~/.fuseraft/logs/{project_slug}/provider_errors.jsonl` | Provider API errors and retry attempts |
 | `app` | `~/.fuseraft/logs/{project_slug}/app.log` | Application diagnostic log |
 
@@ -165,7 +165,7 @@ All REPL events are tagged with the session ID (`session` field in the JSONL), s
 
 ---
 
-**Orchestration event types** emitted to `events.jsonl` by `fuseraft run`:
+**Team run event types** emitted to `events.jsonl` by `fuseraft run`:
 
 *Session / turn lifecycle*
 
@@ -252,11 +252,11 @@ All REPL events are tagged with the session ID (`session` field in the JSONL), s
 | `compaction` | Compaction applied to reduce history size |
 | `compaction_resume_candidate` | Session paused to await resume after compaction |
 
-All orchestration events include `ts` (ISO 8601 timestamp), `session` (8-char hex ID), `agent`, and `turn` fields alongside the `event_type` and `payload`. Use `fuseraft log` to view them in a formatted table.
+All team run events include `ts` (ISO 8601 timestamp), `session` (8-char hex ID), `agent`, and `turn` fields alongside the `event_type` and `payload`. Use `fuseraft log` to view them in a formatted table.
 
 ---
 
-## Orchestration sessions (`fuseraft run`)
+## Team runs (`fuseraft run`)
 
 ## How sessions work
 

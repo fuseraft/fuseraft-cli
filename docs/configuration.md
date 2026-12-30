@@ -27,7 +27,7 @@ flow:
       - to: end
 ```
 
-An agent with no `model` uses your default model from `~/.fuseraft/settings.json`. See `config/examples/orchestration.yaml` for a complete team with artifacts and gated handoffs.
+An agent with no `model` uses your default model from `~/.fuseraft/settings.json`. See `config/examples/team.yaml` for a complete team with artifacts and gated handoffs.
 
 **Unknown fields are errors.** A misspelled field, check, agent or artifact name stops the run before the first turn, with a message naming the field. Nothing is silently ignored.
 
@@ -724,7 +724,7 @@ advanced:
 | `triggerOnSuspiciousTransition` | `true` | Run it after a conflicting-evidence or no-progress gate failure. |
 | `findingsKeyword` | `INCONSISTENCY` | When the verifier's reply contains this, a correction goes to the next agent. |
 
-See `config/examples/orchestration.yaml` for a Verifier agent's instructions.
+See `config/examples/team.yaml` for a Verifier agent's instructions.
 
 ### Brownfield mode
 

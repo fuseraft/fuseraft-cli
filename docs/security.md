@@ -148,7 +148,7 @@ A refused write to one of the [artifact writers'](plugins.md#artifact) files, su
 
 ### REPL support and the default secrets deny list
 
-`fileSystemPermissions.deny` is enforced in both `fuseraft run` orchestration and the REPL — the REPL loads it from `security.fileSystemPermissions` in `.fuseraft/config/team.yaml`, if that file exists, no orchestration session needs to actually run for it to apply.
+`fileSystemPermissions.deny` is enforced in both `fuseraft run` teams and the REPL — the REPL loads it from `security.fileSystemPermissions` in `.fuseraft/config/team.yaml`, if that file exists, no orchestration session needs to actually run for it to apply.
 
 Both surfaces also always deny `.env` and `.env.*` — at **any depth** (`backend/.env` and `apps/web/.env.local`, not only in the sandbox root) — for every FileSystem tool (`read_file`, `write_file`, `patch_file`, `delete_file`, `copy_file`, `move_file`, `grep_file`, `get_file_summary`, …) and for the [Search plugin](plugins.md#search) (`search_content`, `search_symbol`, and `search_callers` skip those files, so searching for a secret's name can't surface its line) — even with no `security` config declared anywhere, and even for a subagent's own `FileSystem` tool set — "don't leak secrets into context" shouldn't require opting in. Any `deny` patterns from config are merged on top of this default, never replacing it. `run_skill_script` is intentionally exempt: a vetted, path-verified skill script may still `source .env` internally (see [Skills execution trust model](#skills-execution-trust-model)) — the point is stopping the *model* from reading the file's content directly, not stopping a trusted script from using it.
 
@@ -297,7 +297,7 @@ The policy is enforced in `shell_run`, `shell_run_script`, and `shell_run_backgr
 
 ### Default: `.env` always denied
 
-Like `fileSystemPermissions.deny` above, both the REPL and orchestration merge a built-in `.env` deny pattern into `shellPolicy.deny` by default — even with no `security` config at all — so `cat .env`, `echo $(cat .env)`, and similar are blocked regardless of project configuration. Any `deny` patterns declared in config are added on top, never replaced. Commands that name a [credentials file](#credential-files) (an SSH private key, `~/.aws/credentials`, …) are blocked the same way, by the `credential-file` rule of the [dangerous-command guard](#dangerous-command-guard).
+Like `fileSystemPermissions.deny` above, both the REPL and team runs merge a built-in `.env` deny pattern into `shellPolicy.deny` by default — even with no `security` config at all — so `cat .env`, `echo $(cat .env)`, and similar are blocked regardless of project configuration. Any `deny` patterns declared in config are added on top, never replaced. Commands that name a [credentials file](#credential-files) (an SSH private key, `~/.aws/credentials`, …) are blocked the same way, by the `credential-file` rule of the [dangerous-command guard](#dangerous-command-guard).
 
 ---
 
@@ -663,7 +663,7 @@ If `fuseraft run --work-dir` points at a directory you did not author, any skill
 
 - Only run `fuseraft` in working directories you trust. Treat `.agents/skills/` and `.fuseraft/skills/` in a cloned repo the same way you would treat a `Makefile` or `package.json` postinstall script.
 - For higher assurance, run fuseraft inside a Docker container (`CodeExecution` plugin) where the host environment is not exposed.
-- Microsoft Agent Framework's skills provider supports gating `load_skill`/`read_skill_resource`/`run_skill_script` behind an approval step (`AgentSkillsProviderOptions`), but fuseraft explicitly disables it today, since neither the REPL nor orchestration has a pipeline that resolves an approval request — leaving it enabled would make the tools non-functional rather than gated. Script execution is therefore automatic once a skill is loaded; wiring real approval (REPL: a confirmation prompt; orchestration: `IHumanApprovalService`) is a known future improvement, not yet implemented.
+- Microsoft Agent Framework's skills provider supports gating `load_skill`/`read_skill_resource`/`run_skill_script` behind an approval step (`AgentSkillsProviderOptions`), but fuseraft explicitly disables it today, since neither the REPL nor a team run has a pipeline that resolves an approval request — leaving it enabled would make the tools non-functional rather than gated. Script execution is therefore automatic once a skill is loaded; wiring real approval (REPL: a confirmation prompt; team runs: `IHumanApprovalService`) is a known future improvement, not yet implemented.
 - `read_skill_resource` and `run_skill_script` resolve the model-supplied path against the skill directory and reject anything that resolves outside it, including via a symlinked file or subdirectory planted inside the skill folder — this narrows path-based escape from *within* a loaded skill, but a fully malicious skill script still runs as an OS subprocess with the full process environment; it isn't a substitute for only loading trusted skills.
 
 ---

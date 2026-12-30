@@ -115,7 +115,7 @@ type priority alone.
 | Context | Path |
 |---|---|
 | REPL sessions | `~/.fuseraft/memory/repl/` |
-| Orchestration agents | `~/.fuseraft/memory/agents/{AgentName}/` |
+| Team agents | `~/.fuseraft/memory/agents/{AgentName}/` |
 
 **Memory scoping:** In a project directory that has `.fuseraft/`, only memories saved in that
 directory are loaded. Directories without `.fuseraft/` fall back to all global memories.
@@ -773,7 +773,7 @@ Each change is reported once, by name only (up to 10 files). The notice carries 
 
 **Stale rewrites are refused.** `write_file` on a file that changed after the agent last read or wrote it fails with `WRITE BLOCKED`, because content built from its old copy would undo the change. Reading the file again (any range) lifts this. `patch_file` still works, since it only replaces text it finds in the file as it is now.
 
-**In orchestration**, a file a tool changed this way counts as written (or deleted) in the [change log](#change-log-grounding), so `filesWritten` and the other gates that read it see a `sed` edit like a `write_file`.
+**In a team run**, a file a tool changed this way counts as written (or deleted) in the [change log](#change-log-grounding), so `filesWritten` and the other gates that read it see a `sed` edit like a `write_file`.
 
 **Network shares.** Every tracked file is looked up before and after each tool call, and on a network share each lookup is a round trip to the server. `fuseraft settings set files.trackedFiles <n>` changes how many files are tracked (default 50, in the REPL and in `fuseraft run`); `0` turns tracking off, along with the change notices and the stale-write refusal.
 

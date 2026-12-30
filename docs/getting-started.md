@@ -197,7 +197,7 @@ To invoke fuseraft from a script or trigger it from an external event (a webhook
 ### Option B — copy an example config
 
 ```bash
-cp config/examples/orchestration.yaml .fuseraft/config/team.yaml
+cp config/examples/team.yaml .fuseraft/config/team.yaml
 fuseraft run -c .fuseraft/config/team.yaml "Add a hello-world endpoint to this project"
 ```
 

@@ -239,7 +239,7 @@ names look like secrets (`..._TOKEN`, `..._KEY`) are masked in tool output; `FUS
 
 - **REPL**: each one connects at startup along with your saved servers, and `/mcp list` marks it *provided by
   the launcher*. A saved server with the same name is used instead. `/mcp remove` drops it for the session only.
-- **Orchestration**: one connects only if an agent names it in `tools` and the config's own `mcpServers`
+- **Team runs**: one connects only if an agent names it in `tools` and the config's own `mcpServers`
   doesn't use the name. If it can't connect, the run logs a warning and carries on without its tools, rather
   than failing as a server in `mcpServers` would.
 

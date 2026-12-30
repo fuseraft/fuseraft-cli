@@ -6,14 +6,14 @@ description: "Ready-to-run team files for common structures, each validated by t
 Ready-to-run team files for common structures. The complete files live in [`config/examples/`](https://github.com/fuseraft/fuseraft-cli/tree/main/config/examples); the test suite loads every one of them, so they always match the current format. Copy one into `.fuseraft/config/` and edit it, or start from a template with `fuseraft init`.
 
 ```bash
-fuseraft run --config config/examples/orchestration.yaml "Add pagination to the users API"
+fuseraft run --config config/examples/team.yaml "Add pagination to the users API"
 ```
 
 ---
 
 ## Software development team
 
-**File:** `config/examples/orchestration.yaml`
+**File:** `config/examples/team.yaml`
 
 Planner scopes the work, Developer implements it, Tester verifies it, Reviewer approves it. Every handoff is gated on evidence on disk.
 
