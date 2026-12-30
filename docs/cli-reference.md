@@ -268,7 +268,7 @@ fuseraft repl [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-m, --model <id>` | see below | Model ID to use (e.g. `gpt-4o`, `claude-sonnet-4-6`). Overrides `~/.fuseraft/settings.json` when set. |
+| `-m, --model <id>` | see below | Model ID to use (e.g. `gpt-6.2-sol`, `claude-sonnet-5-5`). Overrides `~/.fuseraft/settings.json` when set. |
 | `--save` | off | Persist `--model` as the new default in `~/.fuseraft/settings.json`. No effect without `--model`. |
 | `--endpoint <url>` | config | Provider base URL for this session (e.g. `https://api.x.ai/v1`, `http://localhost:11434`). Overrides `~/.fuseraft/settings.json` without changing it, and is kept across `/model` and `/resume`, except that a vendor's own API (`https://api.x.ai/v1`) gives way when `/model` picks another vendor's model. |
 | `--provider <type>` | config | Provider type for this session: `openai` (any OpenAI-compatible API), `anthropic`, `azure` or `ollama`. Overrides `~/.fuseraft/settings.json` without changing it. |
@@ -295,7 +295,7 @@ A `repl.*` default from `fuseraft settings` only ever *adds* to what a flag for 
 On launch a compact header shows the model name, a single info line listing active tool categories, loaded context (agents/memory/skills), and available subagent commands, and the session ID:
 
 ```
-── claude-sonnet-4-6 ─────────────────────────────────────
+── claude-sonnet-5-5 ─────────────────────────────────────
   FileSystem  Shell  Search  Git  ·  memory  ·  3 skills  ·  /help
   session: a87569bc
 ```
@@ -330,14 +330,14 @@ See [Getting Started — Set your API key](getting-started.md#set-your-api-key) 
 
 | Environment variable | Default model |
 |---------------------|---------------|
-| `ANTHROPIC_API_KEY` | `claude-sonnet-4-6` |
-| `OPENAI_API_KEY` | `gpt-4o-mini` |
-| `XAI_API_KEY` | `grok-4.3` |
-| `GOOGLE_AI_API_KEY` | `gemini-2.0-flash` |
+| `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` |
+| `OPENAI_API_KEY` | `gpt-6.2-sol` |
+| `XAI_API_KEY` | `grok-4.7` |
+| `GOOGLE_AI_API_KEY` | `gemini-helium` |
 | `MISTRAL_API_KEY` | `mistral-small-latest` |
-| `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| `DEEPSEEK_API_KEY` | `deepseek-flash` |
 
-`--model` alone only overrides the model for that session. Add `--save` to also write it to `~/.fuseraft/settings.json` as the new default (e.g. `fuseraft repl --model claude-sonnet-4-6 --save`).
+`--model` alone only overrides the model for that session. Add `--save` to also write it to `~/.fuseraft/settings.json` as the new default (e.g. `fuseraft repl --model claude-sonnet-5-5 --save`).
 
 `--endpoint` and `--provider` point one session at a different connection, e.g. a local Ollama or a gateway, without touching the config: `fuseraft repl --model llama3.1:8b --provider ollama --endpoint http://gpu-box:11434`. Giving either one replaces both of the config's values, so the config's endpoint is never called as another provider. With only `--endpoint`, the model ID's prefix picks the provider, or an OpenAI-compatible API is assumed when it doesn't match one. Neither is ever saved, even with `--save`; `/provider` (re)configures the connection interactively and replaces them.
 
@@ -522,7 +522,7 @@ Prefix any line with `!` to run it as a real shell command without leaving the R
 
 `/model <id>` switches the LLM mid-session without clearing history. `/reasoning <effort>` adjusts the reasoning depth of the current model without switching it. Both can be combined: `/model grok-4.3 high` switches to grok-4.3 and sets high reasoning effort in a single command.
 
-`/model` stays on the session's connection, the server `/models` lists, when that connection was named: an endpoint or provider in `~/.fuseraft/settings.json`, `--endpoint` or `--provider`, or a key a host injected. Only the model changes, so a gateway can switch to any model it serves, including other vendors'. `/model` moves to another provider, such as from `claude-sonnet-4-6` to `gpt-4o`, when the connection came from the model's name (no endpoint or provider set), or when the connection is a vendor's own API and the new model is another vendor's: `api.x.ai` serves no Claude model, so `/model claude-sonnet-5-5` goes to Anthropic. A host-injected key never moves. It then uses that provider's own key: the one saved for its endpoint, or its environment variable (`OPENAI_API_KEY`). The current key never goes along.
+`/model` stays on the session's connection, the server `/models` lists, when that connection was named: an endpoint or provider in `~/.fuseraft/settings.json`, `--endpoint` or `--provider`, or a key a host injected. Only the model changes, so a gateway can switch to any model it serves, including other vendors'. `/model` moves to another provider, such as from `claude-sonnet-5-5` to `gpt-6.2-sol`, when the connection came from the model's name (no endpoint or provider set), or when the connection is a vendor's own API and the new model is another vendor's: `api.x.ai` serves no Claude model, so `/model claude-sonnet-5-5` goes to Anthropic. A host-injected key never moves. It then uses that provider's own key: the one saved for its endpoint, or its environment variable (`OPENAI_API_KEY`). The current key never goes along.
 
 Reasoning effort support and accepted values vary by provider and model — e.g. xAI `grok-4.3` accepts `none` / `low` / `medium` / `high`, and some newer models add finer tiers like `minimal` or `xhigh`/`max` for the low and high ends. `none` disables thinking tokens entirely for fast structured output; the highest tier a model supports uses maximum reasoning for complex tasks. The level is injected at the HTTP layer — no provider-specific SDK support is required, so the same mechanism works for any model that accepts a top-level `reasoning` object. fuseraft does not validate the value against a fixed list, so new provider tiers work without a CLI update; an unsupported value is rejected by the provider's API.
 
@@ -562,13 +562,13 @@ This is the REPL's interactive alternative to hand-editing `mcpServers` in a tea
 By default, `/explore`, `/locate`, and `/delegate` (and their model-callable equivalents, `subagent_explore` / `subagent_locate` / `subagent_delegate`) run on the same model as the main REPL chat. Set `subagent.model` in `~/.fuseraft/settings.json` to run them on a different — e.g. cheaper or faster — model instead:
 
 ```bash
-fuseraft settings set subagent.model gpt-4o-mini
+fuseraft settings set subagent.model gpt-6-luna
 ```
 
-The model ID picks its provider by prefix (`gpt-*` → OpenAI, `claude-*` → Anthropic, …), using that vendor's own endpoint and the API key in that vendor's usual env var (`OPENAI_API_KEY`, `XAI_API_KEY`, …). A key that lives only in the OS keychain belongs to your *main* provider, so a recognized ID that isn't served by it needs `subagent.endpoint` (below) or that env var — otherwise the REPL refuses to start with `API key environment variable '…' is not set`. An ID the prefix table doesn't recognize — a gateway's own names, say `openrouter/some-model` — rides the REPL's main provider connection instead of failing. When the gateway serves a name the table *does* recognize (a LiteLLM proxy answering `gpt-4o-mini`), point it there explicitly:
+The model ID picks its provider by prefix (`gpt-*` → OpenAI, `claude-*` → Anthropic, …), using that vendor's own endpoint and the API key in that vendor's usual env var (`OPENAI_API_KEY`, `XAI_API_KEY`, …). A key that lives only in the OS keychain belongs to your *main* provider, so a recognized ID that isn't served by it needs `subagent.endpoint` (below) or that env var — otherwise the REPL refuses to start with `API key environment variable '…' is not set`. An ID the prefix table doesn't recognize — a gateway's own names, say `openrouter/some-model` — rides the REPL's main provider connection instead of failing. When the gateway serves a name the table *does* recognize (a LiteLLM proxy answering `gpt-6-luna`), point it there explicitly:
 
 ```bash
-fuseraft settings set subagent.model gpt-4o-mini
+fuseraft settings set subagent.model gpt-6-luna
 fuseraft settings set subagent.endpoint https://litellm.example/v1   # reuses the main provider's API key…
 fuseraft settings set subagent.apiKeyEnvVar LITELLM_KEY              # …unless you name another
 ```
@@ -891,12 +891,12 @@ This is the recommended flow when you want to explore a different direction from
 
 ```
 8> /sessions
-  a3f1c9de  claude-sonnet-4-6  5 turns  2m ago  fuseraft-cli
-  b8fe12c0  claude-sonnet-4-6  8 turns  now     fuseraft-cli
+  a3f1c9de  claude-sonnet-5-5  5 turns  2m ago  fuseraft-cli
+  b8fe12c0  claude-sonnet-5-5  8 turns  now     fuseraft-cli
 
 8> /switch a3f1c9de
 Switched to: a3f1c9de  (was b8fe12c0)
-Model: claude-sonnet-4-6
+Model: claude-sonnet-5-5
 5 turns · started 2026-05-25 14:32
 
 6>
@@ -1068,7 +1068,7 @@ With automatic saving on, extraction runs only when there are turns it hasn't se
 This extraction call uses the REPL's main chat model by default. Set `memory.model` (see [`fuseraft settings`](#fuseraft-settings)) to run it on a different — e.g. cheaper — model instead; the same model also names new chats (`repl.autoTitle`):
 
 ```bash
-fuseraft settings set memory.model gpt-4o-mini
+fuseraft settings set memory.model gpt-6-luna
 ```
 
 Provider selection follows the same rules as the subagent model above: by ID prefix, falling back to the main provider's connection for an unrecognized ID, with `memory.provider` / `memory.endpoint` / `memory.apiKeyEnvVar` for a gateway that serves a recognized name. See [Memory](configuration.md#pluggable-memory-provider) for details.
@@ -1199,16 +1199,16 @@ fuseraft
 fuseraft repl
 
 # Use a specific model
-fuseraft repl --model grok-4-1-fast-reasoning
+fuseraft repl --model grok-4.7
 
 # Plain chat — no tools
-fuseraft repl --model grok-4-1-fast-reasoning --no-tools
+fuseraft repl --model grok-4.7 --no-tools
 
 # Set a system prompt at startup
 fuseraft repl --model grok-code-fast-1 --system "You are a Rust expert."
 
 # Switch models and make it the new default
-fuseraft repl --model claude-sonnet-4-6 --save
+fuseraft repl --model claude-sonnet-5-5 --save
 ```
 
 Press Ctrl+C during a streaming response to cancel that request and return to the prompt. If the turn doesn't stop because a tool is still waiting on a command (common on Windows, where commands a tool runs never see Ctrl+C themselves), press Ctrl+C again to kill the commands it's waiting on; if even that doesn't free it, a third press quits. Press Ctrl+C at the prompt or type `/exit` to end the session. The readline layer intercepts Ctrl+C at the prompt so the process exits cleanly rather than abruptly.
@@ -1467,8 +1467,8 @@ fuseraft validate .fuseraft/config/orchestration.yaml -c
 Sample output:
 
 ```
-✓ claude-opus-4-5 (api.anthropic.com) — key valid   agents: Planner, Developer, Tester
-✗ gpt-4o (api.openai.com)             — invalid API key (HTTP 401)   agents: Reviewer
+✓ claude-opus-5-5 (api.anthropic.com) — key valid   agents: Planner, Developer, Tester
+✗ gpt-6.2-sol (api.openai.com)        — invalid API key (HTTP 401)   agents: Reviewer
 ```
 
 Failures are counted as errors and reflected in the exit code. The check has a 15-second timeout per endpoint. **Each call costs approximately 1 input + 1 output token** — negligible, but non-zero.
@@ -1627,14 +1627,14 @@ If `--model` is not provided, `init` first checks the `modelId` saved in `~/.fus
 
 | Environment variable | Default model |
 |---------------------|---------------|
-| `OPENAI_API_KEY` | `gpt-4o` |
-| `ANTHROPIC_API_KEY` | `claude-sonnet-4-6` |
-| `XAI_API_KEY` | `grok-4.3` |
-| `GOOGLE_AI_API_KEY` | `gemini-2.5-flash` |
-| `MISTRAL_API_KEY` | `mistral-medium-latest` |
-| `DEEPSEEK_API_KEY` | `deepseek-chat` |
+| `OPENAI_API_KEY` | `gpt-6.2-sol` |
+| `ANTHROPIC_API_KEY` | `claude-sonnet-5-5` |
+| `XAI_API_KEY` | `grok-4.7` |
+| `GOOGLE_AI_API_KEY` | `gemini-helium` |
+| `MISTRAL_API_KEY` | `mistral-large` |
+| `DEEPSEEK_API_KEY` | `deepseek-v4-pro` |
 
-If no key is set, `gpt-4o` is used as the fallback default.
+If no key is set, `gpt-6.2-sol` is used as the fallback default.
 
 **Examples**
 
@@ -1649,8 +1649,8 @@ fuseraft init .fuseraft/config/my-team.yaml
 fuseraft init --template solo --no-interactive
 
 # Full SWE pipeline on a chosen model and provider
-fuseraft init --template swe --model claude-sonnet-4-6
-fuseraft init --template brownfield --model claude-sonnet-4-6 --endpoint https://api.anthropic.com
+fuseraft init --template swe --model claude-sonnet-5-5
+fuseraft init --template brownfield --model claude-sonnet-5-5 --endpoint https://api.anthropic.com
 
 # A template folder, with its own variables
 fuseraft init --template ./review-team --var ticket=SHOP-12 --var testCommand="pytest -q"
@@ -1659,10 +1659,10 @@ fuseraft init --template ./review-team --var ticket=SHOP-12 --var testCommand="p
 fuseraft init --template config/examples/research-team.yaml
 
 # CI / scripted usage
-fuseraft init .fuseraft/config/ci-team.yaml --template swe --model gpt-4o --no-interactive
+fuseraft init .fuseraft/config/ci-team.yaml --template swe --model gpt-6.2-sol --no-interactive
 
 # Regenerate without prompting
-fuseraft init --template swe --model claude-sonnet-4-6 --no-interactive --force
+fuseraft init --template swe --model claude-sonnet-5-5 --no-interactive --force
 ```
 
 After generating, `init` prints the next steps:
@@ -2930,7 +2930,7 @@ fuseraft models
   claude-3-5-haiku-20241022
   claude-3-5-sonnet-20241022
   claude-3-haiku-20240307
-  claude-sonnet-4-6  ← current
+  claude-sonnet-5-5  ← current
   …
 ```
 
@@ -3141,7 +3141,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 
 | Key | Description |
 |-----|-------------|
-| `provider.modelId` | Model ID, e.g. `claude-sonnet-4-6` |
+| `provider.modelId` | Model ID, e.g. `claude-sonnet-5-5` |
 | `provider.endpoint` | Provider base URL |
 | `provider.type` | Provider identifier, e.g. `openai`, `anthropic`, `ollama` |
 | `provider.apiKeyEnvVar` | Env var name to read the API key from |
@@ -3244,7 +3244,7 @@ Numbers are checked against the range in the table below, and `repl.dock` agains
 
 ```bash
 # Bootstrap a config non-interactively (e.g. in CI)
-fuseraft settings set provider.modelId claude-sonnet-4-6
+fuseraft settings set provider.modelId claude-sonnet-5-5
 fuseraft settings set provider.type anthropic
 
 # Persist a default sampling temperature
@@ -3254,8 +3254,8 @@ fuseraft settings set sampling.temperature 0.7
 fuseraft settings set repl.noBanner true
 
 # Run memory extraction and subagent tool calls on a cheaper model
-fuseraft settings set memory.model gpt-4o-mini
-fuseraft settings set subagent.model gpt-4o-mini
+fuseraft settings set memory.model gpt-6-luna
+fuseraft settings set subagent.model gpt-6-luna
 
 # Give a slow local or reasoning model more room
 fuseraft settings set provider.requestTimeoutSeconds 3600

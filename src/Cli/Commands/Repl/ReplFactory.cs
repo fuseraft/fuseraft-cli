@@ -342,7 +342,7 @@ internal static class ReplFactory
 
             var fallbackDefault = !string.IsNullOrEmpty(currentCfg?.ModelId)
                 ? currentCfg.ModelId
-                : (currentModelId ?? "claude-sonnet-4-6");
+                : (currentModelId ?? "claude-sonnet-5-5");
             var modelIdInput = ReplInput.Ask("[dim]Model ID[/]", defaultValue: fallbackDefault);
             if (string.IsNullOrWhiteSpace(modelIdInput))
             {

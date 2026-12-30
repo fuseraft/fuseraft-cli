@@ -430,7 +430,7 @@ advanced:
     triggerTurnCount: 50
     keepRecentTurns: 10
     mode: hybrid
-    model: gpt-4o-mini
+    model: gpt-6-luna
 ```
 
 ### Enriching summaries

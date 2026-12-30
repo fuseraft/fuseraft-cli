@@ -187,8 +187,8 @@ Path arguments are resolved canonically; anything outside the tree returns `[DEN
 team: HardenedSoftwareTeam
 
 models:
-  strong: { modelId: gpt-4o }
-  fast:   { modelId: gpt-4o-mini }
+  strong: { modelId: gpt-6.2-sol }
+  fast:   { modelId: gpt-6-luna }
 
 artifacts:
   brief:

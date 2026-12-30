@@ -66,9 +66,9 @@ description: "Maps data flows, API/DB interactions, async event boundaries, and 
 
 models:
   heavy:
-    modelId: claude-opus-4-8
+    modelId: claude-opus-5-5
   scout:
-    modelId: claude-haiku-4-5-20251001
+    modelId: claude-haiku-5-5
 
 agents:
   Archaeologist:

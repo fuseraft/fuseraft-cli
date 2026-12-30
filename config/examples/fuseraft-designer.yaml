@@ -9,7 +9,7 @@ description: Designs a fuseraft team file for a use case, writes it to disk and 
 agents:
   Designer:
     role: Designs and validates fuseraft team files.
-    model: { modelId: claude-sonnet-4-6 }
+    model: { modelId: claude-sonnet-5-5 }
     tools: [FileSystem, Shell, Search, Subagent]
     instructions: |
       You design fuseraft team files: YAML that defines agents, the files they hand each

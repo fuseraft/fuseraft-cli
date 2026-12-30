@@ -10,7 +10,7 @@ The `model` field on any agent (or on `advanced.compaction` or `advanced.skillCu
 ### 1. Plain string — auto-detection
 
 ```yaml
-model: gpt-4o
+model: gpt-6.2-sol
 ```
 
 The provider, API endpoint, and API key environment variable are inferred from the model ID prefix. Nothing else needs to be configured.
@@ -217,7 +217,7 @@ export OPENAI_API_KEY=sk-...
 ```
 
 ```yaml
-model: gpt-4o
+model: gpt-6.2-sol
 ```
 
 ### anthropic — Claude via the native Messages API
@@ -231,7 +231,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 ```
 
 ```yaml
-model: claude-sonnet-4-6
+model: claude-sonnet-5-5
 ```
 
 To route a Claude model through a custom proxy instead of `api.anthropic.com`, set `endpoint` explicitly; anything other than the native default is passed to the SDK's URL formatter as-is (no `/v1` suffix — the SDK builds the full path itself).
@@ -246,7 +246,7 @@ export AZURE_OPENAI_API_KEY=...
 
 ```yaml
 model:
-  modelId: gpt-4o
+  modelId: gpt-6.2-sol
   provider: azure
   endpoint: https://my-resource.openai.azure.com/
   apiKeyEnvVar: AZURE_OPENAI_API_KEY
@@ -263,7 +263,7 @@ export GOOGLE_AI_API_KEY=...
 ```
 
 ```yaml
-model: gemini-2.0-flash
+model: gemini-helium
 ```
 
 ### mistral — Mistral AI
@@ -334,7 +334,7 @@ Each agent gets its own chat client and its own model. You can freely mix provid
 ```yaml
 models:
   planner-model:
-    modelId: gpt-4o
+    modelId: gpt-6.2-sol
   coder-model:
     modelId: claude-3-5-sonnet-20241022
   local-reviewer:
@@ -374,7 +374,7 @@ When multiple API keys are available for the same provider, fuseraft-cli automat
 
 ```yaml
 model:
-  modelId: gpt-4o
+  modelId: gpt-6.2-sol
   apiKeyEnvVar: OPENAI_API_KEY_1       # primary key (env var)
   apiKeyEnvVars:
     - OPENAI_API_KEY_2                 # rotated to on 429
@@ -382,7 +382,7 @@ model:
 
 # Or mix literal keys:
 model:
-  modelId: claude-sonnet-4-6
+  modelId: claude-sonnet-5-5
   apiKeyEnvVar: ANTHROPIC_API_KEY
   apiKeys:
     - sk-ant-...second-key...
@@ -393,7 +393,7 @@ Keys can also be sourced entirely from env vars:
 
 ```yaml
 model:
-  modelId: gpt-4o
+  modelId: gpt-6.2-sol
   apiKeyEnvVars:
     - OPENAI_KEY_TEAM_1
     - OPENAI_KEY_TEAM_2
@@ -405,7 +405,7 @@ model:
 ```yaml
 models:
   gpt4-pool:
-    modelId: gpt-4o
+    modelId: gpt-6.2-sol
     apiKeyEnvVar: OPENAI_API_KEY_1
     apiKeyEnvVars:
       - OPENAI_API_KEY_2
@@ -426,10 +426,10 @@ When a provider call fails with a classifiable error (rate limit, context exceed
 
 ```yaml
 model:
-  modelId: claude-opus-4-7
+  modelId: claude-opus-5-5
   falloverModels:
-    - gpt-4o           # tried if Anthropic returns 429 or 5xx
-    - gemini-2.0-flash # final fallback
+    - gpt-6.2-sol    # tried if Anthropic returns 429 or 5xx
+    - gemini-helium  # final fallback
 ```
 
 Each fallover entry supports the same shorthand as `modelId` (a plain string) and goes through the full model resolution pipeline — including its own key pool if you configure `apiKeys` or `apiKeyEnvVars` on the fallover model.
@@ -455,9 +455,9 @@ The default `falloverOn` value covers all four recoverable reasons. Override it 
 
 ```yaml
 model:
-  modelId: gpt-4o
+  modelId: gpt-6.2-sol
   falloverModels:
-    - gemini-2.0-flash
+    - gemini-helium
   falloverOn:
     - ContextExceeded   # only fallover when the prompt is too long
 ```
@@ -468,12 +468,12 @@ model:
 
 ```yaml
 model:
-  modelId: claude-opus-4-7
+  modelId: claude-opus-5-5
   apiKeyEnvVar: ANTHROPIC_KEY_1
   apiKeyEnvVars:
     - ANTHROPIC_KEY_2     # rotated to on 429
   falloverModels:
-    - gpt-4o              # tried after all Anthropic keys are rate-limited
+    - gpt-6.2-sol         # tried after all Anthropic keys are rate-limited
 ```
 
 ### Named alias with a fallover chain
@@ -481,10 +481,10 @@ model:
 ```yaml
 models:
   robust:
-    modelId: claude-opus-4-7
+    modelId: claude-opus-5-5
     falloverModels:
-      - gpt-4o
-      - gemini-2.0-flash
+      - gpt-6.2-sol
+      - gemini-helium
 
 agents:
   Developer:

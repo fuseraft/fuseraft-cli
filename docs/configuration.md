@@ -134,7 +134,7 @@ agents:
 | Field | Description |
 |-------|-------------|
 | `role` | One-line description of what the agent does. |
-| `model` | A [model alias](models.md) from `models`, or a full model map (`{ modelId: gpt-4o, maxTokens: 4096 }`). A map's `modelId` may also be an alias, with the other fields overriding it. Leave it out to use your default model. |
+| `model` | A [model alias](models.md) from `models`, or a full model map (`{ modelId: gpt-6.2-sol, maxTokens: 4096 }`). A map's `modelId` may also be an alias, with the other fields overriding it. Leave it out to use your default model. |
 | `tools` | Tool groups: built-in plugins (see [Plugins](plugins.md)) or `mcpServers` names. `Handoff` is added automatically for agents in a `steps` flow. |
 | `reads` | Artifacts this agent reads. Each is included in its context when the file exists. |
 | `writes` | Artifacts this agent writes. Their paths and shapes go into its prompt. |
@@ -249,7 +249,7 @@ With `Subagent` in `tools`, an agent gets `subagent_explore` (a multi-hop read-o
 Developer:
   tools: [FileSystem, Shell, Subagent]
   advanced:
-    subagentModel: claude-haiku-4-5-20251001
+    subagentModel: claude-haiku-5-5
     subagentMaxToolCalls: 25
     subagentPlugins: [FileSystem, Search, Git]
 ```

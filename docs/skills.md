@@ -293,7 +293,7 @@ Quickest way: `fuseraft settings set skillCuration.enabled true` (see [CLI Refer
 
 ```json
 {
-  "provider": { "modelId": "claude-sonnet-4-6" },
+  "provider": { "modelId": "claude-sonnet-5-5" },
   "skillCuration": {
     "enabled": true
   }

@@ -85,8 +85,8 @@ Provider URL  (http://localhost:11434): https://api.anthropic.com
 API Key       (leave blank for Ollama): ••••••••
 
 Model  (2 available from https://api.anthropic.com)
-> claude-sonnet-4-6
-  claude-opus-4-6
+> claude-sonnet-5-5
+  claude-opus-5-5
 
 >
 ```

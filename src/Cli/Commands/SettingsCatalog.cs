@@ -25,7 +25,7 @@ public static class SettingsCatalog
 {
     public static IReadOnlyList<SettingInfo> All { get; } =
     [
-        new("provider.modelId",      SettingKind.Text, "Model ID for chats, e.g. claude-sonnet-4-6.", c => Blank(c.ModelId)) { Clearable = false },
+        new("provider.modelId",      SettingKind.Text, "Model ID for chats, e.g. claude-sonnet-5-5.", c => Blank(c.ModelId)) { Clearable = false },
         new("provider.endpoint",     SettingKind.Text, "Provider base URL. Detected from the model ID when empty.", c => Blank(c.Endpoint)),
         new("provider.type",         SettingKind.Text, "Provider identifier, e.g. openai, anthropic or ollama. Detected when empty.", c => Blank(c.Provider)),
         new("provider.apiKeyEnvVar", SettingKind.Text, "Environment variable to read the API key from, instead of the keychain.", c => Blank(c.ApiKeyEnvVar)),

@@ -597,10 +597,10 @@ By default the subagent inherits the parent agent's model. Set `subagentModel` t
 ```yaml
 agents:
   Developer:
-    model: claude-opus-4-7
+    model: claude-opus-5-5
     tools: [FileSystem, Shell, Subagent]
     advanced:
-      subagentModel: claude-haiku-4-5-20251001   # exploration on a cheaper model
+      subagentModel: claude-haiku-5-5   # exploration on a cheaper model
 ```
 
 Any model alias or provider model ID accepted by the `models` config section can be used here.

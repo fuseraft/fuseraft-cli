@@ -12,7 +12,7 @@ agents:
   Architect:
     role: Senior architect who analyses requirements and writes a concrete implementation plan to disk.
     model:
-      modelId: grok-4.3
+      modelId: grok-4.7
       endpoint: https://api.x.ai/v1
       apiKeyEnvVar: XAI_API_KEY
       maxTokens: 8192
@@ -43,7 +43,7 @@ agents:
   Engineer:
     role: Full-stack engineer who executes the plan using tools — never describes changes without making them.
     model:
-      modelId: grok-4.3
+      modelId: grok-4.7
       endpoint: https://api.x.ai/v1
       apiKeyEnvVar: XAI_API_KEY
       maxTokens: 16384
@@ -80,7 +80,7 @@ agents:
   Operator:
     role: Site reliability engineer who executes the deployment and verifies success.
     model:
-      modelId: grok-4.3
+      modelId: grok-4.7
       endpoint: https://api.x.ai/v1
       apiKeyEnvVar: XAI_API_KEY
       maxTokens: 8192

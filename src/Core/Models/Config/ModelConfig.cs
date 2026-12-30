@@ -6,7 +6,7 @@ namespace fuseraft.Core.Models.Config;
 /// Configuration for the LLM backend used by an agent or strategy.
 ///
 /// <para>
-/// Can be specified as a plain string in JSON — <c>"Model": "gpt-4o"</c> — in which case
+/// Can be specified as a plain string in JSON — <c>"Model": "gpt-6.2-sol"</c> — in which case
 /// the provider, endpoint, and API-key environment variable are auto-detected from the
 /// model ID prefix.  Named aliases defined in <c>OrchestrationConfig.Models</c> are
 /// also resolved by name.  For full manual control use the object form.
@@ -27,7 +27,7 @@ namespace fuseraft.Core.Models.Config;
 public record ModelConfig
 {
     /// <summary>
-    /// The model identifier (e.g. "gpt-4o", "grok-4-1-fast-reasoning", "llama3.2").
+    /// The model identifier (e.g. "gpt-6.2-sol", "grok-4.7", "llama3.2").
     /// When this is the only field set, the other fields are auto-detected.
     /// </summary>
     public string ModelId { get; init; } = string.Empty;
@@ -142,8 +142,8 @@ public record ModelConfig
 
 /// <summary>
 /// Allows <see cref="ModelConfig"/> to be specified as a plain string in JSON/config
-/// (e.g. <c>"Model": "gpt-4o"</c>), which is desugared to
-/// <c>new ModelConfig { ModelId = "gpt-4o" }</c>.
+/// (e.g. <c>"Model": "gpt-6.2-sol"</c>), which is desugared to
+/// <c>new ModelConfig { ModelId = "gpt-6.2-sol" }</c>.
 /// The <see cref="fuseraft.Infrastructure.Chat.ChatClientFactory"/> then auto-detects the
 /// provider, endpoint, and API key environment variable from the model ID prefix.
 /// </summary>

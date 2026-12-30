@@ -69,7 +69,7 @@ All forks appear in `/sessions` and `fuseraft repl --resume` like any other save
 ```
 8> /switch a3f1c9de
 Switched to: a3f1c9de  (was b8fe12c0)
-Model: claude-sonnet-4-6
+Model: claude-sonnet-5-5
 5 turns · started 2026-05-25 14:32
 ```
 
@@ -517,7 +517,7 @@ advanced:
     keepRecentTurns: 10
     mode: hybrid
     model:
-      modelId: gpt-4o-mini
+      modelId: gpt-6-luna
 ```
 
 **Window mode example:**

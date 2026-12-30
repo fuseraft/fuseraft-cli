@@ -56,12 +56,12 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
 {
     private static readonly (string EnvVar, string Model)[] ProviderDefaults =
     [
-        ("OPENAI_API_KEY",    "gpt-4o"),
-        ("ANTHROPIC_API_KEY", "claude-sonnet-4-6"),
-        ("XAI_API_KEY",       "grok-4.3"),
-        ("GOOGLE_AI_API_KEY", "gemini-2.5-flash"),
-        ("MISTRAL_API_KEY",   "mistral-medium-latest"),
-        ("DEEPSEEK_API_KEY",  "deepseek-chat"),
+        ("OPENAI_API_KEY",    "gpt-6.2-sol"),
+        ("ANTHROPIC_API_KEY", "claude-sonnet-5-5"),
+        ("XAI_API_KEY",       "grok-4.7"),
+        ("GOOGLE_AI_API_KEY", "gemini-helium"),
+        ("MISTRAL_API_KEY",   "mistral-large"),
+        ("DEEPSEEK_API_KEY",  "deepseek-v4-pro"),
     ];
 
     private string? _error;
@@ -401,6 +401,6 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
         foreach (var (envVar, model) in ProviderDefaults)
             if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(envVar)))
                 return model;
-        return "gpt-4o";
+        return "gpt-6.2-sol";
     }
 }
