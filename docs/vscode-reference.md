@@ -15,7 +15,7 @@ The fuseraft icon in the activity bar opens four views.
 
 **Chats** lists your chats in this workspace, newest first: those started in one of its folders, from the panel or from `fuseraft repl` in a terminal.
 
-- **Click** one to resume it. Its last few turns are replayed.
+- **Click** one to go to its tab, or to resume it in a new tab if it isn't open. Its last few turns are replayed. Open chats are marked **open**.
 - **Names:** each chat is named from its first prompt and reply (`fuseraft settings set repl.autoTitle false` turns that off). Rename one with **F2**, the right-click menu, or `/title <name>` in the chat. An empty name goes back to the generated one.
 - **Right-click** for **Rename Chat**, **Export to Markdown…**, and **Delete Chat**. The export saves your messages and each reply with the tools it used, and leaves out the system prompt, tool output, and code the panel attached.
 - **The title bar** has **+** (New Chat) and refresh. Its **…** menu has **Update CLI** and **Configure fuseraft**.
@@ -36,8 +36,8 @@ Most are in the Command Palette under **fuseraft:**. The ones marked _menu_ act 
 
 | Command | What it does |
 |---------|--------------|
-| **Open Chat** | Show the open chat, or start one with the configured model |
-| **New Chat** | Start a fresh chat. The one it replaces stays resumable |
+| **Open Chat** | Show the chat that's waiting on you or the one you used last, or start one with the configured model |
+| **New Chat** | Open a new chat in a tab of its own, beside the open ones |
 | **Resume Chat** | Pick any saved chat, from any folder, and resume it |
 | **Rename Chat** _(menu)_ | Rename a chat: right-click it in **Chats**, or press **F2** |
 | **Delete Chat** _(menu)_ | Delete a saved chat |

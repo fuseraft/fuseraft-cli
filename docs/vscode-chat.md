@@ -11,6 +11,8 @@ The chat panel works like the CLI's full-screen [REPL](repl.md), with the editor
 
 Open a chat from the **fuseraft** status bar item, **+** in the **Chats** view, or **Ctrl+Shift+Alt+F** (**Cmd+Shift+Alt+F** on macOS).
 
+You can have several chats open at once, each in its own tab with its own conversation. **+** in a chat tab's title bar, or **New Chat**, opens another beside the ones you have. **Add to Chat**, **Fix with fuseraft** and the sidebar's commands go to the chat you used last. _Added in fuseraft for VS Code 0.27.0; before that, a new chat replaced the open one._
+
 A new chat offers up to three places to start, depending on what's open:
 
 - **Explain `<file>`** — the file you're in.
