@@ -148,7 +148,7 @@ A refused write to one of the [artifact writers'](plugins.md#artifact) files, su
 
 ### REPL support and the default secrets deny list
 
-`fileSystemPermissions.deny` is enforced in both `fuseraft run` orchestration and the REPL — the REPL loads it from `security.fileSystemPermissions` in `.fuseraft/config/orchestration.yaml`, if that file exists, no orchestration session needs to actually run for it to apply.
+`fileSystemPermissions.deny` is enforced in both `fuseraft run` orchestration and the REPL — the REPL loads it from `security.fileSystemPermissions` in `.fuseraft/config/team.yaml`, if that file exists, no orchestration session needs to actually run for it to apply.
 
 Both surfaces also always deny `.env` and `.env.*` — at **any depth** (`backend/.env` and `apps/web/.env.local`, not only in the sandbox root) — for every FileSystem tool (`read_file`, `write_file`, `patch_file`, `delete_file`, `copy_file`, `move_file`, `grep_file`, `get_file_summary`, …) and for the [Search plugin](plugins.md#search) (`search_content`, `search_symbol`, and `search_callers` skip those files, so searching for a secret's name can't surface its line) — even with no `security` config declared anywhere, and even for a subagent's own `FileSystem` tool set — "don't leak secrets into context" shouldn't require opting in. Any `deny` patterns from config are merged on top of this default, never replacing it. `run_skill_script` is intentionally exempt: a vetted, path-verified skill script may still `source .env` internally (see [Skills execution trust model](#skills-execution-trust-model)) — the point is stopping the *model* from reading the file's content directly, not stopping a trusted script from using it.
 

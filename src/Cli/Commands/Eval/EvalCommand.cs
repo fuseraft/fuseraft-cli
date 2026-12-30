@@ -176,7 +176,7 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
                 evalCase.Config
                 ?? settings.ConfigPath
                 ?? suite.Config
-                ?? ".fuseraft/config/orchestration.yaml");
+                ?? fuseraft.Cli.Team.DefaultTeamFile.Here());
 
             if (!File.Exists(configPath))
             {

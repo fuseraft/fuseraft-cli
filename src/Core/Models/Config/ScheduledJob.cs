@@ -31,7 +31,7 @@ public sealed class ScheduledJob
     /// <summary>
     /// Path to the orchestration config YAML. Relative paths are resolved from the
     /// working directory at the time of execution. Optional — defaults to
-    /// <c>config/orchestration.yaml</c> when absent.
+    /// the project's team file (<c>.fuseraft/config/team.yaml</c>) when absent.
     /// </summary>
     [YamlMember(Alias = "config")]
     public string? Config { get; set; }

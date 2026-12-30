@@ -116,7 +116,7 @@ For anything else — a webhook payload, a message off a queue, a file landing i
 Shelling out to `fuseraft run` per event is simple, but it pays the cost of rebuilding the whole agent team — including reconnecting every configured MCP server — on every single event. If events arrive frequently enough for that to matter, start `fuseraft serve` once and dispatch into it instead: it builds the orchestrator a single time and stays resident, so each event becomes a cheap `dispatch_task` MCP call (or a line written to its Unix socket) rather than a new process.
 
 ```bash
-fuseraft serve --config .fuseraft/config/orchestration.yaml &
+fuseraft serve --config .fuseraft/config/team.yaml &
 ```
 
 ```python

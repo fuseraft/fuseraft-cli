@@ -10,6 +10,8 @@ fuseraft run --config .fuseraft/config/team.yaml "Add pagination to the users AP
 fuseraft validate .fuseraft/config/team.yaml
 ```
 
+Without `--config`, commands use `.fuseraft/config/team.yaml`, which `fuseraft init` writes. A project set up before v1.62.0 has `.fuseraft/config/orchestration.yaml` instead; it is found the same way, and nothing needs renaming. *(team.yaml added in v1.62.0.)*
+
 The smallest useful team:
 
 ```yaml

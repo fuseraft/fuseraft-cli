@@ -142,7 +142,7 @@ YAML policy files extend or override the default governance rules. When a file e
 
 ```
 .fuseraft/config/
-  orchestration.yaml
+  team.yaml
   policies/
     default.yaml
 ```

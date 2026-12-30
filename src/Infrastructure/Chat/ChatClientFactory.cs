@@ -202,7 +202,7 @@ public sealed class ChatClientFactory(
                 throw new InvalidOperationException(
                     $"Cannot determine the LLM provider for model '{config.ModelId}'. " +
                     $"Specify 'Provider', 'Endpoint', and 'ApiKeyEnvVar' explicitly, " +
-                    $"or add the model to the 'Models' registry in orchestration.yaml.");
+                    $"or add the model to the 'Models' registry in the team file.");
 
             return config;
         }

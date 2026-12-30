@@ -15,8 +15,8 @@ namespace fuseraft.Cli.Commands;
 
 public sealed class ValidateConfigSettings : CommandSettings
 {
-    [CommandArgument(0, "<path>")]
-    [Description("Path to the config file to validate.")]
+    [CommandArgument(0, "[path]")]
+    [Description("Path to the team file to validate. Defaults to .fuseraft/config/team.yaml.")]
     public string Path { get; set; } = string.Empty;
 
     [CommandOption("--strict")]
@@ -57,6 +57,8 @@ public sealed class ValidateConfigCommand(PluginRegistry pluginRegistry) : Async
 
     public override async Task<int> ExecuteAsync(CommandContext context, ValidateConfigSettings settings, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrEmpty(settings.Path))
+            settings.Path = fuseraft.Cli.Team.DefaultTeamFile.Here();
         var issues = new List<(string Level, string Message)>();
         if (!settings.Json)
             return await ValidateAsync(settings, issues);

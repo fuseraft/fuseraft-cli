@@ -12,7 +12,7 @@ namespace fuseraft.Cli.Commands;
 public sealed class ServeSettings : CommandSettings
 {
     [CommandOption("-c|--config")]
-    [Description("Path to the team file. Defaults to .fuseraft/config/orchestration.yaml.")]
+    [Description("Path to the team file. Defaults to .fuseraft/config/team.yaml.")]
     public string? ConfigPath { get; set; }
 
     [CommandOption("--work-dir")]
@@ -99,7 +99,7 @@ public sealed class ServeCommand(ILoggerFactory loggerFactory, PluginRegistry pl
 {
     public override async Task<int> ExecuteAsync(CommandContext context, ServeSettings settings, CancellationToken cancellationToken)
     {
-        var configPath = Path.GetFullPath(settings.ConfigPath ?? ".fuseraft/config/orchestration.yaml");
+        var configPath = Path.GetFullPath(settings.ConfigPath ?? fuseraft.Cli.Team.DefaultTeamFile.Here());
         if (!File.Exists(configPath))
         {
             AnsiConsole.MarkupLine($"[red]✗ Config not found:[/] {Markup.Escape(configPath)}");

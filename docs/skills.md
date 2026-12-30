@@ -87,7 +87,7 @@ The fuseraft repository includes the following skills under [`skills/`](https://
 
 ### `craft-orchestration`
 
-Guides the agent through building a valid, runnable `orchestration.yaml` from scratch. Triggers when the user asks to create or scaffold a fuseraft config, set up a multi-agent pipeline, or convert a described workflow into a runnable config.
+Guides the agent through building a valid, runnable team file from scratch. Triggers when the user asks to create or scaffold a fuseraft config, set up a multi-agent pipeline, or convert a described workflow into a runnable config.
 
 The skill gathers requirements (agent roles, model, routing strategy, plugins, validators), picks the right skeleton, generates the YAML, validates it with `fuseraft validate`, and writes it to disk ready to run.
 

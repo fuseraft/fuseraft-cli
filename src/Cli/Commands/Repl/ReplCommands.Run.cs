@@ -155,7 +155,7 @@ internal static partial class ReplCommands
         var configDir = Path.Combine(cwd, ".fuseraft", "config");
 
         if (!Directory.Exists(configDir))
-            return Path.Combine(configDir, "orchestration.yaml");
+            return fuseraft.Cli.Team.DefaultTeamFile.In(cwd);
 
         var configs = Directory.GetFiles(configDir, "*.*", SearchOption.AllDirectories)
             .Where(f => f.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
@@ -165,7 +165,7 @@ internal static partial class ReplCommands
             .ToList();
 
         if (configs.Count == 0)
-            return Path.Combine(configDir, "orchestration.yaml");
+            return fuseraft.Cli.Team.DefaultTeamFile.In(cwd);
 
         if (configs.Count == 1)
             return configs[0];

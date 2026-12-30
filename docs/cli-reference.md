@@ -33,7 +33,7 @@ fuseraft run [task] [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-c, --config <path>` | `.fuseraft/config/orchestration.yaml` | Path to the orchestration config file. YAML (`.yaml` / `.yml`) and JSON (`.json`) are both accepted. |
+| `-c, --config <path>` | `.fuseraft/config/team.yaml` | Path to the orchestration config file. YAML (`.yaml` / `.yml`) and JSON (`.json`) are both accepted. |
 | `-f, --task-file <path>` | — | Read the task from a plain-text file instead of the command line. Useful for long or multi-line tasks. Ignored when resuming. |
 | `-r, --resume [sessionId]` | — | Resume an incomplete session. Omit the ID to choose from a list. |
 | `--hitl` | off | Human-in-the-loop mode. Pauses after every agent turn; you can inject a message, press Enter to continue, or type `q` to quit. |
@@ -542,7 +542,7 @@ Reasoning effort support and accepted values vary by provider and model — e.g.
 
 These three, along with `/max-tokens`, are runtime settings applied to every request's `ChatOptions` for the rest of the session (or until changed again). A session starts from the `sampling` defaults in `~/.fuseraft/settings.json`, if any are set (`fuseraft settings set sampling.temperature 0.7`, etc. — see [`fuseraft settings`](#fuseraft-settings)); these four commands only ever change the *current session's* values in memory and never write back to that file. Run with no argument to see the current value; `reset` clears it back to the provider's default (unset for `/seed`, since there's no "default" seed to restore). Some models reject `temperature` or `top_p` outright (e.g. reasoning models tuned to always sample at a fixed setting) — the provider's error surfaces immediately on the next turn if so.
 
-This is distinct from `fuseraft run`, where `temperature` is set per-model in `orchestration.yaml`'s `models` registry (see [`fuseraft run`](#fuseraft-run) above) — the REPL has no equivalent registry and does not read that file.
+This is distinct from `fuseraft run`, where `temperature` is set per-model in the team file's `models` registry (see [`fuseraft run`](#fuseraft-run) above) — the REPL has no equivalent registry and does not read that file.
 
 **Connecting an MCP server (`/mcp`)**
 
@@ -1430,7 +1430,7 @@ Output shows built-in plugins (C# methods decorated with `[Description]`) and MC
 Validate a config file without starting a session.
 
 ```
-fuseraft validate <path> [options]
+fuseraft validate [path] [options]   # path defaults to .fuseraft/config/team.yaml
 ```
 
 **Arguments**
@@ -1471,8 +1471,8 @@ fuseraft validate <path> [options]
 After all static checks, makes a 1-token chat request to each unique provider endpoint. Providers are deduplicated by `(endpoint, modelId, apiKey)` so a config with five agents on the same Claude model only hits Anthropic once. Covers every model slot: agent models and the compaction model.
 
 ```bash
-fuseraft validate .fuseraft/config/orchestration.yaml --check-connectivity
-fuseraft validate .fuseraft/config/orchestration.yaml -c
+fuseraft validate .fuseraft/config/team.yaml --check-connectivity
+fuseraft validate .fuseraft/config/team.yaml -c
 ```
 
 Sample output:
@@ -1553,7 +1553,7 @@ It reads the hook's JSON on stdin. A call the policy refuses (a path outside the
 
 ## `fuseraft config`
 
-Display or list *project* team files (`orchestration.yaml`/`.json`). For the machine-wide `~/.fuseraft/settings.json` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.
+Display or list *project* team files (`.fuseraft/config/team.yaml` and any others under `.fuseraft/config/`). For the machine-wide `~/.fuseraft/settings.json` (provider, sampling, REPL, telemetry, and skill-curation defaults), see [`fuseraft settings`](#fuseraft-settings) instead.
 
 ```
 fuseraft config [path] [options]
@@ -1563,7 +1563,7 @@ fuseraft config [path] [options]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `[path]` | `.fuseraft/config/orchestration.yaml` | Config file to display. |
+| `[path]` | `.fuseraft/config/team.yaml` | Config file to display. |
 
 **Options**
 
@@ -1600,7 +1600,7 @@ fuseraft init [output] [options]
 
 | Argument | Default | Description |
 |----------|---------|-------------|
-| `[output]` | `.fuseraft/config/orchestration.yaml` | Where to write the team file. The template's other files (such as `agents/*.md`) go next to it. |
+| `[output]` | `.fuseraft/config/team.yaml` | Where to write the team file. The template's other files (such as `agents/*.md`) go next to it. |
 
 **Options**
 
@@ -1679,9 +1679,9 @@ fuseraft init --template swe --model claude-sonnet-5-5 --no-interactive --force
 After generating, `init` prints the next steps:
 
 ```
-Review:   fuseraft config .fuseraft/config/orchestration.yaml
-Validate: fuseraft validate .fuseraft/config/orchestration.yaml
-Run:      fuseraft run --config .fuseraft/config/orchestration.yaml "Your task"
+Review:   fuseraft config .fuseraft/config/team.yaml
+Validate: fuseraft validate .fuseraft/config/team.yaml
+Run:      fuseraft run --config .fuseraft/config/team.yaml "Your task"
 ```
 
 `init` also writes `.fuseraft/.fuseraftignore` the first time it runs in a directory, marking which session files `fuseraft sessions --cleanup` may prune. An existing one is left alone.
@@ -2011,7 +2011,7 @@ fuseraft schedule add <name> --cron <expr> --task <description> [options]
 |------|---------|-------------|
 | `--cron <expr>` | — | **Required.** Standard 5-field cron expression (minute hour day month weekday). Example: `"0 2 * * *"` for 2 AM UTC daily. |
 | `-t, --task <text>` | — | **Required.** Task description passed to `fuseraft run` as the session goal. |
-| `-c, --config <path>` | `.fuseraft/config/orchestration.yaml` | Path to the orchestration config YAML used for this job. |
+| `-c, --config <path>` | `.fuseraft/config/team.yaml` | Path to the orchestration config YAML used for this job. |
 | `--work-dir <path>` | — | Working directory passed to `fuseraft run --work-dir`. |
 | `-o, --output <path>` | — | Output transcript path template. Supports `{name}`, `{date}` (`yyyy-MM-dd`), and `{time}` (`HHmm`) substitutions. `~` is expanded. Example: `~/.fuseraft/logs/{name}-{date}.txt`. |
 | `-d, --description <text>` | — | Human-readable description shown in `fuseraft schedule list`. |
@@ -2405,7 +2405,7 @@ fuseraft serve [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `-c, --config <path>` | `.fuseraft/config/orchestration.yaml` | Orchestration config the daemon runs for its whole lifetime. |
+| `-c, --config <path>` | `.fuseraft/config/team.yaml` | Orchestration config the daemon runs for its whole lifetime. |
 | `--work-dir <path>` | config's `security.fileSystemSandboxPath`, else current directory | Working directory for the daemon's whole lifetime. |
 | `--http-port <port>` | derived from the project path (like `--socket`) | Port for the MCP (streamable-HTTP) endpoint at `/mcp`. Fixed rather than OS-assigned because another agent needs a stable address to configure ahead of time, unlike a human who can read a printed URL — but per-project rather than one hardcoded number for every project, so two daemons for two different projects don't collide on the same default port. |
 | `--bind <address>` | `localhost` | Address the HTTP listener (MCP at `/mcp`, attach WebSocket at `/attach`) listens on: `localhost`, an interface IP, or `0.0.0.0` for every interface. Anything but loopback requires the `FUSERAFT_SERVE_TOKEN` environment variable. When it's set, every request to `/mcp` and `/attach` must send `Authorization: Bearer <token>`. |

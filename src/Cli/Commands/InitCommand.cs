@@ -11,7 +11,7 @@ namespace fuseraft.Cli.Commands;
 public sealed class InitSettings : CommandSettings
 {
     [CommandArgument(0, "[output]")]
-    [Description("Path to write the generated team file (default: .fuseraft/config/orchestration.yaml).")]
+    [Description("Path to write the generated team file (default: .fuseraft/config/team.yaml).")]
     public string? OutputPath { get; init => field = FuseraftPaths.ExpandTilde(value); }
 
     [CommandOption("-t|--template")]
@@ -279,7 +279,7 @@ public sealed class InitCommand : AsyncCommand<InitSettings>
 
     private static string ResolveOutputPath(InitSettings settings)
     {
-        var defaultPath = settings.OutputPath ?? ".fuseraft/config/orchestration.yaml";
+        var defaultPath = settings.OutputPath ?? fuseraft.Cli.Team.DefaultTeamFile.Here();
         if (settings.NoInteractive || settings.OutputPath is not null) return defaultPath;
 
         var path = AnsiConsole.Prompt(

@@ -609,7 +609,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
         var hookedApproval = new HookedApprovalService(approvalService);
         approvalService = hookedApproval;
         // Loaded once and reused below for both ShellPlugin and FileSystemPlugin so a single
-        // Security block in .fuseraft/config/orchestration.yaml governs both surfaces.
+        // Security block in the project's team file governs both surfaces.
         // DefaultSecurityPolicy is merged in unconditionally (not just when that file exists)
         // so "don't leak secrets into context" holds even for a project with no security
         // config at all — the same baseline PluginRegistry.Configure applies for orchestration.
@@ -1415,11 +1415,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
     // file therefore cannot silently drop the policy.
     private SecurityConfig? TryLoadDefaultSecurityConfig()
     {
-        var candidates = new[]
-        {
-            Path.Combine(Directory.GetCurrentDirectory(), ".fuseraft", "config", "orchestration.yaml"),
-            Path.Combine(Directory.GetCurrentDirectory(), ".fuseraft", "config", "orchestration.json"),
-        };
+        var candidates = new[] { fuseraft.Cli.Team.DefaultTeamFile.In(Directory.GetCurrentDirectory()) };
 
         foreach (var path in candidates)
         {
