@@ -350,6 +350,20 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 
 **Resume path** (`RunCommand`): `--resume <sessionId>` loads the checkpoint, validates `IsComplete == false`, rehydrates `priorHistory`, and calls `SetResumeStateName` with the checkpoint's `CurrentStateName` before the next `StreamAsync` call, so a `steps` flow resumes at the step it stopped on.
 
+**What a replay decides on.** A replayed turn reaches the model as text, and its tool calls and results are gone. Routing and gates read typed fields saved with the turn instead, through the side table that maps each replayed message to its `AgentMessage`. They never read the turn's prose or the one-line `ArgsSummary` of its calls:
+
+- `Handoff` (`HandoffRecord`): the route the handoff named, the directive its `goal`/`background`/`constraints` gave, and its `report`.
+- Each `ToolCallRecord`'s name, its `Succeeded` flag, and for a shell call its whole `Command`.
+
+A turn saved before `HandoffRecord` existed has only the summary, which names the route only when the model wrote `route_keyword` first, and within 60 characters. Such a turn is read from the summary, and only then.
+
+**Execution evidence.** The checkpoint is authoritative. The change log and the evidence graph are projections of it that gates read, and the execution state and intent log are context and diagnostics that no gate reads.
+
+- **Unit of work.** Evidence is recorded per unit of work: a turn of the main flow, or one branch of a parallel batch. A unit is named by session, turn, agent and, for a branch, `BranchKey` (the batch's id and the branch's number from 1). Log entries carry it as `TurnIndex`/`Batch`/`Branch`, graph nodes as `Turn`/`Batch`/`Branch`. A branch's calls are recorded under the batch's turn, kept across a resume.
+- **Recording.** A tool call is queued under the unit it ran in. `ChangeTracker.BeginBranch` marks a branch's own async flow, and files a tool changed without naming them are noted the same way. When a unit ends (its final reply), `FlushTurnAsync` or `FlushBranchAsync` writes that unit's calls, and only its calls, to the log and the graph. A branch that finishes can't write a branch still working.
+- **Durability.** A unit's evidence is durable once the checkpoint saves its message, which happens right after the flush, before anything reads the next decision. A run only checks a handoff after its turn is saved, so a gate in a live run reads only durable evidence.
+- **Recovery.** A stop between a flush and its save leaves evidence the checkpoint doesn't hold. `StreamAsync` with prior history first calls `ChangeTracker.ReconcileAsync` with the checkpoint's `DurableFrontier`: every turn before the highest saved `TurnIndex` + 1, except, in a batch the checkpoint stopped part way, the branches whose reply it never saved. It drops this session's log entries and graph nodes (and their edges) outside that frontier, before any gate runs. That work runs again, and its evidence is recorded once. Entries written before `Batch`/`Branch` existed are treated as main-flow turns.
+
 **Why we did not use the MAF framework's checkpointing layer:** The framework's `Checkpoint` type captures MAF workflow execution state — executor queue, edge state, outstanding external requests. Our `SessionCheckpoint` captures conversation semantics — agent messages, token usage, state-machine position. They solve different problems at different levels of abstraction. The framework layer applies only to `GraphOrchestrator` (which uses `InProcessExecution`); `AgentOrchestrator` is a manual loop with no MAF workflow graph. Replacing our layer with the framework's would lose agent identity, role, token usage, and state-machine state, while gaining sub-turn recovery that provides no practical benefit given our turns are already fine-grained checkpointed.
 
 ---
@@ -374,7 +388,7 @@ Every session is backed by a `SessionCheckpoint` persisted after each agent turn
 - all validator-relevant artifacts, or replace them with equivalent summaries grounded in the change log
 - turn-boundary markers (`[fuseraft: A → B]`) in the retained tail
 
-Compaction must never cause a previously valid route to become invalid, or a validator to pass or fail differently than it would against the original history. The routing-signal invariant is enforced by `TryPinLastRoutingSignal` (`CompactionCoordinator`), gated behind `CompactionConfig.PinLastRoutingSignal` (default `true`) — when enabled, the single most recent `HandoffPlugin` signal is re-injected at the head of the retained window if trimming would otherwise have dropped it. This covers the common case (one pending signal) but not a parallel/fan-out transition with multiple branches' signals still pending — only the last one is pinned.
+Compaction must never cause a previously valid route to become invalid, or a validator to pass or fail differently than it would against the original history. The routing-signal invariant is enforced by `TryPinLastRoutingSignal` (`CompactionCoordinator`), gated behind `CompactionConfig.PinLastRoutingSignal` (default `true`) — when enabled and the most recent `HandoffPlugin` handoff is still to be routed, the turns of the handing-off agent's visit up to it go back at the head of the retained window (after any summary) if trimming dropped them, so the route is found and its gates read the same reply, `report` and tool-call records. A replayed turn carries its saved record beside it (never in the provider-visible message): gates and routing read its full reply, its handoff's route, directive and `report`, and which of its tool calls succeeded. This covers the common case (one pending signal) but not a parallel/fan-out transition with multiple branches' signals still pending — only the last one is pinned.
 
 ---
 

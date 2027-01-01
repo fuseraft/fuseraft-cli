@@ -53,6 +53,27 @@ public sealed class StateMachineSelectionStrategyTests
         return (state, state.Transitions[0]);
     }
 
+    // A BLOCKED stands until a person answers it. A verifier's finding written after it is a correction, not an answer.
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("VERIFICATION FINDING [Verifier]: the key is in the vault.", true)]
+    [InlineData("Use the sandbox key.", false)]
+    public async Task Blocked_StopsTheRun_UntilAPersonAnswers(string? after, bool stops)
+    {
+        var strategy = NewStrategy();
+        List<ChatMessage> history =
+        [
+            new(ChatRole.User, "Ship it."),
+            new(ChatRole.Assistant, "BLOCKED\nThere is no API key.") { AuthorName = "Developer" },
+        ];
+        if (after is not null) history.Add(new(ChatRole.User, after));
+
+        var select = strategy.SelectAsync([Agent("Developer"), Agent("Tester")], history);
+
+        if (stops) await Assert.ThrowsAsync<AgentBlockedException>(() => select);
+        else Assert.Equal("Developer", (await select)?.Name);
+    }
+
     [Fact]
     public async Task ReinstructAction_EscalatesOnceThresholdReached_NotOnlyForAbort()
     {

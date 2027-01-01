@@ -8,44 +8,14 @@ using fuseraft.Core.Models;
 
 namespace fuseraft.Orchestration.Validation;
 
-/// <summary>
-/// Blocks a handoff route unless every machine-testable acceptance criterion in
-/// <c>brief.json</c> has evidence of passing in the current session's shell history.
-///
-/// <para>
-/// A criterion is machine-testable when it carries an <c>expected_output_contains</c> field.
-/// Plain-string criteria and object criteria without <c>expected_output_contains</c> are
-/// skipped — they remain subject to the Reviewer's judgement, not this validator.
-/// </para>
-///
-/// <para>
-/// <b>How to write testable criteria in brief.json:</b>
-/// </para>
-/// <code>
-/// "acceptance_criteria": [
-///   {
-///     "criterion": "Runtime: x = include 'lib/math'; x.sqrt(16) prints 4.0",
-///     "test_command": "printf 'x = include \"lib/math\"\\nprint(x.sqrt(16))' > /tmp/ac.kiwi && ./bin/kiwi /tmp/ac.kiwi && echo CRITERION_SQRT_PASS",
-///     "expected_output_contains": "CRITERION_SQRT_PASS"
-///   }
-/// ]
-/// </code>
-///
-/// <para>
-/// The validator scans <c>changes.json</c> for all successful <c>CommandsRun</c> entries
-/// across every turn of the current session. A criterion is satisfied when any such command
-/// produced output containing its <c>expected_output_contains</c> value.
-/// </para>
-///
-/// <para>
-/// Register this validator on the <c>developer → reviewer</c> edge (so the Developer cannot
-/// hand off without first verifying the criteria) and optionally on the
-/// <c>reviewer → approved</c> edge for defence in depth.
-/// </para>
-/// </summary>
+/// <summary>Blocks a handoff until each acceptance criterion with <c>expected_output_contains</c> is verified by the last saved run of its own <c>test_command</c> this session.</summary>
+// Attribution is the point: without a named command, any output holding the text counted, including a `cat` of the brief
+// that defines it. Criteria without expected_output_contains are left to the reviewer.
 public sealed class RequireAcceptanceCriteriaPassedValidator(
     string briefPath,
-    string? changeLogPath = null) : IRoutingValidator
+    string? changeLogPath = null,
+    IReadOnlyList<string>? artifactPaths = null,
+    string? workRoot = null) : IRoutingValidator
 {
     private static readonly JsonSerializerOptions JsonOpts =
         new() { PropertyNameCaseInsensitive = true };
@@ -79,83 +49,94 @@ public sealed class RequireAcceptanceCriteriaPassedValidator(
         if (testable.Count == 0)
             return RoutingValidationResult.Pass();
 
-        // 4. Collect all successful command outputs for this session from changes.json.
-        var sessionOutputs = changeLogPath is not null
-            ? await CollectSessionOutputsAsync(changeLogPath, cancellationToken)
-            : [];
+        // 4. This session's saved runs: a stop drops what it lost, and a parallel batch adds its saved branches.
+        var workFolder = workRoot ?? Directory.GetCurrentDirectory();
+        var log = changeLogPath is not null ? await LoadLogAsync(changeLogPath, cancellationToken) : new ChangeLog();
+        var evidence = new CommandEvidence(CommandEvidence.FromChangeLog(log), new EvidenceFreshness(EvidenceFreshness.FromChangeLog(log), workFolder));
+        VerificationScope ScopeOf(TestableCriterion c) =>
+            VerificationScope.For(c.DependsOn, artifactPaths ?? [.. new[] { briefPath, changeLogPath }.OfType<string>()], workFolder);
 
-        // 5. For each testable criterion, check whether any successful command produced
-        //    output containing the expected sentinel/substring.
-        var unsatisfied = new List<TestableCriterion>();
+        // 5. Each criterion is met only by its own test_command: the last run of exactly that command exited 0 with a
+        //    status that shows a failure, and printed the expected text. Output from anything else (a `cat` of the
+        //    brief, an `echo`, another criterion's test) can't be tied to it.
+        var unsatisfied = new List<(TestableCriterion Criterion, string Why)>();
         foreach (var criterion in testable)
-        {
-            bool satisfied = sessionOutputs.Any(output =>
-                output.Contains(criterion.ExpectedOutputContains,
-                    StringComparison.OrdinalIgnoreCase));
-
-            if (!satisfied)
-                unsatisfied.Add(criterion);
-        }
+            if (Problem(criterion, evidence, ScopeOf(criterion)) is { } why)
+                unsatisfied.Add((criterion, why));
 
         if (unsatisfied.Count == 0)
             return RoutingValidationResult.Pass();
 
-        // Build a helpful error message that shows what command to run for each failure.
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("Handoff blocked: the following acceptance criteria have not been verified by a passing shell command this session:");
+        sb.AppendLine($"Handoff blocked: {unsatisfied.Count} acceptance criteria have not been verified by their own test_command this session:");
         sb.AppendLine();
-
-        foreach (var c in unsatisfied)
+        foreach (var (c, why) in unsatisfied)
         {
-            sb.AppendLine($"  ✗ {c.CriterionText}");
+            sb.AppendLine($"  ✗ {c.CriterionText}: {why}");
             if (!string.IsNullOrWhiteSpace(c.TestCommand))
-            {
-                sb.AppendLine($"    Run: {c.TestCommand}");
-                sb.AppendLine($"    Expected in output: \"{c.ExpectedOutputContains}\"");
-            }
-            else
-            {
-                sb.AppendLine($"    Run a command whose output contains: \"{c.ExpectedOutputContains}\"");
-            }
-            sb.AppendLine();
+                sb.AppendLine($"    Run: {c.TestCommand}\n    Expected in its output: \"{c.ExpectedOutputContains}\"");
         }
-
-        sb.AppendLine("Run the indicated command(s), confirm the expected output appears, then retry the handoff.");
+        sb.AppendLine();
+        sb.AppendLine("A criterion with expected_output_contains is verified only by its test_command:");
+        sb.AppendLine("  1. Run each criterion's test_command exactly as written, on its own, with shell_run, in the foreground.");
+        sb.AppendLine("  2. It must exit 0 and print the expected text (case kept), after your last change to the files it depends on (its depends_on globs, or any file but the team's artifacts): its last run decides.");
+        sb.AppendLine("  3. Don't hide a failure: no `; echo`, no `|| true`, no pipe without `set -o pipefail`.");
+        sb.AppendLine("  4. A criterion with no test_command needs one in the brief: the command whose output shows it (to check a file's text, `grep -F -- 'text' path`). A criterion that no command can show is written without expected_output_contains, for the reviewer.");
+        sb.AppendLine("  5. Then hand off again.");
         return RoutingValidationResult.Fail(sb.ToString().TrimEnd());
     }
 
-    // Reads changes.json and returns a flat list of output strings from every
-    // successful shell command in the current session (all turns, all agents).
-    private static async Task<List<string>> CollectSessionOutputsAsync(
-        string logPath,
-        CancellationToken ct)
+    // Why the evidence doesn't verify the criterion, or null when it does.
+    private static string? Problem(TestableCriterion c, CommandEvidence evidence, VerificationScope scope)
     {
-        if (!File.Exists(logPath)) return [];
+        // An unreadable depends_on doesn't fall back to the rule for a criterion that lists none.
+        if (c.DependsOnProblem is { } unreadable)
+            return $"its depends_on {unreadable}: list the files it depends on as globs, with `*` and `**` only, such as [\"src/**\"]";
+        // A brief is written by an agent, so its depends_on reads only the work folder: not a probe of files elsewhere.
+        if (scope.DependsOn.FirstOrDefault(scope.IsOutsideRoot) is { } outside)
+            return $"its depends_on `{outside}` is outside the work folder ({scope.Root}); list files under it";
+        if (string.IsNullOrWhiteSpace(c.TestCommand))
+            return "names no test_command, so no run can be tied to it (any command that prints the text, even one that shows the brief, would do)";
+        var key = CommandIdentity.Key(c.TestCommand);
+        if (evidence.Last(key) is not { } last)
+            return evidence.Started.Contains(key) ? "its test_command only started in the background (shell_run_background), which records no exit status"
+                : evidence.Lines.Contains(key) ? "its test_command ran inside a longer script or command, whose lines have no exit status of their own"
+                : evidence.NearMiss(key) is { } near ? $"its test_command never ran this run; `{near}` did, and only the command itself counts (whole, case kept)"
+                : "its test_command never ran this run";
+        if (evidence.LastRunProblem(key) is { } failed)
+            return $"its test_command {failed}";
+        var output = last.Output ?? "";
+        if (output.Contains(c.ExpectedOutputContains, StringComparison.Ordinal))
+            return evidence.FreshnessProblem(key, scope) is { } stale
+                ? $"its test_command passed, but {stale}" +
+                  (scope.DependsOn.Count > 0 ? $" (the criterion depends on {string.Join(", ", scope.DependsOn.Select(g => $"`{g}`"))})" : "")
+                : null;
+        return output.Contains(c.ExpectedOutputContains, StringComparison.OrdinalIgnoreCase)
+            ? $"its test_command exited 0, but its output has \"{c.ExpectedOutputContains}\" only in another case"
+            : $"its test_command exited 0, but its output doesn't contain \"{c.ExpectedOutputContains}\" (the first and last {fuseraft.Orchestration.Tracking.OutputExcerpt.Half} characters are kept)";
+    }
 
-        ChangeLog log;
-        try
-        {
-            var json = await File.ReadAllTextAsync(logPath, ct);
-            log = JsonSerializer.Deserialize<ChangeLog>(json, JsonOpts) ?? new ChangeLog();
-        }
-        catch { return []; }
-
-        var sessionId = log.ActiveSessionId;
-        var entries = sessionId is not null
-            ? log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
-            : (IEnumerable<ChangeEntry>)log.Entries;
-
-        var outputs = new List<string>();
-        foreach (var entry in entries)
-            foreach (var cmd in entry.CommandsRun)
-                if (cmd.Succeeded && cmd.Output is not null)
-                    outputs.Add(cmd.Output);
-
-        return outputs;
+    private static async Task<ChangeLog> LoadLogAsync(string logPath, CancellationToken ct)
+    {
+        if (!File.Exists(logPath)) return new ChangeLog();
+        try { return JsonSerializer.Deserialize<ChangeLog>(await File.ReadAllTextAsync(logPath, ct), JsonOpts) ?? new ChangeLog(); }
+        catch { return new ChangeLog(); }
     }
 
     // Parses the acceptance_criteria node — supports plain string arrays and object arrays.
     // Returns only the criteria that have expected_output_contains set.
+    /// <summary>Every depends_on glob the brief's criteria list; none when it can't be read.</summary>
+    internal static IReadOnlyList<string> DeclaredDependsOn(string briefPath)
+    {
+        try
+        {
+            if (!File.Exists(briefPath)) return [];
+            var root = JsonNode.Parse(AgentJson.Repair(File.ReadAllText(briefPath)));
+            return [.. ParseTestableCriteria(root?["acceptance_criteria"]).SelectMany(c => c.DependsOn ?? [])];
+        }
+        catch { return []; }
+    }
+
     private static List<TestableCriterion> ParseTestableCriteria(JsonNode? node)
     {
         var result = new List<TestableCriterion>();
@@ -170,10 +151,23 @@ public sealed class RequireAcceptanceCriteriaPassedValidator(
                 var expectedOutput = obj["expected_output_contains"]?.GetValue<string>();
                 if (string.IsNullOrWhiteSpace(expectedOutput)) continue;
 
+                var dependsOn = obj["depends_on"] switch
+                {
+                    null => null,
+                    JsonValue v when v.TryGetValue<string>(out var glob) => [glob],
+                    JsonArray globs when globs.Count > 0 && globs.All(g => g is JsonValue gv && gv.TryGetValue<string>(out _)) =>
+                        globs.Select(g => g!.GetValue<string>()).ToList(),
+                    _ => (List<string>?)null,
+                };
+                var dependsOnProblem = obj["depends_on"] is not null && dependsOn is null
+                    ? "isn't a glob or a list of globs"
+                    : dependsOn?.Select(g => DependencySnapshot.Unsupported(g) is { } why ? $"`{g}` {why}" : null).FirstOrDefault(w => w is not null);
                 result.Add(new TestableCriterion(
                     CriterionText:        obj["criterion"]?.GetValue<string>()    ?? "(unnamed)",
                     TestCommand:          obj["test_command"]?.GetValue<string>(),
-                    ExpectedOutputContains: expectedOutput));
+                    ExpectedOutputContains: expectedOutput,
+                    DependsOn:            dependsOnProblem is null ? dependsOn : null,
+                    DependsOnProblem:     dependsOnProblem));
             }
             // Plain strings have no expected_output_contains — not machine-testable.
         }
@@ -184,5 +178,7 @@ public sealed class RequireAcceptanceCriteriaPassedValidator(
     private sealed record TestableCriterion(
         string  CriterionText,
         string? TestCommand,
-        string  ExpectedOutputContains);
+        string  ExpectedOutputContains,
+        IReadOnlyList<string>? DependsOn = null,
+        string? DependsOnProblem = null);
 }

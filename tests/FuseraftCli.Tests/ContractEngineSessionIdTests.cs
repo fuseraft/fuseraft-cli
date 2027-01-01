@@ -134,13 +134,37 @@ public sealed class ContractEngineSessionIdTests : IDisposable
                 }
             ]
         };
-        var engine = new ContractEngine([contract], sessionId: sessionId);
+        // The file exists on disk but this run never wrote it: the session-expanded brief was read, and the gate asks what
+        // the run wrote, not what exists.
+        var engine = new ContractEngine([contract], evidenceStore: new fuseraft.Orchestration.Tracking.EvidenceStore(Path.Combine(_dir, "evidence.json")),
+            sessionId: sessionId);
+        var (ok, error) = await engine.EvaluateAsync("C");
+        Assert.False(ok);
+        Assert.Contains("not written this run", error);
+        Assert.Contains(targetFile, error);
 
-        // The target file exists on disk — FilesWritten falls back to File.Exists
-        // when the change log is unavailable, so this should pass.
-        var (ok, _) = await engine.EvaluateAsync("C");
+        // With no evidence configured at all it's a setup error, not a pass on the file existing.
+        var (unrecorded, setupError) = await new ContractEngine([contract], new ValidationConfig { ChangeLogPath = null }, sessionId: sessionId)
+            .EvaluateAsync("C");
+        Assert.False(unrecorded);
+        Assert.Contains("records no evidence", setupError);
+    }
 
-        Assert.True(ok);
+    // A checklist naming a file that exists, with no evidence configured at all, is a setup error, not a pass on the file.
+    [Fact]
+    public async Task ChecklistComplete_WithNoEvidenceConfigured_IsASetupError()
+    {
+        var target = Path.Combine(_dir, "config.txt");
+        await File.WriteAllTextAsync(target, "mode=old");
+        var brief = Path.Combine(_dir, "brief.json");
+        await File.WriteAllTextAsync(brief, JsonSerializer.Serialize(new { execution_checklist = new[] { $"Update {target}" } }));
+        var contract = new ContractConfig { Name = "C", Requires =
+            [ new ContractPredicate { Type = "ChecklistComplete", Source = brief, Field = "execution_checklist" } ] };
+
+        var (ok, error) = await new ContractEngine([contract], new ValidationConfig { ChangeLogPath = null }).EvaluateAsync("C");
+
+        Assert.False(ok);
+        Assert.Contains("records no evidence", error);
     }
 
     // --- Whitespace session ID ---

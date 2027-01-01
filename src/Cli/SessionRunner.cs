@@ -140,6 +140,10 @@ public sealed class SessionRunner(
                 compactionNeeded = true;
             }
 
+            // Every restart builds a new state machine: point it at the step the checkpoint left off at.
+            if (!compactionNeeded)
+                Commands.RunCommand.ApplyResumeState(orchestrator, checkpoint);
+
             if (!compactionNeeded)
             try
             {
@@ -376,11 +380,13 @@ public sealed class SessionRunner(
         var redirect = await approvalService.PromptValidatorStuckAsync(
             stuck.AgentName, stuck.ValidatorName, stuck.ConsecutiveFailures, stuck.LastValidatorError);
 
+        // The stuck check has already cleared its count: a restart from here gives the agent a fresh one.
+        CaptureRoutingPosition(checkpoint);
+
         if (redirect == null)
         {
-            // Persist the current state machine position so --resume restores to the correct
-            // state (e.g. "Testing") rather than restarting from the initial state.
-            await TrySaveStateMachinePositionAsync(checkpoint);
+            try { await sessionStore.SaveAsync(checkpoint, CancellationToken.None); }
+            catch { /* best-effort: if this fails the checkpoint is stale but the session still ends cleanly */ }
 
             AnsiConsole.MarkupLine(
                 $"\n[yellow]Session [bold]{checkpoint.SessionId}[/] paused — resume with:[/] " +
@@ -573,24 +579,13 @@ public sealed class SessionRunner(
             ? $"\n[yellow]No agent turns ran. Fix the error above, then rerun the task with:[/] [dim]{Markup.Escape(resumeHint)}[/]"
             : $"\n[yellow]Session [bold]{sessionId}[/] saved — resume with:[/] [dim]{Markup.Escape(resumeHint)}[/]";
 
-    // Captures the state machine's current state name and failure counters into the
-    // checkpoint and persists it. Called before aborting so --resume can restore the
-    // correct workflow state instead of restarting from the initial state (Preflight).
-    private async Task TrySaveStateMachinePositionAsync(SessionCheckpoint checkpoint)
+    // Saved with every message, so a session that stops any way at all (cancelled, out of budget, a provider
+    // error, killed) resumes at its step: the one the last message's turn ran in, whose handoff is checked again.
+    private void CaptureRoutingPosition(SessionCheckpoint checkpoint)
     {
-        try
-        {
-            if (orchestrator is not AgentOrchestrator ao) return;
-            if (ao.CurrentSnapshotter is not Orchestration.Strategies.StateMachineSelectionStrategy smss) return;
-
-            var snap = await smss.SnapshotAsync(CancellationToken.None);
-            if (!string.IsNullOrWhiteSpace(snap.CurrentStateName))
-                checkpoint.CurrentStateName = snap.CurrentStateName;
-
-            checkpoint.StateMachineState = smss.TakeCheckpointState();
-            await sessionStore.SaveAsync(checkpoint, CancellationToken.None);
-        }
-        catch { /* best-effort: if this fails the checkpoint is stale but the session still ends cleanly */ }
+        if ((orchestrator as AgentOrchestrator)?.CurrentSnapshotter is not StateMachineSelectionStrategy machine) return;
+        checkpoint.CurrentStateName  = machine.CurrentState;
+        checkpoint.StateMachineState = machine.TakeCheckpointState();
     }
 
     // ── Session finalization ──────────────────────────────────────────────────
@@ -677,12 +672,13 @@ public sealed class SessionRunner(
             if (msg.AgentName != AgentNames.Orchestrator) RunRenderer.RenderTurn(msg, elapsed, showTools, routeSignals);
             try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
             try { onMessage?.Invoke(msg, elapsed); } catch { }
-            if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken))
+            if (await RecordMessageAsync(msg, messages, checkpoint))
             {
                 compactionNeeded = true;
                 lastWasEnter = false;
                 break;
             }
+            if (BatchUnfinished(msg)) continue;
 
             injection = await approvalService.PromptContinueAsync();
             if (injection == null)
@@ -845,7 +841,7 @@ public sealed class SessionRunner(
 
                 try { telemetry?.RecordTurn(msg, elapsed, modelIdByAgent.GetValueOrDefault(msg.AgentName)); } catch { }
                 try { onMessage?.Invoke(msg, elapsed); } catch { }
-                if (await RecordMessageAsync(msg, messages, checkpoint, cancellationToken, statusActive: statusUpdate is not null))
+                if (await RecordMessageAsync(msg, messages, checkpoint, statusActive: statusUpdate is not null))
                 {
                     compactionNeeded = true;
                     break;
@@ -877,7 +873,6 @@ public sealed class SessionRunner(
         AgentMessage msg,
         List<AgentMessage> messages,
         SessionCheckpoint checkpoint,
-        CancellationToken ct,
         bool statusActive = false)
     {
         messages.Add(msg);
@@ -889,12 +884,15 @@ public sealed class SessionRunner(
             if (adaptiveTrimTracker is not null)
                 await ContextTurnEnd.RecordAsync(adaptiveTrimTracker, eventEmitter, agent: msg.AgentName, turn: null);
         }
-        checkpoint.LastUpdatedAt = DateTime.UtcNow;
         if (postmortemWriter is not null)
             try { await postmortemWriter.RecordTurnAsync(msg); } catch { }
+
+        checkpoint.LastUpdatedAt = DateTime.UtcNow;
+        CaptureRoutingPosition(checkpoint);
         try
         {
-            await sessionStore.SaveAsync(checkpoint, ct);
+            // A finished turn is saved even while the run is being cancelled: its work is done.
+            await sessionStore.SaveAsync(checkpoint, CancellationToken.None);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception saveEx)
@@ -905,8 +903,23 @@ public sealed class SessionRunner(
         }
 
         var budgetResult = await _budgetManager.EvaluateAsync(msg, statusActive);
-        return await _coordinator.EvaluateCompactionTriggerAsync(checkpoint, msg, budgetResult, statusActive);
+        var compact = await _coordinator.EvaluateCompactionTriggerAsync(checkpoint, msg, budgetResult, statusActive);
+
+        // A batch is saved as it goes (its snapshot, then each finished branch), so a retry runs only what is left,
+        // but nothing stops it before its last reply, which brings its results into the shared history.
+        if (BatchUnfinished(msg))
+        {
+            _compactAfterBatch |= compact;
+            return false;
+        }
+        compact |= _compactAfterBatch;
+        _compactAfterBatch = false;
+        return compact;
     }
+
+    private bool _compactAfterBatch;
+
+    private static bool BatchUnfinished(AgentMessage msg) => msg.Batch is not null || msg.Parallel is { History: null };
 
     /// <summary>
     /// Creates a human-role <see cref="AgentMessage"/> for <paramref name="content"/>, appends it

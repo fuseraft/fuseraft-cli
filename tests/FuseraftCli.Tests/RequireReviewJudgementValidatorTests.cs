@@ -44,6 +44,23 @@ public sealed class RequireReviewJudgementValidatorTests : IDisposable
         return (call, result);
     }
 
+    // A background job's start isn't a verification that succeeded: it never reports how it ended. A script is.
+    [Theory]
+    [InlineData("shell_run_background", false)]
+    [InlineData("shell_run_script", true)]
+    public async Task OnlyAShellRunThatFinished_CountsAsVerification(string tool, bool passes)
+    {
+        var call = new ChatMessage(ChatRole.Assistant, new List<AIContent>
+            { new FunctionCallContent("bg", tool, new Dictionary<string, object?> { ["command"] = "dotnet test", ["script"] = "dotnet test" }) });
+        var result = new ChatMessage(ChatRole.Tool, new List<AIContent>
+            { new FunctionResultContent("bg", (object)"Background job started. Job ID: 1a2b3c4d") });
+        var msg = ReviewerMsg("""{"review":[{"criterion":"Feature works","verdict":"PASS","evidence":"ran the tests"}]}""" + "\n\nAPPROVED");
+
+        var outcome = await _validator.ValidateAsync([UserMsg(), call, result, msg]);
+
+        Assert.Equal(passes, outcome.IsValid);
+    }
+
     // Passing cases
 
     [Fact]

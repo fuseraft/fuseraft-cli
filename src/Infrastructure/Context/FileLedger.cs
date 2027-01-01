@@ -4,7 +4,17 @@ using System.Security.Cryptography;
 namespace fuseraft.Infrastructure.Context;
 
 /// <summary>One file that changed after the agent last saw it.</summary>
-public sealed record FileChange(string Path, bool Deleted);
+public sealed record FileChange(string Path, bool Deleted)
+{
+    /// <summary>True when <see cref="Before"/> and <see cref="After"/> were taken when the change was found: SHA-256, lower-case hex, or "absent"; null when too large to hash.</summary>
+    public bool Hashed { get; init; }
+    public string? Before { get; init; }
+    public string? After { get; init; }
+
+    /// <summary>Found before the tool call <see cref="CallId"/> named, rather than while it ran.</summary>
+    public bool Outside { get; init; }
+    public string? CallId { get; init; }
+}
 
 /// <summary>
 /// What the agent has seen of each file through the file tools, so a change it didn't make through them (a shell command,
@@ -31,7 +41,10 @@ public sealed class FileLedger
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
     private long _clock;
-    private readonly System.Collections.Concurrent.ConcurrentQueue<FileChange> _toolChanges = new();
+    private readonly List<(FileChange Change, object? Scope)> _toolChanges = [];
+
+    /// <summary>Names the unit of work a change is noted in, so <see cref="TakeToolChanges"/> gives each unit its own.</summary>
+    public Func<object?>? ToolChangeScope { get; set; }
 
     /// <summary>
     /// Keep what <see cref="NoteToolChanges"/> is given for <see cref="TakeToolChanges"/>: on for an orchestration, whose
@@ -49,15 +62,20 @@ public sealed class FileLedger
     public void NoteToolChanges(IEnumerable<FileChange> changes)
     {
         if (!CollectToolChanges) return;
-        foreach (var change in changes) _toolChanges.Enqueue(change);
+        var scope = ToolChangeScope?.Invoke();
+        lock (_toolChanges)
+            foreach (var change in changes) _toolChanges.Add((change, scope));
     }
 
-    /// <summary>Everything noted since the last call.</summary>
-    public IReadOnlyList<FileChange> TakeToolChanges()
+    /// <summary>Everything noted since the last call in the unit of work <paramref name="scope"/> names.</summary>
+    public IReadOnlyList<FileChange> TakeToolChanges(object? scope = null)
     {
-        var taken = new List<FileChange>();
-        while (_toolChanges.TryDequeue(out var change)) taken.Add(change);
-        return taken;
+        lock (_toolChanges)
+        {
+            var taken = _toolChanges.Where(c => Equals(c.Scope, scope)).Select(c => c.Change).ToList();
+            _toolChanges.RemoveAll(c => Equals(c.Scope, scope));
+            return taken;
+        }
     }
 
     /// <summary>The agent has just read or written <paramref name="path"/> through the file tools.</summary>
@@ -82,7 +100,7 @@ public sealed class FileLedger
     public void Clear()
     {
         lock (_lock) _entries.Clear();
-        _toolChanges.Clear();
+        lock (_toolChanges) _toolChanges.Clear();
     }
 
     /// <summary>
@@ -112,7 +130,7 @@ public sealed class FileLedger
             if (!info.Exists)
             {
                 lock (_lock) _entries.Remove(path);
-                changes.Add(new FileChange(path, Deleted: true));
+                changes.Add(new FileChange(path, Deleted: true) { Hashed = true, Before = entry.Hash?.ToLowerInvariant(), After = "absent" });
                 continue;
             }
             if (!Differs(entry, info))
@@ -128,7 +146,7 @@ public sealed class FileLedger
                 now.LastUse = entry.LastUse;
                 _entries[path] = now;
             }
-            changes.Add(new FileChange(path, Deleted: false));
+            changes.Add(new FileChange(path, Deleted: false) { Hashed = true, Before = entry.Hash?.ToLowerInvariant(), After = now.Hash?.ToLowerInvariant() });
         }
         return changes;
     }

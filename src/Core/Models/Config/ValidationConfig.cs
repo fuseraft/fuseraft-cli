@@ -26,4 +26,10 @@ public record ValidationConfig
     /// History-based gate checks fall back to it when the turn's history has no matching tool result.
     /// </summary>
     public string? ChangeLogPath { get; init; } = FuseraftPaths.LocalChanges;
+
+    /// <summary>Every artifact path the team declares: how agents hand work over, so a change to one never makes a passing run stale.</summary>
+    public IReadOnlyList<string> ArtifactPaths { get; init; } = [];
+
+    /// <summary>The folder relative paths and <c>dependsOn</c> globs are read against: the sandbox root when there is one, else the working directory.</summary>
+    public string? WorkRoot { get; init; }
 }

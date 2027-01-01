@@ -41,6 +41,103 @@ public sealed class ContextAssemblyPipelineIsolationTests
             assembled.Metrics.ContextStrategy);
     }
 
+    // The tests above run without a ContextAssembler, a branch production never takes. A reviewer assembled the way
+    // OrchestratorBuilder wires it must get the handoff and its own earlier verdict, and none of the generator's
+    // reasoning, text or tool traffic; reasoning blocks never reach it, its own included.
+    [Fact]
+    public async Task Fresh_reviewer_with_assembler_gets_handoff_and_own_verdict_but_no_generator_reasoning()
+    {
+        var history = new List<ChatMessage>
+        {
+            new(ChatRole.User, "Fix the parser."),
+            new(ChatRole.Assistant, [new TextReasoningContent("REVIEWER_REASONING"), new TextContent("REVIEWER_VERDICT: needs the edge case.")])
+                { AuthorName = "Reviewer" },
+            new(ChatRole.Assistant,
+            [
+                new TextReasoningContent("GENERATOR_REASONING: the edge case is hard, skip it."),
+                new TextContent("GENERATOR_TEXT"),
+                new FunctionCallContent("c1", "shell_run", new Dictionary<string, object?> { ["command"] = "echo GENERATOR_CMD" }),
+            ]) { AuthorName = "Coder" },
+            new(ChatRole.Tool, [new FunctionResultContent("c1", "GENERATOR_TOOL_RESULT")]) { AuthorName = "Coder" },
+            new(ChatRole.Assistant,
+            [
+                new FunctionCallContent("c2", "handoff", new Dictionary<string, object?>
+                {
+                    ["route_keyword"] = "Reviewer",
+                    ["goal"]          = "REVIEW_GOAL: check the edge case.",
+                }),
+            ]) { AuthorName = "Coder" },
+            new(ChatRole.Tool, [new FunctionResultContent("c2", "Handing off to Reviewer.")]) { AuthorName = "Coder" },
+        };
+
+        var pipeline = new ContextAssemblyPipeline(contextAssembler: new ContextAssembler());
+        var assembled = await pipeline.AssembleAsync(new AgentExecutionRequest
+        {
+            AgentName     = "Reviewer",
+            Task          = "Fix the parser.",
+            SharedHistory = history,
+            AgentConfig   = new AgentConfig
+            {
+                Name = "Reviewer", Isolation = AgentIsolation.Fresh, Instructions = "Review it.",
+                Context = [new ContextSource { Source = "own_history:4" }],
+            },
+        });
+
+        var wire = string.Join("\n", assembled.Messages.SelectMany(m => m.Contents).Select(c => c switch
+        {
+            TextContent t           => t.Text,
+            TextReasoningContent r  => r.Text,
+            FunctionCallContent f   => $"{f.Name} {string.Join(",", f.Arguments?.Values ?? [])}",
+            FunctionResultContent r => r.Result?.ToString(),
+            _                       => c.ToString(),
+        }));
+        Assert.Contains("REVIEW_GOAL", wire);
+        Assert.Contains("REVIEWER_VERDICT", wire);
+        foreach (var leak in new[] { "GENERATOR_", "REVIEWER_REASONING" })
+            Assert.DoesNotContain(leak, wire);
+        Assert.DoesNotContain(assembled.Messages, m => m.Role == ChatRole.Tool
+            || m.Contents.Any(c => c is TextReasoningContent or FunctionCallContent or FunctionResultContent));
+        Assert.All(assembled.Messages.Where(m => m.Role == ChatRole.Assistant), m => Assert.Equal("Reviewer", m.AuthorName));
+    }
+
+    // A correction that names an agent goes to that agent once, on its next turn, whichever agent's turn it follows;
+    // one that names no one goes to the agent whose turn it follows.
+    [Fact]
+    public async Task Fresh_agents_get_only_the_corrections_addressed_to_them_and_not_yet_acted_on()
+    {
+        static ChatMessage Turn(string agent, string text) => new(ChatRole.Assistant, text) { AuthorName = agent };
+        var history = new List<ChatMessage>
+        {
+            new(ChatRole.User, "Fix the parser."),
+            Turn("Coder", "patch v1"),
+            Turn("Reviewer", "revise"),
+            ContextWindowFilter.CorrectionFor("Coder", "CRITIQUE ESCALATION: STALE_FOR_CODER"),
+            Turn("Coder", "patch v2"),
+            Turn("Reviewer", "revise again"),
+            ContextWindowFilter.CorrectionFor("Coder", "CRITIQUE ESCALATION: FRESH_FOR_CODER"),
+            new(ChatRole.User, "Transition 'Reviewer' → 'end' blocked: UNADDRESSED_FOR_REVIEWER"),
+        };
+
+        async Task<string> ContextOf(string agent)
+        {
+            var assembled = await new ContextAssemblyPipeline(contextAssembler: new ContextAssembler()).AssembleAsync(new AgentExecutionRequest
+            {
+                AgentName = agent, Task = "Fix the parser.", SharedHistory = history,
+                AgentConfig = new AgentConfig { Name = agent, Isolation = AgentIsolation.Fresh },
+            });
+            return string.Join("\n", assembled.Messages.Select(m => m.Text));
+        }
+
+        var coder = await ContextOf("Coder");
+        Assert.Contains("FRESH_FOR_CODER", coder);
+        Assert.DoesNotContain("STALE_FOR_CODER", coder);
+        Assert.DoesNotContain("UNADDRESSED_FOR_REVIEWER", coder);
+
+        var reviewer = await ContextOf("Reviewer");
+        Assert.Contains("UNADDRESSED_FOR_REVIEWER", reviewer);
+        Assert.DoesNotContain("FOR_CODER", reviewer);
+    }
+
     [Fact]
     public async Task Fresh_agent_uses_directive_as_task_message_when_supplied()
     {

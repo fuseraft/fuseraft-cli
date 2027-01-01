@@ -120,6 +120,18 @@ Splitter:
 - An empty list runs no branches; the `join` agent still runs.
 - However many items it runs, a fan-out counts as one turn toward `limits.maxTurns`.
 
+### Stopping and resuming a batch
+
+A parallel or fan-out batch is saved as it runs, so a batch stopped part way (Ctrl-C, a provider error, a crash) resumes where it stopped:
+
+- Before any branch starts, the run saves what the batch runs with: its branches, each fan-out item, the merge and the handoff's goal. A resumed batch runs from that record. It isn't selected again, so it doesn't read the list again or ask for an approval twice.
+- Each branch's reply is saved as soon as the branch finishes. A resumed batch runs only the branches whose reply wasn't saved, and the `join` agent gets every result once, under its own branch or item.
+- Once every reply is saved, the branches are merged and the merged results are saved on their own. A batch stopped before that runs only the merge again. Once they're saved, the `join` agent gets them as they were, even from a `Ranked` or `SemanticDiff` merge whose agent would answer differently a second time. Nothing stops the run between the first branch and the saved merge, whether a compaction or a question for you.
+
+**What runs twice.** A branch whose reply was saved never runs again, and saved merged results are never merged again. A branch that was still working when the run stopped runs again from the start, so whatever it had already done (files written, commands run, commits) can happen a second time. fuseraft can't tell how far an interrupted branch got: its tool calls are recorded when its turn ends. What the interrupted try did doesn't count as evidence: the resumed run drops whatever was recorded for a branch whose reply wasn't saved, so a gate reads only what the re-run does, and each branch's calls are recorded under that branch and no other. Give branches work that is safe to repeat: write whole files rather than appending, and check what exists before creating it. A merge agent stopped before its merge was saved is asked again, and the `join` agent gets the second answer.
+
+**A stop before the batch starts.** No branch starts until the batch's record is saved. A run stopped between the handoff and that record (for instance, while waiting for an edge's approval) hasn't started the batch: the resumed run checks the handoff again, reads the fan-out list as it is then, and asks for the approval again. The branches still get the handoff's `goal`, `background` and `constraints`.
+
 ### When an agent gets stuck
 
 Gate failures are classified and escalate per kind (missing evidence, conflicting evidence, no progress) after a threshold, 3 by default and 2 for conflicting evidence. The run stops with a stuck error rather than looping forever. See [Gates → When an agent gets stuck](validators.md#when-an-agent-gets-stuck) and [Failure handling](configuration.md#failure-handling).

@@ -142,4 +142,20 @@ public sealed class FileLedgerTests : IDisposable
         Assert.Empty(_ledger.Sweep());
         Assert.False(_ledger.IsStale(path));
     }
+
+    // Changes a tool made are handed to the unit of work they were noted in, so a branch's go to that branch's flush.
+    [Fact]
+    public void TakeToolChanges_GivesEachUnitOfWorkItsOwn()
+    {
+        var scope = new AsyncLocal<string?>();
+        _ledger.CollectToolChanges = true;
+        _ledger.ToolChangeScope = () => scope.Value;
+        _ledger.NoteToolChanges([new FileChange("main.txt", false)]);
+        scope.Value = "branch-2";
+        _ledger.NoteToolChanges([new FileChange("b.txt", true)]);
+
+        Assert.Equal([new FileChange("b.txt", true)], _ledger.TakeToolChanges("branch-2"));
+        Assert.Equal([new FileChange("main.txt", false)], _ledger.TakeToolChanges());
+        Assert.Empty(_ledger.TakeToolChanges("branch-2"));
+    }
 }

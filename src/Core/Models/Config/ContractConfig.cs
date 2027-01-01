@@ -176,6 +176,9 @@ public record ContractPredicate
     /// </summary>
     public bool? HasAssertions { get; init; }
 
+    /// <summary>Globs naming the files a passing command depends on, for <c>CommandSucceeded</c> and <c>TestReport</c>: a change to any other file after it ran leaves it passing. Null: every file but the team's artifacts.</summary>
+    public List<string>? DependsOn { get; init; }
+
     /// <summary>JSON text of an artifact shape sketch; used when <see cref="Type"/> is <c>Shape</c>.</summary>
     public string? Shape { get; init; }
 

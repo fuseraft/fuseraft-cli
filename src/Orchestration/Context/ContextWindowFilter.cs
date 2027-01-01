@@ -470,6 +470,16 @@ public static class ContextWindowFilter
         "VERIFICATION FINDING",                      // verifier finding
     ];
 
+    private const string CorrectionForKey = "fuseraft.correction_for";
+
+    /// <summary>A correction for <paramref name="agent"/>, delivered to it whichever agent's turn it follows.</summary>
+    public static ChatMessage CorrectionFor(string agent, string text) =>
+        new(ChatRole.User, text) { AdditionalProperties = new() { [CorrectionForKey] = agent } };
+
+    /// <summary>The agent a correction was written for, or null when it goes to the agent whose turn it follows.</summary>
+    public static string? CorrectionAddressee(ChatMessage message) =>
+        message.AdditionalProperties?.TryGetValue(CorrectionForKey, out var agent) == true ? agent as string : null;
+
     /// <summary>
     /// Returns <c>true</c> when <paramref name="message"/> is a correction injected by the
     /// state machine or the orchestrator's verifier hook. Used to pin corrections so they survive

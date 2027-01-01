@@ -48,7 +48,7 @@ internal static class OrchestratorHelpers
         ILogger? logger = null,
         string agentName = AgentNames.Unknown)
     {
-        var calls   = new List<(string CallId, string Name, string? ArgsSummary, int ArgsCharCount)>();
+        var calls   = new List<(string CallId, string Name, string? ArgsSummary, int ArgsCharCount, string? Command)>();
         var results = new Dictionary<string, bool>(StringComparer.Ordinal);
 
         try
@@ -61,7 +61,10 @@ internal static class OrchestratorHelpers
                     {
                         var argsJson     = fc.Arguments is null ? "" : JsonSerializer.Serialize(fc.Arguments);
                         var argsCharCount = argsJson.Length;
-                        calls.Add((fc.CallId ?? fc.Name, fc.Name, ToolCallHelper.SummarizeArgs(fc.Arguments), argsCharCount));
+                        var command = fc.Name.Contains("shell_run", StringComparison.OrdinalIgnoreCase)
+                            ? Validation.HistoryHelpers.CommandOf(fc.Arguments)
+                            : null;
+                        calls.Add((fc.CallId ?? fc.Name, fc.Name, ToolCallHelper.SummarizeArgs(fc.Arguments), argsCharCount, command));
                     }
                     else if (content is FunctionResultContent fr)
                     {
@@ -102,7 +105,8 @@ internal static class OrchestratorHelpers
                 c.Name,
                 c.ArgsSummary,
                 results.TryGetValue(c.CallId, out var s) ? s : true,
-                c.ArgsCharCount))
+                c.ArgsCharCount,
+                c.Command))
             .ToList();
     }
 
@@ -137,6 +141,73 @@ internal static class OrchestratorHelpers
                 return report;
         return null;
     }
+
+    /// <summary>A turn's handoff, read from its calls as a live run reads them: null when the turn called no handoff.</summary>
+    internal static HandoffRecord? TurnHandoff(IList<ChatMessage> messages)
+    {
+        // In the latest message that calls handoff, selection takes the first call naming a route and the directive
+        // lookup the first call.
+        for (int i = messages.Count - 1; i >= 0; i--)
+        {
+            var calls = messages[i].Contents.OfType<FunctionCallContent>()
+                .Where(fc => string.Equals(fc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (calls.Count == 0) continue;
+            var route = calls.Select(fc => GetHandoffArg(fc.Arguments, HandoffPlugin.ArgumentName))
+                .FirstOrDefault(r => r is { Length: > 0 });
+            return new HandoffRecord(route, TryExtractDirective(calls[0]), TurnReport(messages));
+        }
+        return null;
+    }
+
+    /// <summary>The <c>report</c> of the last handoff call in a turn's messages that passed one.</summary>
+    internal static string? TurnReport(IList<ChatMessage> messages)
+    {
+        for (int i = messages.Count - 1; i >= 0; i--)
+            if (HandoffReport(messages[i]) is { } report)
+                return report;
+        return null;
+    }
+
+    // A replayed turn is only its text: its tool calls, handoff directive and report, and its full reply, stay in the
+    // saved turn, which is kept beside the message instead. Never in it, so no provider is sent them and the
+    // history's text stays what was replayed.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ChatMessage, AgentMessage> Replayed = new();
+
+    /// <summary>Records that <paramref name="msg"/> replays <paramref name="prior"/>: an agent's turn, or the routing signal compaction kept of one.</summary>
+    internal static void MarkReplayed(ChatMessage msg, AgentMessage prior)
+    {
+        if (prior.Role == MessageRole.Assistant || IsHandoff(prior))
+            Replayed.AddOrUpdate(msg, prior);
+    }
+
+    /// <summary>The saved turn <paramref name="msg"/> replays, or null for a message made in this run.</summary>
+    internal static AgentMessage? ReplayedTurn(ChatMessage msg) => Replayed.TryGetValue(msg, out var prior) ? prior : null;
+
+    /// <summary>The route of the handoff in the saved turn <paramref name="msg"/> replays.</summary>
+    internal static string? ReplayedRoute(ChatMessage msg) => ReplayedTurn(msg) is { } turn ? SavedRoute(turn) : null;
+
+    /// <summary>The tool calls of the saved turn <paramref name="msg"/> replays; none for a message made in this run.</summary>
+    internal static IReadOnlyList<ToolCallRecord> ReplayedToolCalls(ChatMessage msg) => ReplayedTurn(msg)?.ToolCalls ?? [];
+
+    /// <summary>The route a saved turn handed off on.</summary>
+    internal static string? SavedRoute(AgentMessage turn)
+    {
+        if (turn.Handoff is { } handoff) return handoff.Route;
+
+        // A turn saved before HandoffRecord: only the call's summary is left, which names the route when it came first.
+        var prefix = $"{HandoffPlugin.ArgumentName}=";
+        return turn.ToolCalls?.FirstOrDefault(tc =>
+                string.Equals(tc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase))?.ArgsSummary is { } s
+            && s.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && s[prefix.Length..].Trim() is { Length: > 0 } route
+            ? route
+            : null;
+    }
+
+    /// <summary>Whether a saved turn called <c>handoff</c>.</summary>
+    internal static bool IsHandoff(AgentMessage turn) =>
+        turn.Handoff is not null
+        || turn.ToolCalls?.Any(tc => string.Equals(tc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase)) == true;
 
     // Builds an AgentDirective from a handoff() FunctionCallContent's optional structured
     // arguments (goal/background/constraints). Returns null when the call omitted `goal` —
@@ -211,7 +282,7 @@ internal static class OrchestratorHelpers
     }
 
     // The join agent named by a "[fuseraft: A → parallel(B, C) → J]" marker, or null for any other text.
-    private static string? ParallelJoinOf(string? text)
+    internal static string? ParallelJoinOf(string? text)
     {
         if (text is null || !text.StartsWith("[fuseraft: ", StringComparison.Ordinal) || !text.EndsWith(']')) return null;
         var at = text.LastIndexOf(") → ", StringComparison.Ordinal);
@@ -225,6 +296,8 @@ internal static class OrchestratorHelpers
     {
         for (int i = history.Count - 1, scanned = 0; i >= 0 && scanned < lookback; i--)
         {
+            if (ReplayedTurn(history[i]) is { } replayed && IsHandoff(replayed))
+                return replayed.Handoff?.Directive;
             foreach (var item in history[i].Contents)
             {
                 if (item is FunctionCallContent fc &&

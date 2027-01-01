@@ -92,6 +92,14 @@ public sealed class ChangesPlugin(string logPath) : IHasArtifact
                 foreach (var f in e.FilesDeleted) sb.AppendLine($"    - {f}");
             }
 
+            // Files changed outside the agent's tools (between calls, or by a stopped try) are recorded without counting as written.
+            var outside = (e.FileStates ?? []).Select(f => f.Path).Except(e.FilesWritten).Except(e.FilesDeleted).Distinct().ToList();
+            if (outside.Count > 0)
+            {
+                sb.AppendLine("  Changed outside the agent's tools:");
+                foreach (var f in outside) sb.AppendLine($"    - {f}");
+            }
+
             if (e.CommandsRun.Count > 0)
             {
                 sb.AppendLine("  Commands run:");

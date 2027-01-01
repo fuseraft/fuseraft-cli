@@ -24,7 +24,11 @@ public sealed class AgentMiddlewareBuilderChangeReportingTests : IDisposable
 
     private ValueTask<object?> Invoke(AIFunction tool) =>
         AgentMiddlewareBuilder.ChangeReportingInvoker(null, _ledger)(
-            new FunctionInvocationContext { Function = tool, Arguments = new AIFunctionArguments() }, CancellationToken.None);
+            new FunctionInvocationContext { Function = tool, Arguments = new AIFunctionArguments(), CallContent = new FunctionCallContent("call-7", tool.Name) },
+            CancellationToken.None);
+
+    private static string Sha(string text) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
 
     [Fact]
     public async Task AChangeTheToolMade_IsReportedAsWhileItRan_AndNoted()
@@ -34,7 +38,9 @@ public sealed class AgentMiddlewareBuilderChangeReportingTests : IDisposable
         var result = Assert.IsType<string>(await Invoke(tool));
 
         Assert.Contains("while shell_run ran", result);
-        Assert.Equal(_file, Assert.Single(_ledger.TakeToolChanges()).Path);
+        // Noted with the call it happened in and the content before and after, for the change log's order.
+        var change = Assert.Single(_ledger.TakeToolChanges());
+        Assert.Equal((_file, "call-7", false, Sha("one\n"), Sha("one\ntwo\n")), (change.Path, change.CallId, change.Outside, change.Before, change.After));
     }
 
     [Fact]
@@ -48,7 +54,9 @@ public sealed class AgentMiddlewareBuilderChangeReportingTests : IDisposable
         Assert.StartsWith("listing", result);
         Assert.Contains("changed outside fuseraft", result);
         Assert.DoesNotContain("from the editor", result);
-        Assert.Empty(_ledger.TakeToolChanges());
+        // Noted too, as found before the call: it makes an earlier pass stale, but isn't the call's own.
+        var change = Assert.Single(_ledger.TakeToolChanges());
+        Assert.Equal((_file, "call-7", true), (change.Path, change.CallId, change.Outside));
     }
 
     [Fact]

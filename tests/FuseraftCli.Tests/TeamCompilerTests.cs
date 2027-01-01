@@ -425,6 +425,29 @@ public class TeamCompilerTests : IDisposable
         Assert.Contains("'Strict' isn't an option of testReport",
             Fails(DevTeam.Replace("- TestReport: testResults", "- TestReport: testResults\n            Strict: true")).Message);
 
+    // dependsOn names the files a passing command depends on: one glob or a list; the team's artifacts go to every gate.
+    [Fact]
+    public void DependsOn_CompilesOntoTheCommandGates_AndArtifactsAreKnown()
+    {
+        var cfg = Compile(DevTeam.Replace("- TestReport: testResults", "- TestReport: testResults\n            dependsOn: [\"src/**\", tests/**]"));
+        var report = cfg.Contracts!.SelectMany(c => c.Requires).Single(p => p.Type == "TestReport");
+        Assert.Equal(["src/**", "tests/**"], report.DependsOn);
+        Assert.Contains(cfg.Validation!.ArtifactPaths, p => p.EndsWith("brief.json", StringComparison.Ordinal));
+
+        var one = Compile(Minimal.Replace("- To: end", "- To: end\n        Requires:\n          - commandSucceeded: make test\n            dependsOn: src/**"));
+        Assert.Equal(["src/**"], one.Contracts!.Single().Requires.Single().DependsOn);
+        Assert.Null(Compile(Minimal.Replace("- To: end", "- To: end\n        Requires: [{ commandSucceeded: make test }]"))
+            .Contracts!.Single().Requires.Single().DependsOn);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("[src/**, 3]")]
+    [InlineData("{ a: b }")]
+    public void DependsOn_ThatIsNotGlobs_IsRejected(string value) =>
+        Assert.Contains("dependsOn is a glob or a list of globs",
+            Fails(Minimal.Replace("- To: end", $"- To: end\n        Requires:\n          - commandSucceeded: make test\n            dependsOn: {value}")).Message);
+
     [Fact]
     public void FieldReference_ToUndeclaredArtifact_IsRejected() =>
         Assert.Contains("doesn't name a declared artifact",

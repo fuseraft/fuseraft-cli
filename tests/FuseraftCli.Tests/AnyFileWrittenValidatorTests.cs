@@ -29,6 +29,42 @@ public sealed class AnyFileWrittenValidatorTests
         return (call, result);
     }
 
+    // A provider's client parses a call's arguments into JSON values: the fallback once matched only strings, so it
+    // never matched a real run's command.
+    [Fact]
+    public async Task ShellFallback_MatchesACommandParsedAsJson()
+    {
+        var args = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>("""{ "command": "go mod tidy" }""");
+        List<ChatMessage> history =
+        [
+            UserMsg(),
+            Boundary(),
+            new(ChatRole.Assistant, [new FunctionCallContent("c1", "shell_run", args)]),
+            new(ChatRole.Tool, [new FunctionResultContent("c1", (object)"ok")]),
+        ];
+
+        Assert.True((await _validatorWithFallback.ValidateAsync(history)).IsValid);
+    }
+
+    // A resumed run replays a saved turn as text; the gate reads the calls saved with it, as it read the live ones:
+    // a matching command counts only if it succeeded, and only in the agent's current visit.
+    [Theory]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    public async Task ShellFallback_ReadsAReplayedTurnsSavedCalls(bool succeeded, bool thisVisit, bool passes)
+    {
+        var replayed = new ChatMessage(ChatRole.Assistant, "Tidied.") { AuthorName = "Developer" };
+        fuseraft.Orchestration.OrchestratorHelpers.MarkReplayed(replayed, new fuseraft.Core.Models.Agents.AgentMessage
+        {
+            AgentName = "Developer", Content = "Tidied.", Role = "assistant", TurnIndex = 1,
+            ToolCalls = [new("shell_run", "command=go mod tidy", succeeded, 30, "go mod tidy")],
+        });
+        List<ChatMessage> history = thisVisit ? [UserMsg(), Boundary(), replayed] : [UserMsg(), replayed, Boundary()];
+
+        Assert.Equal(passes, (await _validatorWithFallback.ValidateAsync(history)).IsValid);
+    }
+
     // Failure cases
 
     [Fact]

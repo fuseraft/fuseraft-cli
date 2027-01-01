@@ -235,6 +235,8 @@ public static class OrchestratorBuilder
                         BriefPath      = OrchestratorConfigLoader.ResolveSandboxPath(v.BriefPath,      sandboxRoot),
                         TestReportPath = OrchestratorConfigLoader.ResolveSandboxPath(v.TestReportPath, sandboxRoot),
                         ChangeLogPath  = v.ChangeLogPath is not null ? OrchestratorConfigLoader.ResolveSandboxPath(v.ChangeLogPath, sandboxRoot) : null,
+                        ArtifactPaths  = [.. v.ArtifactPaths.Select(p => OrchestratorConfigLoader.ResolveSandboxPath(p, sandboxRoot))],
+                        WorkRoot       = sandboxRoot,
                     }
                 };
 
@@ -393,7 +395,11 @@ public static class OrchestratorBuilder
 
             await stateProjector.InitializeAsync();
 
-            changeTracker = new ChangeTracker(ctConfig.Path, eventEmitter, evidenceStore, intentLog, loggerFactory.CreateLogger<ChangeTracker>(), stateProjector, FileLedger.Shared);
+            changeTracker = new ChangeTracker(ctConfig.Path, eventEmitter, evidenceStore, intentLog, loggerFactory.CreateLogger<ChangeTracker>(), stateProjector, FileLedger.Shared)
+            {
+                WorkRoot = config.Security?.FileSystemSandboxPath is { } sandbox ? FuseraftPaths.ExpandPath(sandbox) : null,
+                DeclaredDependencies = session => fuseraft.Orchestration.Validation.VerificationScope.Declared(config.Contracts, config.Validation, session),
+            };
             pluginRegistry.Register("Changes",      () => new ChangesPlugin(ctConfig.Path));
             pluginRegistry.Register("Investigation", () => new InvestigationPlugin(investigationLogPath, sessionId ?? string.Empty, stateProjector));
         }

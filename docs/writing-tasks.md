@@ -75,18 +75,18 @@ These criteria are checkable by code inspection. A Reviewer can claim PASS on al
 "acceptance_criteria": [
   {
     "criterion": "x = include 'path' returns a module object so member access works",
-    "run": "kiwi test_include.ki",
+    "test_command": "kiwi test_include.ki",
     "expected_output_contains": "foofunc result: 42"
   },
   {
     "criterion": "build.sh succeeds",
-    "run": "./build.sh",
+    "test_command": "./build.sh",
     "expected_output_contains": "BUILD SUCCEEDED"
   }
 ]
 ```
 
-The `acceptanceCriteriaPassed` gate reads `expected_output_contains` from the brief and blocks the handoff if any sentinel was never found in a command's output this run. The Reviewer is forced to run the program, not just read the code.
+The `acceptanceCriteriaPassed` gate reads `expected_output_contains` from the brief and blocks the handoff unless the last run of that criterion's `test_command`, run exactly as written, exited 0 and printed it. Every criterion with `expected_output_contains` needs a `test_command`: output from any other command doesn't count. A run counts only while nothing it depends on has changed since it ran. `"depends_on": ["src/**"]` on a criterion names the files the criterion is about (*added in v1.64.0*): fuseraft hashes them itself, so a change by any command counts, and an unrelated edit doesn't send the agent back to re-run it. Its globs use `*` and `**`, stay under the work folder, and must match at least one file. See [A pass goes stale](validators.md#a-pass-goes-stale-when-the-files-change). The Reviewer is forced to run the program, not just read the code.
 
 See [Gates — `reviewJudgement`](validators.md#reviewjudgement) for the coverage check that enforces one review entry per criterion.
 
@@ -138,10 +138,10 @@ A Reviewer verifying this runs one command. If the output is wrong, there is no 
 
 ```json
 "acceptance_criteria": [
-  { "criterion": "Parsing: x = include 'p' produces IncludeNode in AST",     "run": "...", "expected_output_contains": "..." },
-  { "criterion": "Compilation: Include opcode appears in compiled bytecode",  "run": "...", "expected_output_contains": "..." },
-  { "criterion": "Runtime: x.foofunc() resolves on the returned module",      "run": "...", "expected_output_contains": "..." },
-  { "criterion": "Build: build.sh exits 0",                                   "run": "./build.sh", "expected_output_contains": "BUILD SUCCEEDED" }
+  { "criterion": "Parsing: x = include 'p' produces IncludeNode in AST",     "test_command": "...", "expected_output_contains": "..." },
+  { "criterion": "Compilation: Include opcode appears in compiled bytecode",  "test_command": "...", "expected_output_contains": "..." },
+  { "criterion": "Runtime: x.foofunc() resolves on the returned module",      "test_command": "...", "expected_output_contains": "..." },
+  { "criterion": "Build: build.sh exits 0",                                   "test_command": "./build.sh", "expected_output_contains": "BUILD SUCCEEDED" }
 ]
 ```
 
@@ -172,7 +172,7 @@ Before running a session, verify your task covers:
 - [ ] Goal is one sentence describing the runtime behavior, not the code change
 - [ ] `files_to_change` lists every file that needs to be written or patched
 - [ ] Each acceptance criterion names one verifiable behavior
-- [ ] At least one criterion has `expected_output_contains` (or you have a test suite that covers the behavior)
+- [ ] At least one criterion has `expected_output_contains` and the `test_command` that prints it (or you have a test suite that covers the behavior)
 - [ ] If you gave a code example, you also wrote what running it should produce
 - [ ] `filesWritten: brief.files_to_change` gates the Developer's handoff (not just `anyFileWritten`)
 - [ ] The team declares a `brief` artifact, so `reviewJudgement` enforces criterion coverage

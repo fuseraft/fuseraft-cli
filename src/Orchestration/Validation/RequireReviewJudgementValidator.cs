@@ -55,7 +55,13 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
             var msg = history[i];
             if (msg.Role != ChatRole.Assistant) continue;
 
-            var content = string.Join("\n\n", new[] { msg.Text, OrchestratorHelpers.HandoffReport(msg) }
+            // A replayed turn is read as it was saved: its whole reply, not the replay's shortened text or route name.
+            var replayed = OrchestratorHelpers.ReplayedTurn(msg);
+            var content = string.Join("\n\n", new[]
+                {
+                    replayed is null ? msg.Text : replayed.Content,
+                    replayed is null ? OrchestratorHelpers.HandoffReport(msg) : replayed.Handoff?.Report,
+                }
                 .Where(t => !string.IsNullOrWhiteSpace(t)));
             if (content.Length == 0) continue;
 
@@ -183,6 +189,10 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
         for (int i = start; i < history.Count; i++)
         {
             if (history[i].Role != ChatRole.Assistant) continue;
+            // A replayed turn's tool results are gone; its saved calls say which succeeded.
+            if (OrchestratorHelpers.ReplayedToolCalls(history[i]).Any(tc =>
+                    HistoryHelpers.IsFinishedShellRun(tc.Name) && tc.Succeeded))
+                return true;
             foreach (var item in history[i].Contents)
                 if (item is FunctionCallContent fcc && fcc.CallId is not null && fcc.Name is not null)
                     callIdToName.TryAdd(fcc.CallId, fcc.Name);
@@ -197,7 +207,7 @@ public sealed class RequireReviewJudgementValidator(string? briefPath = null) : 
                 if (item is not FunctionResultContent frc) continue;
                 var name = (frc.CallId is not null && callIdToName.TryGetValue(frc.CallId, out var n))
                     ? n : string.Empty;
-                if (!name.Contains("shell_run", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!HistoryHelpers.IsFinishedShellRun(name)) continue;
 
                 var result = frc.Result?.ToString() ?? string.Empty;
                 if (!result.StartsWith("[EXIT",      StringComparison.Ordinal) &&

@@ -47,6 +47,20 @@ public sealed class AnyFileWrittenValidator(
 
             // Corrections don't end the agent's visit; evidence from its earlier tries still counts.
 
+            // A replayed turn's tool results are gone; its saved calls carry the same facts.
+            foreach (var call in OrchestratorHelpers.ReplayedToolCalls(msg))
+            {
+                if (call.Name.Contains("write_file", StringComparison.OrdinalIgnoreCase) ||
+                    call.Name.Contains("patch_file", StringComparison.OrdinalIgnoreCase))
+                    hasWriteFile = true;
+                else if (call.Name.Contains("git_commit", StringComparison.OrdinalIgnoreCase) && call.Succeeded)
+                    hasGitCommit = true;
+                else if (shellFallbackPattern is not null && call.Succeeded
+                         && HistoryHelpers.IsFinishedShellRun(call.Name)
+                         && call.Command is { } cmd && HistoryHelpers.MatchesPattern(cmd, shellFallbackPattern))
+                    hasDepShell = true;
+            }
+
             if (msg.Role == ChatRole.Tool)
             {
                 foreach (var item in msg.Contents)
@@ -78,8 +92,7 @@ public sealed class AnyFileWrittenValidator(
 
                     // When a shell fallback pattern is configured, a successful shell_run
                     // whose command matches is accepted in lieu of write_file.
-                    if (shellFallbackPattern is not null &&
-                        funcName.Contains("shell_run", StringComparison.OrdinalIgnoreCase))
+                    if (shellFallbackPattern is not null && HistoryHelpers.IsFinishedShellRun(funcName))
                     {
                         var output = frc.Result?.ToString() ?? string.Empty;
                         if (!output.StartsWith("[EXIT",     StringComparison.Ordinal) &&
