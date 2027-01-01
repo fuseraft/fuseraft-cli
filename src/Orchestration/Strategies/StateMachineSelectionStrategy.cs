@@ -252,7 +252,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     var blockedTo = blockedFailure.Key[(_currentState.Length + 2)..];
 
                     if (_history is not null)
-                        _history.Add(new ChatMessage(ChatRole.User,
+                        _history.Add(ContextWindowFilter.CorrectionFor(state.Agent,
                             $"REPLAN BLOCKED — '{_currentState}' → '{blockedTo}' has {blockedFailure.Count} consecutive " +
                             $"contract failure(s). Fix the contract first; routing back to '{transition.To}' is not allowed " +
                             $"until the forward path is clear.\n\n" +
@@ -379,7 +379,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                             $"Produce a revision that explicitly addresses each objection above, " +
                             $"or say in your handoff why the task is not achievable as specified.";
 
-                        _history.Add(new ChatMessage(ChatRole.User, escalation));
+                        _history.Add(ContextWindowFilter.CorrectionFor(nextState.Agent ?? targetState, escalation));
 
                         if (_eventEmitter is not null)
                             _ = _eventEmitter.EmitAsync(EventTypes.BackEdgeEscalation,
@@ -445,11 +445,15 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
         // BLOCKED: agent declared an unrecoverable blocker — halt immediately, no correction loop.
         // Restrict to the current state's agent so that meta-agents (Verifier, PlannerCritic)
         // whose narrative output contains "BLOCKED" as prose do not abort the session.
-        var lastCurrentAgentText = history
-            .LastOrDefault(m => m.Role == ChatRole.Assistant
-                && string.Equals(m.AuthorName, state.Agent, StringComparison.OrdinalIgnoreCase))
-            ?.Text;
-        if (lastCurrentAgentText is not null && IsSignalOnOwnLine(lastCurrentAgentText, "BLOCKED"))
+        // A person's reply after the blocker answers it: the restart that follows must let the agent run again.
+        var lastCurrentAgentTurn = -1;
+        for (int i = history.Count - 1; i >= 0 && lastCurrentAgentTurn < 0; i--)
+            if (history[i].Role == ChatRole.Assistant
+                && string.Equals(history[i].AuthorName, state.Agent, StringComparison.OrdinalIgnoreCase))
+                lastCurrentAgentTurn = i;
+        var lastCurrentAgentText = lastCurrentAgentTurn < 0 ? null : history[lastCurrentAgentTurn].Text;
+        if (lastCurrentAgentText is not null && IsSignalOnOwnLine(lastCurrentAgentText, "BLOCKED")
+            && !history.Skip(lastCurrentAgentTurn + 1).Any(m => m.Role == ChatRole.User && !ContextWindowFilter.IsCorrectionMessage(m)))
             throw new AgentBlockedException(state.Agent, lastCurrentAgentText);
 
         // No signal matched — re-invoke the current state's agent with corrective nudge if needed.
@@ -520,11 +524,11 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
         _logger.LogDebug("[StateMachine] Transition '{From}' → '{To}' refused by the operator", _currentState, transition.To);
         if (_history is not null)
         {
-            _history.Add(new ChatMessage(ChatRole.User,
+            _history.Add(ContextWindowFilter.CorrectionFor(state.Agent,
                 $"The operator didn't approve the handoff to {target}.\n" +
                 $"1. Keep working on this step, or ask what to change if it isn't clear.\n" +
                 $"2. Call handoff again when the work is ready for another review."));
-            _history.Add(new ChatMessage(ChatRole.User, $"[fuseraft:blocked {_currentState}→{transition.To}]"));
+            _history.Add(ContextWindowFilter.CorrectionFor(state.Agent, $"[fuseraft:blocked {_currentState}→{transition.To}]"));
         }
         return false;
     }
@@ -744,7 +748,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
 
                 if (_history is not null)
                 {
-                    _history.Add(new ChatMessage(ChatRole.User,
+                    _history.Add(ContextWindowFilter.CorrectionFor(transition.RecoveryAgent,
                         $"RECOVERY ACTIVATED: '{transition.RecoveryAgent}' called — '{failingContract}' " +
                         $"failed {newCount}× on transition '{_currentState}' → '{transition.To}'.\n\n" +
                         $"  1. changes_read_latest — review what was attempted.\n" +
@@ -817,13 +821,13 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
             var correction = BuildTransitionCorrectionMessage(
                 failureType, typeConfig, newCount,
                 errorMessage, failingContract, _currentState, transition.To, _sessionId);
-            _history.Add(new ChatMessage(ChatRole.User, correction));
+            _history.Add(ContextWindowFilter.CorrectionFor(state.Agent, correction));
 
             // Blocking marker: prevents the signal that triggered this failed transition
             // from being re-evaluated on the next turn via the lookback window. The agent
             // must emit a fresh signal for another contract check. TransitionAlreadyFired
             // already checks for "[fuseraft:" prefix, so this marker is picked up naturally.
-            _history.Add(new ChatMessage(ChatRole.User,
+            _history.Add(ContextWindowFilter.CorrectionFor(state.Agent,
                 $"[fuseraft:blocked {_currentState}→{transition.To}]"));
         }
 
@@ -904,6 +908,9 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
         {
             var msg = history[i];
             if (msg.Role == ChatRole.Tool) continue;
+            // The verifier audits a turn before its handoff is checked; neither its turn nor a correction
+            // for another agent (one put back after a restart) answers whether this agent handed off.
+            if (IsVerifierTurnOrForAnotherAgent(msg, state.Agent)) continue;
             if (msg.Role == ChatRole.User) return;
             if (msg.Role != ChatRole.Assistant) continue;
 
@@ -951,10 +958,17 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                     $"then call handoff.";
             }
 
-            _history.Add(new ChatMessage(ChatRole.User, correction));
+            _history.Add(ContextWindowFilter.CorrectionFor(state.Agent, correction));
             return;
         }
     }
+
+    private bool IsVerifierTurnOrForAnotherAgent(ChatMessage msg, string agent) =>
+        (msg.Role == ChatRole.Assistant && _verifierAgentName is not null
+            && string.Equals(msg.AuthorName, _verifierAgentName, StringComparison.OrdinalIgnoreCase))
+        || (ContextWindowFilter.IsCorrectionMessage(msg)
+            && (msg.Text.StartsWith("VERIFICATION FINDING", StringComparison.Ordinal)
+                || ContextWindowFilter.CorrectionAddressee(msg) is { } to && !string.Equals(to, agent, StringComparison.OrdinalIgnoreCase)));
 
     private void InjectLoopWarningIfNeeded(IList<ChatMessage> history, string agentName)
     {
@@ -964,7 +978,7 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
 
         if (consecutive > 0 && consecutive % OrchestratorHelpers.ConsecutiveTurnWarningThreshold == 0)
         {
-            _history.Add(new ChatMessage(ChatRole.User,
+            _history.Add(ContextWindowFilter.CorrectionFor(agentName,
                 $"LOOP WARNING: {agentName} has been invoked {consecutive} consecutive turns " +
                 $"in state '{_currentState}' without completing the required task. " +
                 $"You appear to be stuck. Take these steps:\n" +
@@ -992,6 +1006,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
         {
             var msg = history[i];
             if (msg.Role == ChatRole.Tool) continue;
+            // A person may write a route in a user message to redirect; a correction is not a person.
+            if (ContextWindowFilter.IsCorrectionMessage(msg)) continue;
 
             string? toolSignal = null;
             if (msg.Role == ChatRole.Assistant)
@@ -1007,6 +1023,8 @@ public sealed class StateMachineSelectionStrategy : IAgentSelector, IParallelAge
                         break;
                     }
                 }
+                // A replayed turn's handoff call is gone, but its saved record names the route.
+                toolSignal ??= OrchestratorHelpers.ReplayedRoute(msg);
             }
 
             var content = toolSignal ?? msg.Text;

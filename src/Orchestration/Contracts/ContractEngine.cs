@@ -6,6 +6,7 @@ using fuseraft.Core;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Plugins;
+using fuseraft.Orchestration.Tracking;
 using fuseraft.Orchestration.Validation;
 
 namespace fuseraft.Orchestration.Contracts;
@@ -192,20 +193,22 @@ public sealed class ContractEngine
         if (expectedPaths.Count == 0)
             return (true, null); // nothing to check
 
-        // Load written files from the change log.
+        // A question about this run's work, answered by its evidence: a listed file that merely exists (from before the
+        // run, or from a try a stop lost) wasn't written by it.
+        if (!EvidenceConfigured) return (false, NoEvidenceError(contractName));
         var written = await LoadWrittenFilesAsync(ct);
 
         var missing = expectedPaths
-            .Where(req => !written.Any(w => PathHelpers.PathsMatch(w, req)) && !FileExistsInSandbox(req))
+            .Where(req => !written.Any(w => PathHelpers.PathsMatch(w, req)))
             .ToList();
 
         if (missing.Count == 0)
             return (true, null);
 
         return (false,
-            $"Contract '{contractName}' failed — files from '{source}'['{pred.Field}'] not written:\n" +
+            $"Contract '{contractName}' failed — files from '{source}'['{pred.Field}'] not written this run:\n" +
             string.Join("\n", missing.Select(f => $"  ✗ {f}")) +
-            "\n\nWrite them with write_file before handing off.");
+            NotWrittenSteps);
     }
 
     // ChecklistComplete
@@ -279,18 +282,25 @@ public sealed class ContractEngine
 
         var written = await LoadWrittenFilesAsync(ct);
 
+        if (!EvidenceConfigured) return (false, NoEvidenceError(contractName));
         var missing = filePaths
-            .Where(req => !written.Any(w => PathHelpers.PathsMatch(w, req)) && !FileExistsInSandbox(req))
+            .Where(req => !written.Any(w => PathHelpers.PathsMatch(w, req)))
             .ToList();
 
         if (missing.Count == 0)
             return (true, null);
 
         return (false,
-            $"Contract '{contractName}' failed — checklist file steps from '{source}'['{pred.Field}'] not written:\n" +
+            $"Contract '{contractName}' failed — checklist file steps from '{source}'['{pred.Field}'] not written this run:\n" +
             string.Join("\n", missing.Select(f => $"  ✗ {f}")) +
-            "\n\nWrite them with write_file before handing off.");
+            NotWrittenSteps);
     }
+
+    private const string NotWrittenSteps =
+        "\n\nA file that already exists counts only once this run writes it.\n" +
+        "  1. Write or patch each file listed with write_file or patch_file.\n" +
+        "  2. If one needs no change, take it out of the list in the brief.\n" +
+        "  3. Hand off again.";
 
     // CommandSucceeded
 
@@ -347,6 +357,7 @@ public sealed class ContractEngine
 
         // When PatternField was specified but resolved to nothing, fall back to the literal
         // Pattern if one was also provided — this lets configs provide both as a safety net.
+        var fromField = !string.IsNullOrWhiteSpace(pred.PatternField) && !string.IsNullOrWhiteSpace(pattern);
         if (string.IsNullOrWhiteSpace(pattern) && !string.IsNullOrWhiteSpace(pred.Pattern))
             pattern = pred.Pattern;
 
@@ -354,41 +365,46 @@ public sealed class ContractEngine
             return (false,
                 $"Contract '{contractName}' config error: CommandSucceeded requires 'Pattern' or 'PatternField' (pointing to a non-empty string field in the brief).");
 
-        var alternatives = pattern.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var commands     = await LoadSucceededCommandsAsync(ct);
+        // The commands that would satisfy it, each compared whole (CommandIdentity): the pattern itself and, in a literal
+        // pattern, each part between single `|`s. A command read from an artifact field is one command, pipes and all.
+        // A field holding \" (the Planner encoded its JSON twice) also stands for the command with plain quotes.
+        var wanted = new List<string> { CommandIdentity.Key(pattern) };
+        if (fromField && pattern.Contains("\\\""))
+            wanted.Add(CommandIdentity.Key(pattern.Replace("\\\"", "\"")));
+        var parts = fromField ? [] : AlternativeSeparator.Split(pattern).Select(CommandIdentity.Key).Where(k => k.Length > 0).ToList();
+        wanted.AddRange(parts);
+        wanted = wanted.Distinct(StringComparer.Ordinal).ToList();
+        var toRun = parts.Count > 1 ? string.Join(" or ", parts.Select(p => $"`{p}`")) : $"`{wanted[^1]}`";
 
-        // A pipe-separated pattern matches when ANY alternative is satisfied.
-        // An &&-chained alternative is satisfied when ALL its sub-commands appear
-        // as successful shell_run calls — each may be a separate invocation.
-        // Whitespace is normalized before comparison so multi-line or reformatted
-        // variants of the verify_command still match the compact form stored in brief.json.
-        // Sub-commands containing "..." are skipped — agents commonly abbreviate the
-        // verify_command in brief.json, and an abbreviated segment can never satisfy
-        // a literal .Contains() check against the full expanded command.
-        // Backslash-escaped quotes (e.g. \" from double JSON encoding by the Planner)
-        // are unescaped to literal quotes before matching because recorded shell commands
-        // always store literal unescaped quote characters.
-        bool found = alternatives.Any(alt =>
-        {
-            var subCmds = alt.Split("&&", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                             .Select(NormalizeWhitespace)
-                             .Select(s => s.Replace("\\\"", "\""))
-                             .Where(sub => !sub.Contains("..."))
-                             .ToList();
-            return subCmds.Count > 0 && subCmds.All(sub =>
-                commands.Any(cmd => NormalizeWhitespace(cmd).Contains(sub, StringComparison.OrdinalIgnoreCase)));
-        });
-
-        if (found)
-            return (true, null);
-
+        var evidence = await LoadCommandEvidenceAsync(ct);
         var resolvedFrom = pred.PatternField is not null
             ? $" (read from '{Expand(pred.PatternSource ?? _validationConfig?.BriefPath ?? FuseraftPaths.LocalBrief)}' field '{pred.PatternField}')"
             : string.Empty;
 
+        // A pass shows the files as they were when it ran: it counts only while nothing it depends on has changed since.
+        var scope = ScopeOf(pred);
+        var passing = wanted.Where(evidence.Passed.Contains).Select(w => (Command: w, Stale: evidence.FreshnessProblem(w, scope))).ToList();
+        if (passing.Any(p => p.Stale is null))
+            return (true, null);
+        if (passing.Count > 0)
+            return (false,
+                $"Contract '{contractName}' failed — `{passing[0].Command}`{resolvedFrom} passed, but {passing[0].Stale}" +
+                (scope.DependsOn.Count > 0 ? $" (it depends on {string.Join(", ", scope.DependsOn.Select(g => $"`{g}`"))})" : "") + ".\n\n" +
+                $"Run exactly {toRun} again, after your last change, as a command of its own, and confirm it exits 0 before handing off.");
+
+        var why = wanted.Select(w =>
+                evidence.NotEvidence.TryGetValue(w, out var verdict) ? $"`{w}` ran, but it {CommandEvidence.Why(verdict)}. Run it as a plain command so a failure shows in the exit code."
+                : evidence.LastRunProblem(w) is { } failed ? $"`{w}` {failed}; a command's last run decides."
+                : evidence.Started.Contains(w) ? $"`{w}` only started in the background (shell_run_background), which records no exit status. Run it in the foreground."
+                : evidence.Lines.Contains(w) ? $"`{w}` ran inside a longer script or command, whose lines have no exit status of their own. Run it on its own."
+                : w.Contains("...") ? $"`{w}` is abbreviated: no command that ran can be it. Write the command out in full where it's read from, and run that."
+                : evidence.NearMiss(w) is { } near ? $"`{near}` ran, but the check needs `{w}` itself: the same text, whitespace aside and case kept. Run it on its own."
+                : null)
+            .FirstOrDefault(m => m is not null) is { } hint ? "\n\n" + hint : "";
+
         return (false,
-            $"Contract '{contractName}' failed — no shell command matching '{pattern}'{resolvedFrom} in session log.\n\n" +
-            $"Run `{pattern}` with shell_run and confirm it exits 0 before handing off.");
+            $"Contract '{contractName}' failed — `{pattern}`{resolvedFrom} didn't run and exit 0 this run." + why + "\n\n" +
+            $"Run exactly {toRun} with shell_run, as a command of its own, and confirm it exits 0 before handing off.");
     }
 
     // FileExists
@@ -523,48 +539,103 @@ public sealed class ContractEngine
                     string.Join("\n", failures.Select(f => $"  ✗ {f.Criterion ?? "(unnamed)"}: {f.Status}")));
         }
 
-        if (pred.HasAssertions == true && _validationConfig?.ChangeLogPath is { } logPath)
+        if (pred.HasAssertions == true)
         {
-            // Any exit code counts: a negative test ("an unknown city exits 1") cites a command that
-            // ran and failed on purpose. Whether the criterion passed is the row's status, not this.
-            var ranCommands = (await LoadRunCommandsAsync(ct))
-                .Select(NormalizeWhitespace)
-                .ToList();
+            if (!EvidenceConfigured) return (false, NoEvidenceError(contractName));
 
-            if (ranCommands.Count > 0)
+            // Commands this session saved, as they ran: only what a stop didn't lose, and nothing from an earlier session.
+            // A cited command must be one of them, compared whole (CommandIdentity): a part would let `echo pytest` vouch
+            // for `pytest`.
+            var evidence = await LoadCommandEvidenceAsync(ct);
+            var scope = ScopeOf(pred);
+
+            var problems = new List<string>();
+            foreach (var r in report.Results)
             {
-                // Each result's claimed command must itself have actually run — i.e. it must be
-                // a substring of (or equal to) some command that ran. Only that direction
-                // counts: a real "pytest" run does NOT verify a fabricated, more specific claim
-                // like "pytest tests/test_foo.py::test_bar" just because "pytest" appears inside
-                // it — that's exactly the per-test fabrication pattern this check exists to catch.
-                // Verification is per-row, not "any one row in the whole report" — otherwise a
-                // single genuine command could vouch for an arbitrary number of fabricated ones.
-                var unverified = report.Results
-                    .Where(r => !string.IsNullOrWhiteSpace(r.Command) || !string.IsNullOrWhiteSpace(r.Evidence))
-                    .Where(r =>
-                    {
-                        var claims = new[] { r.Command, r.Evidence }
-                            .Where(c => !string.IsNullOrWhiteSpace(c))
-                            .Select(c => NormalizeWhitespace(c!));
-                        return !claims.Any(rc =>
-                            ranCommands.Any(sc => sc.Contains(rc, StringComparison.OrdinalIgnoreCase)));
-                    })
-                    .ToList();
-
-                if (unverified.Count > 0)
-                    return (false,
-                        $"Contract '{contractName}' failed — {unverified.Count} test report result(s) cite a command that never ran (possible fabrication):\n" +
-                        string.Join("\n", unverified.Select(r =>
-                            $"  ✗ {r.Criterion ?? "(unnamed)"}: \"{r.Command ?? r.Evidence}\"")) +
-                        "\nEvery result's command must be one you actually ran with shell_run. If one test " +
-                        "run verifies multiple criteria, cite that same exact command for each — do not " +
-                        "invent more specific per-test variants that were never actually run.");
+                var pass = string.Equals(r.Status, "PASS", StringComparison.OrdinalIgnoreCase);
+                var cited = string.IsNullOrWhiteSpace(r.Command) ? null : CommandIdentity.Key(r.Command);
+                var name = r.Criterion ?? "(unnamed)";
+                if (cited is null)
+                {
+                    if (pass) problems.Add($"  ✗ {name}: PASS names no command");
+                }
+                else if (pass && (r.ExpectedExitCode is not null || r.ExpectedOutput is not null))
+                {
+                    if ((ExpectedFailureProblem(r, cited, evidence) ?? Stale(cited)) is { } problem)
+                        problems.Add($"  ✗ {name}: \"{r.Command}\" {problem}");
+                }
+                else if (pass && !evidence.Passed.Contains(cited))
+                    problems.Add($"  ✗ {name}: \"{r.Command}\" " + (
+                        evidence.NotEvidence.TryGetValue(cited, out var verdict) ? CommandEvidence.Why(verdict)
+                        : evidence.LastRunProblem(cited) is { } failed ? $"{failed} (its last run decides; for a test that expects a failure, give expected_exit_code and expected_output)"
+                        : evidence.Started.Contains(cited) ? "only started in the background (shell_run_background), which records no exit status"
+                        : evidence.Lines.Contains(cited) ? "ran inside a longer script or command, whose lines have no exit status of their own"
+                        : evidence.NearMiss(cited) is { } near ? $"never ran this run; \"{near}\" did, and a result cites the command that ran, whole, with its case"
+                        : "never ran this run"));
+                else if (pass && Stale(cited) is { } stale)
+                    problems.Add($"  ✗ {name}: \"{r.Command}\" {stale}");
+                else if (!pass && !evidence.Ran.Contains(cited))
+                    problems.Add($"  ✗ {name}: \"{r.Command}\" never ran this run");
             }
+
+            string? Stale(string cited) => evidence.FreshnessProblem(cited, scope) is { } stale ? $"passed, but {stale}" : null;
+
+            if (problems.Count > 0)
+                return (false,
+                    $"Contract '{contractName}' failed — {problems.Count} test report result(s) aren't backed by a command this run ran:\n" +
+                    string.Join("\n", problems) +
+                    "\n\nA PASS needs the exact command, copied verbatim, that ran with shell_run in this run and exited 0.\n" +
+                    "  1. Run each command you cite, or cite the one you ran; one command can back several results.\n" +
+                    "  2. For a test that expects a failure, cite the command as it ran, without `!`, mark it PASS, and give `expected_exit_code` (1-125) and `expected_output` (text the expected failure prints); a run of it must match both.\n" +
+                    "  3. Don't hide a failure: no `|| true`, no pipe into `tail` or `grep` without `set -o pipefail`, no trailing `echo`; join commands with `&&` or start with `set -e`. Don't run tests through `eval` of a built string or under a trap that exits.\n" +
+                    "  4. Run tests in the foreground. Cite a script whole, as it ran, or run the command on its own.\n" +
+                    "  5. Mark a result whose command fails FAIL, not PASS. After changing a file, run its commands again: a pass from before the change doesn't count.\n" +
+                    "  6. Rewrite the report, then hand off again.");
         }
 
         return (true, null);
     }
+
+    // Why a PASS for a test that expects a failure isn't backed, or null when a run of the cited command failed the way
+    // the result says. An exit code alone can't tell the expected failure from a crash that exits the same way, and `!`
+    // can't tell it from a command that never started, so the run must match the code and print the expected text.
+    private static string? ExpectedFailureProblem(TestResultDoc r, string cited, CommandEvidence evidence)
+    {
+        if (r.ExpectedExitCode is not { } code)
+            return "expects a failure but gives no expected_exit_code";
+        if (string.IsNullOrWhiteSpace(r.ExpectedOutput))
+            return "expects a failure but gives no expected_output: the text the expected failure prints";
+        if (code == 0)
+            return "gives expected_exit_code 0, which isn't a failure: drop expected_exit_code and expected_output for a test that should pass";
+        if (code is 126 or 127)
+            return $"gives expected_exit_code {code}, which means the command couldn't start: that's never the failure a test expects";
+        if (code is < 0 or > 125)
+            return $"gives expected_exit_code {code}, which is a signal, a timeout or out of range, not a failure the program reports";
+
+        // Like a pass, the last run of the command decides.
+        if (evidence.Last(cited) is not { } last)
+            return evidence.Started.Contains(cited) ? "only started in the background (shell_run_background), which records no exit status"
+                : evidence.Lines.Contains(cited) ? "ran inside a longer script or command, whose lines have no exit status of their own"
+                : "never ran this run";
+        if (last.ExitCode == code && FailureOutput(last.Output).Contains(r.ExpectedOutput, StringComparison.Ordinal))
+            return ShellExitStatus.Classify(last.Command) is { Kind: not ShellVerdictKind.Safe } verdict
+                ? $"failed as expected, but its exit status isn't only the program's: {verdict.Reason}"
+                : null;
+        var lastOnly = evidence.Runs.Count(e => CommandIdentity.Key(e.Command) == cited) > 1 ? " on its last run" : "";
+        return last.ExitCode switch
+        {
+            0 => $"exited 0{lastOnly}: the failure it tests didn't happen",
+            { } c when c == code => $"exited {code}{lastOnly}, but its output doesn't contain \"{r.ExpectedOutput}\" (the first and last {OutputExcerpt.Half} characters are kept), so it may have failed for another reason",
+            { } c => $"exited {c}{lastOnly}, not {code}" + (c is 126 or 127 ? ": the command couldn't start" : c > 128 ? ": it was killed by a signal" : ""),
+            null => $"never finished with an exit code{lastOnly} (denied or timed out)",
+        };
+    }
+
+    // The output a failing run recorded, without the "[EXIT n]" line the shell tool puts first.
+    private static string FailureOutput(string? output) =>
+        output is null ? ""
+        : !output.StartsWith("[EXIT ", StringComparison.Ordinal) ? output
+        : output.IndexOf('\n') is var nl and > 0 ? output[(nl + 1)..] : "";
 
     // TestReport message helpers
 
@@ -713,23 +784,17 @@ public sealed class ContractEngine
             : await ProcessHelper.RunAsync(
                 "bash", ["-c", command], workingDirectory: _sandboxRoot, timeoutSeconds: 120, cancellationToken: ct);
 
-    // Path helpers
-
-    // Checks whether a relative path exists under the sandbox root (preferred) or the
-    // current working directory (fallback). Avoids false negatives when the CLI process
-    // runs from a directory that differs from the project sandbox root.
-    private bool FileExistsInSandbox(string path)
-    {
-        if (Path.IsPathRooted(path)) return File.Exists(path);
-        if (_sandboxRoot is not null)
-        {
-            var absolute = Path.Combine(_sandboxRoot, path);
-            if (File.Exists(absolute)) return true;
-        }
-        return File.Exists(path);
-    }
 
     // Evidence-source helpers (prefer graph, fall back to flat log)
+
+    // Whether the run has somewhere it records what it does. A team run always has the evidence graph; an empty record
+    // only means nothing has happened yet. With no record at all, a check of the run's own work has nothing to read.
+    private bool EvidenceConfigured => _evidenceStore is not null || _validationConfig?.ChangeLogPath is not null;
+
+    private static string NoEvidenceError(string contractName) =>
+        $"Contract '{contractName}' failed — this run records no evidence (no evidence graph or change log is configured), " +
+        "so it can't confirm what the run did. This is a fuseraft configuration error, not something to fix in the work: " +
+        "report it, and hand off on a route that doesn't need this check.";
 
     private async Task<HashSet<string>> LoadWrittenFilesAsync(CancellationToken ct)
     {
@@ -741,23 +806,6 @@ public sealed class ContractEngine
         }
 
         return await LoadWrittenFilesFromChangeLogAsync(ct);
-    }
-
-    private async Task<List<string>> LoadSucceededCommandsAsync(CancellationToken ct)
-    {
-        // Prefer evidence graph when available — it has typed CommandRun nodes with ExitCode.
-        if (_evidenceStore is not null)
-            return (await _evidenceStore.GetSucceededCommandsAsync(ct)).ToList();
-
-        return await LoadCommandsFromChangeLogAsync(succeededOnly: true, ct);
-    }
-
-    private async Task<List<string>> LoadRunCommandsAsync(CancellationToken ct)
-    {
-        if (_evidenceStore is not null)
-            return (await _evidenceStore.GetRunCommandsAsync(ct)).ToList();
-
-        return await LoadCommandsFromChangeLogAsync(succeededOnly: false, ct);
     }
 
     private async Task<HashSet<string>> LoadWrittenFilesFromChangeLogAsync(CancellationToken ct)
@@ -785,29 +833,44 @@ public sealed class ContractEngine
         catch { return []; }
     }
 
-    private async Task<List<string>> LoadCommandsFromChangeLogAsync(bool succeededOnly, CancellationToken ct)
+    // The graph when there is one, else the change log; either way only this session's saved turns and branches, with
+    // the file changes recorded alongside them, so a run's freshness is read from the same place as the run.
+    private async Task<CommandEvidence> LoadCommandEvidenceAsync(CancellationToken ct)
     {
-        var logPath = _validationConfig?.ChangeLogPath;
-        if (logPath is null || !File.Exists(logPath))
-            return [];
+        var root = WorkRoot;
+        if (_evidenceStore is not null)
+        {
+            var nodes = await _evidenceStore.QueryNodes(n =>
+                n.NodeType is "CommandRun" or "CommandStarted" ? !string.IsNullOrWhiteSpace(n.Command)
+                : n.NodeType is "FileWrite" or "FileDelete" or ChangeTracker.StoppedTryChange or ChangeTracker.ChangedOutsideNode && n.Seq is not null, ct);
+            return new(
+                nodes.Where(n => n.NodeType is "CommandRun" or "CommandStarted").Select(n => n.NodeType == "CommandStarted"
+                    ? new CommandExecution(n.Command!, null, null, Started: true, n.Seq)
+                    : new CommandExecution(n.Command!, n.ExitCode, n.Output, Started: false, n.Seq, n.Inputs)),
+                new EvidenceFreshness(nodes.Where(n => n.Path is not null && n.NodeType is not ("CommandRun" or "CommandStarted"))
+                    .Select(n => new FileChangeEvent(n.Path!, n.Seq!.Value, n.PriorHash,
+                        n.NodeType == "FileDelete" ? FileStateRecord.Absent : n.ContentHash)), root));
+        }
 
+        var logPath = _validationConfig?.ChangeLogPath;
+        if (logPath is null || !File.Exists(logPath)) return new([]);
         try
         {
-            var raw = await File.ReadAllTextAsync(logPath, ct);
-            var log = JsonSerializer.Deserialize<ChangeLogDoc>(raw, JsonOpts) ?? new ChangeLogDoc();
-            var sessionId = log.ActiveSessionId;
-            var entries = sessionId is not null
-                ? log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
-                : (IEnumerable<ChangeEntryDoc>)log.Entries;
-
-            return entries
-                .SelectMany(e => e.CommandsRun)
-                .Where(c => (c.Succeeded || !succeededOnly) && !string.IsNullOrWhiteSpace(c.Command))
-                .Select(c => c.Command!)
-                .ToList();
+            var log = JsonSerializer.Deserialize<ChangeLog>(await File.ReadAllTextAsync(logPath, ct), JsonOpts) ?? new ChangeLog();
+            return new(CommandEvidence.FromChangeLog(log), new EvidenceFreshness(EvidenceFreshness.FromChangeLog(log), root));
         }
-        catch { return []; }
+        catch { return new([]); }
     }
+
+    private string WorkRoot => _validationConfig?.WorkRoot ?? Directory.GetCurrentDirectory();
+
+    // What a passing command depends on: its dependsOn globs, or every file but the team's artifacts and fuseraft's own.
+    private VerificationScope ScopeOf(ContractPredicate pred) =>
+        VerificationScope.For(pred.DependsOn?.Select(Expand), VerificationScope.ExcludedFiles(_validationConfig, Expand), WorkRoot);
+
+
+    // A `|` on its own (not half of `||`) separates a literal pattern's alternatives.
+    private static readonly System.Text.RegularExpressions.Regex AlternativeSeparator = new(@"(?<!\|)\|(?!\|)");
 
     // Local DTOs (avoid coupling to the full ChangeLog model)
 
@@ -833,6 +896,9 @@ public sealed class ContractEngine
 
         [JsonPropertyName("commandsRun")]
         public List<CommandDoc> CommandsRun { get; init; } = [];
+
+        [JsonPropertyName("commandsStarted")]
+        public List<string>? CommandsStarted { get; init; }
     }
 
     private sealed record CommandDoc
@@ -842,6 +908,10 @@ public sealed class ContractEngine
 
         [JsonPropertyName("succeeded")]
         public bool Succeeded { get; init; }
+
+        public int? ExitCode { get; init; }
+
+        public string? Output { get; init; }
     }
 
     private sealed record TestReportDoc
@@ -863,12 +933,14 @@ public sealed class ContractEngine
 
         [JsonPropertyName("evidence")]
         public string? Evidence { get; init; }
-    }
 
-    // Collapses any whitespace sequence (tabs, newlines, multiple spaces) to a single space
-    // so that multi-line or reformatted commands match their compact brief.json equivalents.
-    private static string NormalizeWhitespace(string s) =>
-        string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        [JsonPropertyName("expected_exit_code")]
+        [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+        public int? ExpectedExitCode { get; init; }
+
+        [JsonPropertyName("expected_output")]
+        public string? ExpectedOutput { get; init; }
+    }
 
     // Detects double-serialized JSON — where an agent wrote a JSON object as a JSON string
     // (i.e., the file content is "\"{ ... }\"" instead of "{ ... }"). Unwraps the string

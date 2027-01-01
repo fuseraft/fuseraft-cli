@@ -405,6 +405,7 @@ public sealed class ContextAssembler
 
             var entries = log.Entries
                 .Where(e => string.IsNullOrEmpty(_sessionId) || e.SessionId == _sessionId || e.SessionId is null)
+                .Where(e => e.Agent != fuseraft.Orchestration.Tracking.ChangeTracker.StoppedTryAgent)
                 .TakeLast(count)
                 .ToList();
             if (entries.Count == 0) entries = log.Entries.TakeLast(count).ToList();
@@ -516,41 +517,37 @@ public sealed class ContextAssembler
 
     // Returns all correction messages in shared history that appear after the last
     // assistant turn by agentName AND are addressed to agentName specifically — i.e. the
-    // nearest preceding assistant turn belongs to agentName. Corrections are injected
-    // immediately after the turn that triggered them (a blocked handoff, a validation
-    // failure) with no explicit "addressed to" field, so once other agents have taken turns
+    // nearest preceding assistant turn belongs to agentName, or the correction names agentName
+    // (ContextWindowFilter.CorrectionFor: an escalation, a recovery call-in, a verifier finding,
+    // each injected after another agent's turn). Most corrections follow the turn that triggered
+    // them (a blocked handoff, a validation failure) and name no one, so once other agents have taken turns
     // since agentName last spoke (e.g. a graph loop revisits agentName later), a correction
     // meant for one of those other agents must not be attributed to agentName here.
     private static IReadOnlyList<ChatMessage> ExtractPendingCorrections(
         string agentName,
-        IList<ChatMessage> history)
-    {
-        int lastOwnIdx = -1;
-        for (int i = history.Count - 1; i >= 0; i--)
-        {
-            if (history[i].Role == ChatRole.Assistant &&
-                string.Equals(history[i].AuthorName, agentName, StringComparison.OrdinalIgnoreCase))
-            {
-                lastOwnIdx = i;
-                break;
-            }
-        }
+        IList<ChatMessage> history) =>
+        [.. PendingCorrections(history)
+            .Where(p => string.Equals(p.Agent, agentName, StringComparison.OrdinalIgnoreCase))
+            .Select(p => p.Message)];
 
-        var corrections = new List<ChatMessage>();
-        // Corrections immediately following agentName's own last turn (before any other
-        // agent's turn intervenes) are addressed to agentName by construction.
-        string? precedingAuthor = lastOwnIdx >= 0 ? agentName : null;
-        for (int i = lastOwnIdx + 1; i < history.Count; i++)
+    /// <summary>Every correction whose agent hasn't had a turn since it was injected, with that agent, oldest first.</summary>
+    internal static IReadOnlyList<(string Agent, ChatMessage Message)> PendingCorrections(IList<ChatMessage> history)
+    {
+        var snapshot = history.ToArray();
+        var corrections = new List<(string Agent, ChatMessage Message)>();
+        string? precedingAuthor = null;
+        foreach (var msg in snapshot)
         {
-            if (history[i].Role == ChatRole.Assistant)
+            if (msg.Role == ChatRole.Assistant)
             {
-                precedingAuthor = history[i].AuthorName;
+                precedingAuthor = msg.AuthorName;
+                corrections.RemoveAll(c => string.Equals(c.Agent, precedingAuthor, StringComparison.OrdinalIgnoreCase));
                 continue;
             }
 
-            if (ContextWindowFilter.IsCorrectionMessage(history[i]) &&
-                string.Equals(precedingAuthor, agentName, StringComparison.OrdinalIgnoreCase))
-                corrections.Add(history[i]);
+            if (ContextWindowFilter.IsCorrectionMessage(msg)
+                && (ContextWindowFilter.CorrectionAddressee(msg) ?? precedingAuthor) is { Length: > 0 } agent)
+                corrections.Add((agent, msg));
         }
         return corrections;
     }

@@ -12,7 +12,8 @@ internal static class ValidatorRegistry
         string name,
         ValidationConfig? validation,
         string? requiredCommandPattern = null,
-        string? shellFallbackPattern = null)
+        string? shellFallbackPattern = null,
+        string? sessionId = null)
     {
         var briefPath     = validation?.BriefPath;
         var changeLogPath = validation?.ChangeLogPath;
@@ -24,7 +25,8 @@ internal static class ValidatorRegistry
         if (name.Equals(ValidatorNames.RequireReviewJudgement, StringComparison.OrdinalIgnoreCase))
             return new RequireReviewJudgementValidator(briefPath);
         if (name.Equals(ValidatorNames.RequireAcceptanceCriteriaPassed, StringComparison.OrdinalIgnoreCase) && briefPath is not null)
-            return new RequireAcceptanceCriteriaPassedValidator(briefPath, changeLogPath);
+            return new RequireAcceptanceCriteriaPassedValidator(briefPath, changeLogPath,
+                VerificationScope.ExcludedFiles(validation, a => sessionId is null ? a : FuseraftPaths.ExpandSessionId(a, sessionId)), validation?.WorkRoot);
         if (name.Equals(ValidatorNames.RequireSessionContextWrite, StringComparison.OrdinalIgnoreCase))
             return new RequireSessionContextWriteValidator();
         return null;

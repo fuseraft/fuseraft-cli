@@ -19,8 +19,8 @@ internal static class TeamChecks
         ["fileExists"]               = [],
         ["filesWritten"]             = [],
         ["checklistComplete"]        = [],
-        ["commandSucceeded"]         = ["fallback"],
-        ["testReport"]               = ["noFailures", "hasAssertions"],
+        ["commandSucceeded"]         = ["fallback", "dependsOn"],
+        ["testReport"]               = ["noFailures", "hasAssertions", "dependsOn"],
         ["relatedTestsPass"]         = [],
         ["anyFileWritten"]           = ["fallback"],
         ["reviewJudgement"]          = [],
@@ -111,6 +111,29 @@ internal static class TeamChecks
             return null;
         }
         bool OptBool(string key, bool fallback) => Opt(key) is { } v ? v.Equals("true", StringComparison.OrdinalIgnoreCase) : fallback;
+        // dependsOn: the globs a passing command depends on; a glob or a list of them.
+        List<string>? DependsOn()
+        {
+            if (item.ValueKind != JsonValueKind.Object) return null;
+            foreach (var p in item.EnumerateObject())
+                if (p.Name.Equals("dependsOn", StringComparison.OrdinalIgnoreCase))
+                {
+                    var globs = p.Value.ValueKind switch
+                    {
+                        JsonValueKind.String => [p.Value.GetString()!],
+                        JsonValueKind.Array when p.Value.EnumerateArray().All(g => g.ValueKind == JsonValueKind.String)
+                            => p.Value.EnumerateArray().Select(g => g.GetString()!).ToList(),
+                        _ => (List<string>?)null,
+                    };
+                    if (globs is null || globs.Count == 0 || globs.Any(string.IsNullOrWhiteSpace))
+                        throw new TeamConfigException($"{at}: dependsOn is a glob or a list of globs naming the files the check depends on, e.g. dependsOn: [\"src/**\", \"tests/**\"].");
+                    foreach (var glob in globs)
+                        if (fuseraft.Orchestration.Validation.DependencySnapshot.Unsupported(glob) is { } why)
+                            throw new TeamConfigException($"{at}: dependsOn `{glob}` {why}. Name the files with those, e.g. dependsOn: [\"src/**\", \"tests/*.py\"].");
+                    return globs;
+                }
+            return null;
+        }
 
         switch (check)
         {
@@ -132,11 +155,13 @@ internal static class TeamChecks
             {
                 var spec = Required(Text(), check, "an artifact field like brief.verify_command, or a command pattern", at);
                 var fallback = Opt("fallback");
+                var dependsOn = DependsOn();
+                var since = FreshnessSentence(dependsOn);
                 if (TryFieldRef(spec, team, out var artName, out var artifact, out var field))
-                    return new([new() { Type = PredicateType(check), PatternSource = artifact!.Path, PatternField = field, Pattern = fallback }],
-                        $"the command in {artName}.{field} ran in a shell tool and succeeded");
-                return new([new() { Type = PredicateType(check), Pattern = spec }],
-                    $"a shell command matching `{spec}` ran and succeeded");
+                    return new([new() { Type = PredicateType(check), PatternSource = artifact!.Path, PatternField = field, Pattern = fallback, DependsOn = dependsOn }],
+                        $"the command in {artName}.{field} ran in a shell tool and succeeded{since}", CommandIdentityGuidance + " " + ExitStatusGuidance + " " + FreshnessGuidance);
+                return new([new() { Type = PredicateType(check), Pattern = spec, DependsOn = dependsOn }],
+                    $"a shell command matching `{spec}` ran and succeeded{since}", CommandIdentityGuidance + " " + ExitStatusGuidance + " " + FreshnessGuidance);
             }
             case "testReport":
             {
@@ -146,10 +171,11 @@ internal static class TeamChecks
                 state.NoteTestReport(artifact.Path, at);
                 var noFailures    = OptBool("noFailures", true);
                 var hasAssertions = OptBool("hasAssertions", true);
-                return new([new() { Type = PredicateType(check), Path = artifact.Path, NoFailures = noFailures, HasAssertions = hasAssertions }],
+                var dependsOn = DependsOn();
+                return new([new() { Type = PredicateType(check), Path = artifact.Path, NoFailures = noFailures, HasAssertions = hasAssertions, DependsOn = dependsOn }],
                     $"`{artName}` exists" + (noFailures ? ", reports no failures" : "") +
-                    (hasAssertions ? ", and every PASS cites a command you actually ran" : ""),
-                    hasAssertions ? TestReportGuidance(artName) : null);
+                    (hasAssertions ? ", and every PASS cites a command this run ran that exited 0" + FreshnessSentence(dependsOn) : ""),
+                    hasAssertions ? TestReportGuidance(artName) + " " + ExitStatusGuidance + " " + FreshnessGuidance : null);
             }
             case "relatedTestsPass":
                 state.NeedsTestSelector(at);
@@ -166,7 +192,10 @@ internal static class TeamChecks
             {
                 var art = Required(Text(), check, "the brief's artifact name", at);
                 NoteBriefArtifact(art, team, at, state, check);
-                return Validator(ValidatorNames.RequireAcceptanceCriteriaPassed, null, $"every acceptance criterion in `{art}` has passed");
+                return Validator(ValidatorNames.RequireAcceptanceCriteriaPassed, null, $"every acceptance criterion in `{art}` has passed") with
+                {
+                    Guidance = AcceptanceCriteriaGuidance,
+                };
             }
             case "sessionContextWritten":
                 return Validator(ValidatorNames.RequireSessionContextWrite, null, "you wrote a session context summary with session_context_write");
@@ -190,12 +219,50 @@ internal static class TeamChecks
         "Any PASS needs a shell_run that succeeded since you took over. " +
         "If any criterion is FAIL, don't approve: take the route that sends the work back.";
 
-    // The engine matches each claimed command against the commands that really ran; a Tester that ran one
-    // command for the whole suite but wrote a narrower per-test command on each row tripped it on every row.
+    // The engine matches each claimed command, whitespace aside, against the commands this session saved; a Tester that
+    // ran one command for the whole suite but wrote a narrower per-test command on each row tripped it on every row.
     private static string TestReportGuidance(string artName) =>
-        $"Commands in `{artName}`: each result's command must be the exact shell command you ran for it, copied verbatim. " +
+        $"Commands in `{artName}`: each PASS result's command must be the exact shell command you ran for it, copied verbatim, " +
+        "and that command must have exited 0. Commands are compared whole: same text, whitespace aside, case kept. " +
+        "A PASS with no command fails the check. " +
         "If one command covered several results (a whole test file or folder), repeat that same command on each of them. " +
-        "A narrower command you never ran, such as one with a single test's selector added, counts as fabricated and fails the check.";
+        "A narrower or shortened command you never ran, such as one with a single test's selector added or flags left out, " +
+        "fails the check. For a test that expects a failure, don't use `!`: it passes when the program crashes or can't " +
+        "start. Run the command itself, mark the result PASS, and add `\"expected_exit_code\"` (1-125) and " +
+        "`\"expected_output\"` (text the expected failure prints, such as its error message); the run must match both.";
+
+    private static string FreshnessSentence(List<string>? dependsOn) => dependsOn is null
+        ? ", with no file changed since it ran"
+        : $", with nothing under {string.Join(", ", dependsOn.Select(g => $"`{g}`"))} changed since it ran";
+
+    // A pass shows the files as they were when it ran; the gate checks nothing it covers changed since (EvidenceFreshness).
+    private const string FreshnessGuidance =
+        "A passing run counts only while the files it checked are as they were when it ran: after you change a file, run " +
+        "the command again before you hand off. Writing a team artifact (the brief, a report) doesn't count as a change.";
+
+    // Commands are matched whole (CommandIdentity): a run that only contains the command, or differs in case, isn't it.
+    private const string CommandIdentityGuidance =
+        "Run the command exactly as it's written, as a command of its own: a longer command that contains it, or one that " +
+        "differs in case, doesn't count; whitespace doesn't matter.";
+
+    private const string AcceptanceCriteriaGuidance =
+        "Acceptance criteria with `expected_output_contains`: each is verified only by its own `test_command`. Run that " +
+        "command exactly as written, on its own, in the foreground; it must exit 0 (no `; echo` after the test) and print " +
+        "the expected text, case kept. Its last run decides. Output from another " +
+        "command never counts, so a criterion written with `expected_output_contains` also needs a `test_command` (to " +
+        "check a file's text: `grep -F -- 'text' path`); one no command can show leaves out `expected_output_contains`. " +
+        "A run counts only while no file it depends on has changed since it ran: run it again after your last change. A " +
+        "criterion may list the files it depends on as `depends_on` globs (`[\"src/**\"]`: `*` and `**` only, under the work " +
+        "folder, each matching a file), so other edits leave its run passing.";
+
+    // Gates read a command's exit code, so a run whose code can't show a failure, or that never reports one, isn't a pass.
+    private const string ExitStatusGuidance =
+        "Commands that count as passing: run them with shell_run or shell_run_script so they finish and report an exit code; " +
+        "a shell_run_background job never counts. Don't let a failure exit 0: no `|| true` or `|| echo`, no trailing `echo`, " +
+        "and no pipe into `tail`, `grep` or `tee` unless the command starts with `set -o pipefail`. Every program in the command " +
+        "must be able to fail it: join them with `&&` or start with `set -e`, and don't run the test through `eval` of a built " +
+        "string or under a trap that exits. A script counts as the whole script, cited as it ran; the commands inside it have " +
+        "no exit code of their own.";
 
     private static CompiledCheck Validator(string name, string? pattern, string description) =>
         new([new() { Type = "Validator", Validator = name, Pattern = pattern }], description);

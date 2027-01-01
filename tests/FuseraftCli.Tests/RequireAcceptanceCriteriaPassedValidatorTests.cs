@@ -121,8 +121,8 @@ public sealed class RequireAcceptanceCriteriaPassedValidatorTests : IDisposable
         {
             acceptance_criteria = new object[]
             {
-                new { criterion = "C1", test_command = "cmd1", expected_output_contains = "SENTINEL_C1" },
-                new { criterion = "C2", test_command = "cmd2", expected_output_contains = "SENTINEL_C2" }
+                new { criterion = "C1", test_command = "cmd1 && echo SENTINEL_C1", expected_output_contains = "SENTINEL_C1" },
+                new { criterion = "C2", test_command = "cmd2  &&\n echo SENTINEL_C2", expected_output_contains = "SENTINEL_C2" }
             }
         });
         WriteLog("s1",
@@ -131,6 +131,39 @@ public sealed class RequireAcceptanceCriteriaPassedValidatorTests : IDisposable
 
         var result = await Validator().ValidateAsync(EmptyHistory());
         Assert.True(result.IsValid);
+    }
+
+    // A criterion that names its test_command is met only by that command, compared whole with its case: not by a longer
+    // command that contains it, one in another case, or another command that printed the same text.
+    [Theory]
+    [InlineData("cmd1 && echo SENTINEL_C1", "its test_command never ran this run; `cmd1 && echo SENTINEL_C1` did")]
+    [InlineData("CMD1", "its test_command never ran this run; `CMD1` did")]
+    [InlineData("echo SENTINEL_C1", "its test_command never ran this run")]
+    public async Task TestCommand_IsMatchedWhole(string ran, string problem)
+    {
+        WriteBrief(new { acceptance_criteria = new object[] { new { criterion = "C1", test_command = "cmd1", expected_output_contains = "SENTINEL_C1" } } });
+        WriteLog("s1", (ran, true, "SENTINEL_C1"));
+
+        var result = await Validator().ValidateAsync(EmptyHistory());
+
+        Assert.False(result.IsValid);
+        Assert.Contains(problem, result.ErrorMessage);
+    }
+
+    // Output from a command whose exit status can't show a failure doesn't meet a criterion, even when it's the
+    // test_command: `make test; echo SENTINEL` prints the sentinel whether or not the tests passed.
+    [Theory]
+    [InlineData("make test; echo SENTINEL_C1", "make test; echo SENTINEL_C1")]
+    [InlineData("make test; echo SENTINEL_C1", null)]
+    public async Task OutputFromACommandThatHidesAFailure_DoesNotCount(string ran, string? testCommand)
+    {
+        WriteBrief(new { acceptance_criteria = new object[] { new { criterion = "C1", test_command = testCommand, expected_output_contains = "SENTINEL_C1" } } });
+        WriteLog("s1", (ran, true, "1 failed\nSENTINEL_C1"));
+
+        var result = await Validator().ValidateAsync(EmptyHistory());
+
+        Assert.False(result.IsValid);
+        if (testCommand is not null) Assert.Contains("`echo SENTINEL_C1` runs after `make test` fails", result.ErrorMessage);
     }
 
     [Fact]
@@ -329,5 +362,51 @@ public sealed class RequireAcceptanceCriteriaPassedValidatorTests : IDisposable
 
         var result = await Validator().ValidateAsync(EmptyHistory());
         Assert.True(result.IsValid);
+    }
+
+    private void WriteRuns(object[] commandsRun, string[]? started = null) =>
+        File.WriteAllText(_logPath, JsonSerializer.Serialize(new
+        {
+            Entries = new[] { new { Agent = "Developer", TurnIndex = 0, CommandsRun = commandsRun, CommandsStarted = started } }
+        }));
+
+    // Runs that can't show the criterion's command finished and passed: a background launch, a line of a script, and
+    // a last run that never finished after an earlier pass (the last run decides).
+    [Theory]
+    [InlineData("background", "only started in the background")]
+    [InlineData("scriptLine", "ran inside a longer script")]
+    [InlineData("unfinishedAfterPass", "passed earlier, but its last run didn't exit 0 (it never finished")]
+    [InlineData("failedAfterPass", "passed earlier, but its last run didn't exit 0 (it exited 2)")]
+    [InlineData("passAfterFail", null)]
+    public async Task OnlyAFinishedLastRunOfTheCommandCounts(string history, string? problem)
+    {
+        WriteBrief(new { acceptance_criteria = new object[] { new { criterion = "C1", test_command = "make check", expected_output_contains = "OK" } } });
+        object Run(int? code, string output) => new { Command = "make check", succeeded = code == 0, ExitCode = code, Output = output };
+        switch (history)
+        {
+            case "background": WriteRuns([], started: ["make check"]); break;
+            case "scriptLine": WriteRuns([new { Command = "set -e\nmake check\n", succeeded = true, ExitCode = (int?)0, Output = "OK" }]); break;
+            case "unfinishedAfterPass": WriteRuns([Run(0, "OK"), Run(null, "[TIMEOUT] Command exceeded 120s")]); break;
+            case "failedAfterPass": WriteRuns([Run(0, "OK"), Run(2, "[EXIT 2]\nOK so far, then a failure")]); break;
+            case "passAfterFail": WriteRuns([Run(2, "[EXIT 2]\nfailed"), Run(0, "OK")]); break;
+        }
+
+        var result = await Validator().ValidateAsync(EmptyHistory());
+
+        if (problem is null) Assert.True(result.IsValid, result.ErrorMessage);
+        else { Assert.False(result.IsValid); Assert.Contains(problem, result.ErrorMessage); }
+    }
+
+    // The expected text is matched with its case: "ERROR" isn't shown by "no errors found".
+    [Fact]
+    public async Task ExpectedText_IsMatchedWithItsCase()
+    {
+        WriteBrief(new { acceptance_criteria = new object[] { new { criterion = "bad input is reported", test_command = "app --bad", expected_output_contains = "ERROR" } } });
+        WriteRuns([new { Command = "app --bad", succeeded = true, ExitCode = (int?)0, Output = "no errors found" }]);
+
+        var result = await Validator().ValidateAsync(EmptyHistory());
+
+        Assert.False(result.IsValid);
+        Assert.Contains("has \"ERROR\" only in another case", result.ErrorMessage);
     }
 }

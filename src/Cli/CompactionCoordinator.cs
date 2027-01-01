@@ -235,9 +235,8 @@ internal sealed class CompactionCoordinator(
 
         int turnsBefore = checkpoint.Messages.Count;
 
-        var originalMessages = compactor.Config.PinLastRoutingSignal
-            ? (IReadOnlyList<AgentMessage>)checkpoint.Messages.ToList()
-            : null;
+        var before = checkpoint.Messages.ToList();
+        var originalMessages = compactor.Config.PinLastRoutingSignal ? before : null;
 
         if (compactor.IsWindowMode)
         {
@@ -246,6 +245,8 @@ internal sealed class CompactionCoordinator(
 
             checkpoint.Messages.Clear();
             checkpoint.Messages.AddRange(trimmed);
+            KeepUnfinishedBatch(checkpoint.Messages, before);
+            KeepPendingBatch(checkpoint.Messages, before);
 
             if (originalMessages is not null)
                 TryPinLastRoutingSignal(checkpoint.Messages, originalMessages, lastConsumedHandoffOrdinal);
@@ -286,6 +287,8 @@ internal sealed class CompactionCoordinator(
         checkpoint.Messages.Clear();
         checkpoint.Messages.Add(summary);
         checkpoint.Messages.AddRange(retained);
+        KeepUnfinishedBatch(checkpoint.Messages, before);
+        KeepPendingBatch(checkpoint.Messages, before);
 
         if (originalMessages is not null)
             TryPinLastRoutingSignal(checkpoint.Messages, originalMessages, lastConsumedHandoffOrdinal);
@@ -307,9 +310,53 @@ internal sealed class CompactionCoordinator(
         return checkpoint;
     }
 
-    // Re-injects the last handoff signal at the head of the retained window if it was
-    // dropped by compaction. Prevents keyword_not_found re-invocations on the first turn
-    // after compaction when the signal fell outside the retained tail.
+    // A batch stopped part way keeps its snapshot and the replies of its finished branches, which a resume runs the
+    // rest of the batch from. The summary already counts their tokens; a window trim counts nothing it drops.
+    private static void KeepUnfinishedBatch(List<AgentMessage> kept, IReadOnlyList<AgentMessage> original)
+    {
+        if (AgentOrchestrator.UnfinishedBatch(original) is not { } open) return;
+        static (string?, int) Key(AgentMessage m) => (m.Batch?.Id ?? m.Parallel?.Batch, m.Batch is not null ? 0 : m.Parallel?.Branch ?? -1);
+        var dropped = original
+            .Where(m => Key(m).Item1 == open.Plan.Id && !kept.Any(k => Key(k) == Key(m)))
+            .ToList();
+        if (dropped.Count == 0) return;
+
+        var summarized = kept.Count > 0 && kept[0].IsCompactionSummary;
+        var head = 0;
+        while (head < kept.Count && kept[head].IsCompactionSummary) head++;
+        kept.InsertRange(head, dropped.Select(m => summarized ? m with { Usage = null } : m));
+    }
+
+    // A join agent still working from its batch (no other agent has replied since) needs the results its last reply
+    // carried: when compaction dropped that reply, they go back at the head of what was kept, where they were in order.
+    private static void KeepPendingBatch(List<AgentMessage> kept, IReadOnlyList<AgentMessage> original)
+    {
+        var at = original.Count - 1;
+        while (at >= 0 && original[at].Parallel?.History is null) at--;
+        if (at < 0 || kept.Any(m => m.Parallel == original[at].Parallel)) return;
+
+        var batch = original[at].Parallel!;
+        var join = batch.History!.Select(OrchestratorHelpers.ParallelJoinOf).FirstOrDefault(j => j is not null);
+        if (original.Skip(at + 1).Any(m => m.Role == MessageRole.Assistant
+                && !string.Equals(m.AgentName, join, StringComparison.OrdinalIgnoreCase)))
+            return;
+
+        var head = 0;
+        while (head < kept.Count && kept[head].IsCompactionSummary) head++;
+        kept.Insert(head, new AgentMessage
+        {
+            AgentName = AgentNames.Orchestrator,
+            Role      = MessageRole.User,
+            Content   = string.Empty,
+            TurnIndex = original[at].TurnIndex,
+            Parallel  = batch,
+        });
+    }
+
+    // Keeps the turns a pending handoff is checked against: the handing-off agent's visit, up to its handoff, goes
+    // back at the head of what was kept (after any summary), where it was in order, since compaction drops the
+    // oldest messages first. The resumed run then finds the route, and its gates read the reply, report and tool
+    // calls they would have read without the compaction.
     //
     // lastConsumedHandoffOrdinal is the 1-based position (among all HandoffPlugin calls
     // observed) of the last handoff that the state machine actually consumed via a fired
@@ -318,60 +365,42 @@ internal sealed class CompactionCoordinator(
     // index, because `original` (AgentMessage) and the live ChatMessage history the
     // ordinal was recorded against are different lists with different lengths. If the
     // last handoff in `original` is at or before that ordinal, the state machine already
-    // moved on, and re-pinning it as a synthetic message risks it spuriously re-matching
-    // a transition in whatever state the machine has since reached.
+    // moved on, and keeping it risks it spuriously re-matching a transition in whatever
+    // state the machine has since reached.
     private static void TryPinLastRoutingSignal(
         List<AgentMessage> retained,
         IReadOnlyList<AgentMessage> original,
         int lastConsumedHandoffOrdinal)
     {
-        AgentMessage? lastHandoff = null;
+        int last = -1;
         int handoffOrdinal = 0;
         for (int i = 0; i < original.Count; i++)
         {
             var m = original[i];
-            if (m.Role == MessageRole.Assistant &&
-                m.ToolCalls?.Any(tc => string.Equals(tc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase)) == true)
+            if (m.Role == MessageRole.Assistant && OrchestratorHelpers.IsHandoff(m))
             {
                 handoffOrdinal++;
-                lastHandoff = m;
+                last = i;
             }
         }
-        if (lastHandoff is null) return;
+        if (last < 0 || handoffOrdinal <= lastConsumedHandoffOrdinal) return;
 
-        if (handoffOrdinal <= lastConsumedHandoffOrdinal) return;
+        var agent = original[last].AgentName;
+        var start = last;
+        while (start > 0 && !original[start - 1].IsCompactionSummary
+               && !(original[start - 1].Role == MessageRole.Assistant
+                    && !string.Equals(original[start - 1].AgentName, agent, StringComparison.OrdinalIgnoreCase)))
+            start--;
 
-        var handoffCall = lastHandoff.ToolCalls!.First(tc =>
-            string.Equals(tc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase));
-        var argsSummary = handoffCall.ArgsSummary;
-        if (argsSummary is null) return;
+        var dropped = original.Skip(start).Take(last - start + 1)
+            .Where(m => !retained.Contains(m))
+            .ToList();
+        if (dropped.Count == 0) return;
 
-        var prefix = $"{HandoffPlugin.ArgumentName}=";
-        var routeKeyword = argsSummary.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-            ? argsSummary[prefix.Length..].Trim()
-            : null;
-        if (string.IsNullOrEmpty(routeKeyword)) return;
-
-        // Check whether the keyword survives as *text* in retained content, not just as a
-        // ToolCalls record. FunctionCallContent is stripped on every StreamAsync replay, so a
-        // ToolCalls record existing does not mean the signal will be detectable after replay.
-        bool alreadyPresent = retained.Any(m =>
-            !string.IsNullOrEmpty(m.Content) &&
-            m.Content.Contains(routeKeyword, StringComparison.OrdinalIgnoreCase));
-        if (alreadyPresent) return;
-
-        // Appended at the end so TransitionAlreadyFired finds no [fuseraft:] markers after it —
-        // inserting at the front would place it before retained transition markers and incorrectly
-        // suppress the signal.
-        var synthetic = new AgentMessage
-        {
-            AgentName = lastHandoff.AgentName,
-            Content   = $"[Resume: pre-compaction routing signal from {lastHandoff.AgentName}]\n{routeKeyword}",
-            Role      = "user",
-            TurnIndex = lastHandoff.TurnIndex,
-        };
-
-        retained.Add(synthetic);
+        var summarized = retained.Count > 0 && retained[0].IsCompactionSummary;
+        var head = 0;
+        while (head < retained.Count && retained[head].IsCompactionSummary) head++;
+        retained.InsertRange(head, dropped.Select(m => summarized ? m with { Usage = null } : m));
     }
 
     private static string BuildModifiedFilesNote(List<AgentMessage> messages)

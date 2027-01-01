@@ -74,6 +74,22 @@ public sealed class EvidenceStore
         }, ct);
     }
 
+    /// <summary>Removes session <paramref name="sessionId"/>'s nodes that match <paramref name="drop"/>, and every edge that touches one.</summary>
+    public Task ForgetAsync(string sessionId, Func<EvidenceNode, bool> drop, CancellationToken ct = default) =>
+        _store.WithLockAsync(graph =>
+        {
+            var gone = graph.Nodes
+                .Where(n => string.Equals(n.SessionId, sessionId, StringComparison.Ordinal) && drop(n))
+                .Select(n => n.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            if (gone.Count == 0) return Task.FromResult((graph, false));
+            return Task.FromResult((graph with
+            {
+                Nodes = [.. graph.Nodes.Where(n => !gone.Contains(n.Id))],
+                Edges = [.. graph.Edges.Where(e => !gone.Contains(e.From) && !gone.Contains(e.To))],
+            }, true));
+        }, ct);
+
     // Query API
 
     /// <summary>

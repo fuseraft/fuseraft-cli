@@ -59,8 +59,20 @@ public record EvidenceNode
     /// <summary>Turn index within the session.</summary>
     public int Turn { get; init; }
 
+    /// <summary>For a parallel branch's calls, the batch it ran in; null for a turn of the main flow.</summary>
+    public string? Batch { get; init; }
+
+    /// <summary>For a parallel branch's calls, its number in the batch, from 1; null for a turn of the main flow.</summary>
+    public int? Branch { get; init; }
+
     /// <summary>Session ID this node belongs to.</summary>
     public string? SessionId { get; init; }
+
+    /// <summary>For a command or file node, its place in the session's order of runs and file changes (a run's is taken when it started).</summary>
+    public long? Seq { get; init; }
+
+    /// <summary>For a CommandRun: the state of each declared dependency glob when it finished.</summary>
+    public List<fuseraft.Core.Models.Session.DependencyStateRecord>? Inputs { get; init; }
 
     // FileWrite / FileDelete fields
 
@@ -73,6 +85,9 @@ public record EvidenceNode
     /// </summary>
     public string? ContentHash { get; init; }
 
+    /// <summary>For a FileWrite or FileDelete node, the content hash before the change: "absent" when there was no file, null when unknown.</summary>
+    public string? PriorHash { get; init; }
+
     // CommandRun fields
 
     /// <summary>Full command string. Set for CommandRun nodes.</summary>
@@ -81,6 +96,9 @@ public record EvidenceNode
     /// <summary>Process exit code. 0 = success. Set for CommandRun nodes.</summary>
     public int? ExitCode { get; init; }
 
+    /// <summary>For a command node, how it ran: "script" (shell_run_script, <see cref="Command"/> is its body) or "background"; null for a command.</summary>
+    public string? Via { get; init; }
+
     /// <summary>
     /// SHA-256 hex hash of the combined stdout+stderr output.
     /// Allows contracts to detect whether the same command produced the same result.
@@ -88,7 +106,7 @@ public record EvidenceNode
     public string? OutputHash { get; init; }
 
     /// <summary>
-    /// Combined stdout+stderr, capped at 4 096 characters.
+    /// Combined stdout+stderr, its first and last 2 048 characters when longer than 4 096.
     /// Null for commands that produced no output.
     /// </summary>
     public string? Output { get; init; }

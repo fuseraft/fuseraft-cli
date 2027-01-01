@@ -34,6 +34,11 @@ public sealed class RequireSessionContextWriteValidator : IRoutingValidator
 
             // Corrections don't end the agent's visit; evidence from its earlier tries still counts.
 
+            // A replayed turn's tool results are gone; its saved calls name what it called.
+            if (OrchestratorHelpers.ReplayedToolCalls(msg).Any(tc =>
+                    tc.Name.Equals("session_context_write", StringComparison.OrdinalIgnoreCase)))
+                return Task.FromResult(RoutingValidationResult.Pass());
+
             if (msg.Role != ChatRole.Tool) continue;
 
             foreach (var item in msg.Contents)

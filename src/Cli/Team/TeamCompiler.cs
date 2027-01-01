@@ -131,6 +131,7 @@ public static class TeamCompiler
         {
             BriefPath      = state.BriefPath ?? (team.Artifacts.TryGetValue("brief", out var b) ? b.Path : validation.BriefPath),
             TestReportPath = state.TestReportPath ?? (team.Artifacts.TryGetValue("testResults", out var tr) ? tr.Path : validation.TestReportPath),
+            ArtifactPaths  = [.. team.Artifacts.Values.Select(a => a.Path)],
         };
 
         return advanced with

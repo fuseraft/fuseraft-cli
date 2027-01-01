@@ -314,6 +314,18 @@ public sealed class AgentOrchestrator(
                     continue;
                 }
 
+                // A batch's snapshot is for resuming it (see UnfinishedBatch), not part of the conversation.
+                if (prior.Batch is not null)
+                    continue;
+
+                // The run never put a branch's reply in the shared history, only what its batch added, with the last one.
+                if (prior.Parallel is { } branch)
+                {
+                    foreach (var text in branch.History ?? [])
+                        history.Add(new ChatMessage(ChatRole.User, text));
+                    continue;
+                }
+
                 var role    = prior.Role == MessageRole.User ? ChatRole.User : ChatRole.Assistant;
                 var content = ContextWindowFilter.TruncateReplayContent(prior);
 
@@ -325,12 +337,8 @@ public sealed class AgentOrchestrator(
                 // would appear as an in-context example and confuse the resumed model.
                 if (role == ChatRole.Assistant && string.IsNullOrEmpty(content))
                 {
-                    var handoff = prior.ToolCalls?.FirstOrDefault(tc =>
-                        string.Equals(tc.Name, HandoffPlugin.FunctionName, StringComparison.OrdinalIgnoreCase));
-                    if (handoff?.ArgsSummary is { } s &&
-                        s.StartsWith($"{HandoffPlugin.ArgumentName}=", StringComparison.OrdinalIgnoreCase))
+                    if (OrchestratorHelpers.SavedRoute(prior) is { } routeKeyword)
                     {
-                        var routeKeyword = s[(HandoffPlugin.ArgumentName.Length + 1)..].Trim();
                         bool isCurrentAgent = string.Equals(
                             prior.AgentName, currentStateAgentName, StringComparison.OrdinalIgnoreCase);
                         bool isValidSignal = validSignalsForCurrentState.Count == 0
@@ -343,8 +351,13 @@ public sealed class AgentOrchestrator(
                 var msg = new ChatMessage(role, content);
                 if (role == ChatRole.Assistant && prior.AgentName is not null)
                     msg.AuthorName = prior.AgentName;
+                OrchestratorHelpers.MarkReplayed(msg, prior);
                 history.Add(msg);
             }
+
+            // A replayed turn carries no corrections: put back the ones still waiting when the last turn was emitted.
+            foreach (var c in priorHistory.LastOrDefault(m => m.Role == MessageRole.Assistant && !m.IsCompactionSummary)?.PendingCorrections ?? [])
+                history.Add(ContextWindowFilter.CorrectionFor(c.Agent, c.Text));
         }
 
         // Build a lookup of agent name → system instruction.
@@ -360,8 +373,8 @@ public sealed class AgentOrchestrator(
             .ToDictionary(a => a.Name, StringComparer.OrdinalIgnoreCase);
 
         // Seed turn index from the last prior message so compacted histories produce correct indices.
-        int turn = priorHistory is { Count: > 0 }
-            ? priorHistory[^1].TurnIndex + 1
+        int turn = priorHistory?.LastOrDefault(m => m.Batch is null) is { } lastTurn
+            ? lastTurn.TurnIndex + 1
             : 0;
         int cumulativeTokens = priorHistory?
             .Sum(m => m.Usage?.TotalTokens ?? 0) ?? 0;
@@ -384,27 +397,128 @@ public sealed class AgentOrchestrator(
             return true;
         }
 
+        var resumeBatch = UnfinishedBatch(priorHistory);
+        if (resumeBatch is { } unfinished)
+            (selection as StateMachineSelectionStrategy)?.SetCurrentState(unfinished.Plan.JoinState);
+        // The change log and evidence graph hold what the checkpoint does: a turn past every saved one, or a branch of
+        // the batch it stopped in whose reply it never saved, runs again, and its first try's evidence goes. Compaction
+        // summaries keep the last index they replace; a person's message may carry a higher one, which only keeps more.
+        if (priorHistory is { Count: > 0 } && changeTracker is not null)
+            await changeTracker.ReconcileAsync(new DurableFrontier(
+                priorHistory.Max(m => m.TurnIndex) + 1,
+                resumeBatch?.Plan.Id,
+                resumeBatch?.Finished.Keys.ToHashSet()), CancellationToken.None);
+
+        // A finished branch's reply: a turn of its own, counted and flushed as the branch's.
+        async Task<AgentMessage> RecordBranchReplyAsync(ParallelBatchSnapshot plan, int batchTurn, int index, AIAgent branchAgent, AgentResponse response)
+        {
+            var msg = new AgentMessage
+            {
+                FanOutItem = plan.Each is null ? null : index + 1,
+                Parallel  = new(index + 1, plan.Branches.Count, Batch: plan.Id),
+                AgentName = branchAgent.Name ?? AgentNames.Unknown,
+                Content   = response.Text ?? string.Empty,
+                Role      = MessageRole.Assistant,
+                TurnIndex = turn++,
+                Usage     = OrchestratorHelpers.ExtractUsage(response),
+                ToolCalls = ExtractToolCalls(response.Messages, branchAgent.Name ?? AgentNames.Unknown),
+            };
+
+            cumulativeTokens += msg.Usage?.TotalTokens ?? 0;
+            if (!msg.CountsAsTurn) fanOutExtraTurns++;
+            eventEmitter?.SetTurn(msg.TurnIndex);
+
+            if (eventEmitter is not null)
+                await eventEmitter.EmitAsync(EventTypes.TurnEnd,
+                    agent:   msg.AgentName,
+                    turn:    msg.TurnIndex,
+                    payload: new
+                    {
+                        input_tokens  = msg.Usage?.InputTokens,
+                        output_tokens = msg.Usage?.OutputTokens,
+                        parallel = true,
+                    });
+
+            if (changeTracker is not null)
+            {
+                try { await changeTracker.FlushBranchAsync(msg.AgentName, batchTurn, plan.Id, index + 1, CancellationToken.None); }
+                catch (Exception ex)
+                {
+                    logger.LogWarning(ex,
+                        "ChangeTracker flush failed for parallel turn {Turn} ({Agent}).",
+                        msg.TurnIndex, msg.AgentName);
+                }
+            }
+            return msg;
+        }
+
         while (true)
         {
             // Parallel fan-out: check before the normal sequential SelectAsync path.
             if (selection is IParallelAgentSelector psel)
             {
-                var batch = await psel.TrySelectParallelAsync(agents, history, cancellationToken);
-                if (batch is not null && TurnCapReached()) break;
-                if (batch is not null)
+                var batchStart = history.Count;
+                ParallelBatchSnapshot? plan = null;
+                IReadOnlyDictionary<int, AgentMessage> finished = new Dictionary<int, AgentMessage>();
+                if (resumeBatch is { } resumed)
                 {
-                    // Build one run-task per branch, each with an isolated history snapshot.
-                    using var gate = batch.MaxConcurrency > 0 ? new SemaphoreSlim(batch.MaxConcurrency) : null;
-                    var sourceDirective = OrchestratorHelpers.FindLastDirective((IReadOnlyList<ChatMessage>)history);
-                    var branchTasks = batch.Branches.Select(async (branch, index) =>
+                    // A batch stopped part way runs what is left from its snapshot: it isn't selected again, so the
+                    // goal, items and branches are the ones it started with, and no approval is asked twice.
+                    resumeBatch = null;
+                    (plan, finished) = resumed;
+                    if (plan.Marker is not null)
+                        history.Add(new ChatMessage(ChatRole.User, plan.Marker));
+                }
+                else
+                {
+                    var batch = await psel.TrySelectParallelAsync(agents, history, cancellationToken);
+                    if (batch is not null && TurnCapReached()) break;
+                    if (batch is not null)
+                    {
+                        plan = new ParallelBatchSnapshot(
+                            Id:             Guid.NewGuid().ToString("N")[..12],
+                            Marker:         history.Count > batchStart ? history[batchStart].Text : null,
+                            JoinState:      batch.JoinState,
+                            Branches:       [.. batch.Branches.Select(b => new ParallelBranchPlan(b.Agent.Name ?? AgentNames.Unknown, b.StateName, b.Item))],
+                            Merge:          batch.Merge,
+                            MaxConcurrency: batch.MaxConcurrency,
+                            Each:           batch.Each,
+                            Directive:      OrchestratorHelpers.FindLastDirective((IReadOnlyList<ChatMessage>)history));
+                        yield return new AgentMessage
+                        {
+                            AgentName = AgentNames.Orchestrator,
+                            Role      = MessageRole.User,
+                            Content   = string.Empty,
+                            TurnIndex = turn,
+                            Batch     = plan,
+                        };
+                    }
+                }
+
+                if (plan is not null)
+                {
+                    var branchAgents = plan.Branches
+                        .Select(b => agents.FirstOrDefault(a => string.Equals(a.Name, b.Agent, StringComparison.OrdinalIgnoreCase))
+                            ?? throw new InvalidOperationException(
+                                $"[Orchestrator] Parallel branch agent '{b.Agent}' is no longer in the team; the batch can't resume."))
+                        .ToList();
+                    // The turn the batch started at, kept across a resume: its branches' evidence is recorded under it.
+                    var batchTurn = priorHistory?.LastOrDefault(m => m.Batch?.Id == plan.Id)?.TurnIndex ?? turn;
+
+                    // Build one run-task per branch still to run, each with an isolated history snapshot.
+                    using var gate = plan.MaxConcurrency > 0 ? new SemaphoreSlim(plan.MaxConcurrency) : null;
+                    var running = Enumerable.Range(0, plan.Branches.Count)
+                        .Where(index => !finished.ContainsKey(index + 1))
+                        .Select(async index =>
                     {
                         if (gate is not null) await gate.WaitAsync(cancellationToken);
                         try
                         {
-                        var branchAgent = branch.Agent;
+                        var branch = plan.Branches[index];
+                        var branchAgent = branchAgents[index];
                         var snapshot = new List<ChatMessage>(history);
                         var itemDirective = branch.Item is null ? null
-                            : FanOutDirective(branch.Item, index, batch.Branches.Count, batch.Each, sourceDirective, task);
+                            : FanOutDirective(branch.Item, index, plan.Branches.Count, plan.Each, plan.Directive, task);
                         // handoff and fork agents get the item as their directive; conversation agents read it in the history.
                         if (itemDirective is not null
                             && agentConfigs.GetValueOrDefault(branchAgent.Name ?? "")?.Isolation == AgentIsolation.Shared)
@@ -412,7 +526,7 @@ public sealed class AgentOrchestrator(
 
                         AgentStarting?.Invoke(branchAgent.Name ?? "Unknown");
                         agentFactory.OnAgentTurnStarting();
-                        changeTracker?.BeginTurn(branchAgent.Name ?? "Unknown", turn);
+                        changeTracker?.BeginBranch(branchAgent.Name ?? "Unknown", batchTurn, plan.Id, index + 1);
 
                         IEnumerable<ChatMessage> context;
                         if (contextPipeline is not null)
@@ -425,12 +539,13 @@ public sealed class AgentOrchestrator(
                                     SharedHistory = snapshot,
                                     AgentConfig   = agentConfigs.GetValueOrDefault(branchAgent.Name ?? ""),
                                     SessionId     = _sessionId,
-                                    Directive     = itemDirective,
+                                    // The snapshot's goal, not the history's: a replayed handoff has lost its arguments.
+                                    Directive     = itemDirective ?? (agentConfigs.GetValueOrDefault(branchAgent.Name ?? "")?.Isolation == AgentIsolation.Shared ? null : plan.Directive),
                                 },
                                 cancellationToken);
                             context = bAssembled.Messages;
                             if (eventEmitter is not null)
-                                await EmitContextAssemblyAsync(eventEmitter, bAssembled.Metrics, turn,
+                                await EmitContextAssemblyAsync(eventEmitter, bAssembled.Metrics, batchTurn,
                                     agentFactory.GetToolCount(branchAgent.Name ?? ""));
                         }
                         else
@@ -449,7 +564,7 @@ public sealed class AgentOrchestrator(
                         if (eventEmitter is not null)
                             await eventEmitter.EmitAsync(EventTypes.ParallelBranchStart,
                                 agent: branchAgent.Name ?? "Unknown",
-                                payload: new { turn });
+                                payload: new { turn = batchTurn });
 
                         AgentResponse response;
                         try
@@ -465,35 +580,53 @@ public sealed class AgentOrchestrator(
                             if (eventEmitter is not null)
                                 _ = eventEmitter.EmitAsync(EventTypes.ParallelBranchError,
                                     agent:   branchAgent.Name ?? "Unknown",
-                                    payload: new { turn, error = branchEx.Message });
+                                    payload: new { turn = batchTurn, error = branchEx.Message });
                             throw;
                         }
 
                         if (eventEmitter is not null)
                             _ = eventEmitter.EmitAsync(EventTypes.ParallelBranchEnd,
                                 agent: branchAgent.Name ?? "Unknown",
-                                payload: new { turn });
+                                payload: new { turn = batchTurn });
 
-                        return (branchAgent, response);
+                        return (index, branchAgent, response);
                         }
                         finally { gate?.Release(); }
                     }).ToList();
 
-                    var branchResults = await Task.WhenAll(branchTasks);
-                    if (batch.Each is not null)
-                        fanOutExtraTurns += Math.Max(0, branchResults.Length - 1);
+                    var outputs = new string[plan.Branches.Count];
+                    foreach (var (number, reply) in finished)
+                        outputs[number - 1] = reply.Content;
 
-                    // Merge branch outputs into the shared history; fan-out branches are labelled by item.
-                    var mergeInputs = branchResults
-                        .Select((r, i) => (
-                            batch.Each is null ? r.branchAgent.Name ?? "Unknown" : $"{r.branchAgent.Name} (item {i + 1} of {branchResults.Length})",
-                            r.response.Text ?? string.Empty))
+                    // Each reply is yielded, and so saved, as its branch finishes: a retry then runs only the branches
+                    // whose reply wasn't saved, and once all are saved, only the merge.
+                    var failures = new List<Exception>();
+                    while (running.Count > 0)
+                    {
+                        var done = await Task.WhenAny(running);
+                        running.Remove(done);
+                        (int Index, AIAgent Agent, AgentResponse Response) result;
+                        try { result = await done; }
+                        catch (Exception ex) { failures.Add(ex); continue; }
+
+                        outputs[result.Index] = result.Response.Text ?? string.Empty;
+                        var reply = await RecordBranchReplyAsync(plan, batchTurn, result.Index, result.Agent, result.Response);
+                        yield return reply with { PendingCorrections = PendingCorrectionsIn(history) };
+                    }
+                    if (failures.Count > 0)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failures[0]).Throw();
+
+                    // Merge branch outputs into the shared history, in declaration order; fan-out branches are labelled by item.
+                    var mergeInputs = outputs
+                        .Select((output, i) => (
+                            plan.Each is null ? plan.Branches[i].Agent : $"{plan.Branches[i].Agent} (item {i + 1} of {outputs.Length})",
+                            output))
                         .ToList();
 
                     // Build an agent-runner delegate for Ranked / SemanticDiff strategies.
                     // Looks up the named merge agent and runs it with the provided context.
                     Func<IReadOnlyList<ChatMessage>, CancellationToken, Task<string>>? mergeAgentRunner = null;
-                    if (batch.Merge.Agent is { Length: > 0 } mergeAgentName)
+                    if (plan.Merge.Agent is { Length: > 0 } mergeAgentName)
                     {
                         var mergeAgent = agents.FirstOrDefault(a =>
                             string.Equals(a.Name, mergeAgentName, StringComparison.OrdinalIgnoreCase));
@@ -525,57 +658,21 @@ public sealed class AgentOrchestrator(
                     }
 
                     var mergedMessages = await MergeEngine.MergeAsync(
-                        batch.Merge, mergeInputs, mergeAgentRunner, logger, cancellationToken);
+                        plan.Merge, mergeInputs, mergeAgentRunner, logger, cancellationToken);
                     foreach (var m in mergedMessages)
                         history.Add(m);
 
-                    // Record every branch before yielding any: the consumer may stop reading after a message
-                    // (to compact), and a later branch's turn_end would then never be emitted.
-                    var branchIndex = 0;
-                    var branchMessages = new List<AgentMessage>();
-                    foreach (var (branchAgent, branchResponse) in branchResults)
+                    // The merge result is saved as a message of its own: a resume replays it as it was (a model's
+                    // merge could come out differently) and doesn't merge again. It numbers no turn of its own.
+                    yield return new AgentMessage
                     {
-                        var branchMsg = new AgentMessage
-                        {
-                            FanOutItem = batch.Each is null ? null : ++branchIndex,
-                            AgentName = branchAgent.Name ?? AgentNames.Unknown,
-                            Content   = branchResponse.Text ?? string.Empty,
-                            Role      = "assistant",
-                            TurnIndex = turn++,
-                            Usage     = OrchestratorHelpers.ExtractUsage(branchResponse),
-                            ToolCalls = ExtractToolCalls(branchResponse.Messages, branchAgent.Name ?? AgentNames.Unknown),
-                        };
-
-                        cumulativeTokens += branchMsg.Usage?.TotalTokens ?? 0;
-                        eventEmitter?.SetTurn(branchMsg.TurnIndex);
-
-                        if (eventEmitter is not null)
-                            await eventEmitter.EmitAsync(EventTypes.TurnEnd,
-                                agent:   branchMsg.AgentName,
-                                turn:    branchMsg.TurnIndex,
-                                payload: new
-                                {
-                                    input_tokens  = branchMsg.Usage?.InputTokens,
-                                    output_tokens = branchMsg.Usage?.OutputTokens,
-                                    parallel = true,
-                                });
-
-                        if (changeTracker is not null)
-                        {
-                            try { await changeTracker.FlushTurnAsync(branchMsg.AgentName, branchMsg.TurnIndex, CancellationToken.None); }
-                            catch (Exception ex)
-                            {
-                                logger.LogWarning(ex,
-                                    "ChangeTracker flush failed for parallel turn {Turn} ({Agent}).",
-                                    branchMsg.TurnIndex, branchMsg.AgentName);
-                            }
-                        }
-
-                        branchMessages.Add(branchMsg);
-                    }
-
-                    foreach (var branchMsg in branchMessages)
-                        yield return branchMsg;
+                        AgentName = AgentNames.Orchestrator,
+                        Role      = MessageRole.User,
+                        Content   = string.Empty,
+                        TurnIndex = Math.Max(turn - 1, 0),
+                        Parallel  = new(0, plan.Branches.Count, [.. history.Skip(batchStart).Select(m => m.Text ?? "")], plan.Id),
+                        PendingCorrections = PendingCorrectionsIn(history),
+                    };
 
                     if (config.MaxTotalTokens is { } pLimit && cumulativeTokens > pLimit)
                         throw new BudgetExceededException(cumulativeTokens, pLimit);
@@ -697,7 +794,9 @@ public sealed class AgentOrchestrator(
                 Role      = "assistant",
                 TurnIndex = turn++,
                 Usage     = OrchestratorHelpers.ExtractUsage(response),
-                ToolCalls = ExtractToolCalls(response.Messages, agent.Name ?? AgentNames.Unknown)
+                ToolCalls = ExtractToolCalls(response.Messages, agent.Name ?? AgentNames.Unknown),
+                Handoff   = OrchestratorHelpers.TurnHandoff(response.Messages),
+                PendingCorrections = PendingCorrectionsIn(history),
             };
 
             eventEmitter?.SetTurn(agentMessage.TurnIndex);
@@ -744,7 +843,7 @@ public sealed class AgentOrchestrator(
             {
                 var vAgentCfg = agentConfigs.GetValueOrDefault(verifierAgent.Name ?? "");
                 var verifierMessage = await RunVerifierAsync(
-                    verifierAgent, verCfg, history, task, vAgentCfg, agentInstructions, turn, cancellationToken);
+                    verifierAgent, verCfg, history, task, vAgentCfg, agentInstructions, turn, agentMessage.AgentName, cancellationToken);
 
                 eventEmitter?.SetTurn(verifierMessage.TurnIndex);
                 cumulativeTokens += verifierMessage.Usage?.TotalTokens ?? 0;
@@ -1048,6 +1147,7 @@ public sealed class AgentOrchestrator(
         AgentConfig? verifierAgentCfg,
         IReadOnlyDictionary<string, string> agentInstructions,
         int currentTurn,
+        string auditedAgent,
         CancellationToken cancellationToken)
     {
         AgentStarting?.Invoke(verifierAgent.Name ?? "Verifier");
@@ -1081,11 +1181,10 @@ public sealed class AgentOrchestrator(
             }
         }
 
-        // When the verifier reports a finding, inject an explicit correction message
-        // so the next primary agent turn has the finding as visible context.
+        // A finding follows the verifier's turn but is for the agent it audited, which owns the claims.
         if (vResponse.Text?.Contains(verCfg.FindingsKeyword, StringComparison.OrdinalIgnoreCase) == true)
         {
-            history.Add(new ChatMessage(ChatRole.User,
+            history.Add(ContextWindowFilter.CorrectionFor(auditedAgent,
                 $"VERIFICATION FINDING [{verifierAgent.Name}]: An inconsistency was detected. " +
                 $"Review the verifier's output and reconcile any discrepancies before continuing:\n\n" +
                 vResponse.Text));
@@ -1098,13 +1197,36 @@ public sealed class AgentOrchestrator(
             Role      = "assistant",
             TurnIndex = currentTurn,
             Usage     = OrchestratorHelpers.ExtractUsage(vResponse),
-            ToolCalls = ExtractToolCalls(vResponse.Messages, verifierAgent.Name ?? AgentNames.Verifier)
+            ToolCalls = ExtractToolCalls(vResponse.Messages, verifierAgent.Name ?? AgentNames.Verifier),
+            PendingCorrections = PendingCorrectionsIn(history),
         };
     }
+
+    private static IReadOnlyList<PendingCorrection>? PendingCorrectionsIn(IList<ChatMessage> history) =>
+        ContextAssembler.PendingCorrections(history) is { Count: > 0 } pending
+            ? [.. pending.Select(p => new PendingCorrection(p.Agent, p.Message.Text))]
+            : null;
 
     internal const int EvidenceResultChars = 500;
 
     // The replayed turn whose evidence this orchestrator still holds, when the resumed history still has it.
+    /// <summary>The latest parallel batch if its results never came back: its snapshot and the replies of the branches that finished.</summary>
+    internal static (ParallelBatchSnapshot Plan, IReadOnlyDictionary<int, AgentMessage> Finished)? UnfinishedBatch(
+        IReadOnlyList<AgentMessage>? prior)
+    {
+        for (int i = (prior?.Count ?? 0) - 1; i >= 0; i--)
+        {
+            if (prior![i].Parallel is { History: not null }) return null;
+            if (prior[i].Batch is not { } plan) continue;
+            var finished = new Dictionary<int, AgentMessage>();
+            foreach (var reply in prior.Skip(i + 1))
+                if (reply.Parallel is { } p && p.Batch == plan.Id)
+                    finished.TryAdd(p.Branch, reply);
+            return (plan, finished);
+        }
+        return null;
+    }
+
     private (AgentMessage Message, TurnEvidence Evidence)? PendingTurnEvidence(IReadOnlyList<AgentMessage> priorHistory)
     {
         if (_lastTurnEvidence is not { } evidence) return null;

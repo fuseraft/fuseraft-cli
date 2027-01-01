@@ -55,10 +55,8 @@ public record SessionCheckpoint
     public bool IsComplete { get; set; }
 
     /// <summary>
-    /// State machine state name at the moment compaction fired (e.g. "Testing").
-    /// Persisted so the orchestrator can restore the correct state when the next
-    /// StreamAsync call creates a fresh StateMachineSelectionStrategy instance.
-    /// Null for keyword-routing sessions or when no compaction has occurred.
+    /// The step the last message's turn ran in (e.g. "Testing"), saved with every message so a restart or
+    /// resume builds its new state machine there and checks that turn's handoff again. Null before the first turn.
     /// </summary>
     public string? CurrentStateName { get; set; }
 
@@ -71,9 +69,8 @@ public record SessionCheckpoint
     public TaskModel? StructuredTask { get; set; }
 
     /// <summary>
-    /// Failure-tracking counters for the state machine, captured at compaction time and
-    /// restored on the next <c>StreamAsync</c> call. Null for non-state-machine sessions
-    /// or sessions where no compaction has occurred.
+    /// The state machine's failure-tracking counters, saved alongside <see cref="CurrentStateName"/> and
+    /// restored on the next <c>StreamAsync</c> call. Null before the first turn.
     /// </summary>
     public StateMachineCheckpointState? StateMachineState { get; set; }
 }

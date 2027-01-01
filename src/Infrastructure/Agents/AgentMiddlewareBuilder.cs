@@ -578,7 +578,10 @@ internal sealed class AgentMiddlewareBuilder(
                 ? await next(context, cancellationToken)
                 : await context.Function.InvokeAsync(context.Arguments, cancellationToken);
             var during  = report ? ledger.Sweep() : [];
-            ledger.NoteToolChanges(during);
+            // Both go to the change log, tied to this call, so a change made between calls orders before it and one made
+            // while it ran is its own.
+            var callId  = context.CallContent?.CallId;
+            ledger.NoteToolChanges([.. outside.Select(c => c with { Outside = true, CallId = callId }), .. during.Select(c => c with { CallId = callId })]);
             if (outside.Count == 0 && during.Count == 0) return result;
 
             var text = ToolResultText.ToStringOrDefault(result);

@@ -52,6 +52,44 @@ public sealed class JsonSessionStoreTests : IDisposable
         Assert.Null((await _store.LoadAsync("abc12302"))!.TeamDigest);
     }
 
+    // What a replay routes and checks on is saved as typed fields, not read back out of a call's summary.
+    [Fact]
+    public async Task RoundTrip_KeepsAHandoffAndAShellCommand_AndAnOlderTurnHasNeither()
+    {
+        var turn = new fuseraft.Core.Models.Agents.AgentMessage
+        {
+            AgentName = "Dev", Content = "", Role = "assistant", TurnIndex = 1,
+            ToolCalls = [new("shell_run", "command=echo hi", true, 40, "echo hi && echo there"), new("handoff", "goal=Ship it.", true, 60)],
+            Handoff = new("review", new() { Goal = "Ship it.", Background = "bg" }, "REPORT"),
+        };
+        await _store.SaveAsync(MakeCheckpoint("abc12303") with { Messages = [turn] });
+        await _store.SaveAsync(MakeCheckpoint("abc12304"));
+
+        var loaded = (await _store.LoadAsync("abc12303"))!.Messages[0];
+        Assert.Equal(("review", "Ship it.", "bg", "REPORT"),
+            (loaded.Handoff!.Route, loaded.Handoff.Directive!.Goal, loaded.Handoff.Directive.Background, loaded.Handoff.Report));
+        Assert.Equal("echo hi && echo there", loaded.ToolCalls![0].Command);
+        Assert.Null(loaded.ToolCalls[1].Command);
+        Assert.Null((await _store.LoadAsync("abc12304"))!.Messages[0].Handoff);
+    }
+
+    // A save cancelled part way (Ctrl-C during a save) used to leave an empty file: the session could no longer resume.
+    [Fact]
+    public async Task SaveAsync_Cancelled_KeepsTheLastSavedCheckpoint()
+    {
+        var checkpoint = MakeCheckpoint("a5001001");
+        await _store.SaveAsync(checkpoint);
+        checkpoint.Messages.Add(new AgentMessage { AgentName = "Coder", Content = "late" });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _store.SaveAsync(checkpoint, new CancellationToken(canceled: true)));
+
+        var loaded = await _store.LoadAsync("a5001001");
+        Assert.NotNull(loaded);
+        Assert.DoesNotContain(loaded!.Messages, m => m.Content == "late");
+        Assert.Equal(["a5001001.json", "index.json"], Directory.GetFiles(_tempDir).Select(Path.GetFileName).Order());
+    }
+
     [Fact]
     public async Task SaveAsync_UpdatesLastUpdatedAt()
     {

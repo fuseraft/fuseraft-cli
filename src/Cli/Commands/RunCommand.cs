@@ -1021,7 +1021,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
 
         // Restore the state machine's current state so --resume picks up at the correct
         // workflow state (e.g. "Testing") instead of restarting from the initial state.
-        // checkpoint.CurrentStateName is saved at every compaction and at every abort.
+        // checkpoint.CurrentStateName is saved with every message (SessionRunner) and at every compaction.
         if (checkpoint.CurrentStateName is not null)
             orchestrator.SetResumeStateName(checkpoint.CurrentStateName);
         if (orchestrator is AgentOrchestrator agentOrch && checkpoint.StateMachineState is { } smState)

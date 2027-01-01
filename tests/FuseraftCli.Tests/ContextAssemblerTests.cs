@@ -99,4 +99,41 @@ public sealed class ContextAssemblerTests
 
         Assert.DoesNotContain(result.Messages, m => m.Text.Contains("A is fine", StringComparison.Ordinal));
     }
+
+    // A restart replays turns as text and puts back the corrections still pending, each naming its agent. Every agent must
+    // then get exactly what it would have got without the restart: a correction that followed one agent's turn keeps
+    // going to that agent, though the replay puts it after other agents' turns.
+    [Fact]
+    public async Task PendingCorrections_RestoredAfterAReplay_ReachTheSameAgents()
+    {
+        static ChatMessage Turn(string agent, string text) => new(ChatRole.Assistant, text) { AuthorName = agent };
+        var before = new List<ChatMessage>
+        {
+            new(ChatRole.User, "Fix the parser."),
+            Turn("Tester", "tests fail"),
+            new(ChatRole.User, "Transition 'Tester' → 'end' blocked: DELIVERED_TO_TESTER"),
+            Turn("Tester", "still failing"),
+            new(ChatRole.User, "Transition 'Tester' → 'end' blocked: PENDING_FOR_TESTER"),
+            ContextWindowFilter.CorrectionFor("Coder", "VERIFICATION FINDING [Verifier]: PENDING_FOR_CODER"),
+            Turn("Verifier", "audited"),
+        };
+
+        var pending = ContextAssembler.PendingCorrections(before);
+        Assert.Equal(["Tester", "Coder"], pending.Select(p => p.Agent));
+
+        var after = before.Where(m => m.Role != ChatRole.User).Prepend(before[0])
+            .Select(m => new ChatMessage(m.Role, m.Text) { AuthorName = m.AuthorName })
+            .Concat(pending.Select(p => ContextWindowFilter.CorrectionFor(p.Agent, p.Message.Text)))
+            .ToList();
+
+        foreach (var agent in new[] { "Tester", "Coder", "Verifier" })
+        {
+            async Task<string[]> Corrections(List<ChatMessage> history) =>
+                [.. (await new ContextAssembler().AssembleForAgentAsync(agent, "Fix the parser.", [], history))
+                    .Messages.Skip(1).Select(m => m.Text)];
+            Assert.Equal(await Corrections(before), await Corrections(after));
+        }
+        Assert.Equal(["Transition 'Tester' → 'end' blocked: PENDING_FOR_TESTER"],
+            (await new ContextAssembler().AssembleForAgentAsync("Tester", "Fix the parser.", [], after)).Messages.Skip(1).Select(m => m.Text));
+    }
 }

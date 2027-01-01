@@ -283,7 +283,7 @@ all subsequent turns, while a file that was read but not yet written remains ful
 
 In a `steps` flow, two things travel with every handoff:
 
-- **The handoff directive.** The `goal`, `background` and `constraints` the agent passes to `handoff` become the next agent's task. An agent with `sees: handoff` (the default) gets this instead of the conversation.
+- **The handoff directive.** The `goal`, `background` and `constraints` the agent passes to `handoff` become the next agent's task. An agent with `sees: handoff` (the default) gets this instead of the conversation. The directive is saved with the session, so the next agent gets it after a resume or a compaction too.
 - **Artifacts.** Each artifact the receiving agent lists in `reads` is included in its context whenever the file exists.
 
 For anything else an agent should start with, add sources to its `advanced.context` (Layer 3a):

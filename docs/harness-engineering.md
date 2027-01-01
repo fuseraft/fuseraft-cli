@@ -81,7 +81,7 @@ flow:
           - commandSucceeded: brief.verify_command
 ```
 
-**Require test results backed by real commands.** `testReport` rejects any FAIL, and any PASS whose command never actually ran.
+**Require test results backed by real commands.** `testReport` rejects any FAIL, and any PASS that doesn't cite, verbatim, a command this run ran that exited 0.
 
 ```yaml
     Tester:
