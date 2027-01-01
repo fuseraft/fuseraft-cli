@@ -26,11 +26,13 @@ public sealed class ShellExitStatusDifferentialTests : IDisposable
         File.WriteAllText(verify, """
             #!/bin/sh
             label=$(printf '%s' "${1:--}" | tr -c 'A-Za-z0-9-' '_')
-            lock="$VERIFY_STATE/lock"
-            while ! mkdir "$lock" 2>/dev/null; do :; done
-            n=$(( $(cat "$VERIFY_STATE/$label" 2>/dev/null || echo 0) + 1 ))
+            lock="$VERIFY_STATE/.lock"
+            while ! (set -C; : > "$lock") 2>/dev/null; do :; done
+            n=0
+            [ -f "$VERIFY_STATE/$label" ] && read -r n < "$VERIFY_STATE/$label"
+            n=$((n + 1))
             echo "$n" > "$VERIFY_STATE/$label"
-            rmdir "$lock"
+            rm -f "$lock"
             echo "verify ran"
             [ "$label:$n" = "${VERIFY_FAIL_AT:-}" ] && exit 1
             exit 0
@@ -63,7 +65,7 @@ public sealed class ShellExitStatusDifferentialTests : IDisposable
         if (!p.WaitForExit(15_000)) { p.Kill(true); throw new TimeoutException(command); }
         // A background verify outlives the shell; it holds the pipes until it has counted and exited.
         if (!Task.WaitAll([stdout, stderr], 15_000)) throw new TimeoutException(command);
-        var calls = Directory.GetFiles(state).ToDictionary(f => Path.GetFileName(f), f => int.Parse(File.ReadAllText(f).Trim()));
+        var calls = Directory.GetFiles(state).Where(f => !Path.GetFileName(f).StartsWith('.')).ToDictionary(f => Path.GetFileName(f), f => int.Parse(File.ReadAllText(f).Trim()));
         return (p.ExitCode, calls);
     }
 
