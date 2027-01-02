@@ -262,6 +262,7 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
         try
         {
             gateway = await ServeA2AKeyGateway.StartAsync(Path.Combine(socketFolder, "keys.sock"), _workspace.Keys, _logger);
+            _owners.Started(name);
             var run = await _runtime.RunAsync(
                 RunArgs(name, token.Name, folder, socketFolder, gateway.Placeholders, await _runtime.UserArgsAsync()), 120,
                 new Dictionary<string, string> { [ServeA2AHost.TokenVariable] = secret });
@@ -279,7 +280,7 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
         }
         catch
         {
-            await _runtime.RemoveAsync(name);
+            await _runtime.RemoveAsync(name, _owners);
             if (gateway is not null) await gateway.DisposeAsync();
             DeleteFolder(socketFolder);
             throw;
@@ -387,7 +388,7 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
         try
         {
             var instance = await start;
-            await _runtime.RemoveAsync(instance.Name);
+            await _runtime.RemoveAsync(instance.Name, _owners);
             await instance.Gateway.DisposeAsync();
             DeleteFolder(instance.Run);
         }

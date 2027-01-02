@@ -224,7 +224,7 @@ public sealed class ContainerShell : IDisposable
         try
         {
             if (previous is not null && _runtime is not null)
-                await _runtime.RemoveAsync(previous);
+                await _runtime.RemoveAsync(previous, _owners);
             else
             {
                 _runtime = await ContainerRuntime.PickAsync(_cli, _config.Runtime);
@@ -242,9 +242,14 @@ public sealed class ContainerShell : IDisposable
                     throw new ContainerSandboxException($"The folder {path} can't be mounted: its path has a comma or a colon.");
 
             var name = $"fuseraft-sandbox-{Guid.NewGuid():N}"[..29];
+            _owners.Started(name);
             var run = await _runtime.RunAsync(RunArgs(name, Image, Network, await _runtime.UserArgsAsync(), [.. mounts, SharedTempDir], env, Workspace, _owners.Label), 120);
             if (run.ExitCode != 0)
+            {
+                // A failed run can still leave the container created.
+                await _runtime.RemoveAsync(name, _owners);
                 throw new ContainerSandboxException($"{Runtime} couldn't start {Image}: {ContainerRuntime.Tail(run.Stderr)}");
+            }
             Name = name;
             _mounted = mounts;
 
@@ -253,7 +258,7 @@ public sealed class ContainerShell : IDisposable
 
             if (Volatile.Read(ref _disposed) == 1)
             {
-                await _runtime.RemoveAsync(name);
+                await _runtime.RemoveAsync(name, _owners);
                 Status = ContainerShellStatus.Stopped;
                 return false;
             }
@@ -315,7 +320,7 @@ public sealed class ContainerShell : IDisposable
         ProcessHelper.KillingRunning -= OnKillingRunning;
         if (_runtime is { } runtime && Name is { } name)
         {
-            try { runtime.RemoveAsync(name).GetAwaiter().GetResult(); }
+            try { runtime.RemoveAsync(name, _owners).GetAwaiter().GetResult(); }
             catch (Exception) { /* reaped by the next session */ }
         }
         Status = ContainerShellStatus.Stopped;

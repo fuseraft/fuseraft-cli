@@ -58,6 +58,36 @@ public sealed class ContainerOwnersTests : IDisposable
     }
 
     [Fact]
+    public void Dispose_WithAContainerNotRemoved_LeavesTheRegistrationForAReaper()
+    {
+        var owners = new ContainerOwners(Registry, Host);
+        _ = owners.Label;
+        owners.Started("kept");
+        owners.Started("gone");
+        owners.Removed("gone");
+
+        owners.Dispose();
+
+        Assert.True(File.Exists(Path.Combine(Registry, owners.SelfId, "owner.json")));
+        using var reaper = new ContainerOwners(Registry, Host);
+        using var claim = reaper.TryClaimDead(owners.SelfId);
+        Assert.NotNull(claim);
+    }
+
+    [Fact]
+    public void Dispose_OnceEveryContainerIsRemoved_RetiresTheRegistration()
+    {
+        var owners = new ContainerOwners(Registry, Host);
+        _ = owners.Label;
+        owners.Started("c");
+        owners.Removed("c");
+
+        owners.Dispose();
+
+        Assert.False(Directory.Exists(Path.Combine(Registry, owners.SelfId)));
+    }
+
+    [Fact]
     public void ARegistryThatCantBeWritten_StillLabels_AndNothingCanClaimIt()
     {
         File.WriteAllText(Path.Combine(_root, "blocked"), "a file, not a folder");

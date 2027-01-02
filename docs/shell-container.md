@@ -116,6 +116,8 @@ The workspace is `fileSystemSandboxPath`, or the folder the run starts in. Gates
   - the registration is in its own `~/.fuseraft`;
   - it can take that registration's lock, which only a dead owner releases.
 
+  A fuseraft that exits without removing its container (the runtime refused, say) keeps its registration, so a later session removes that container the same way. It gives up its registration only when every container it started is gone.
+
   It never removes a container started on another machine, in another container sharing your container runtime, or by another user. It never removes one whose label it can't read. A container an older fuseraft started is named once for you to remove (`podman rm -f <name>`), since fuseraft can't tell whether it's still in use. *Changed in v1.65.0*: earlier releases removed any container whose owning process they couldn't find, including ones that belonged to a live fuseraft elsewhere.
 - A timeout, Ctrl+C, or `shell_kill_job` stops the command inside the container, not just the client that started it.
 - If the container can't start (no podman or docker, an image that can't be pulled), commands fail with the reason. **They never fall back to running on your machine.**

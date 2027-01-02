@@ -77,11 +77,18 @@ internal sealed class ContainerRuntime
             if (ps.ExitCode != 0) return oldFormat;
 
             var byOwner = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            // A container that couldn't be inspected may belong to any owner: none is retired this time, so none of its
+            // containers is left with a label whose registration is gone.
+            var unaccounted = false;
             foreach (var name in Lines(ps.Stdout))
             {
                 // One container at a time: a missing label prints an empty line, which would pair every later label with the wrong container.
                 var inspect = await RunAsync(["inspect", "--format", $"{{{{index .Config.Labels \"{OwnerLabel}\"}}}}", name], 20);
-                if (inspect.ExitCode != 0) continue;
+                if (inspect.ExitCode != 0)
+                {
+                    unaccounted = true;
+                    continue;
+                }
                 switch (ContainerOwners.Parse(inspect.Stdout, out var id, out var host))
                 {
                     case ContainerOwners.LabelKind.Current when host == owners.Host:
@@ -99,8 +106,8 @@ internal sealed class ContainerRuntime
                 if (dead is null) continue;
                 var removedAll = true;
                 foreach (var name in names)
-                    removedAll &= (await RemoveAsync(name)).ExitCode == 0;
-                if (removedAll) dead.RetireOnDispose();
+                    removedAll &= Gone(await RemoveAsync(name));
+                if (removedAll && !unaccounted) dead.RetireOnDispose();
             }
         }
         catch (Exception) { /* best effort: a container left behind is only wasted memory */ }
@@ -114,6 +121,18 @@ internal sealed class ContainerRuntime
 
     public Task<ProcessResult> RemoveAsync(string name) =>
         RunAsync(_podman && Program == "podman" ? ["rm", "-f", "-t", "0", name] : ["rm", "-f", name], 30);
+
+    /// <summary>Removes a container this process started; until it's gone, its owner's registration outlives the process.</summary>
+    public async Task<ProcessResult> RemoveAsync(string name, ContainerOwners owners)
+    {
+        var result = await RemoveAsync(name);
+        if (Gone(result)) owners.Removed(name);
+        return result;
+    }
+
+    // A container started with --rm can stop and vanish before it's removed: that's gone too.
+    internal static bool Gone(ProcessResult result) =>
+        result.ExitCode == 0 || result.Stderr.Contains("no such container", StringComparison.OrdinalIgnoreCase);
 
     private static List<string> Lines(string text) =>
         [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];

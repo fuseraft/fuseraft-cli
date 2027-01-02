@@ -304,6 +304,75 @@ public sealed class ContainerRuntimeTests : IDisposable
         Assert.False(Directory.Exists(folder));
     }
 
+    [Fact]
+    public async Task AContainerAlreadyGone_CountsAsRemoved()
+    {
+        var dead = NewId();
+        var folder = WriteDeadOwner(Registry, dead);
+        Container("vanished", LabelOf(dead));
+        using var owners = Owners();
+
+        await ReapAsync(Cli(rm: _ => new ProcessResult("", "Error: no such container \"vanished\"", 1)), owners);
+
+        Assert.False(Directory.Exists(folder));
+    }
+
+    [Fact]
+    public async Task RemovingAStartedContainer_ClearsItOnlyWhenItsGone()
+    {
+        using var owners = Owners();
+        _ = owners.Label;
+        var runtime = await ContainerRuntime.PickAsync(Cli(rm: a => a[^1] == "stuck" ? new ProcessResult("", "device busy", 1) : null), null);
+        owners.Started("stuck");
+        owners.Started("fine");
+
+        await runtime.RemoveAsync("stuck", owners);
+        await runtime.RemoveAsync("fine", owners);
+        owners.Dispose();
+
+        Assert.True(File.Exists(Path.Combine(Registry, owners.SelfId, "owner.json")));
+    }
+
+    [Fact]
+    public async Task ARemovalThatThrows_KeepsTheRegistration_SoALaterReaperFinishes()
+    {
+        var dead = NewId();
+        var folder = WriteDeadOwner(Registry, dead);
+        Container("dead", LabelOf(dead));
+        using var owners = Owners();
+
+        await ReapAsync(Cli(rm: _ => throw new InvalidOperationException("runtime went away")), owners);
+        Assert.True(File.Exists(Path.Combine(folder, "owner.json")));
+
+        var retry = Cli();
+        await ReapAsync(retry, owners);
+        Assert.Equal(["dead"], Removed(retry));
+        Assert.False(Directory.Exists(folder));
+    }
+
+    // A container that couldn't be inspected may be any owner's: retiring one would leave it a label no registration answers.
+    [Fact]
+    public async Task AContainerThatCouldntBeInspected_KeepsEveryRegistration_UntilAPassThatSeesItAll()
+    {
+        var dead = NewId();
+        var folder = WriteDeadOwner(Registry, dead);
+        Container("readable", LabelOf(dead));
+        Container("flaky", new ProcessResult("", "inspect timed out", 125));
+        using var owners = Owners();
+
+        var first = Cli();
+        await ReapAsync(first, owners);
+        Assert.Equal(["readable"], Removed(first));
+        Assert.True(File.Exists(Path.Combine(folder, "owner.json")));
+
+        _listed.Remove("readable");
+        _inspect["flaky"] = new ProcessResult(LabelOf(dead) + "\n", "", 0);
+        var second = Cli();
+        await ReapAsync(second, owners);
+        Assert.Equal(["flaky"], Removed(second));
+        Assert.False(Directory.Exists(folder));
+    }
+
     // While one reaper holds a dead owner's lock and removes its containers, another finds the lock held and removes nothing.
     [Fact]
     public async Task TwoReapersAtOnce_RemoveEachContainerOnce()

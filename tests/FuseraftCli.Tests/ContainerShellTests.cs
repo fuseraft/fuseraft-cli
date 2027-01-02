@@ -265,6 +265,69 @@ public sealed class ContainerShellTests : IDisposable
         Assert.Contains(notices, n => n.Contains("podman rm -f legacy"));
     }
 
+    // The whole recovery: a shell that can't remove its container at exit leaves its owner for the next fuseraft to reap.
+    [Fact]
+    public async Task A_container_that_couldnt_be_removed_at_exit_is_reaped_by_the_next_session()
+    {
+        var rmWorks = false;
+        var labels = new Dictionary<string, string>();
+        var cli = new FakeContainerCli("podman")
+        {
+            Respond = a => a[0] switch
+            {
+                "run" => Remember(a),
+                "rm" when !rmWorks => new("", "device busy", 1),
+                "ps" => new(string.Join("\n", labels.Keys) + "\n", "", 0),
+                "inspect" when labels.TryGetValue(a[^1], out var label) => new(label + "\n", "", 0),
+                _ => null,
+            },
+        };
+        ProcessResult? Remember(IReadOnlyList<string> a)
+        {
+            labels[a[a.ToList().IndexOf("--name") + 1]] = _owners.Label;
+            return null;
+        }
+        var owner = _owners.SelfId;
+        using (var shell = Shell(cli))
+            await shell.RunCommandAsync("true", null, 60, null, default);
+        _owners.Dispose();
+        Assert.True(File.Exists(Path.Combine(_registry.FullName, owner, "owner.json")));
+
+        rmWorks = true;
+        using var next = new ContainerOwners(_registry.FullName, ContainerOwnersTests.Host);
+        var later = new FakeContainerCli("podman") { Respond = cli.Respond };
+        using (var shell = new ContainerShell(_workspace.FullName, new ShellContainerConfig { Image = "img:1" }, null, null, later, next))
+            await shell.RunCommandAsync("true", null, 60, null, default);
+
+        Assert.Contains(later.Of("rm"), a => labels.ContainsKey(a[^1]) && labels[a[^1]].Contains(owner));
+        Assert.False(Directory.Exists(Path.Combine(_registry.FullName, owner)));
+    }
+
+    [Fact]
+    public async Task A_shell_that_removed_its_container_at_exit_lets_its_owner_retire()
+    {
+        var cli = new FakeContainerCli("podman");
+        using (var shell = Shell(cli))
+            await shell.RunCommandAsync("true", null, 60, null, default);
+
+        _owners.Dispose();
+
+        Assert.Single(cli.Of("rm"));
+        Assert.False(Directory.Exists(Path.Combine(_registry.FullName, _owners.SelfId)));
+    }
+
+    [Fact]
+    public async Task A_failed_start_removes_what_it_may_have_created()
+    {
+        var cli = new FakeContainerCli("podman") { Respond = a => a[0] == "run" ? new("", "bad mount", 125) : null };
+        using var shell = Shell(cli);
+
+        await shell.RunCommandAsync("true", null, 60, null, default);
+
+        var run = Assert.Single(cli.Of("run"));
+        Assert.Equal(run[run.ToList().IndexOf("--name") + 1], Assert.Single(cli.Of("rm"))[^1]);
+    }
+
     [Fact]
     public async Task Its_container_is_labelled_with_this_processs_registered_owner()
     {

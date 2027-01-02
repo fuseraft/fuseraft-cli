@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -124,11 +125,20 @@ internal sealed partial class ContainerOwners : IDisposable
         }
     }
 
-    /// <summary>Removes this process's registration. Its containers are removed by their own shells first.</summary>
+    private readonly ConcurrentDictionary<string, byte> _started = new(StringComparer.Ordinal);
+
+    /// <summary>Notes a container about to start under this owner's label.</summary>
+    public void Started(string name) => _started[name] = 0;
+
+    /// <summary>Notes that a container this owner started is gone.</summary>
+    public void Removed(string name) => _started.TryRemove(name, out _);
+
+    /// <summary>Removes this process's registration if its containers are gone; otherwise releases it for a later reaper.</summary>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1 || !_registration.IsValueCreated || _registration.Value is not { } lockStream) return;
-        Retire(Path.Combine(_root, SelfId), lockStream);
+        if (_started.IsEmpty) Retire(Path.Combine(_root, SelfId), lockStream);
+        else lockStream.Dispose();
     }
 
     // The record goes first, so a reaper that finds the folder without it leaves it. Windows won't delete the lock file
