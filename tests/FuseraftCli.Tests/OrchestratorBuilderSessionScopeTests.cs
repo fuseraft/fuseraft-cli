@@ -158,4 +158,58 @@ public sealed class OrchestratorBuilderSessionScopeTests : IDisposable
         Assert.NotSame(FileLedger.Shared, ledger);
         Assert.True(ledger.SeparateObservers);
     }
+
+    // Parallel tool calls are evaluated by the governance kernel at the same time. Each evaluation appends to the
+    // session's audit chain: the chain's order and the file's order must agree, or `log audit --verify` reports a
+    // legitimate run as tampered.
+    [Fact]
+    public async Task ConcurrentGovernanceEvents_LeaveAChainThatVerifies()
+    {
+        var built = await OrchestratorBuilder.BuildAsync(Path.Combine(_dir, "team.yaml"), NullLoggerFactory.Instance,
+            new PluginRegistry(NullLoggerFactory.Instance).RegisterDefaults(), hitlMode: true, sessionId: "aud00001");
+        await using var _mcp = built.McpManager;
+
+        using var start = new ManualResetEventSlim();
+        var workers = Enumerable.Range(0, 8).Select(w => Task.Run(() =>
+        {
+            start.Wait();
+            for (var i = 0; i < 100; i++)
+                built.GovernanceKernel.EvaluateToolCall($"did:mesh:agent{w}", "read_file", new Dictionary<string, object> { ["path"] = $"f{i}.cs" });
+        })).ToList();
+        start.Set();
+        await Task.WhenAll(workers);
+
+        var chain = Path.Combine(SessionDir("aud00001"), "audit-chain.jsonl");
+        var (ok, checkedCount, failure, _) = await fuseraft.Cli.Commands.Log.AuditChainViewer.VerifyFileAsync(chain, CancellationToken.None);
+        Assert.True(ok, failure);
+        Assert.True(checkedCount >= 800, $"only {checkedCount} entries");
+    }
+
+    // A process killed part way through appending to its chain leaves a torn last line. Resuming the session must pick
+    // the chain up from its last whole entry, so a crash never reads as tampering.
+    [Fact]
+    public async Task ResumingAfterATornAuditWrite_LeavesAChainThatVerifies()
+    {
+        var first = await OrchestratorBuilder.BuildAsync(Path.Combine(_dir, "team.yaml"), NullLoggerFactory.Instance,
+            new PluginRegistry(NullLoggerFactory.Instance).RegisterDefaults(), hitlMode: true, sessionId: "tor00001");
+        await using (first.McpManager)
+            for (var i = 0; i < 3; i++)
+                first.GovernanceKernel.EvaluateToolCall("did:mesh:dev", "read_file", new Dictionary<string, object> { ["path"] = $"f{i}.cs" });
+        var chain = Path.Combine(SessionDir("tor00001"), "audit-chain.jsonl");
+        var whole = File.ReadAllLines(chain).Length;
+        File.AppendAllText(chain, "{\"seq\":3,\"timestamp\":\"2027-01-0");
+
+        var resumed = await OrchestratorBuilder.BuildAsync(Path.Combine(_dir, "team.yaml"), NullLoggerFactory.Instance,
+            new PluginRegistry(NullLoggerFactory.Instance).RegisterDefaults(), hitlMode: true, sessionId: "tor00001");
+        await using (resumed.McpManager)
+            resumed.GovernanceKernel.EvaluateToolCall("did:mesh:dev", "read_file", new Dictionary<string, object> { ["path"] = "g.cs" });
+
+        var (ok, _, failure, _) = await fuseraft.Cli.Commands.Log.AuditChainViewer.VerifyFileAsync(chain, CancellationToken.None);
+        Assert.True(ok, failure);
+        // Every whole entry from before the crash is still there, and the fragment is recorded, not silently dropped.
+        var lines = File.ReadAllLines(chain);
+        Assert.True(lines.Length > whole);
+        Assert.Contains(lines, l => l.Contains("TornWriteSetAside", StringComparison.Ordinal));
+        Assert.Single(Directory.GetFiles(SessionDir("tor00001"), "audit-chain.jsonl.torn-*"));
+    }
 }

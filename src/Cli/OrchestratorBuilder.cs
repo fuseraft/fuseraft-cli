@@ -638,21 +638,25 @@ public static class OrchestratorBuilder
         string? auditLogPath = null;
         var auditFileLock = new object();
 
-        void PersistAuditEntry(AuditEntry entry)
+        // Adds an entry to the chain and writes it in one step: events arrive from parallel tool calls at once, and an
+        // entry written after a later one reads as tampering to `fuseraft log audit --verify`.
+        AuditEntry AppendAudit(string agent, string action, string decision)
         {
-            try
+            lock (auditFileLock)
             {
-                lock (auditFileLock)
+                var entry = auditLogger.Log(agent, action, decision);
+                try
                 {
-                    if (auditLogPath is null) return;
+                    if (auditLogPath is null) return entry;
                     var dir = Path.GetDirectoryName(auditLogPath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                     File.AppendAllText(auditLogPath, JsonSerializer.Serialize(entry, AuditJsonOpts) + "\n");
                 }
-            }
-            catch
-            {
-                // Best-effort — audit file I/O must never disrupt the session.
+                catch
+                {
+                    // Best-effort — audit file I/O must never disrupt the session.
+                }
+                return entry;
             }
         }
 
@@ -678,12 +682,18 @@ public static class OrchestratorBuilder
             {
                 var previousTipHash = FindPreviousSessionTipHash(projectSlug, path);
                 if (previousTipHash is not null)
-                    PersistAuditEntry(auditLogger.Log("system", $"SessionLinked:prev={previousTipHash}", "allow"));
+                    AppendAudit("system", $"SessionLinked:prev={previousTipHash}", "allow");
             }
             // A resume's logger starts a new chain at seq 0 in the same file; its first entry names the tip it follows,
             // which `fuseraft log audit --verify` checks against the entry before it.
-            else if (ReadTipHash(path) is { } resumedTipHash)
-                PersistAuditEntry(auditLogger.Log("system", $"{fuseraft.Cli.Commands.Log.AuditChainViewer.SessionResumePrefix}{resumedTipHash}", "allow"));
+            else
+            {
+                var torn = CutTornTail(path);
+                if (ReadTipHash(path) is { } resumedTipHash)
+                    AppendAudit("system", $"{fuseraft.Cli.Commands.Log.AuditChainViewer.SessionResumePrefix}{resumedTipHash}", "allow");
+                if (torn is not null)
+                    AppendAudit("system", $"TornWriteSetAside:{torn}", "allow");
+            }
         }
         BindAuditChain(sessionId);
 
@@ -695,7 +705,7 @@ public static class OrchestratorBuilder
                                or GovernanceEventType.TrustFailed
                 ? "deny"
                 : evt.Type is GovernanceEventType.DriftDetected ? "drift" : "allow";
-            PersistAuditEntry(auditLogger.Log(evt.AgentId, action, decision));
+            AppendAudit(evt.AgentId, action, decision);
         });
 
         // Reasoning audit: each turn's reasoning block is SHA-256-hashed and appended to the
@@ -703,7 +713,7 @@ public static class OrchestratorBuilder
         // without exposing the full reasoning text in the audit record.
         if (eventEmitter is not null)
         {
-            eventEmitter.RegisterHook(new ReasoningAuditHook(() => auditLogger, PersistAuditEntry));
+            eventEmitter.RegisterHook(new ReasoningAuditHook(AppendAudit));
         }
 
         var identityRegistry  = new IdentityRegistry();
@@ -762,6 +772,36 @@ public static class OrchestratorBuilder
             .FirstOrDefault();
 
         return candidate is null ? null : ReadTipHash(candidate);
+    }
+
+    /// <summary>Moves a torn last line (a process killed mid-append) to a <c>.torn-</c> file and returns its size and hash; a whole entry missing only its newline gets one.</summary>
+    internal static string? CutTornTail(string auditLogPath)
+    {
+        try
+        {
+            var bytes = File.ReadAllBytes(auditLogPath);
+            if (bytes.Length == 0 || bytes[^1] == (byte)'\n') return null;
+            var start = Array.LastIndexOf(bytes, (byte)'\n') + 1;
+            var fragment = bytes[start..];
+            try
+            {
+                using var doc = JsonDocument.Parse(fragment);
+                if (doc.RootElement.TryGetProperty("hash", out _))
+                {
+                    File.AppendAllText(auditLogPath, "\n");
+                    return null;
+                }
+            }
+            catch (JsonException) { }
+
+            var aside = $"{auditLogPath}.torn-{DateTime.UtcNow:yyyyMMddTHHmmssfffZ}";
+            File.WriteAllBytes(aside, fragment);
+            using (var file = new FileStream(auditLogPath, FileMode.Open, FileAccess.Write, FileShare.Read))
+                file.SetLength(start);
+            return $"bytes={fragment.Length},sha256={Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fragment))},file={Path.GetFileName(aside)}";
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
     }
 
     private static string? ReadTipHash(string auditLogPath)
