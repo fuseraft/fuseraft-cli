@@ -146,6 +146,56 @@ public sealed class ConcurrentSessionsTests : IDisposable
         Assert.True(exit == 0, output);
     }
 
+    // Resumes of one session started together: the lease lets exactly one of them drive it. The winner is held inside
+    // its first model call until every other has exited, so none can slip in after it finishes.
+    [Fact]
+    public async Task ResumesStartedTogether_OnlyOneDrivesTheSession()
+    {
+        Process? running = null;
+        await using var killing = new ScriptedLlmServer(req =>
+        {
+            if (req.SystemMentions("AGENT_PLANNER")) return ScriptedLlmServer.Turn.Call("handoff", new { route_keyword = "build", goal = "Build it." });
+            Signal(running!, "KILL");
+            return ScriptedLlmServer.Turn.Say("Gone.");
+        });
+        WriteTeam("a", killing.Endpoint);
+        running = Start("a");
+        await FinishAsync(running);
+        var (session, _) = Assert.Single(SessionFiles("changes.json"));
+
+        var inModel = 0;
+        using var release = new ManualResetEventSlim();
+        await using var model = new ScriptedLlmServer(req =>
+        {
+            Interlocked.Increment(ref inModel);
+            try { release.Wait(Wait); return TestsThenDone(req); }
+            finally { Interlocked.Decrement(ref inModel); }
+        });
+        WriteTeam("a", model.Endpoint);
+        var resumes = Enumerable.Range(0, 4).Select(_ => Start("a", resume: session)).ToList();
+        var finishing = resumes.Select(FinishAsync).ToList();
+
+        var refused = new List<string>();
+        while (refused.Count < 3)
+        {
+            var done = await Task.WhenAny(finishing).WaitAsync(Wait);
+            finishing.Remove(done);
+            var (exit, output) = await done;
+            Assert.True(exit != 0, $"a resume finished while another drove the session:\n{output}");
+            Assert.Contains("already running", output);
+            refused.Add(output);
+        }
+        var winner = Assert.Single(finishing);
+        var deadline = DateTime.UtcNow + Wait;
+        while (Volatile.Read(ref inModel) == 0 && DateTime.UtcNow < deadline) await Task.Delay(20);
+        Assert.Equal(1, Volatile.Read(ref inModel));
+
+        release.Set();
+        var (winnerExit, winnerOutput) = await winner;
+        Assert.True(winnerExit == 0, winnerOutput);
+        Assert.False(SessionLease.IsHeld(session, Slug));
+    }
+
     // Several runs at once in one project, each running its own command: every one finishes, and no run's records
     // hold another's entries or lost its own.
     [Fact]

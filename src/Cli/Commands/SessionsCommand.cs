@@ -137,19 +137,24 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             var all = await sessionStore.ListIndexAsync(cancellationToken);
             var orphaned = all
                 .Where(s => string.IsNullOrEmpty(s.ConfigPath) || !File.Exists(s.ConfigPath))
-                .Where(s => !IsRunning(s))
                 .ToList();
 
-            if (orphaned.Count == 0)
+            var pruned = 0;
+            foreach (var s in orphaned)
+            {
+                using var claim = Claim(s.SessionId, s.WorkingDirectory);
+                if (claim is null) continue;
+                await sessionStore.DeleteAsync(s.SessionId, cancellationToken);
+                pruned++;
+            }
+
+            if (pruned == 0)
             {
                 AnsiConsole.MarkupLine("[green]✓ No orphaned sessions found.[/]");
                 return 0;
             }
 
-            foreach (var s in orphaned)
-                await sessionStore.DeleteAsync(s.SessionId, cancellationToken);
-
-            AnsiConsole.MarkupLine($"[green]✓ Pruned {orphaned.Count} orphaned session(s).[/]");
+            AnsiConsole.MarkupLine($"[green]✓ Pruned {pruned} orphaned session(s).[/]");
             return 0;
         }
 
@@ -161,8 +166,7 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             var all    = await sessionStore.ListIndexAsync(cancellationToken);
 
             IEnumerable<SessionIndexEntry> candidates = all
-                .Where(s => s.LastUpdatedAt < cutoff)
-                .Where(s => !IsRunning(s));
+                .Where(s => s.LastUpdatedAt < cutoff);
 
             if (!string.IsNullOrWhiteSpace(settings.Project))
                 candidates = candidates.Where(s => s.WorkingDirectory is { } wd &&
@@ -177,34 +181,46 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
                 return 0;
             }
 
-            int localDirsRemoved = 0;
+            int localDirsRemoved = 0, deleted = 0;
             foreach (var s in toDelete)
             {
-                await sessionStore.DeleteAsync(s.SessionId, cancellationToken);
-
-                if (s.WorkingDirectory is { Length: > 0 })
+                string? globalDir = null;
+                using (var claim = Claim(s.SessionId, s.WorkingDirectory))
                 {
-                    var slug         = FuseraftPaths.ProjectSlug(s.WorkingDirectory);
-                    var sessionsRoot  = FuseraftPaths.GlobalProjectSessions(slug);
-                    var globalDir    = Path.Combine(sessionsRoot, s.SessionId);
-                    if (Directory.Exists(globalDir))
+                    if (claim is null) continue;
+                    await sessionStore.DeleteAsync(s.SessionId, cancellationToken);
+                    deleted++;
+
+                    if (s.WorkingDirectory is { Length: > 0 })
                     {
-                        if (ignoreRules.HasRules)
-                            DeleteEphemeral(globalDir, sessionsRoot, "sessions", ignoreRules);
-                        else
-                            Directory.Delete(globalDir, recursive: true);
-
-                        if (Directory.Exists(globalDir) &&
-                            !Directory.EnumerateFileSystemEntries(globalDir).Any())
-                            Directory.Delete(globalDir, recursive: false);
-
-                        localDirsRemoved++;
+                        var slug         = FuseraftPaths.ProjectSlug(s.WorkingDirectory);
+                        var sessionsRoot  = FuseraftPaths.GlobalProjectSessions(slug);
+                        globalDir        = Path.Combine(sessionsRoot, s.SessionId);
+                        if (Directory.Exists(globalDir))
+                        {
+                            if (ignoreRules.HasRules)
+                                DeleteEphemeral(globalDir, sessionsRoot, "sessions", ignoreRules);
+                            else
+                                DeleteAllButTheLease(globalDir);
+                            localDirsRemoved++;
+                        }
                     }
                 }
+                // The lock file goes once it's let go (Windows won't delete a locked file). A resume that takes it after
+                // that finds the checkpoint gone, so it never drives the session.
+                if (globalDir is not null && !ignoreRules.HasRules) RemoveLeftLease(globalDir);
+                if (globalDir is not null && Directory.Exists(globalDir) && !Directory.EnumerateFileSystemEntries(globalDir).Any())
+                    Directory.Delete(globalDir, recursive: false);
+            }
+
+            if (deleted == 0)
+            {
+                AnsiConsole.MarkupLine($"[green]✓ No sessions older than {FormatAge(age)} found.[/]");
+                return 0;
             }
 
             AnsiConsole.MarkupLine(
-                $"[green]✓ Deleted {toDelete.Count} session(s) older than {FormatAge(age)}" +
+                $"[green]✓ Deleted {deleted} session(s) older than {FormatAge(age)}" +
                 (localDirsRemoved > 0 ? $" ({localDirsRemoved} local director{(localDirsRemoved == 1 ? "y" : "ies")} removed)" : string.Empty) +
                 ".[/]");
             return 0;
@@ -216,18 +232,24 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             if (target.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
                 var all = await sessionStore.ListIndexAsync(cancellationToken);
-                var completed = all.Where(s => s.IsComplete && !IsRunning(s)).ToList();
+                var completed = all.Where(s => s.IsComplete).ToList();
 
-                if (completed.Count == 0)
+                var removed = 0;
+                foreach (var s in completed)
+                {
+                    using var claim = Claim(s.SessionId, s.WorkingDirectory);
+                    if (claim is null) continue;
+                    await sessionStore.DeleteAsync(s.SessionId, cancellationToken);
+                    removed++;
+                }
+
+                if (removed == 0)
                 {
                     AnsiConsole.MarkupLine("[yellow]No completed sessions to delete.[/]");
                     return 0;
                 }
 
-                foreach (var s in completed)
-                    await sessionStore.DeleteAsync(s.SessionId, cancellationToken);
-
-                AnsiConsole.MarkupLine($"[green]✓ Deleted {completed.Count} completed session(s).[/]");
+                AnsiConsole.MarkupLine($"[green]✓ Deleted {removed} completed session(s).[/]");
                 return 0;
             }
 
@@ -238,13 +260,15 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
                 return 1;
             }
 
-            if (SessionLease.IsHeld(target, FuseraftPaths.ProjectSlug(checkpoint.WorkingDirectory is { Length: > 0 } wd ? wd : Directory.GetCurrentDirectory())))
+            using (var claim = Claim(target, checkpoint.WorkingDirectory))
             {
-                AnsiConsole.MarkupLine($"[red]✗ Session {Markup.Escape(target)} is running in another process.[/] Stop it first, then delete it.");
-                return 1;
+                if (claim is null)
+                {
+                    AnsiConsole.MarkupLine($"[red]✗ Session {Markup.Escape(target)} is running in another process.[/] Stop it first, then delete it.");
+                    return 1;
+                }
+                await sessionStore.DeleteAsync(target, cancellationToken);
             }
-
-            await sessionStore.DeleteAsync(target, cancellationToken);
             AnsiConsole.MarkupLine($"[green]✓ Deleted session {Markup.Escape(target)}.[/]");
             return 0;
         }
@@ -319,9 +343,29 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
     }
 
     // On stderr, so a caller reading the Markdown from stdout never mistakes an error for a transcript.
-    // A session some process is driving right now: cleanup never deletes its files out from under it.
-    private static bool IsRunning(SessionIndexEntry s) =>
-        SessionLease.IsHeld(s.SessionId, FuseraftPaths.ProjectSlug(s.WorkingDirectory is { Length: > 0 } wd ? wd : Directory.GetCurrentDirectory()));
+    // Deleting a session holds it, as a run does, so a resume can't start on it part way through; null while a process
+    // drives it. Checking first and then deleting left a gap a resume could start in.
+    private static IDisposable? Claim(string sessionId, string? workingDirectory) =>
+        SessionLease.TryAcquire(sessionId, FuseraftPaths.ProjectSlug(workingDirectory is { Length: > 0 } wd ? wd : Directory.GetCurrentDirectory()),
+            "fuseraft sessions (deleting)", out _);
+
+    private static readonly string[] LeaseFiles = ["owner.lock", "owner.json"];
+
+    private static void DeleteAllButTheLease(string dir)
+    {
+        foreach (var file in Directory.EnumerateFiles(dir).Where(f => !LeaseFiles.Contains(Path.GetFileName(f))))
+            File.Delete(file);
+        foreach (var sub in Directory.EnumerateDirectories(dir))
+            Directory.Delete(sub, recursive: true);
+    }
+
+    private static void RemoveLeftLease(string dir)
+    {
+        foreach (var name in LeaseFiles)
+            try { File.Delete(Path.Combine(dir, name)); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+    }
 
     private static async Task<int> ExportReplAsync(string sessionId, string? output, CancellationToken ct)
     {
@@ -426,7 +470,8 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
         {
             var rel         = Path.GetRelativePath(projectRoot, file).Replace('\\', '/');
             var virtualPath = $"{virtualPrefix}/{rel}";
-            if (rules.IsEphemeral(virtualPath))
+            // The lease this cleanup holds: Windows won't delete its lock file while it's open.
+            if (rules.IsEphemeral(virtualPath) && !(LeaseFiles.Contains(Path.GetFileName(file)) && Path.GetDirectoryName(file) == dir))
                 File.Delete(file);
         }
 
