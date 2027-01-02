@@ -68,7 +68,11 @@ public sealed class AgentFactory(
         loggerFactory?.CreateLogger(nameof(AgentFactory))
         ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
-    public void SetSessionId(string sessionId) => _sessionId = sessionId;
+    public void SetSessionId(string sessionId)
+    {
+        _sessionId = sessionId;
+        artifactGuard?.SetSessionId(sessionId);
+    }
 
     // Maps agent name → DID for the current session. Populated by Create().
     private readonly ConcurrentDictionary<string, AgentIdentity> _identities = new(StringComparer.OrdinalIgnoreCase);

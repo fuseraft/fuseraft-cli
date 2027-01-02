@@ -487,7 +487,7 @@ public sealed class ContractEngine
         string contractName,
         CancellationToken ct)
     {
-        var reportPath = _validationConfig?.TestReportPath ?? FuseraftPaths.LocalTestReport;
+        var reportPath = Expand(_validationConfig?.TestReportPath ?? FuseraftPaths.LocalTestReport);
 
         if (!File.Exists(reportPath))
         {
