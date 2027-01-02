@@ -38,14 +38,24 @@ internal sealed class FakeContainerCli(params string[] installed) : IContainerCl
     }
 }
 
+[Collection("ProcessWide")]
 public sealed class ContainerShellTests : IDisposable
 {
     private readonly DirectoryInfo _workspace = Directory.CreateTempSubdirectory("fuseraft-ctr-");
+    private readonly DirectoryInfo _registry = Directory.CreateTempSubdirectory("fuseraft-ctr-owners-");
+    private readonly ContainerOwners _owners;
 
-    public void Dispose() => _workspace.Delete(recursive: true);
+    public ContainerShellTests() => _owners = new ContainerOwners(_registry.FullName, ContainerOwnersTests.Host);
+
+    public void Dispose()
+    {
+        _owners.Dispose();
+        _workspace.Delete(recursive: true);
+        _registry.Delete(recursive: true);
+    }
 
     private ContainerShell Shell(FakeContainerCli cli, ShellContainerConfig? config = null, Func<IReadOnlyList<string>>? roots = null, List<string>? notices = null) =>
-        new(_workspace.FullName, config ?? new ShellContainerConfig { Image = "img:1" }, roots, n => notices?.Add(n), cli);
+        new(_workspace.FullName, config ?? new ShellContainerConfig { Image = "img:1" }, roots, n => notices?.Add(n), cli, _owners);
 
     [Fact]
     public async Task A_command_runs_in_the_container_through_the_wrapper_in_the_workspace()
@@ -231,24 +241,41 @@ public sealed class ContainerShellTests : IDisposable
     }
 
     [Fact]
-    public async Task A_container_whose_session_is_gone_is_removed_and_a_live_ones_kept()
+    public async Task Starting_removes_a_dead_owners_container_and_keeps_a_live_ones_and_an_older_fuseraft_s()
     {
-        using var self = System.Diagnostics.Process.GetCurrentProcess();
-        var live = $"{Environment.ProcessId}:{self.StartTime.ToUniversalTime().Ticks}";
+        var dead = ContainerOwnersTests.NewId();
+        ContainerOwnersTests.WriteDeadOwner(_registry.FullName, dead);
+        using var live = new ContainerOwners(_registry.FullName, ContainerOwnersTests.Host);
+        var labels = new Dictionary<string, string> { ["old"] = $"2:{dead}:{ContainerOwnersTests.Host}", ["theirs"] = live.Label, ["legacy"] = "999999999:1" };
         var cli = new FakeContainerCli("podman")
         {
             Respond = a => a[0] switch
             {
-                "ps" => new("old\nmine\n", "", 0),
-                "inspect" => new($"999999999:1\n{live}\n", "", 0),
+                "ps" => new("old\ntheirs\nlegacy\n", "", 0),
+                "inspect" when labels.TryGetValue(a[^1], out var label) => new(label + "\n", "", 0),
                 _ => null,
             },
         };
-        using var shell = Shell(cli);
+        var notices = new List<string>();
+        using var shell = Shell(cli, notices: notices);
 
         await shell.RunCommandAsync("true", null, 60, null, default);
 
         Assert.Equal(["rm", "-f", "-t", "0", "old"], Assert.Single(cli.Of("rm")));
+        Assert.Contains(notices, n => n.Contains("podman rm -f legacy"));
+    }
+
+    [Fact]
+    public async Task Its_container_is_labelled_with_this_processs_registered_owner()
+    {
+        var cli = new FakeContainerCli("podman");
+        using var shell = Shell(cli);
+
+        await shell.RunCommandAsync("true", null, 60, null, default);
+
+        var run = Assert.Single(cli.Of("run"));
+        Assert.Contains($"{ContainerRuntime.OwnerLabel}={_owners.Label}", run);
+        Assert.True(File.Exists(Path.Combine(_registry.FullName, _owners.SelfId, "owner.json")));
     }
 
     [Fact]
@@ -302,12 +329,4 @@ public sealed class ContainerShellTests : IDisposable
         Assert.DoesNotContain(notices, n => n.Contains("toolchains"));
     }
 
-    [Fact]
-    public void Owner_labels_name_a_live_process_only_while_it_runs()
-    {
-        using var self = System.Diagnostics.Process.GetCurrentProcess();
-        Assert.True(ContainerRuntime.OwnerAlive($"{Environment.ProcessId}:{self.StartTime.ToUniversalTime().Ticks}"));
-        Assert.False(ContainerRuntime.OwnerAlive($"{Environment.ProcessId}:1"));
-        Assert.False(ContainerRuntime.OwnerAlive("garbage"));
-    }
 }

@@ -8,11 +8,14 @@ public sealed class ShellPluginContainerTests : IDisposable
 {
     private readonly DirectoryInfo _workspace = Directory.CreateTempSubdirectory("fuseraft-shellctr-");
     private readonly FakeContainerCli _cli = new("podman");
+    private readonly DirectoryInfo _registry = Directory.CreateTempSubdirectory("fuseraft-shellctr-owners-");
+    private readonly ContainerOwners _owners;
     private readonly ShellPlugin _shell;
 
     public ShellPluginContainerTests()
     {
-        var container = new ContainerShell(_workspace.FullName, new ShellContainerConfig { Image = "img:1" }, null, null, _cli);
+        _owners = new ContainerOwners(_registry.FullName, ContainerOwnersTests.Host);
+        var container = new ContainerShell(_workspace.FullName, new ShellContainerConfig { Image = "img:1" }, null, null, _cli, _owners);
         _shell = new ShellPlugin(sandboxRoot: _workspace.FullName, container: container);
     }
 
@@ -20,6 +23,8 @@ public sealed class ShellPluginContainerTests : IDisposable
     {
         _shell.Dispose();
         _workspace.Delete(recursive: true);
+        _owners.Dispose();
+        _registry.Delete(recursive: true);
     }
 
     private List<string> LastCommand() => _cli.Of("exec").Last(a => a.Contains(ContainerShell.Wrapper));

@@ -454,7 +454,7 @@ public sealed class PluginRegistry : IDisposable
 
         var log = _loggerFactory?.CreateLogger<ContainerShell>();
         _shellContainer = ContainerCli is { } cli
-            ? new ContainerShell(workspace, config, null, notice => log?.LogInformation("{Notice}", notice), cli)
+            ? new ContainerShell(workspace, config, null, notice => log?.LogInformation("{Notice}", notice), cli, ContainerOwners)
             : new ContainerShell(workspace, config, notify: notice => log?.LogInformation("{Notice}", notice));
         _shellContainer.StartInBackground();
         return _shellContainer;
@@ -462,6 +462,8 @@ public sealed class PluginRegistry : IDisposable
 
     /// <summary>Tests replace the podman/docker CLI the shell container uses.</summary>
     internal IContainerCli? ContainerCli { get; set; }
+
+    internal ContainerOwners? ContainerOwners { get; set; }
 
     private ContainerShell? _shellContainer;
     private ShellContainerConfig? _shellContainerConfig;

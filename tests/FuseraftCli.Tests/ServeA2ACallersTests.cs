@@ -297,7 +297,8 @@ public sealed class ServeA2ACallersTests : IAsyncLifetime
         var options = new ServeA2AOptions("127.0.0.1", 0, null, [], TokensFile: Tokens, Isolation: new ServeA2AIsolation("img:1"));
         var tokens  = options.CreateTokens();
         _callers = await ServeA2ACallers.CreateAsync(await WorkspaceAsync(), options.Isolation!, tokens, ["Helper"], Root,
-            unattendedAllow: false, NullLogger.Instance, n => { lock (_notices) _notices.Add(n); }, _cli, _containers, runRoot: Path.Combine(_dir, "run"));
+            unattendedAllow: false, NullLogger.Instance, n => { lock (_notices) _notices.Add(n); }, _cli, _containers, runRoot: Path.Combine(_dir, "run"),
+            owners: new ContainerOwners(Path.Combine(_dir, "owners"), ContainerOwnersTests.Host));
         _app = ServeA2AHost.Build(options, tokens, Config().Agents, _callers);
         await _app.StartAsync();
     }

@@ -63,7 +63,7 @@ public sealed class ContainerShell : IDisposable
     private readonly ShellContainerConfig _config;
     private readonly Func<IReadOnlyList<string>> _extraRoots;
     private readonly Action<string>? _notify;
-    private readonly string _owner;
+    private readonly ContainerOwners _owners;
     private readonly Lock _lock = new();
     private readonly ConcurrentDictionary<string, byte> _foreground = new();
     private Task<bool>? _start;
@@ -77,7 +77,8 @@ public sealed class ContainerShell : IDisposable
     public ContainerShell(string workspace, ShellContainerConfig? config = null, Func<IReadOnlyList<string>>? extraRoots = null, Action<string>? notify = null)
         : this(workspace, config, extraRoots, notify, new ProcessContainerCli()) { }
 
-    internal ContainerShell(string workspace, ShellContainerConfig? config, Func<IReadOnlyList<string>>? extraRoots, Action<string>? notify, IContainerCli cli)
+    internal ContainerShell(string workspace, ShellContainerConfig? config, Func<IReadOnlyList<string>>? extraRoots, Action<string>? notify, IContainerCli cli,
+        ContainerOwners? owners = null)
     {
         if (OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("The shell container runs on Linux and macOS. On Windows, run fuseraft inside WSL.");
@@ -89,7 +90,7 @@ public sealed class ContainerShell : IDisposable
         Workspace   = Path.GetFullPath(workspace);
         (Image, ImageReason, GeneralImage) = SandboxImages.Choose(_config.Image, Workspace);
         SharedTempDir = FuseraftPaths.NewTempDir();
-        _owner = ContainerRuntime.CurrentOwner();
+        _owners = owners ?? ContainerOwners.Default;
         ProcessHelper.KillingRunning += OnKillingRunning;
     }
 
@@ -227,7 +228,7 @@ public sealed class ContainerShell : IDisposable
             else
             {
                 _runtime = await ContainerRuntime.PickAsync(_cli, _config.Runtime);
-                await _runtime.ReapAsync(SandboxLabel);
+                if (_runtime.OldFormatNotice(await _runtime.ReapAsync(SandboxLabel, _owners)) is { } notice) _notify?.Invoke(notice);
                 await _runtime.EnsureImageAsync(Image, () =>
                     _notify?.Invoke($"Pulling {Image} for the shell container. The first pull can take a few minutes."));
                 if (GeneralImage)
@@ -241,7 +242,7 @@ public sealed class ContainerShell : IDisposable
                     throw new ContainerSandboxException($"The folder {path} can't be mounted: its path has a comma or a colon.");
 
             var name = $"fuseraft-sandbox-{Guid.NewGuid():N}"[..29];
-            var run = await _runtime.RunAsync(RunArgs(name, Image, Network, await _runtime.UserArgsAsync(), [.. mounts, SharedTempDir], env, Workspace, _owner), 120);
+            var run = await _runtime.RunAsync(RunArgs(name, Image, Network, await _runtime.UserArgsAsync(), [.. mounts, SharedTempDir], env, Workspace, _owners.Label), 120);
             if (run.ExitCode != 0)
                 throw new ContainerSandboxException($"{Runtime} couldn't start {Image}: {ContainerRuntime.Tail(run.Stderr)}");
             Name = name;

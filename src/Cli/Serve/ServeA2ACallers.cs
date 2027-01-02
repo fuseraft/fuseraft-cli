@@ -67,7 +67,7 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
     private readonly bool _unattendedAllow;
     private readonly ILogger _logger;
     private readonly Action<string> _notify;
-    private readonly string _owner = ContainerRuntime.CurrentOwner();
+    private readonly ContainerOwners _owners;
     private readonly TimeProvider _time;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Caller> _callers = [];
@@ -80,9 +80,11 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
     internal static TimeSpan ReadyTimeout  { get; set; } = TimeSpan.FromMinutes(2);
 
     private ServeA2ACallers(ServeA2AWorkspace workspace, ServeTokens tokens, ContainerRuntime runtime, string image, string root, string runRoot,
-        IReadOnlyList<string> agents, bool unattendedAllow, ILogger logger, Action<string> notify, HttpMessageHandler? handler, TimeProvider? time)
+        IReadOnlyList<string> agents, bool unattendedAllow, ILogger logger, Action<string> notify, HttpMessageHandler? handler, TimeProvider? time,
+        ContainerOwners owners)
     {
         _runRoot = runRoot;
+        _owners = owners;
         _workspace = workspace; _tokens = tokens; _runtime = runtime; _image = image; _root = root; _agents = agents;
         _unattendedAllow = unattendedAllow; _logger = logger; _notify = notify; _time = time ?? TimeProvider.System;
         _http = new HttpClient(handler ?? new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false })
@@ -103,7 +105,7 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
     public static async Task<ServeA2ACallers> CreateAsync(
         ServeA2AWorkspace workspace, ServeA2AIsolation isolation, ServeTokens tokens, IReadOnlyList<string> agents, string root,
         bool unattendedAllow, ILogger logger, Action<string> notify,
-        IContainerCli? cli = null, HttpMessageHandler? handler = null, TimeProvider? time = null, string? runRoot = null)
+        IContainerCli? cli = null, HttpMessageHandler? handler = null, TimeProvider? time = null, string? runRoot = null, ContainerOwners? owners = null)
     {
         if (!OperatingSystem.IsLinux())
             throw new InvalidOperationException("--a2a-isolate runs this fuseraft inside a Linux container, so it needs a Linux host.");
@@ -113,12 +115,13 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
         try
         {
             var runtime = await ContainerRuntime.PickAsync(cli ?? new ProcessContainerCli(), isolation.Runtime);
-            await runtime.ReapAsync(Label);
+            owners ??= ContainerOwners.Default;
+            if (runtime.OldFormatNotice(await runtime.ReapAsync(Label, owners)) is { } notice) notify(notice);
             await runtime.EnsureImageAsync(image, () => notify($"Pulling {image} for A2A callers. The first pull can take a few minutes."));
             if (general)
                 notify($"A2A callers run in {image}, a general image without language toolchains ({reason}). Choose one with --a2a-image.");
             CreatePrivate(root);
-            return new ServeA2ACallers(workspace, tokens, runtime, image, root, runRoot ?? FuseraftPaths.GlobalRunRoot, agents, unattendedAllow, logger, notify, handler, time);
+            return new ServeA2ACallers(workspace, tokens, runtime, image, root, runRoot ?? FuseraftPaths.GlobalRunRoot, agents, unattendedAllow, logger, notify, handler, time, owners);
         }
         catch (ContainerSandboxException ex) { throw new InvalidOperationException(ex.Message, ex); }
     }
@@ -289,7 +292,7 @@ internal sealed class ServeA2ACallers : IAsyncDisposable
         var (binary, program) = Self();
         // label=disable as in ContainerShell: relabelling would rewrite the SELinux label on fuseraft's own program.
         List<string> args = ["run", "-d", "--init", "--name", name,
-            "--label", $"{Label}=1", "--label", $"{ContainerRuntime.OwnerLabel}={_owner}",
+            "--label", $"{Label}=1", "--label", $"{ContainerRuntime.OwnerLabel}={_owners.Label}",
             "--security-opt", "label=disable", "--security-opt", "no-new-privileges", "--cap-drop", "ALL", "--pids-limit", "4096",
             "-p", $"127.0.0.1::{InnerPort}"];
         args.AddRange(userArgs);

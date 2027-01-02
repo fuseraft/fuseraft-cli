@@ -54,6 +54,7 @@ jobs:
   # Bots lock files, run git and gh, and decide which shell commands may run unasked by how cmd.exe, PowerShell and
   # sh read them, so their tests run where those differ. Session stores and leases lock and replace files, which
   # Windows does differently (a file open without FileShare.Delete can't be replaced), so theirs run here too.
+  # The container reaper proves an owner dead by its lock and tells hosts apart by a machine key read differently on each.
   bots:
     name: Bot tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -75,7 +76,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Test
-        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --filter "FullyQualifiedName~Bot|FullyQualifiedName~ProcessResultOutput|FullyQualifiedName~KeychainStore|FullyQualifiedName~AtomicFileTests|FullyQualifiedName~SessionLeaseTests|FullyQualifiedName~JsonFileStoreTests|FullyQualifiedName~JsonSessionStoreTests|FullyQualifiedName~SessionsCommandTests"
+        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --filter "FullyQualifiedName~Bot|FullyQualifiedName~ProcessResultOutput|FullyQualifiedName~KeychainStore|FullyQualifiedName~AtomicFileTests|FullyQualifiedName~SessionLeaseTests|FullyQualifiedName~JsonFileStoreTests|FullyQualifiedName~JsonSessionStoreTests|FullyQualifiedName~SessionsCommandTests|FullyQualifiedName~ContainerOwnersTests|FullyQualifiedName~ContainerRuntimeTests"
 
   # A software factory end to end: the real binary, a scripted model, two work items through parallel lanes and review.
   e2e:
