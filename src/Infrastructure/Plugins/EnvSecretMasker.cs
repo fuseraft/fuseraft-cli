@@ -58,8 +58,7 @@ internal static class EnvSecretMasker
 
     /// <summary>
     /// Replaces every current secret-env-var value found in <paramref name="text"/> with
-    /// <see cref="Placeholder"/>. Re-reads the environment on each call so a variable set by
-    /// <c>shell_set_env</c> mid-session is covered too.
+    /// <see cref="Placeholder"/>. Re-reads the environment on each call, so a variable added since is covered too.
     /// </summary>
     internal static string Mask(string? text)
     {
@@ -70,6 +69,16 @@ internal static class EnvSecretMasker
             if (text.Contains(secret, StringComparison.Ordinal))
                 text = text.Replace(secret, Placeholder, StringComparison.Ordinal);
         }
+        return text;
+    }
+
+    /// <summary>Masks the values of the secret-named variables in <paramref name="variables"/>: ones a shell session set, which this process's environment doesn't hold.</summary>
+    internal static string MaskValuesOf(string text, IEnumerable<(string Name, string? Value)> variables)
+    {
+        foreach (var value in variables
+                     .Where(v => v.Value is { Length: >= MinValueLength } && IsSensitiveName(v.Name))
+                     .Select(v => v.Value!).OrderByDescending(v => v.Length))
+            text = text.Replace(value, Placeholder, StringComparison.Ordinal);
         return text;
     }
 

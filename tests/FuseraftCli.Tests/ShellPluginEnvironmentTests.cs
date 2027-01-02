@@ -67,4 +67,42 @@ public sealed class ShellPluginEnvironmentTests : IDisposable
         }
         finally { Environment.SetEnvironmentVariable(name, null); }
     }
+
+    // set_env went to this process's environment, so in a `serve` daemon every later task, and every program it started
+    // later (an MCP server, an ACP agent), got the variable. It reaches only the commands the shell runs.
+    [Fact]
+    public async Task SetEnv_ReachesTheShellsCommands_NotThisProcess()
+    {
+        using var shell = new ShellPlugin();
+        var name = $"FUSERAFT_TEST_{Guid.NewGuid():N}".ToUpperInvariant();
+
+        shell.SetEnv(name, "chosen");
+        shell.SetEnv(_plain, "");
+
+        Assert.Null(Environment.GetEnvironmentVariable(name));
+        Assert.Equal("plain-value", Environment.GetEnvironmentVariable(_plain));
+        Assert.Contains("[chosen]", await shell.RunAsync(Echo(name)));
+        Assert.Contains("chosen", shell.GetEnv(name));
+        if (!OperatingSystem.IsWindows()) Assert.Contains("[]", await shell.RunAsync(Echo(_plain)));
+    }
+
+    [Fact]
+    public async Task Which_SearchesThePathSetWithSetEnv()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var bin = Path.Combine(Path.GetTempPath(), $"fuseraft-which-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(bin);
+        var tool = Path.Combine(bin, $"fuseraft-only-here-{Guid.NewGuid():N}");
+        try
+        {
+            File.WriteAllText(tool, "#!/bin/sh\n");
+            File.SetUnixFileMode(tool, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            using var shell = new ShellPlugin();
+
+            shell.SetEnv("PATH", bin + ":" + Environment.GetEnvironmentVariable("PATH"));
+
+            Assert.Equal(tool, await shell.WhichAsync(Path.GetFileName(tool)));
+        }
+        finally { Directory.Delete(bin, recursive: true); }
+    }
 }

@@ -55,7 +55,10 @@ public sealed class AgentFactory(
     private readonly List<Acp.AcpClientAgent> _acpAgents = [];
 
     /// <summary>Stops the ACP agent processes this factory started.</summary>
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => StopAgentsAsync();
+
+    /// <summary>Stops the ACP agent programs this factory started: a run's are its own, so the next run, or the next task of a `serve` daemon, doesn't keep them.</summary>
+    public async ValueTask StopAgentsAsync()
     {
         Acp.AcpClientAgent[] agents;
         lock (_acpAgents) { agents = [.. _acpAgents]; _acpAgents.Clear(); }

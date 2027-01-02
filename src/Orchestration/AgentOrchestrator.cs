@@ -240,7 +240,9 @@ public sealed class AgentOrchestrator(
         _resumeSnapshot  = null;
         _activeSession   = session;
 
-        // Build fresh agents and strategies per session to avoid state bleed.
+        // Build fresh agents and strategies per session to avoid state bleed. The last run's ACP programs go first: each
+        // run starts its own, and a compaction restart or a `serve` daemon's next task otherwise kept them all running.
+        await agentFactory.StopAgentsAsync();
         var agents = config.Agents
             .Select(a => agentFactory.Create(a, config.ContextBudget, onToolCalling: (agent, tool, args) => ToolCalling?.Invoke(agent, tool, args)))
             .ToList();

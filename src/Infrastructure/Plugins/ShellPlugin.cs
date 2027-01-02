@@ -128,11 +128,23 @@ public sealed class ShellPlugin : IDisposable
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _setNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly ShellEnvironmentPolicy? _environmentPolicy;
 
+    // set_env's variables for this machine's commands, null for one it cleared. Kept here, not in this process's
+    // environment: a `serve` daemon runs task after task, and every process it started later inherited them.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> _hostEnv =
+        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
     // A container's commands get only the variables set with set_env, so the policy applies to this machine's commands.
-    private IDisposable ShapedEnvironment() =>
-        ProcessHelper.ShapeEnvironment(_environmentPolicy is { InheritsEverything: false } policy
-            ? env => policy.Apply(env, [.. _setNames.Keys])
-            : null);
+    private IDisposable ShapedEnvironment()
+    {
+        var policy = _environmentPolicy is { InheritsEverything: false } p ? p : null;
+        if (policy is null && _hostEnv.IsEmpty) return ProcessHelper.ShapeEnvironment(null);
+        return ProcessHelper.ShapeEnvironment(env =>
+        {
+            policy?.Apply(env, [.. _setNames.Keys]);
+            foreach (var (name, value) in _hostEnv)
+                if (value is null) env.Remove(name); else env[name] = value;
+        });
+    }
     private readonly object _tempDirLock = new();
     private string? _sessionTempDir;
 
@@ -344,16 +356,21 @@ public sealed class ShellPlugin : IDisposable
         EnvSecretMasker.Mask(ScrubPatches(text, workingDirectory));
 
     private string Present(ProcessResult result, string? workingDirectory) =>
-        (_denyMatcher is null ? result : result with
+        (result with
         {
             Stdout = ScrubPatches(result.Stdout, workingDirectory),
             Stderr = ScrubPatches(result.Stderr, workingDirectory),
         }).ToPluginOutput();
 
-    private string ScrubPatches(string text, string? workingDirectory) =>
-        _denyMatcher is not null && GitDeniedContentFilter.ContainsPatch(text)
-            ? GitDeniedContentFilter.HideDeniedSections(text, RepoTopLevel(workingDirectory), _denyMatcher, _sandboxRoot, out _)
-            : text;
+    // The session's set_env values, which this process's environment doesn't hold, are masked with it.
+    private string ScrubPatches(string text, string? workingDirectory)
+    {
+        if (_denyMatcher is not null && GitDeniedContentFilter.ContainsPatch(text))
+            text = GitDeniedContentFilter.HideDeniedSections(text, RepoTopLevel(workingDirectory), _denyMatcher, _sandboxRoot, out _);
+        if (!_hostEnv.IsEmpty) text = EnvSecretMasker.MaskValuesOf(text, _hostEnv.Select(v => (v.Key, v.Value)));
+        if (!_containerEnv.IsEmpty) text = EnvSecretMasker.MaskValuesOf(text, _containerEnv.Select(v => (v.Key, (string?)v.Value)));
+        return text;
+    }
 
     // Diff paths are relative to the repository top-level. Walking up to the nearest `.git` finds it
     // without spawning a process (and handles worktrees/submodules, where `.git` is a file).
@@ -366,6 +383,37 @@ public sealed class ShellPlugin : IDisposable
             if (Directory.Exists(git) || File.Exists(git)) return dir.FullName;
         }
         return start;
+    }
+
+    /// <summary>Ends what a session left here (background jobs, its temp folder, the variables it set), so the next session, in a `serve` daemon, starts clean.</summary>
+    public void EndSession()
+    {
+        foreach (var (jobId, job) in _jobs)
+        {
+            if (job.IsRunning)
+            {
+                // Killing `podman exec` leaves the command running in the container.
+                try { _container?.KillAsync(jobId).Wait(TimeSpan.FromSeconds(20)); } catch { }
+                try { job.Process?.Kill(entireProcessTree: true); } catch { }
+            }
+            try { job.Process?.Dispose(); } catch { }
+        }
+        _jobs.Clear();
+
+        lock (_tempDirLock)
+        {
+            if (_sessionTempDir is not null && Directory.Exists(_sessionTempDir))
+                try { Directory.Delete(_sessionTempDir, recursive: true); } catch { /* best effort */ }
+            _sessionTempDir = null;
+        }
+        // The container's temp folder is the session's too (GetSessionTempDir); the container itself is kept.
+        if (_container is not null && Directory.Exists(_container.SharedTempDir))
+            foreach (var entry in new DirectoryInfo(_container.SharedTempDir).EnumerateFileSystemInfos())
+                try { if (entry is DirectoryInfo d) d.Delete(recursive: true); else entry.Delete(); } catch { /* best effort */ }
+
+        _hostEnv.Clear();
+        _containerEnv.Clear();
+        _setNames.Clear();
     }
 
     public void Dispose()
@@ -673,7 +721,8 @@ public sealed class ShellPlugin : IDisposable
             return PluginResult.Info($"{name} isn't set with set_env. Commands run in a container, so this machine's variables don't apply; run `printenv {name}` to see the container's.");
         if (_container is null && _environmentPolicy is { } policy && !policy.Allows(name) && !_setNames.ContainsKey(name))
             return PluginResult.Info($"Commands don't see {name}: the user's shell settings leave it out of their environment.");
-        var value = (_container is not null ? _containerEnv[name] : Environment.GetEnvironmentVariable(name)) ?? string.Empty;
+        var value = (_container is not null ? _containerEnv[name]
+            : _hostEnv.TryGetValue(name, out var set) ? set : Environment.GetEnvironmentVariable(name)) ?? string.Empty;
         return value.Length > 0 && EnvSecretMasker.IsSensitiveName(name)
             ? EnvSecretMasker.Placeholder
             : EnvSecretMasker.Mask(value);
@@ -700,15 +749,14 @@ public sealed class ShellPlugin : IDisposable
             return PluginResult.Ok($"Set {name}={value} for the commands this session runs.");
         }
 
-        var target = EnvironmentVariableTarget.Process;
         if (string.IsNullOrEmpty(value))
         {
             _setNames.TryRemove(name, out _);
-            Environment.SetEnvironmentVariable(name, null, target);
+            _hostEnv[name] = null;
             return PluginResult.Ok($"Cleared environment variable '{name}'.");
         }
 
-        Environment.SetEnvironmentVariable(name, value, target);
+        _hostEnv[name] = value;
         _setNames[name] = 0;
         return PluginResult.Ok($"Set {name}={value}");
     }
@@ -725,6 +773,7 @@ public sealed class ShellPlugin : IDisposable
         }
 
         var cmd = OperatingSystem.IsWindows() ? "where" : "which";
+        using var shaped = ShapedEnvironment();
         var result = await ProcessHelper.RunAsync(cmd, program);
         return result.Succeeded
             ? result.Stdout.Trim()

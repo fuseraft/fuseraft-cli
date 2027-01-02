@@ -389,6 +389,29 @@ public sealed class ShellPluginTests
         finally { Environment.SetEnvironmentVariable(name, null); }
     }
 
+    // set_env no longer sets this process's environment, which the masker reads: the shell masks the session's own.
+    [Fact]
+    public async Task RunAsync_ASecretSetWithSetEnv_IsMaskedInForegroundAndBackgroundOutput()
+    {
+        const string value = "sk-set-env-0123456789abcdef";
+        using var plugin = new ShellPlugin();
+        plugin.SetEnv("FUSERAFT_TEST_SET_API_KEY", value);
+
+        var foreground = await plugin.RunAsync(EchoVar("FUSERAFT_TEST_SET_API_KEY"));
+        var jobId = System.Text.RegularExpressions.Regex.Match(await plugin.RunBackgroundAsync(EchoVar("FUSERAFT_TEST_SET_API_KEY")), "Job ID: (\\w+)").Groups[1].Value;
+        var background = await plugin.GetJobOutput(jobId);
+        for (var deadline = DateTime.UtcNow.AddSeconds(30); !background.Contains("sk-set") && !background.Contains(EnvSecretMasker.Placeholder) && DateTime.UtcNow < deadline;)
+        {
+            await Task.Delay(20);
+            background = await plugin.GetJobOutput(jobId);
+        }
+
+        Assert.DoesNotContain(value, foreground);
+        Assert.Contains(EnvSecretMasker.Placeholder, foreground);
+        Assert.DoesNotContain(value, background);
+        Assert.Contains(EnvSecretMasker.Placeholder, background);
+    }
+
     [Fact]
     public async Task RunAsync_SecretEnvVarValue_IsMaskedInFailureOutputToo()
     {
