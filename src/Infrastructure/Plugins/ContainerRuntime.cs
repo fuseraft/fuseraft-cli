@@ -15,13 +15,6 @@ internal sealed class ContainerRuntime
 
     public string Program { get; }
 
-    /// <summary>Labels a container with the process that started it, so one a crash left behind can be told from one in use.</summary>
-    public static string CurrentOwner()
-    {
-        using var self = System.Diagnostics.Process.GetCurrentProcess();
-        return $"{Environment.ProcessId}:{self.StartTime.ToUniversalTime().Ticks}";
-    }
-
     /// <summary>The configured runtime, else podman, else docker.</summary>
     public static async Task<ContainerRuntime> PickAsync(IContainerCli cli, string? configured)
     {
@@ -68,37 +61,78 @@ internal sealed class ContainerRuntime
             throw new ContainerSandboxException($"Couldn't pull {image}: {Tail(pull.Stderr)} Check the image name, and that this machine can reach its registry.");
     }
 
-    /// <summary>Removes containers labelled <paramref name="label"/> whose fuseraft process is gone: one that crashed or was killed never removed its own.</summary>
-    public async Task ReapAsync(string label)
+    /// <summary>
+    /// Removes containers labelled <paramref name="label"/> that a crashed fuseraft of this host left behind, as
+    /// <paramref name="owners"/> proves: only those whose owner is registered there and whose lock it can take. A container
+    /// it can't prove that of (another host, namespace or user, an unreadable label, an older fuseraft's) is kept.
+    /// Returns the names of containers an older fuseraft labelled, which only their user can remove.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> ReapAsync(string label, ContainerOwners owners)
     {
+        var oldFormat = new List<string>();
         try
         {
+            if (owners.Host is null) return oldFormat;
             var ps = await RunAsync(["ps", "-a", "--filter", $"label={label}", "--format", "{{.Names}}"], 20);
-            var names = Lines(ps.Stdout);
-            if (ps.ExitCode != 0 || names.Count == 0) return;
+            if (ps.ExitCode != 0) return oldFormat;
 
-            var owners = Lines((await RunAsync(["inspect", "--format", $"{{{{index .Config.Labels \"{OwnerLabel}\"}}}}", .. names], 20)).Stdout);
-            for (var i = 0; i < names.Count && i < owners.Count; i++)
-                if (!OwnerAlive(owners[i]))
-                    await RemoveAsync(names[i]);
+            var byOwner = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            // A container that couldn't be inspected may belong to any owner: none is retired this time, so none of its
+            // containers is left with a label whose registration is gone.
+            var unaccounted = false;
+            foreach (var name in Lines(ps.Stdout))
+            {
+                // One container at a time: a missing label prints an empty line, which would pair every later label with the wrong container.
+                var inspect = await RunAsync(["inspect", "--format", $"{{{{index .Config.Labels \"{OwnerLabel}\"}}}}", name], 20);
+                if (inspect.ExitCode != 0)
+                {
+                    unaccounted = true;
+                    continue;
+                }
+                switch (ContainerOwners.Parse(inspect.Stdout, out var id, out var host))
+                {
+                    case ContainerOwners.LabelKind.Current when host == owners.Host:
+                        (byOwner.TryGetValue(id, out var names) ? names : byOwner[id] = []).Add(name);
+                        break;
+                    case ContainerOwners.LabelKind.OldFormat:
+                        oldFormat.Add(name);
+                        break;
+                }
+            }
+
+            foreach (var (id, names) in byOwner)
+            {
+                using var dead = owners.TryClaimDead(id);
+                if (dead is null) continue;
+                var removedAll = true;
+                foreach (var name in names)
+                    removedAll &= Gone(await RemoveAsync(name));
+                if (removedAll && !unaccounted) dead.RetireOnDispose();
+            }
         }
-        catch (Exception) { /* best effort: a leftover container is only wasted memory */ }
+        catch (Exception) { /* best effort: a container left behind is only wasted memory */ }
+        return oldFormat;
     }
+
+    /// <summary>What to tell the user about containers an older fuseraft left, which aren't removed for them.</summary>
+    public string? OldFormatNotice(IReadOnlyList<string> names) => names.Count == 0 ? null :
+        $"Found {names.Count} container{(names.Count == 1 ? "" : "s")} an older fuseraft started ({string.Join(", ", names)}). " +
+        $"fuseraft can't tell whether {(names.Count == 1 ? "it's" : "they're")} still in use, so it leaves them. If nothing uses them, remove them with `{Program} rm -f {string.Join(" ", names)}`.";
 
     public Task<ProcessResult> RemoveAsync(string name) =>
         RunAsync(_podman && Program == "podman" ? ["rm", "-f", "-t", "0", name] : ["rm", "-f", name], 30);
 
-    internal static bool OwnerAlive(string owner)
+    /// <summary>Removes a container this process started; until it's gone, its owner's registration outlives the process.</summary>
+    public async Task<ProcessResult> RemoveAsync(string name, ContainerOwners owners)
     {
-        var parts = owner.Trim().Split(':');
-        if (parts.Length != 2 || !int.TryParse(parts[0], out var pid) || !long.TryParse(parts[1], out var ticks)) return false;
-        try
-        {
-            using var process = System.Diagnostics.Process.GetProcessById(pid);
-            return process.StartTime.ToUniversalTime().Ticks == ticks;
-        }
-        catch (Exception) { return false; }
+        var result = await RemoveAsync(name);
+        if (Gone(result)) owners.Removed(name);
+        return result;
     }
+
+    // A container started with --rm can stop and vanish before it's removed: that's gone too.
+    internal static bool Gone(ProcessResult result) =>
+        result.ExitCode == 0 || result.Stderr.Contains("no such container", StringComparison.OrdinalIgnoreCase);
 
     private static List<string> Lines(string text) =>
         [.. text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];

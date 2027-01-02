@@ -7,7 +7,15 @@ public sealed class PluginRegistryShellContainerTests : IDisposable
 {
     private readonly DirectoryInfo _dir = Directory.CreateTempSubdirectory("fuseraft-regctr-");
 
-    public void Dispose() => _dir.Delete(recursive: true);
+    private readonly ContainerOwners _owners;
+
+    public PluginRegistryShellContainerTests() => _owners = new ContainerOwners(Path.Combine(_dir.FullName, "owners"), ContainerOwnersTests.Host);
+
+    public void Dispose()
+    {
+        _owners.Dispose();
+        _dir.Delete(recursive: true);
+    }
 
     private SecurityConfig Security(string image = "img:1") =>
         new() { FileSystemSandboxPath = _dir.FullName, ShellContainer = new ShellContainerConfig { Image = image } };
@@ -22,7 +30,7 @@ public sealed class PluginRegistryShellContainerTests : IDisposable
     public async Task Configuring_twice_keeps_one_container_and_disposing_removes_it()
     {
         var cli = new FakeContainerCli("podman");
-        var registry = new PluginRegistry { ContainerCli = cli }.RegisterDefaults().Configure(Security());
+        var registry = new PluginRegistry { ContainerCli = cli, ContainerOwners = _owners }.RegisterDefaults().Configure(Security());
         var first = Shell(registry).Container;
 
         registry.Configure(Security());
@@ -41,7 +49,7 @@ public sealed class PluginRegistryShellContainerTests : IDisposable
     public async Task Changed_settings_replace_the_container()
     {
         var cli = new FakeContainerCli("podman");
-        using var registry = new PluginRegistry { ContainerCli = cli }.RegisterDefaults().Configure(Security());
+        using var registry = new PluginRegistry { ContainerCli = cli, ContainerOwners = _owners }.RegisterDefaults().Configure(Security());
         await Shell(registry).RunAsync("true");
         var first = Shell(registry).Container!;
 

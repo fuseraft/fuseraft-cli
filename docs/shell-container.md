@@ -110,7 +110,15 @@ The workspace is `fileSystemSandboxPath`, or the folder the run starts in. Gates
 
 ## Lifecycle and failures
 
-- One container per session, started with the session and removed when it ends, along with anything still running in it. A session that crashes leaves its container behind; the next session removes it.
+- One container per session, started with the session and removed when it ends, along with anything still running in it.
+- **A session that crashes leaves its container behind, and a later session removes it only if it can prove the container is one it may remove.** A fuseraft that starts a container registers in `~/.fuseraft/run/owners/` and holds a lock there until it exits. It labels the container with its registration and a key for this machine and its process namespace. A later session removes a container only when all of these hold:
+  - the label names this machine and namespace;
+  - the registration is in its own `~/.fuseraft`;
+  - it can take that registration's lock, which only a dead owner releases.
+
+  A fuseraft that exits without removing its container (the runtime refused, say) keeps its registration, so a later session removes that container the same way. It gives up its registration only when every container it started is gone.
+
+  It never removes a container started on another machine, in another container sharing your container runtime, or by another user. It never removes one whose label it can't read. A container an older fuseraft started is named once for you to remove (`podman rm -f <name>`), since fuseraft can't tell whether it's still in use. *Changed in v1.65.0*: earlier releases removed any container whose owning process they couldn't find, including ones that belonged to a live fuseraft elsewhere.
 - A timeout, Ctrl+C, or `shell_kill_job` stops the command inside the container, not just the client that started it.
 - If the container can't start (no podman or docker, an image that can't be pulled), commands fail with the reason. **They never fall back to running on your machine.**
 - Adding a folder with `--include` or a sandbox grant restarts the container with it mounted, once no command or background job is running.

@@ -19,6 +19,8 @@ public sealed class ServeA2ACallersTests : IAsyncLifetime
     private readonly FakeContainerCli _cli = new("podman");
     private readonly FakeContainers _containers = new();
     private readonly List<string> _notices = [];
+    private ContainerOwners? _ownersField;
+    private ContainerOwners _owners => _ownersField ??= new ContainerOwners(Path.Combine(_dir, "owners"), ContainerOwnersTests.Host);
     private ServeA2ACallers? _callers;
     private WebApplication? _app;
 
@@ -50,6 +52,7 @@ public sealed class ServeA2ACallersTests : IAsyncLifetime
     {
         if (_callers is not null) await _callers.DisposeAsync();
         if (_app is not null) await _app.DisposeAsync();
+        _ownersField?.Dispose();
         foreach (var f in Directory.EnumerateFiles(_dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
         Directory.Delete(_dir, recursive: true);
     }
@@ -121,6 +124,34 @@ public sealed class ServeA2ACallersTests : IAsyncLifetime
             Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(_dir, "run")));
         }
         finally { Environment.SetEnvironmentVariable(variable, null); }
+    }
+
+    [Fact]
+    public async Task AContainerThatCouldntBeRemoved_LeavesItsOwnerForTheNextDaemonToReap()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await StartAsync();
+        await CallAsync(Alice);
+        var respond = _cli.Respond;
+        _cli.Respond = args => args[0] == "rm" ? new ProcessResult("", "device busy", 1) : respond(args);
+
+        await _callers!.DisposeAsync();
+        _owners.Dispose();
+
+        Assert.True(File.Exists(Path.Combine(_dir, "owners", _owners.SelfId, "owner.json")));
+    }
+
+    [Fact]
+    public async Task ADaemonThatRemovedItsContainers_RetiresItsOwner()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await StartAsync();
+        await CallAsync(Alice);
+
+        await _callers!.DisposeAsync();
+        _owners.Dispose();
+
+        Assert.False(Directory.Exists(Path.Combine(_dir, "owners", _owners.SelfId)));
     }
 
     [Fact]
@@ -297,7 +328,8 @@ public sealed class ServeA2ACallersTests : IAsyncLifetime
         var options = new ServeA2AOptions("127.0.0.1", 0, null, [], TokensFile: Tokens, Isolation: new ServeA2AIsolation("img:1"));
         var tokens  = options.CreateTokens();
         _callers = await ServeA2ACallers.CreateAsync(await WorkspaceAsync(), options.Isolation!, tokens, ["Helper"], Root,
-            unattendedAllow: false, NullLogger.Instance, n => { lock (_notices) _notices.Add(n); }, _cli, _containers, runRoot: Path.Combine(_dir, "run"));
+            unattendedAllow: false, NullLogger.Instance, n => { lock (_notices) _notices.Add(n); }, _cli, _containers, runRoot: Path.Combine(_dir, "run"),
+            owners: _owners);
         _app = ServeA2AHost.Build(options, tokens, Config().Agents, _callers);
         await _app.StartAsync();
     }
