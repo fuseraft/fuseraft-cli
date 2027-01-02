@@ -678,6 +678,65 @@ public sealed class ChangeTrackerTests : IDisposable
         Assert.Single(Read(Path.Combine(_dir, "old", "changes.json")).Entries);
     }
 
+    // The lease keeps a second process off a session, but if two binds of it did import at once, the store's
+    // read-modify-write lock still brings the old entries across once.
+    [Fact]
+    public async Task SetSessionIdAsync_TwoBindsImportingAtOnce_BringTheOldEntriesAcrossOnce()
+    {
+        var legacy = Path.Combine(_dir, "legacy-changes.json");
+        await File.WriteAllTextAsync(legacy, JsonSerializer.Serialize(new ChangeLog
+        {
+            Entries = [.. Enumerable.Range(0, 50).Select(i => new ChangeEntry { SessionId = "old", Agent = "Developer", TurnIndex = i, FilesWritten = [$"/repo/{i}.cs"] })],
+        }));
+        var template = Path.Combine(_dir, "{session_id}", "changes.json");
+        using var start = new Barrier(8);
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(async () =>
+        {
+            var tracker = new ChangeTracker(template) { LegacyLogPath = legacy };
+            start.SignalAndWait();
+            await tracker.SetSessionIdAsync("old");
+        })));
+
+        Assert.Equal(50, Read(Path.Combine(_dir, "old", "changes.json")).Entries.Count);
+        Assert.Equal(50, Read(legacy).Entries.Count);
+    }
+
+    // The old log couldn't be read when the session resumed (an older fuseraft rewriting it in place, say) and the
+    // resumed run went on recording. Its pre-v1.65.0 entries must still come across on a later resume, not be lost
+    // because the session's own log is no longer empty.
+    [Fact]
+    public async Task SetSessionIdAsync_ImportsThePreV165EntriesLater_WhenTheOldLogWasUnreadable()
+    {
+        var legacy = Path.Combine(_dir, "legacy-changes.json");
+        var template = Path.Combine(_dir, "{session_id}", "changes.json");
+        await File.WriteAllTextAsync(legacy, "{\"entries\": [ {\"sessionId\": \"old\", \"agent\": \"Dev");
+
+        var first = new ChangeTracker(template) { LegacyLogPath = legacy };
+        await first.SetSessionIdAsync("old");
+        await RecordTurn(first, "/repo/new.cs", 5);
+
+        await File.WriteAllTextAsync(legacy, JsonSerializer.Serialize(new ChangeLog
+        {
+            Entries = [new ChangeEntry
+            {
+                SessionId = "old", Agent = "Tester", TurnIndex = 2, FilesWritten = ["/repo/old.cs"],
+                CommandsRun = [new CommandRecord { Command = "sh test.sh", Succeeded = true, ExitCode = 0, Seq = 7 }],
+            }],
+        }));
+        await new ChangeTracker(template) { LegacyLogPath = legacy }.SetSessionIdAsync("old");
+        await new ChangeTracker(template) { LegacyLogPath = legacy }.SetSessionIdAsync("old");
+
+        var entries = Read(Path.Combine(_dir, "old", "changes.json")).Entries;
+        Assert.Equal(2, entries.Count);
+        Assert.Contains(entries, e => e.FilesWritten.Contains("/repo/old.cs"));
+        // The old test ran before anything the resumed run did: a late import must not make it look newer than the
+        // resumed run's write, or a gate would count it as verifying that write.
+        var oldTest = entries.SelectMany(e => e.CommandsRun).Single().Seq!.Value;
+        var newWrite = entries.SelectMany(e => e.FileStates ?? []).Single(f => f.Path == "/repo/new.cs").Seq;
+        Assert.True(oldTest < newWrite, $"old test seq {oldTest} is not before the new write's {newWrite}");
+    }
+
     // #420: every earlier run's records were read and rewritten on each flush, so a run's cost grew with the project's
     // history. Now a run reads and writes only its own log: with a thousand earlier sessions beside it (and a
     // pre-v1.65.0 project log holding all of them), its log is byte for byte what it is in an empty project.

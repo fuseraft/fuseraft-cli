@@ -64,9 +64,17 @@ public sealed class EvidenceStore
         var legacy = LegacyGraphPath is { } template ? SessionPath.Resolve(template, sessionId) : null;
         return Store.WithLockAsync(graph =>
         {
-            if (graph.Nodes.Count == 0 && legacy is not null && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(Store.Path), StringComparison.Ordinal)
-                && LegacyGraph(legacy, sessionId) is { Nodes.Count: > 0 } imported)
-                graph = graph with { Nodes = imported.Nodes, Edges = imported.Edges };
+            // Brought across once the old graph could be read; see ChangeTracker.SetSessionIdAsync.
+            if (!graph.LegacyImported && legacy is not null && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(Store.Path), StringComparison.Ordinal)
+                && LegacyGraph(legacy, sessionId) is { } imported)
+            {
+                var late = graph.Nodes.Count > 0;
+                var known = graph.Nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+                var nodes = imported.Nodes.Where(n => !known.Contains(n.Id))
+                    .Select(n => late && n.Seq is { } seq ? n with { Seq = seq - ChangeTracker.LateImportShift } : n);
+                var edges = imported.Edges.Where(e => !graph.Edges.Contains(e));
+                graph = graph with { Nodes = [.. nodes, .. graph.Nodes], Edges = [.. edges, .. graph.Edges], LegacyImported = true };
+            }
             return Task.FromResult((graph with { ActiveSessionId = sessionId }, true));
         }, ct);
     }
@@ -82,16 +90,15 @@ public sealed class EvidenceStore
     {
         try
         {
-            if (!File.Exists(legacyPath)) return null;
-            var old = JsonSerializer.Deserialize<EvidenceGraph>(File.ReadAllText(legacyPath), JsonOpts);
-            if (old is null) return null;
+            if (!File.Exists(legacyPath)) return new EvidenceGraph();
+            var old = JsonSerializer.Deserialize<EvidenceGraph>(File.ReadAllText(legacyPath), JsonOpts) ?? new EvidenceGraph();
             var mine = old.Nodes.Where(n => string.Equals(n.SessionId, sessionId, StringComparison.Ordinal)).ToList();
             var ids = mine.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
             return new EvidenceGraph { Nodes = mine, Edges = [.. old.Edges.Where(e => ids.Contains(e.From) && ids.Contains(e.To))] };
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            _logger?.LogWarning(ex, "EvidenceStore: couldn't read the pre-v1.65.0 graph '{Path}' for session {SessionId}.", legacyPath, sessionId);
+            _logger?.LogWarning(ex, "EvidenceStore: couldn't read the pre-v1.65.0 graph '{Path}' for session {SessionId}; its nodes come across on a later resume.", legacyPath, sessionId);
             return null;
         }
     }

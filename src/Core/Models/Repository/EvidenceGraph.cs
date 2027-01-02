@@ -19,6 +19,9 @@ public record EvidenceGraph
     /// <summary>Session ID that is currently active.</summary>
     public string? ActiveSessionId { get; init; }
 
+    /// <summary>True once this session's nodes in the pre-v1.65.0 project-wide graph were read and brought across.</summary>
+    public bool LegacyImported { get; init; }
+
     /// <summary>All evidence nodes recorded so far.</summary>
     public List<EvidenceNode> Nodes { get; init; } = [];
 

@@ -274,9 +274,16 @@ public sealed class ChangeTracker
         var legacy = LegacyLogPath is { } template ? SessionPath.Resolve(template, sessionId) : null;
         await Store.WithLockAsync(log =>
         {
-            // A session begun before v1.65.0 kept its records in the project-wide log: a resume brings its own across.
-            if (log.Entries.Count == 0 && legacy is not null && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(Store.Path), StringComparison.Ordinal))
-                log.Entries.AddRange(LegacyEntries(legacy, sessionId));
+            // A session begun before v1.65.0 kept its records in the project-wide log: a resume brings its own across,
+            // once the old log could be read. An unreadable one is tried again on the next resume.
+            if (!log.LegacyImported && legacy is not null && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(Store.Path), StringComparison.Ordinal)
+                && LegacyEntries(legacy, sessionId) is { } old)
+            {
+                var late = log.Entries.Count > 0;
+                var known = log.Entries.Select(EntryKey).ToHashSet(StringComparer.Ordinal);
+                var arriving = old.Where(e => !known.Contains(EntryKey(e))).Select(e => late ? BeforeEverything(e) : e);
+                log = log with { Entries = [.. arriving, .. log.Entries], LegacyImported = true };
+            }
 
             // A resumed session goes on from the last place it saved, so what it does next orders after all of that.
             var saved = log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
@@ -299,7 +306,20 @@ public sealed class ChangeTracker
     private JsonFileStore<ChangeLog> Store =>
         _store ?? throw new InvalidOperationException($"ChangeTracker: '{_logTemplate}' names a session, and none is bound yet.");
 
-    private List<ChangeEntry> LegacyEntries(string legacyPath, string sessionId)
+    // Entries brought across after the resumed run recorded its own predate all of them; their sequence numbers came
+    // from the old process and would interleave with the new ones, so a gate could take an old test for a new one.
+    internal const long LateImportShift = 1L << 40;
+
+    private static ChangeEntry BeforeEverything(ChangeEntry e) => e with
+    {
+        CommandsRun = [.. e.CommandsRun.Select(c => c with { Seq = c.Seq - LateImportShift })],
+        FileStates  = e.FileStates?.Select(f => f with { Seq = f.Seq - LateImportShift }).ToList(),
+    };
+
+    private static string EntryKey(ChangeEntry e) => $"{e.SessionId}|{e.Agent}|{e.TurnIndex}|{e.Timestamp:O}";
+
+    // Null when the old log is there but can't be read.
+    private List<ChangeEntry>? LegacyEntries(string legacyPath, string sessionId)
     {
         try
         {
@@ -309,8 +329,8 @@ public sealed class ChangeTracker
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            _logger?.LogWarning(ex, "ChangeTracker: couldn't read the pre-v1.65.0 change log '{Path}' for session {SessionId}.", legacyPath, sessionId);
-            return [];
+            _logger?.LogWarning(ex, "ChangeTracker: couldn't read the pre-v1.65.0 change log '{Path}' for session {SessionId}; its entries come across on a later resume.", legacyPath, sessionId);
+            return null;
         }
     }
 
