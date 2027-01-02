@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.ComponentModel;
 using System.Text;
 using System.Text.Json;
@@ -12,14 +13,15 @@ namespace fuseraft.Infrastructure.Plugins;
 /// so future agents never re-run the same dead-end investigation.
 ///
 /// <para>
-/// All writes go to <c>.fuseraft/state/investigation-log.json</c>. The log survives compaction
+/// All writes go to the session's own <c>investigation-log.json</c>. The log survives compaction
 /// and is injected into every agent's context via the <c>investigation_log</c> context source.
 /// </para>
 /// </summary>
 public sealed class InvestigationPlugin
 {
-    private readonly string _logPath;
-    private readonly string _sessionId;
+    private readonly string _template;
+    private string _logPath;
+    private string _sessionId;
     private readonly IEventSink? _eventSink;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
@@ -32,9 +34,22 @@ public sealed class InvestigationPlugin
 
     public InvestigationPlugin(string logPath, string sessionId, IEventSink? eventSink = null)
     {
-        _logPath   = logPath;
+        _template  = logPath;
         _sessionId = sessionId;
+        _logPath   = SessionPath.Resolve(logPath, sessionId) ?? logPath;
         _eventSink = eventSink;
+    }
+
+    /// <summary>Moves the log to <paramref name="sessionId"/>'s own file, for a serve task.</summary>
+    public void Rebind(string sessionId)
+    {
+        _lock.Wait();
+        try
+        {
+            _sessionId = sessionId;
+            _logPath   = SessionPath.Resolve(_template, sessionId) ?? _template;
+        }
+        finally { _lock.Release(); }
     }
 
     [Description("Record a new hypothesis for investigation.")]
@@ -203,18 +218,24 @@ public sealed class InvestigationPlugin
         {
             if (!File.Exists(_logPath)) return new InvestigationLog { SessionId = _sessionId };
             var json = await File.ReadAllTextAsync(_logPath);
-            return JsonSerializer.Deserialize<InvestigationLog>(json, JsonOpts)
-                ?? new InvestigationLog { SessionId = _sessionId };
+            var log  = JsonSerializer.Deserialize<InvestigationLog>(json, JsonOpts);
+            // Another session's log (a file shared by an older release) is never carried into this one.
+            return log is null || !string.IsNullOrEmpty(log.SessionId) && log.SessionId != _sessionId
+                ? new InvestigationLog { SessionId = _sessionId }
+                : log;
         }
-        catch { return new InvestigationLog { SessionId = _sessionId }; }
+        catch (JsonException)
+        {
+            AtomicFile.Quarantine(_logPath, null, nameof(InvestigationPlugin));
+            return new InvestigationLog { SessionId = _sessionId };
+        }
     }
 
     // Caller must hold _lock.
     private async Task SaveCoreAsync(InvestigationLog log)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
         var json = JsonSerializer.Serialize(log with { SessionId = _sessionId }, JsonOpts);
-        await File.WriteAllTextAsync(_logPath, json);
+        await AtomicFile.WriteAllTextAsync(_logPath, json);
     }
 
     private static List<string> ParseEvidence(string? raw)

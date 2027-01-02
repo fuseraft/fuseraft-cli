@@ -25,6 +25,7 @@ namespace fuseraft.Orchestration.Tracking;
 /// </summary>
 public sealed class IntentLog
 {
+    private readonly string _template;
     private string _logPath;
     private JsonFileStore<IntentStore> _store;
     private readonly ILogger<IntentLog>? _logger;
@@ -39,15 +40,16 @@ public sealed class IntentLog
 
     public IntentLog(string logPath, ILogger<IntentLog>? logger = null)
     {
-        _logPath = logPath;
-        _logger  = logger;
+        _template = logPath;
+        _logPath  = logPath;
+        _logger   = logger;
         _store   = new JsonFileStore<IntentStore>(_logPath, JsonOpts, _logger, nameof(IntentLog));
     }
 
     public void SetSessionId(string sessionId)
     {
         _sessionId = sessionId;
-        _logPath   = FuseraftPaths.ExpandSessionId(_logPath, sessionId);
+        _logPath   = FuseraftPaths.ExpandSessionId(_template, sessionId);
         _store     = new JsonFileStore<IntentStore>(_logPath, JsonOpts, _logger, nameof(IntentLog));
     }
 
@@ -127,14 +129,18 @@ public sealed class IntentLog
         int firstTurn,
         int lastTurn,
         CancellationToken ct = default) =>
-        _store.ReadAsync<IReadOnlyList<IntentEntry>>(store => store.Entries
+        _store.ReadAsync<IReadOnlyList<IntentEntry>>(store => Mine(store)
             .Where(e => e.TurnIndex >= firstTurn && e.TurnIndex <= lastTurn)
             .OrderBy(e => e.Timestamp)
             .ToList(), ct);
 
     /// <summary>Returns all intents in the log, ordered by timestamp.</summary>
     public Task<IReadOnlyList<IntentEntry>> GetAllIntentsAsync(CancellationToken ct = default) =>
-        _store.ReadAsync<IReadOnlyList<IntentEntry>>(store => [.. store.Entries.OrderBy(e => e.Timestamp)], ct);
+        _store.ReadAsync<IReadOnlyList<IntentEntry>>(store => [.. Mine(store).OrderBy(e => e.Timestamp)], ct);
+
+    // Only this log's session: a log file shared with another session (an older serve daemon's) never answers for it.
+    private IEnumerable<IntentEntry> Mine(IntentStore store) =>
+        _sessionId is null ? store.Entries : store.Entries.Where(e => e.SessionId is null || string.Equals(e.SessionId, _sessionId, StringComparison.Ordinal));
 
     // Internals
 

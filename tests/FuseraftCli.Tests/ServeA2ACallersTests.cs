@@ -278,10 +278,13 @@ public sealed class ServeA2ACallersTests : IAsyncLifetime
 
         string?[] paths = [config.ChangeTracking?.Path, config.ChangeTracking?.IntentLogPath, config.Events?.Path, config.EvidenceStore?.Path, config.Validation?.ChangeLogPath];
         Assert.NotNull(config.ChangeTracking);
+        // Each keeps {session_id}, so every task writes its own session's files, never a shared "default" one.
         Assert.All(paths.OfType<string>(), p =>
         {
             Assert.True(Path.IsPathRooted(p), p);
-            Assert.DoesNotContain("{", p);
+            Assert.Contains("{session_id}", p);
+            Assert.DoesNotContain("{project_slug}", p);
+            Assert.DoesNotContain("/default/", p.Replace('\\', '/'));
         });
     }
 

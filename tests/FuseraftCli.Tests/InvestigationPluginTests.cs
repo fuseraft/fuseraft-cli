@@ -273,4 +273,44 @@ public sealed class InvestigationPluginTests : IDisposable
         Assert.Equal(10, log.Hypotheses.Count);
         Assert.Equal(10, log.Hypotheses.Select(h => h.Id).Distinct().Count());
     }
+
+    // A serve daemon moves the plugin to the next task's session: its hypotheses start a log of their own.
+    [Fact]
+    public async Task Rebind_MovesToTheNextSessionsOwnLog()
+    {
+        var template = Path.Combine(_root, "{session_id}", "investigation-log.json");
+        var plugin = new InvestigationPlugin(template, "one");
+        await plugin.CreateHypothesisAsync("first task's idea");
+
+        plugin.Rebind("two");
+        await plugin.CreateHypothesisAsync("second task's idea");
+
+        Assert.DoesNotContain("second task", File.ReadAllText(Path.Combine(_root, "one", "investigation-log.json")));
+        Assert.DoesNotContain("first task", File.ReadAllText(Path.Combine(_root, "two", "investigation-log.json")));
+    }
+
+    // A log written by another session (a file shared before v1.65.0) is not carried into this one.
+    [Fact]
+    public async Task AnotherSessionsLog_IsNotCarriedIn()
+    {
+        await NewPlugin(sessionId: "other").CreateHypothesisAsync("their idea");
+
+        await NewPlugin(sessionId: "mine").CreateHypothesisAsync("my idea");
+
+        var text = File.ReadAllText(_logPath);
+        Assert.Contains("my idea", text);
+        Assert.DoesNotContain("their idea", text);
+    }
+
+    [Fact]
+    public async Task ALogThatWontParse_IsMovedAside_NotOverwritten()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(_logPath, "{ broken");
+
+        await NewPlugin().CreateHypothesisAsync("new idea");
+
+        Assert.Contains("new idea", File.ReadAllText(_logPath));
+        Assert.Equal("{ broken", File.ReadAllText(Assert.Single(Directory.GetFiles(_root, "investigation-log.json.corrupt-*"))));
+    }
 }

@@ -137,6 +137,7 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             var all = await sessionStore.ListIndexAsync(cancellationToken);
             var orphaned = all
                 .Where(s => string.IsNullOrEmpty(s.ConfigPath) || !File.Exists(s.ConfigPath))
+                .Where(s => !IsRunning(s))
                 .ToList();
 
             if (orphaned.Count == 0)
@@ -160,7 +161,8 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             var all    = await sessionStore.ListIndexAsync(cancellationToken);
 
             IEnumerable<SessionIndexEntry> candidates = all
-                .Where(s => s.LastUpdatedAt < cutoff);
+                .Where(s => s.LastUpdatedAt < cutoff)
+                .Where(s => !IsRunning(s));
 
             if (!string.IsNullOrWhiteSpace(settings.Project))
                 candidates = candidates.Where(s => s.WorkingDirectory is { } wd &&
@@ -214,7 +216,7 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             if (target.Equals("all", StringComparison.OrdinalIgnoreCase))
             {
                 var all = await sessionStore.ListIndexAsync(cancellationToken);
-                var completed = all.Where(s => s.IsComplete).ToList();
+                var completed = all.Where(s => s.IsComplete && !IsRunning(s)).ToList();
 
                 if (completed.Count == 0)
                 {
@@ -233,6 +235,12 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
             if (checkpoint is null)
             {
                 AnsiConsole.MarkupLine($"[red]✗ Session not found:[/] {Markup.Escape(target)}");
+                return 1;
+            }
+
+            if (SessionLease.IsHeld(target, FuseraftPaths.ProjectSlug(checkpoint.WorkingDirectory is { Length: > 0 } wd ? wd : Directory.GetCurrentDirectory())))
+            {
+                AnsiConsole.MarkupLine($"[red]✗ Session {Markup.Escape(target)} is running in another process.[/] Stop it first, then delete it.");
                 return 1;
             }
 
@@ -311,6 +319,10 @@ public sealed class SessionsCommand(ISessionStore sessionStore) : AsyncCommand<S
     }
 
     // On stderr, so a caller reading the Markdown from stdout never mistakes an error for a transcript.
+    // A session some process is driving right now: cleanup never deletes its files out from under it.
+    private static bool IsRunning(SessionIndexEntry s) =>
+        SessionLease.IsHeld(s.SessionId, FuseraftPaths.ProjectSlug(s.WorkingDirectory is { Length: > 0 } wd ? wd : Directory.GetCurrentDirectory()));
+
     private static async Task<int> ExportReplAsync(string sessionId, string? output, CancellationToken ct)
     {
         // The ID names a file in the sessions directory, so nothing that could lead out of it is taken.

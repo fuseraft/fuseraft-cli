@@ -180,4 +180,39 @@ public sealed class ChangesPluginTests : IDisposable
         var plugin = new ChangesPlugin(_logPath);
         Assert.Equal(_logPath, plugin.ArtifactPath);
     }
+
+    // A team run's changes plugin answers for its own session, even in a log another run also wrote.
+    [Fact]
+    public async Task ReadAsync_ForASession_ListsOnlyItsEntries()
+    {
+        await WriteLogAsync(new ChangeLog
+        {
+            Entries =
+            [
+                new ChangeEntry { SessionId = "mine", Agent = "Developer", FilesWritten = ["src/mine.cs"] },
+                new ChangeEntry { SessionId = "theirs", Agent = "Developer", FilesWritten = ["src/theirs.cs"] },
+            ],
+        });
+
+        var text = await new ChangesPlugin(_logPath, () => "mine").ReadAsync();
+
+        Assert.Contains("src/mine.cs", text);
+        Assert.DoesNotContain("src/theirs.cs", text);
+    }
+
+    [Fact]
+    public async Task ReadAsync_APathNamingTheSession_ReadsThatSessionsFile()
+    {
+        var dir = Path.Combine(_root, "mine");
+        Directory.CreateDirectory(dir);
+        await File.WriteAllTextAsync(Path.Combine(dir, "changes.json"), JsonSerializer.Serialize(new ChangeLog
+        {
+            Entries = [new ChangeEntry { SessionId = "mine", Agent = "Developer", FilesWritten = ["src/mine.cs"] }],
+        }));
+
+        var plugin = new ChangesPlugin(Path.Combine(_root, "{session_id}", "changes.json"), () => "mine");
+
+        Assert.Contains("src/mine.cs", await plugin.ReadAsync());
+        Assert.Equal(Path.Combine(dir, "changes.json"), plugin.ArtifactPath);
+    }
 }

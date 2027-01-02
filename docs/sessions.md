@@ -285,6 +285,14 @@ The orchestrator re-injects the prior history into the group chat and continues 
 
 You can resume with a different config or task — the session ID is what ties the checkpoint to the run, not the config file.
 
+Only one process drives a session at a time. Resuming a session that is still running elsewhere (another terminal, a `serve` daemon, a web session) is refused before anything is read or changed, with the process that holds it:
+
+```
+✗ Session a3f92c1d is already running in process 48213 on build-01, since 2027-01-01 10:42:07 (fuseraft run). Only one process can drive a session: wait for it to finish or stop it, then resume it again.
+```
+
+The hold goes with the process, so a run that crashed or was killed can be resumed at once. *Added in v1.65.0.* See [Concurrent team runs](concurrency.md).
+
 ---
 
 ## Error recovery
@@ -371,6 +379,8 @@ fuseraft sessions --cleanup
 # Cleanup with a custom threshold, scoped to one project
 fuseraft sessions --cleanup --older-than 2w --project brewer
 ```
+
+None of these touch a session that is running: `--prune`, `--cleanup` and `--delete all` skip it, and `--delete <id>` refuses.
 
 A session is **orphaned** when its `ConfigPath` points to a team file that no longer exists — for example, after a project directory is deleted or the `.fuseraft/` workspace is reset. Orphaned sessions cannot be resumed and accumulate silently over time. `--prune` removes all of them in one pass.
 

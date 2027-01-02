@@ -99,4 +99,25 @@ public sealed class StateProjectorTests : IDisposable
         Assert.False(state.Build.Succeeded);
         Assert.Single(state.SignificantChanges);
     }
+
+    [Fact]
+    public async Task APathNamingTheSession_WritesThatSessionsFile()
+    {
+        var projector = new StateProjector(Path.Combine(_dir, "{session_id}", "execution-state.json"), "one");
+        await projector.ProjectAsync([new InvocationRecord(Name: "write_file", Args: new Dictionary<string, object?> { ["path"] = "src/a.cs" }, Succeeded: true)], "Developer", 0, default);
+
+        Assert.True(File.Exists(Path.Combine(_dir, "one", "execution-state.json")));
+        Assert.False(Directory.Exists(Path.Combine(_dir, "{session_id}")));
+    }
+
+    [Fact]
+    public async Task AStateFileThatWontParse_IsMovedAside()
+    {
+        await File.WriteAllTextAsync(StatePath(), "{ broken");
+        var projector = new StateProjector(StatePath(), "one");
+
+        await projector.ProjectAsync([new InvocationRecord(Name: "write_file", Args: new Dictionary<string, object?> { ["path"] = "src/a.cs" }, Succeeded: true)], "Developer", 0, default);
+
+        Assert.Equal("{ broken", await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(_dir, "execution-state.json.corrupt-*"))));
+    }
 }

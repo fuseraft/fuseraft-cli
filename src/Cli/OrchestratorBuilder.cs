@@ -65,7 +65,8 @@ internal sealed record OrchestratorInfraServices(
     EventEmitter? EventEmitter,
     IdentityRegistry IdentityRegistry,
     fuseraft.Infrastructure.Tools.ToolResultArtifactStore ToolArtifactStore,
-    AdaptiveTrimTracker AdaptiveTrimTracker);
+    AdaptiveTrimTracker AdaptiveTrimTracker,
+    FileLedger FileLedger);
 
 /// <summary>Objective, memory and evidence collaborators for <c>ContextAssembler</c>, <c>ContextAssemblyPipeline</c> and <c>AgentOrchestrator</c>.</summary>
 internal sealed record OrchestratorContextServices(
@@ -133,8 +134,12 @@ public static class OrchestratorBuilder
         var (config, projectSlug) = await OrchestratorConfigLoader.LoadAndExpandConfig(
             configPath, loggerFactory, sessionId, noReplan, cancellationToken);
 
+        // This build's own record of what its agents have seen: another run in the process (an eval case, a serve task,
+        // the REPL) never marks its files stale or takes its tool changes.
+        var fileLedger = new FileLedger { SeparateObservers = true };
+
         var (configAfterSecurity, profiles, shellApprover, toolActionApprover, fileWriteApprover) = ResolveSecurityConfig(
-            config, pluginRegistry, hitlMode, humanApprovalService, loggerFactory);
+            config, pluginRegistry, hitlMode, humanApprovalService, loggerFactory, fileLedger);
         config = configAfterSecurity;
 
         config = await SystemPromptBuilder.BuildSystemPrompt(
@@ -142,13 +147,13 @@ public static class OrchestratorBuilder
 
         var infra = await InitInfrastructure(
             config, pluginRegistry, loggerFactory, sessionId, projectSlug,
-            profiles, shellApprover, toolActionApprover, fileWriteApprover, cancellationToken);
+            profiles, shellApprover, toolActionApprover, fileWriteApprover, fileLedger, cancellationToken);
         config = infra.Config;
 
-        var (governanceKernel, chatClientFactory, identityRegistry) =
+        var (governanceKernel, chatClientFactory, identityRegistry, bindAuditChain) =
             InitGovernanceKernel(
                 config, loggerFactory, configPath, projectSlug,
-                pluginRegistry, infra.EventEmitter);
+                pluginRegistry, infra.EventEmitter, fileLedger, sessionId);
 
         var kindFlags = new OrchestratorKindFlags(hitlMode);
 
@@ -173,7 +178,7 @@ public static class OrchestratorBuilder
         var infraServices = new OrchestratorInfraServices(
             loggerFactory, chatClientFactory, pluginRegistry, governanceKernel,
             infra.ChangeTracker, infra.EventEmitter, identityRegistry, infra.ToolArtifactStore,
-            adaptiveTrimTracker);
+            adaptiveTrimTracker, fileLedger);
         var contextServices = new OrchestratorContextServices(
             infra.ObjectiveManager, infra.EvidenceStore,
             MemoryManager.FromConfig(config.Memory));
@@ -183,7 +188,11 @@ public static class OrchestratorBuilder
         var (orchestrator, agentFactory) = CreateOrchestrator(
             config, kindFlags, infraServices, contextServices, sessionPaths, humanApprovalService);
 
-        return new OrchestratorBuildResult(orchestrator, config, infra.McpManager, compactor, infra.ChangeTracker, infra.EventEmitter, governanceKernel, skillCurator, chatClientFactory, infra.SessionMetrics, adaptiveTrimTracker, infra.RebindSessionScopedState)
+        return new OrchestratorBuildResult(orchestrator, config, infra.McpManager, compactor, infra.ChangeTracker, infra.EventEmitter, governanceKernel, skillCurator, chatClientFactory, infra.SessionMetrics, adaptiveTrimTracker, session =>
+            {
+                infra.RebindSessionScopedState(session);
+                bindAuditChain(session);
+            })
         {
             AgentFactory = agentFactory,
         };
@@ -198,7 +207,8 @@ public static class OrchestratorBuilder
         PluginRegistry pluginRegistry,
         bool hitlMode,
         IHumanApprovalService? humanApprovalService,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        FileLedger fileLedger)
     {
         // Apply per-config security constraints and API profiles to the security-sensitive plugins.
         var profiles = config.ApiProfiles.Count > 0
@@ -217,7 +227,7 @@ public static class OrchestratorBuilder
             ? ApprovalScope.Guard(humanApprovalService.PromptFileWriteAsync)
             : null;
 
-        pluginRegistry.Configure(config.Security, profiles, shellApprover, toolActionApprover: toolActionApprover, fileWriteApprover: fileWriteApprover, fileLedger: FileLedger.Shared);
+        pluginRegistry.Configure(config.Security, profiles, shellApprover, toolActionApprover: toolActionApprover, fileWriteApprover: fileWriteApprover, fileLedger: fileLedger);
 
         // When a filesystem sandbox is configured, resolve relative validation and
         // change-tracking paths against the sandbox root so that validators and
@@ -348,6 +358,7 @@ public static class OrchestratorBuilder
         Func<string, Task<bool>>? shellApprover,
         Func<string, string, string, Task<bool>>? toolActionApprover,
         Func<string, string, string, string, Task<bool>>? fileWriteApprover,
+        FileLedger fileLedger,
         CancellationToken cancellationToken)
     {
         // Connect to MCP servers and register their tools before building agents.
@@ -366,7 +377,10 @@ public static class OrchestratorBuilder
         // Evidence graph: structured typed evidence alongside the flat change log.
         EvidenceStore? evidenceStore = null;
         if (config.EvidenceStore is { } esCfg)
-            evidenceStore = new EvidenceStore(esCfg.Path, loggerFactory.CreateLogger<EvidenceStore>());
+            evidenceStore = new EvidenceStore(esCfg.Path, loggerFactory.CreateLogger<EvidenceStore>())
+            {
+                LegacyGraphPath = FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LegacyEvidence, projectSlug),
+            };
 
         var objectiveManager = new fuseraft.Infrastructure.Objectives.ObjectiveManager(
             new fuseraft.Infrastructure.Objectives.ObjectiveStore(FuseraftPaths.LocalObjectives));
@@ -379,6 +393,7 @@ public static class OrchestratorBuilder
         IntentLog? intentLog             = null;
         string? executionStatePath       = null;
         string? investigationLogPath     = null;
+        InvestigationPlugin? investigationPlugin = null;
         if (config.ChangeTracking is { } ctConfig)
         {
             intentLog = new IntentLog(ctConfig.ResolveIntentLogPath(), loggerFactory.CreateLogger<IntentLog>());
@@ -395,22 +410,23 @@ public static class OrchestratorBuilder
 
             await stateProjector.InitializeAsync();
 
-            changeTracker = new ChangeTracker(ctConfig.Path, eventEmitter, evidenceStore, intentLog, loggerFactory.CreateLogger<ChangeTracker>(), stateProjector, FileLedger.Shared)
+            changeTracker = new ChangeTracker(ctConfig.Path, eventEmitter, evidenceStore, intentLog, loggerFactory.CreateLogger<ChangeTracker>(), stateProjector, fileLedger)
             {
+                LegacyLogPath = FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LegacyChanges, projectSlug),
                 WorkRoot = config.Security?.FileSystemSandboxPath is { } sandbox ? FuseraftPaths.ExpandPath(sandbox) : null,
                 DeclaredDependencies = session => fuseraft.Orchestration.Validation.VerificationScope.Declared(config.Contracts, config.Validation, session),
             };
-            pluginRegistry.Register("Changes",      () => new ChangesPlugin(ctConfig.Path));
-            pluginRegistry.Register("Investigation", () => new InvestigationPlugin(investigationLogPath, sessionId ?? string.Empty, stateProjector));
+            var tracker = changeTracker;
+            pluginRegistry.Register("Changes",      () => new ChangesPlugin(ctConfig.Path, () => tracker.SessionId));
+            investigationPlugin = new InvestigationPlugin(investigationLogPath, sessionId ?? string.Empty, stateProjector);
+            var investigation = investigationPlugin;
+            pluginRegistry.Register("Investigation", () => investigation);
         }
 
         // File version store: tracks monotonic write counters per file so agents can detect
-        // concurrent-write conflicts via get_file_info + write_file(baseVersion: N).
-        // Path is derived from the (sandbox-resolved) change-tracking path so the store
-        // lands in the same .fuseraft/state directory as changes.json and intents.json.
-        var versionStorePath = config.ChangeTracking is { } ct2
-            ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(ct2.Path)) ?? FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalState, projectSlug), "file_versions.json")
-            : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalFileVersions, projectSlug);
+        // concurrent-write conflicts via get_file_info + write_file(baseVersion: N). It describes
+        // the project's files, so every session in the project shares it (see docs/concurrency.md).
+        var versionStorePath = FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalFileVersions, projectSlug);
         var fileVersionStore = new fuseraft.Infrastructure.Storage.FileVersionStore(versionStorePath, loggerFactory.CreateLogger<fuseraft.Infrastructure.Storage.FileVersionStore>());
 
         // Session-level read cache: short-circuits cross-turn re-reads of unchanged files
@@ -438,7 +454,7 @@ public static class OrchestratorBuilder
         // so write_file, get_file_info, and read_file participate in version-aware conflict
         // detection and cross-turn read deduplication. Thread the cache-hit callback so
         // SessionMetrics can count duplicate reads across the session.
-        pluginRegistry.Configure(config.Security ?? new SecurityConfig(), profiles, shellApprover, fileVersionStore, sessionReadCache, onCacheHit: sessionMetrics.RecordCacheHit, eventSink: stateProjector, toolActionApprover: toolActionApprover, fileWriteApprover: fileWriteApprover, fileLedger: FileLedger.Shared);
+        pluginRegistry.Configure(config.Security ?? new SecurityConfig(), profiles, shellApprover, fileVersionStore, sessionReadCache, onCacheHit: sessionMetrics.RecordCacheHit, eventSink: stateProjector, toolActionApprover: toolActionApprover, fileWriteApprover: fileWriteApprover, fileLedger: fileLedger);
 
         // Session context plugin: shared handoff notes that agents write before routing
         // and read on re-entry. Stored in the global session directory.
@@ -461,7 +477,7 @@ public static class OrchestratorBuilder
                 ? FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalSessionReadCache, newSessionId, projectSlug)
                 : null;
             sessionReadCache.Rebind(newReadCachePath);
-            FileLedger.Shared.Clear();
+            fileLedger.Clear();
 
             var newToolArtifactsDir = newSessionId is { Length: > 0 }
                 ? FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalSessionToolArtifacts, newSessionId, projectSlug)
@@ -472,6 +488,11 @@ public static class OrchestratorBuilder
                 ? FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalSessionContext, newSessionId, projectSlug)
                 : FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalSessionContext, "default", projectSlug);
             sessionContextPlugin.Rebind(newCtxSummaryPath);
+            if (newSessionId is { Length: > 0 })
+            {
+                investigationPlugin?.Rebind(newSessionId);
+                RegisterReconArtifacts(newSessionId);
+            }
         }
 
         // Narrow, fixed-path artifact writers for recon/planning-style agents (brownfield's
@@ -480,7 +501,9 @@ public static class OrchestratorBuilder
         // still persisting their own findings. One ArtifactPlugin class registered many times
         // — see ArtifactPlugin's doc comment for why each registration still gives its agent
         // exactly one, uniquely-named write function.
-        var reconSessionId = sessionId is { Length: > 0 } ? sessionId : "default";
+        RegisterReconArtifacts(sessionId is { Length: > 0 } ? sessionId : "default");
+        void RegisterReconArtifacts(string reconSessionId)
+        {
         pluginRegistry.RegisterArtifact("Conventions",
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalConventions, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
@@ -501,6 +524,7 @@ public static class OrchestratorBuilder
             FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalBriefReview, reconSessionId, projectSlug),
             fuseraft.Infrastructure.Plugins.ArtifactFormat.Json,
             "write_file_brief_review", fuseraft.Infrastructure.Plugins.ReconDescriptions.BriefReview);
+        }
 
         // Brownfield: seed the change envelope from the Archaeologist's discovery brief
         // when the brief already exists on disk (written by a prior recon pass).
@@ -539,13 +563,15 @@ public static class OrchestratorBuilder
     // InitGovernanceKernel
     // -------------------------------------------------------------------------
 
-    private static (GovernanceKernel GovernanceKernel, ChatClientFactory ChatClientFactory, IdentityRegistry IdentityRegistry) InitGovernanceKernel(
+    private static (GovernanceKernel GovernanceKernel, ChatClientFactory ChatClientFactory, IdentityRegistry IdentityRegistry, Action<string?> BindAuditChain) InitGovernanceKernel(
         OrchestrationConfig config,
         ILoggerFactory loggerFactory,
         string configPath,
         string projectSlug,
         PluginRegistry pluginRegistry,
-        EventEmitter? eventEmitter)
+        EventEmitter? eventEmitter,
+        FileLedger fileLedger,
+        string? sessionId)
     {
         // Governance kernel: load default policy if one exists alongside the config file.
         var configDir         = Path.GetDirectoryName(Path.GetFullPath(configPath)) ?? ".";
@@ -603,11 +629,13 @@ public static class OrchestratorBuilder
         // Hash-chain audit log: subscribe to all governance events so every denial
         // and policy check is tamper-evidently recorded for the session's lifetime, and
         // persist each entry to disk as it's appended so the chain survives the process.
-        var auditLogger  = new AuditLogger();
-        var auditLogPath = config.Events is { } auditEventsPath
+        // Each session has its own chain, beside its events. A serve daemon, built before any session, starts one per task
+        // or A2A call when it binds the session (RebindSessionScopedState), so `fuseraft log audit --session` finds it.
+        var auditTemplate = config.Events is { } auditEventsPath
             ? Path.Combine(Path.GetDirectoryName(auditEventsPath.Path) ?? FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalLogs, projectSlug), "audit-chain.jsonl")
             : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalAuditLog, projectSlug);
-        auditLogPath = FuseraftPaths.ExpandTilde(auditLogPath);
+        var auditLogger   = new AuditLogger();
+        string? auditLogPath = null;
         var auditFileLock = new object();
 
         void PersistAuditEntry(AuditEntry entry)
@@ -616,6 +644,7 @@ public static class OrchestratorBuilder
             {
                 lock (auditFileLock)
                 {
+                    if (auditLogPath is null) return;
                     var dir = Path.GetDirectoryName(auditLogPath);
                     if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                     File.AppendAllText(auditLogPath, JsonSerializer.Serialize(entry, AuditJsonOpts) + "\n");
@@ -627,23 +656,36 @@ public static class OrchestratorBuilder
             }
         }
 
-        // Link this session's chain to the project's most recent prior session, so the audit
-        // trail isn't just N disconnected per-session chains. AuditLogger hardcodes the first
-        // entry's previous_hash to "" with no way to override it, so the link is carried in the
-        // entry's own (hashed) action text instead of the previous_hash field — `fuseraft log
-        // audit --verify` confirms the claimed hash really is some sibling session's chain tip.
-        // Only on a genuinely new file: a resumed session re-appends to an existing chain, and
-        // must not re-inject a link entry into the middle of it.
-        if (!File.Exists(auditLogPath))
+        void BindAuditChain(string? session)
         {
-            var previousTipHash = FindPreviousSessionTipHash(projectSlug, auditLogPath);
-            if (previousTipHash is not null)
-                PersistAuditEntry(auditLogger.Log("system", $"SessionLinked:prev={previousTipHash}", "allow"));
+            if (SessionPath.Resolve(auditTemplate, session) is not { } path) return;
+            path = FuseraftPaths.ExpandTilde(path)!;
+            lock (auditFileLock)
+            {
+                if (string.Equals(path, auditLogPath, StringComparison.Ordinal)) return;
+                auditLogPath = path;
+                auditLogger  = new AuditLogger();
+            }
+
+            // Link this session's chain to the project's most recent prior session, so the audit
+            // trail isn't just N disconnected per-session chains. AuditLogger hardcodes the first
+            // entry's previous_hash to "" with no way to override it, so the link is carried in the
+            // entry's own (hashed) action text instead of the previous_hash field — `fuseraft log
+            // audit --verify` confirms the claimed hash really is in some sibling session's chain.
+            // Only on a genuinely new file: a resumed session re-appends to an existing chain, and
+            // must not re-inject a link entry into the middle of it.
+            if (!File.Exists(path))
+            {
+                var previousTipHash = FindPreviousSessionTipHash(projectSlug, path);
+                if (previousTipHash is not null)
+                    PersistAuditEntry(auditLogger.Log("system", $"SessionLinked:prev={previousTipHash}", "allow"));
+            }
+            // A resume's logger starts a new chain at seq 0 in the same file; its first entry names the tip it follows,
+            // which `fuseraft log audit --verify` checks against the entry before it.
+            else if (ReadTipHash(path) is { } resumedTipHash)
+                PersistAuditEntry(auditLogger.Log("system", $"{fuseraft.Cli.Commands.Log.AuditChainViewer.SessionResumePrefix}{resumedTipHash}", "allow"));
         }
-        // A resume's logger starts a new chain at seq 0 in the same file; its first entry names the tip it follows,
-        // which `fuseraft log audit --verify` checks against the entry before it.
-        else if (ReadTipHash(auditLogPath) is { } resumedTipHash)
-            PersistAuditEntry(auditLogger.Log("system", $"{fuseraft.Cli.Commands.Log.AuditChainViewer.SessionResumePrefix}{resumedTipHash}", "allow"));
+        BindAuditChain(sessionId);
 
         governanceKernel.OnAllEvents(evt =>
         {
@@ -661,7 +703,7 @@ public static class OrchestratorBuilder
         // without exposing the full reasoning text in the audit record.
         if (eventEmitter is not null)
         {
-            eventEmitter.RegisterHook(new ReasoningAuditHook(auditLogger, PersistAuditEntry));
+            eventEmitter.RegisterHook(new ReasoningAuditHook(() => auditLogger, PersistAuditEntry));
         }
 
         var identityRegistry  = new IdentityRegistry();
@@ -669,7 +711,7 @@ public static class OrchestratorBuilder
             ? Path.Combine(Path.GetDirectoryName(evtPath.Path) ?? FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalLogs, projectSlug), "provider_errors.jsonl")
             : FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalProviderErrors, projectSlug);
         var userConfig        = UserConfigStore.Load().Config;
-        FileLedger.Shared.TrackedFiles = userConfig?.Files?.TrackedFiles ?? FilesConfig.DefaultTrackedFiles;
+        fileLedger.TrackedFiles = userConfig?.Files?.TrackedFiles ?? FilesConfig.DefaultTrackedFiles;
         // A team file names its own models and tools, so of a project's settings only its headers apply here.
         var project        = ProjectSettings.Session(Directory.GetCurrentDirectory());
         var sessionHeaders = ModelHeaders.ForSession(userConfig, project);
@@ -693,7 +735,7 @@ public static class OrchestratorBuilder
             }
         }
 
-        return (governanceKernel, chatClientFactory, identityRegistry);
+        return (governanceKernel, chatClientFactory, identityRegistry, BindAuditChain);
     }
 
     /// <summary>
@@ -952,7 +994,7 @@ public static class OrchestratorBuilder
 
         var strategyFactory = new StrategyFactory(eventEmitter, loggerFactory, governanceKernel, evidenceStore, config.TestSelector, resolvedSandbox, humanApprovalService);
 
-        var agentFactory = new AgentFactory(chatClientFactory, infra.PluginRegistry, config.Security, changeTracker, config.Scratchpad, config.Chatroom, governanceKernel, infra.IdentityRegistry, eventEmitter, loggerFactory, BuildSkillsProvider(loggerFactory), infra.ToolArtifactStore, infra.AdaptiveTrimTracker, FileLedger.Shared,
+        var agentFactory = new AgentFactory(chatClientFactory, infra.PluginRegistry, config.Security, changeTracker, config.Scratchpad, config.Chatroom, governanceKernel, infra.IdentityRegistry, eventEmitter, loggerFactory, BuildSkillsProvider(loggerFactory), infra.ToolArtifactStore, infra.AdaptiveTrimTracker, infra.FileLedger,
             fuseraft.Orchestration.Contracts.ArtifactWriteGuard.For(config.Contracts, config.Validation?.BriefPath));
 
         // Context assembly pipeline: memory, the agent's view of history, and metrics for every agent turn.

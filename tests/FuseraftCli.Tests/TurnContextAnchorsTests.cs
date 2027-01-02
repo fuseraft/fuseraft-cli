@@ -89,4 +89,17 @@ public sealed class TurnContextAnchorsTests
 
         Assert.Same(context, anchors.Apply("A", context, [User("task")]));
     }
+
+    [Fact]
+    public void Clear_ForgetsEveryAgentsTails()
+    {
+        var anchors = new TurnContextAnchors();
+        var history = new List<ChatMessage> { User("task") };
+        anchors.Apply("Dev", [.. history, User("tail")], history);
+
+        anchors.Clear();
+
+        var context = anchors.Apply("Dev", [.. history], history);
+        Assert.Single(context);
+    }
 }

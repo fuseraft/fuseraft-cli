@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -18,7 +19,7 @@ namespace fuseraft.Orchestration.Tracking;
 public sealed class StateProjector : IEventSink
 {
     private string _sessionId;
-    private readonly string _statePath;
+    private readonly string _stateTemplate;
     private readonly ILogger<StateProjector>? _logger;
     private readonly SemaphoreSlim _fileLock = new(1, 1);
     private readonly ConcurrentQueue<ExecutionEvent> _pending = new();
@@ -50,14 +51,17 @@ public sealed class StateProjector : IEventSink
 
     public StateProjector(string statePath, string sessionId, ILogger<StateProjector>? logger = null)
     {
-        _statePath = statePath;
-        _sessionId = sessionId;
+        _stateTemplate = statePath;
+        _sessionId     = sessionId;
         _logger    = logger;
     }
 
     void IEventSink.Emit(ExecutionEvent evt) => _pending.Enqueue(evt);
 
     internal void SetSessionId(string id) => _sessionId = id;
+
+    // This session's execution-state file; null while no session is bound to a path that names one.
+    private string? StatePath => SessionPath.Resolve(_stateTemplate, _sessionId);
 
     /// <summary>
     /// Called once at session start. If the on-disk state belongs to a different session,
@@ -69,9 +73,9 @@ public sealed class StateProjector : IEventSink
         await _fileLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (!File.Exists(_statePath)) return;
+            if (StatePath is not { } path || !File.Exists(path)) return;
 
-            var raw   = await File.ReadAllTextAsync(_statePath, ct);
+            var raw   = await File.ReadAllTextAsync(path, ct);
             var state = JsonSerializer.Deserialize<ExecutionState>(raw, JsonOpts);
 
             if (state is null
@@ -83,7 +87,7 @@ public sealed class StateProjector : IEventSink
         }
         catch (Exception ex)
         {
-            _logger?.LogWarning(ex, "StateProjector: failed to initialize '{Path}'.", _statePath);
+            _logger?.LogWarning(ex, "StateProjector: failed to initialize '{Path}'.", StatePath);
         }
         finally { _fileLock.Release(); }
     }
@@ -102,7 +106,7 @@ public sealed class StateProjector : IEventSink
         var typedEvents = new List<ExecutionEvent>();
         while (_pending.TryDequeue(out var evt)) typedEvents.Add(evt);
 
-        if (invocations.Count == 0 && typedEvents.Count == 0)
+        if (invocations.Count == 0 && typedEvents.Count == 0 || StatePath is null)
             return;
 
         await _fileLock.WaitAsync(ct).ConfigureAwait(false);
@@ -113,9 +117,9 @@ public sealed class StateProjector : IEventSink
             {
                 state = await ReadCoreAsync(ct);
             }
-            catch (Exception ex)
+            catch (JsonException ex)
             {
-                _logger?.LogWarning(ex, "StateProjector: failed to read '{Path}' — state reset.", _statePath);
+                AtomicFile.Quarantine(StatePath!, _logger, nameof(StateProjector), ex);
                 state = new ExecutionState { SessionId = _sessionId };
             }
 
@@ -131,7 +135,7 @@ public sealed class StateProjector : IEventSink
             }
             catch (Exception ex)
             {
-                _logger?.LogWarning(ex, "StateProjector: failed to write '{Path}'.", _statePath);
+                _logger?.LogWarning(ex, "StateProjector: failed to write '{Path}'.", StatePath);
             }
         }
         finally { _fileLock.Release(); }
@@ -289,10 +293,10 @@ public sealed class StateProjector : IEventSink
     // Caller must hold _fileLock.
     private async Task<ExecutionState> ReadCoreAsync(CancellationToken ct)
     {
-        if (!File.Exists(_statePath))
+        if (StatePath is not { } path || !File.Exists(path))
             return new ExecutionState { SessionId = _sessionId };
 
-        var raw   = await File.ReadAllTextAsync(_statePath, ct);
+        var raw   = await File.ReadAllTextAsync(path, ct);
         var state = JsonSerializer.Deserialize<ExecutionState>(raw, JsonOpts)
                  ?? new ExecutionState { SessionId = _sessionId };
 
@@ -307,8 +311,7 @@ public sealed class StateProjector : IEventSink
     // Caller must hold _fileLock.
     private async Task WriteCoreAsync(ExecutionState state, CancellationToken ct)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(_statePath));
-        if (dir is not null) Directory.CreateDirectory(dir);
-        await File.WriteAllTextAsync(_statePath, JsonSerializer.Serialize(state, JsonOpts), ct);
+        if (StatePath is not { } path) return;
+        await AtomicFile.WriteAllTextAsync(path, JsonSerializer.Serialize(state, JsonOpts), ct);
     }
 }

@@ -187,15 +187,16 @@ internal static class AuditChainViewer
 
     private static string DescribeLink(string path, string claimedPredecessorHash)
     {
-        var match = FindSiblingWithTipHash(path, claimedPredecessorHash);
+        var match = FindSiblingWithHash(path, claimedPredecessorHash);
         return match is not null
             ? $"  [dim]↳ linked to {Markup.Escape(match)}[/]"
-            : $"  [yellow]↳ claims predecessor hash {Markup.Escape(HashPrefix(claimedPredecessorHash))} but no sibling session in this project has that as its chain tip[/]";
+            : $"  [yellow]↳ claims predecessor hash {Markup.Escape(HashPrefix(claimedPredecessorHash))} but no sibling session in this project has that entry in its chain[/]";
     }
 
-    // Confirms a SessionLinked claim by checking whether any sibling session directory's
-    // audit-chain.jsonl really ends with the claimed hash as its own tip.
-    private static string? FindSiblingWithTipHash(string path, string claimedHash)
+    // Confirms a SessionLinked claim by finding the claimed hash among a sibling session's entries. The predecessor was
+    // the newest chain when this one started, but sessions run side by side: it may have grown since, so its tip then
+    // needn't be its last entry now.
+    internal static string? FindSiblingWithHash(string path, string claimedHash)
     {
         var sessionDir = Path.GetDirectoryName(Path.GetFullPath(path));
         var projectDir = sessionDir is null ? null : Path.GetDirectoryName(sessionDir);
@@ -208,16 +209,17 @@ internal static class AuditChainViewer
             var candidate = Path.Combine(siblingDir, "audit-chain.jsonl");
             if (!File.Exists(candidate)) continue;
 
-            var lastLine = File.ReadLines(candidate).LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
-            if (lastLine is null) continue;
-
-            try
+            foreach (var line in File.ReadLines(candidate))
             {
-                using var doc = JsonDocument.Parse(lastLine);
-                if (doc.RootElement.TryGetProperty("hash", out var h) && h.GetString() == claimedHash)
-                    return candidate;
+                if (string.IsNullOrWhiteSpace(line) || !line.Contains(claimedHash, StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    if (doc.RootElement.TryGetProperty("hash", out var h) && h.GetString() == claimedHash)
+                        return candidate;
+                }
+                catch { /* skip a malformed line */ }
             }
-            catch { /* skip malformed sibling file */ }
         }
 
         return null;

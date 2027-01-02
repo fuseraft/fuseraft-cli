@@ -29,7 +29,8 @@ namespace fuseraft.Orchestration.Validation;
 public sealed class ConsecutiveShellFailValidator(
     string? commandPattern = null,
     string? changeLogPath = null,
-    int threshold = 3) : IRoutingValidator
+    int threshold = 3,
+    string? sessionId = null) : IRoutingValidator
 {
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -77,10 +78,8 @@ public sealed class ConsecutiveShellFailValidator(
             var log  = JsonSerializer.Deserialize<ChangeLog>(json, JsonOpts);
             if (log is null) return true;
 
-            var sessionId = log.ActiveSessionId;
             var sessionEntries = log.Entries
-                .Where(e => sessionId is null ||
-                            string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
+                .Where(e => CommandEvidence.OfSession(log, e, sessionId))
                 .OrderByDescending(e => e.TurnIndex)
                 .ToList();
 

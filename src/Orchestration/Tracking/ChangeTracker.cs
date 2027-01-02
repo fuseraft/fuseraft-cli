@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using fuseraft.Core;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
 using fuseraft.Infrastructure.Storage;
@@ -34,7 +35,8 @@ namespace fuseraft.Orchestration.Tracking;
 /// </summary>
 public sealed class ChangeTracker
 {
-    private readonly JsonFileStore<ChangeLog> _store;
+    private readonly string _logTemplate;
+    private JsonFileStore<ChangeLog>? _store;
     private readonly EventEmitter? _eventEmitter;
     private readonly EvidenceStore? _evidenceStore;
     private readonly IntentLog? _intentLog;
@@ -42,6 +44,9 @@ public sealed class ChangeTracker
     private readonly StateProjector? _stateProjector;
     private readonly Pending<InvocationRecord> _pending = new();
     private readonly FileLedger? _ledger;
+
+    /// <summary>The ledger whose tool changes this tracker records: its build's own.</summary>
+    internal FileLedger? Ledger => _ledger;
     private string? _sessionId;
 
     // Files a tool changed without naming them, e.g. one a shell command rewrote; see FileLedger.NoteToolChanges.
@@ -222,7 +227,9 @@ public sealed class ChangeTracker
 
     public ChangeTracker(string logPath, EventEmitter? eventEmitter = null, EvidenceStore? evidenceStore = null, IntentLog? intentLog = null, ILogger<ChangeTracker>? logger = null, StateProjector? stateProjector = null, FileLedger? ledger = null)
     {
-        _store          = new JsonFileStore<ChangeLog>(logPath, JsonOpts, logger, nameof(ChangeTracker));
+        _logTemplate    = logPath;
+        if (!SessionPath.NamesSession(logPath))
+            _store = new JsonFileStore<ChangeLog>(logPath, JsonOpts, logger, nameof(ChangeTracker));
         _ledger         = ledger;
         if (ledger is not null)
         {
@@ -244,7 +251,19 @@ public sealed class ChangeTracker
     /// </summary>
     public async Task SetSessionIdAsync(string sessionId, CancellationToken cancellationToken = default)
     {
+        var changed = !string.Equals(_sessionId, sessionId, StringComparison.Ordinal);
         _sessionId = sessionId;
+
+        // A session's records are its own file: a serve task or eval case that moves to another session moves to its file,
+        // and nothing recorded in memory for the last session carries over.
+        if (SessionPath.NamesSession(_logTemplate) && (changed || _store is null))
+            _store = new JsonFileStore<ChangeLog>(SessionPath.Require(_logTemplate, sessionId, nameof(ChangeTracker)), JsonOpts, _logger, nameof(ChangeTracker));
+        if (changed)
+        {
+            _calls.Clear();
+            lock (_active) { _active.Clear(); _backgroundLaunched = false; }
+            Interlocked.Exchange(ref _seq, 0);
+        }
 
         // Stamp the flat change log, evidence graph, and intent log.
         if (_evidenceStore is not null)
@@ -252,8 +271,13 @@ public sealed class ChangeTracker
         _intentLog?.SetSessionId(sessionId);
         _stateProjector?.SetSessionId(sessionId);
 
-        await _store.WithLockAsync(log =>
+        var legacy = LegacyLogPath is { } template ? SessionPath.Resolve(template, sessionId) : null;
+        await Store.WithLockAsync(log =>
         {
+            // A session begun before v1.65.0 kept its records in the project-wide log: a resume brings its own across.
+            if (log.Entries.Count == 0 && legacy is not null && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(Store.Path), StringComparison.Ordinal))
+                log.Entries.AddRange(LegacyEntries(legacy, sessionId));
+
             // A resumed session goes on from the last place it saved, so what it does next orders after all of that.
             var saved = log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
                 .SelectMany(e => e.CommandsRun.Select(c => c.Seq ?? 0).Concat((e.FileStates ?? []).Select(f => f.Seq)))
@@ -261,6 +285,33 @@ public sealed class ChangeTracker
             InterlockedMax(ref _seq, saved);
             return Task.FromResult((log with { ActiveSessionId = sessionId }, true));
         }, cancellationToken);
+    }
+
+    /// <summary>Where releases before v1.65.0 kept every session's change log; a session's own entries are copied from it once.</summary>
+    public string? LegacyLogPath { get; init; }
+
+    /// <summary>The session this tracker records for; null until one is bound.</summary>
+    public string? SessionId => _sessionId;
+
+    /// <summary>The file this session's change log is in; null until a session is bound when the path names one.</summary>
+    public string? LogPath => _store?.Path;
+
+    private JsonFileStore<ChangeLog> Store =>
+        _store ?? throw new InvalidOperationException($"ChangeTracker: '{_logTemplate}' names a session, and none is bound yet.");
+
+    private List<ChangeEntry> LegacyEntries(string legacyPath, string sessionId)
+    {
+        try
+        {
+            if (!File.Exists(legacyPath)) return [];
+            var old = JsonSerializer.Deserialize<ChangeLog>(File.ReadAllText(legacyPath), JsonOpts);
+            return [.. (old?.Entries ?? []).Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))];
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "ChangeTracker: couldn't read the pre-v1.65.0 change log '{Path}' for session {SessionId}.", legacyPath, sessionId);
+            return [];
+        }
     }
 
     private static void InterlockedMax(ref long target, long value)
@@ -338,7 +389,7 @@ public sealed class ChangeTracker
     {
         var records = _pending.Take(branch);
         foreach (var change in _ledger?.TakeToolChanges(branch) ?? [])
-            records.Add(ChangedWithoutNaming(change, agentName, turnIndex, branch, SeqFor(change)));
+            records.Add(ChangedWithoutNaming(change, agentName, turnIndex, branch, SeqFor(change, branch)));
         foreach (var (id, place) in _calls)
             if (Equals(place.Branch, branch) && place.End > 0) _calls.TryRemove(id, out _);
 
@@ -417,8 +468,11 @@ public sealed class ChangeTracker
 
     // The ledger notes a call's changes after the call returns, tied to its id: they take the place the call reserved.
     // One with no known call orders after everything recorded so far.
-    private long SeqFor(FileChange change) =>
-        change.CallId is { } id && _calls.TryGetValue(id, out var place)
+    // A provider's call ids needn't be unique beyond one reply, so a call is known by its branch and its id.
+    private static string CallKey(BranchKey? branch, string callId) => branch is null ? callId : $"{branch.Batch}#{branch.Number}/{callId}";
+
+    private long SeqFor(FileChange change, BranchKey? branch) =>
+        change.CallId is { } id && _calls.TryGetValue(CallKey(branch, id), out var place)
             ? change.Outside ? place.Before
               : place.Run is { } run && !place.Ambiguous ? run
               : place.End > 0 ? place.End : NextSeq()
@@ -493,7 +547,7 @@ public sealed class ChangeTracker
     {
         if (_sessionId is not { } sessionId) return;
         var changed = new List<FileStateRecord>();
-        await _store.WithLockAsync(log =>
+        await Store.WithLockAsync(log =>
         {
             var mine    = log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal)).ToList();
             var dropped = mine.Where(e => !frontier.Holds(e.TurnIndex, e.Batch, e.Branch)).ToList();
@@ -552,7 +606,7 @@ public sealed class ChangeTracker
     {
         entry = entry with { SessionId = _sessionId };
 
-        return _store.WithLockAsync(log =>
+        return Store.WithLockAsync(log =>
         {
             log.Entries.Add(entry);
             return Task.FromResult((log, true));
@@ -838,7 +892,7 @@ public sealed class ChangeTracker
         var shell = via is not null;
         var place = new CallPlace(NextSeq(), shell ? NextSeq() : null, CurrentBranch.Value?.Key);
         long? runSeq = place.Run;
-        if (callId is not null) _calls[callId] = place;
+        if (callId is not null) _calls[CallKey(place.Branch, callId)] = place;
         var targets = isTracked && !shell ? TargetsOf(name, arguments).Select(t => (t.Path, t.Removed, Before: StateOf(t.Path))).ToList() : [];
 
         // A run's declared dependencies are read as it starts and as it ends, whether or not any tool opened their files.

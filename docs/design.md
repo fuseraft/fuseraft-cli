@@ -109,8 +109,10 @@ These templates start with `~`, which only a shell expands. Code that writes to 
 | `~/.fuseraft/sessions/{project_slug}/{session_id}/conventions.json` | Brownfield convention profile (auto-injected into agent prompts) |
 | `~/.fuseraft/sessions/{project_slug}/{session_id}/chatroom.jsonl` | Shared agent coordination log |
 | `~/.fuseraft/sessions/{project_slug}/{session_id}/memory_refs.json` | GUIDs of memories scoped to this working directory |
-| `~/.fuseraft/state/{project_slug}/changes.json` | Change tracker: file/shell/git activity per turn |
-| `~/.fuseraft/state/{project_slug}/evidence.json` | Evidence graph: typed nodes for contract evaluation |
+| `~/.fuseraft/sessions/{project_slug}/{session_id}/changes.json` | Change tracker: file/shell/git activity per turn |
+| `~/.fuseraft/sessions/{project_slug}/{session_id}/evidence.json` | Evidence graph: typed nodes for contract evaluation |
+| `~/.fuseraft/sessions/{project_slug}/{session_id}/execution-state.json`, `investigation-log.json` | Execution state and investigation log |
+| `~/.fuseraft/sessions/{project_slug}/{session_id}/owner.lock`, `owner.json` | The session's lease: which process drives it ([Concurrent team runs](concurrency.md)) |
 | `~/.fuseraft/state/{project_slug}/file_versions.json` | Per-file monotonic write counters for conflict detection |
 | `~/.fuseraft/state/{project_slug}/summaries/` | File summaries written by `save_file_summary` |
 | `~/.fuseraft/state/{project_slug}/code-repl-sessions.json` | `CodeExecution` REPL sessions |
@@ -477,7 +479,7 @@ Example — a Reviewer that inspects files and git history but cannot write, del
 **Tracked functions:** `write_file`, `patch_file`, `delete_file`, `delete_directory`, `copy_file`, `move_file`, `shell_run`, `shell_run_script`, `shell_run_background`, `git_commit`.
 
 **`ChangeLog` schema** (`changes.json`, one entry per turn):
-- `ActiveSessionId` — current session ID
+- `ActiveSessionId` — the session last bound to the file. Readers never use it to pick their records: each passes its own session id
 - `Entries[]` — `{ Agent, TurnIndex, Timestamp, SessionId, FilesWritten[], FilesDeleted[], CommandsRun[], GitCommits[] }`
 
 **Intent log** (`~/.fuseraft/sessions/{project_slug}/{session_id}/intents.json`): Alongside the change log, `CapturingMiddleware` also writes to an `IntentLog` — one entry per tracked tool call, written *before* the call executes with `Status: Pending`, then updated to `Applied` or `Failed` once the call returns.
@@ -487,17 +489,17 @@ Example — a Reviewer that inspects files and git history but cannot write, del
 - The `"intent"` compaction mode reads from this log to produce a deterministic `✓`/`✗` summary — no LLM call required.
 - If the intent log file is corrupt or unreadable on load, the failure is emitted via `ILogger<IntentLog>` at Warning level and the store resets to empty for the session.
 
-**`ChangeLog` load failures** (`~/.fuseraft/state/{project_slug}/changes.json`): Both the session-init path (setting `ActiveSessionId`) and the per-entry flush path read the existing change log before appending. If either read fails, the failure is emitted via `ILogger<ChangeTracker>` at Warning level and the log resets to empty for that operation. `EvidenceStore` and `FileVersionStore` follow the same pattern. All warnings route to `~/.fuseraft/logs/{project_slug}/app.log` via the always-on Serilog file sink so they survive past the terminal session.
+**Storage** (`JsonFileStore`, used by `ChangeTracker`, `EvidenceStore`, `IntentLog` and `FileVersionStore`): every save is written beside the file and moved over it (`AtomicFile`), so a stop part way leaves the last complete file, and every read-modify-write holds a lock on `<file>.lock` that other processes respect. A file that won't parse is moved to `<file>.corrupt-<time>` with a warning before anything is written, never silently replaced; a plain read of it returns empty and leaves it in place. Warnings route to `~/.fuseraft/logs/{project_slug}/app.log`. See [Concurrent team runs](concurrency.md#storage-strategy).
 
 **`IntentStore` schema** (`~/.fuseraft/sessions/{project_slug}/{session_id}/intents.json`):
 - `ActiveSessionId`
 - `Entries[]` — `{ IntentId, Timestamp, Agent, TurnIndex, SessionId, Operation: { FunctionName, TargetPath, ArgsSummary }, Status, ErrorMessage, CompletedAt }`
 
-**`FileVersionStore`** (`~/.fuseraft/state/{project_slug}/file_versions.json`): A lightweight per-file version counter, also initialized by `OrchestratorBuilder`. Every successful `write_file` call increments the counter. Agents call `get_file_info` to probe the current version and pass `baseVersion` to `write_file` to detect concurrent-write conflicts. If the store file is corrupt or unreadable, the failure is emitted via `ILogger<FileVersionStore>` at Warning level and the counter resets to zero for the session — agents will see all files at version 0 and conflict detection will not fire until files are written again.
+**`FileVersionStore`** (`~/.fuseraft/state/{project_slug}/file_versions.json`): A lightweight per-file version counter, also initialized by `OrchestratorBuilder`. It guards the project's files, so every session in the project shares it. Every successful `write_file` call increments the counter. Agents call `get_file_info` to probe the current version and pass `baseVersion` to `write_file` to detect concurrent-write conflicts. If the store file won't parse, it is moved aside with a warning and the counters start again from zero.
 
 **Downstream use:** The `Changes` plugin exposes `changes_read` and `changes_read_latest` so agents (typically Tester or Reviewer) can read what previous agents actually did rather than inferring it from chat history. Gates such as `commandSucceeded`, `filesWritten` and `anyFileWritten` also read this log to check what actually happened before a handoff goes through.
 
-**`SetSessionIdAsync`** is called by `SessionRunner` once the session ID is established, stamping the `ActiveSessionId` field so multiple sessions in the same working directory can be distinguished.
+**`SetSessionIdAsync`** binds the tracker to its session once the session ID is established: the log path's `{session_id}` resolves to that session's folder, and a session begun before v1.65.0 brings its own entries across from the old project-wide log. Every reader (gates, validators, compaction, context sources, the diagnostic hook) passes its own session id rather than trusting the file's `ActiveSessionId`.
 
 ---
 

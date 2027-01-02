@@ -79,4 +79,26 @@ public sealed class AgentMiddlewareBuilderChangeReportingTests : IDisposable
         Assert.DoesNotContain("fuseraft:", result?.ToString());
         Assert.Single(_ledger.Sweep());
     }
+
+    // The invoker makes each agent its own observer: one agent's read doesn't freshen another's copy, and a change the
+    // other agent saw isn't reported to this one as its own.
+    [Fact]
+    public async Task EachAgentsCalls_SeeFilesAsThatAgent()
+    {
+        var ledger = new FileLedger { CollectToolChanges = true, SeparateObservers = true };
+        var read = AIFunctionFactory.Create(() => { ledger.RecordSeen(_file); return "read"; }, "read_file");
+        var write = AIFunctionFactory.Create(() => { File.WriteAllText(_file, "changed\n"); ledger.RecordSeen(_file); return "wrote"; }, "write_file");
+        var stale = AIFunctionFactory.Create(() => ledger.IsStale(_file) ? "stale" : "fresh", "check");
+        Task<object?> Call(string agent, AIFunction tool) => Task.Run(async () => await AgentMiddlewareBuilder.ChangeReportingInvoker(null, ledger, agent)(
+            new FunctionInvocationContext { Function = tool, Arguments = new AIFunctionArguments(), CallContent = new FunctionCallContent("c", tool.Name) },
+            CancellationToken.None));
+
+        await Call("Developer", read);
+        await Call("Reviewer", write);
+
+        Assert.Equal("stale", ToolResultText(await Call("Developer", stale)));
+        Assert.Equal("fresh", ToolResultText(await Call("Reviewer", stale)));
+    }
+
+    private static string ToolResultText(object? result) => result?.ToString()?.Split('\n')[0].Trim('"') ?? "";
 }

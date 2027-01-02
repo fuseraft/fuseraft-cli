@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using fuseraft.Core;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
@@ -20,13 +21,15 @@ namespace fuseraft.Orchestration.Tracking;
 /// </para>
 ///
 /// <para>
-/// The graph is persisted to <c>.fuseraft/state/evidence.json</c> (configurable) and loaded
+/// The graph is persisted to the session's own <c>evidence.json</c> and loaded
 /// lazily on first query so sessions that do not use evidence contracts incur no overhead.
 /// </para>
 /// </summary>
 public sealed class EvidenceStore
 {
-    private readonly JsonFileStore<EvidenceGraph> _store;
+    private readonly string _graphTemplate;
+    private readonly ILogger<EvidenceStore>? _logger;
+    private JsonFileStore<EvidenceGraph>? _store;
     private string? _sessionId;
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -37,18 +40,60 @@ public sealed class EvidenceStore
 
     public EvidenceStore(string graphPath, ILogger<EvidenceStore>? logger = null)
     {
-        _store = new JsonFileStore<EvidenceGraph>(graphPath, JsonOpts, logger, nameof(EvidenceStore));
+        _graphTemplate = graphPath;
+        _logger        = logger;
+        if (!SessionPath.NamesSession(graphPath))
+            _store = new JsonFileStore<EvidenceGraph>(graphPath, JsonOpts, logger, nameof(EvidenceStore));
     }
 
+    /// <summary>Where releases before v1.65.0 kept every session's graph; a session's own nodes are copied from it once.</summary>
+    public string? LegacyGraphPath { get; init; }
+
+    /// <summary>The file this session's graph is in; null until a session is bound when the path names one.</summary>
+    public string? GraphPath => _store?.Path;
+
     /// <summary>
-    /// Stamps the active session ID so queries can filter to the current session's nodes.
-    /// Call once at session startup, after the checkpoint is established.
+    /// Binds the session whose nodes this store records and answers with. When the path names a session, each session
+    /// has its own file. Call at session startup, after the checkpoint is established.
     /// </summary>
     public Task SetSessionIdAsync(string sessionId, CancellationToken ct = default)
     {
+        if (SessionPath.NamesSession(_graphTemplate) && (_store is null || !string.Equals(_sessionId, sessionId, StringComparison.Ordinal)))
+            _store = new JsonFileStore<EvidenceGraph>(SessionPath.Require(_graphTemplate, sessionId, nameof(EvidenceStore)), JsonOpts, _logger, nameof(EvidenceStore));
         _sessionId = sessionId;
-        return _store.WithLockAsync(graph =>
-            Task.FromResult((graph with { ActiveSessionId = sessionId }, true)), ct);
+        var legacy = LegacyGraphPath is { } template ? SessionPath.Resolve(template, sessionId) : null;
+        return Store.WithLockAsync(graph =>
+        {
+            if (graph.Nodes.Count == 0 && legacy is not null && !string.Equals(Path.GetFullPath(legacy), Path.GetFullPath(Store.Path), StringComparison.Ordinal)
+                && LegacyGraph(legacy, sessionId) is { Nodes.Count: > 0 } imported)
+                graph = graph with { Nodes = imported.Nodes, Edges = imported.Edges };
+            return Task.FromResult((graph with { ActiveSessionId = sessionId }, true));
+        }, ct);
+    }
+
+    private JsonFileStore<EvidenceGraph> Store =>
+        _store ?? throw new InvalidOperationException($"EvidenceStore: '{_graphTemplate}' names a session, and none is bound yet.");
+
+    // A store whose session isn't bound yet has nothing to answer with.
+    private Task<EvidenceGraph> LoadAsync(CancellationToken ct) =>
+        _store is null ? Task.FromResult(new EvidenceGraph()) : _store.LoadAsync(ct);
+
+    private EvidenceGraph? LegacyGraph(string legacyPath, string sessionId)
+    {
+        try
+        {
+            if (!File.Exists(legacyPath)) return null;
+            var old = JsonSerializer.Deserialize<EvidenceGraph>(File.ReadAllText(legacyPath), JsonOpts);
+            if (old is null) return null;
+            var mine = old.Nodes.Where(n => string.Equals(n.SessionId, sessionId, StringComparison.Ordinal)).ToList();
+            var ids = mine.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
+            return new EvidenceGraph { Nodes = mine, Edges = [.. old.Edges.Where(e => ids.Contains(e.From) && ids.Contains(e.To))] };
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "EvidenceStore: couldn't read the pre-v1.65.0 graph '{Path}' for session {SessionId}.", legacyPath, sessionId);
+            return null;
+        }
     }
 
     /// <summary>
@@ -62,7 +107,7 @@ public sealed class EvidenceStore
     {
         if (nodes.Count == 0) return Task.CompletedTask;
 
-        return _store.WithLockAsync(graph =>
+        return Store.WithLockAsync(graph =>
         {
             var updatedNodes = new List<EvidenceNode>(graph.Nodes);
             updatedNodes.AddRange(nodes);
@@ -76,7 +121,7 @@ public sealed class EvidenceStore
 
     /// <summary>Removes session <paramref name="sessionId"/>'s nodes that match <paramref name="drop"/>, and every edge that touches one.</summary>
     public Task ForgetAsync(string sessionId, Func<EvidenceNode, bool> drop, CancellationToken ct = default) =>
-        _store.WithLockAsync(graph =>
+        Store.WithLockAsync(graph =>
         {
             var gone = graph.Nodes
                 .Where(n => string.Equals(n.SessionId, sessionId, StringComparison.Ordinal) && drop(n))
@@ -100,7 +145,7 @@ public sealed class EvidenceStore
         Func<EvidenceNode, bool> predicate,
         CancellationToken ct = default)
     {
-        var graph = await _store.LoadAsync(ct);
+        var graph = await LoadAsync(ct);
         // Prefer this instance's own stamped session over the shared file's ActiveSessionId:
         // the file is one on-disk graph shared by every EvidenceStore instance ever pointed at
         // this path (e.g. successive eval-suite cases against the same project), so its
@@ -122,7 +167,7 @@ public sealed class EvidenceStore
         string relation,
         CancellationToken ct = default)
     {
-        var graph = await _store.LoadAsync(ct);
+        var graph = await LoadAsync(ct);
         return graph.Edges
             .Where(e => string.Equals(e.Relation, relation, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -188,7 +233,7 @@ public sealed class EvidenceStore
         string filePath,
         CancellationToken ct = default)
     {
-        var graph = await _store.LoadAsync(ct);
+        var graph = await LoadAsync(ct);
         return graph.Nodes
             .Where(n =>
                 (string.Equals(n.NodeType, "SymbolDefinition", StringComparison.OrdinalIgnoreCase)
@@ -207,7 +252,7 @@ public sealed class EvidenceStore
         string symbolName,
         CancellationToken ct = default)
     {
-        var graph = await _store.LoadAsync(ct);
+        var graph = await LoadAsync(ct);
         return graph.Nodes
             .Where(n =>
                 string.Equals(n.NodeType, "SymbolDefinition", StringComparison.OrdinalIgnoreCase)

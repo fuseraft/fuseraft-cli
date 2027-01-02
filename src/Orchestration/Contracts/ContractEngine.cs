@@ -746,14 +746,14 @@ public sealed class ContractEngine
 
     private async Task<IReadOnlyList<string>> LoadChangedFilesAsync(CancellationToken ct)
     {
-        var logPath = _validationConfig?.ChangeLogPath;
+        var logPath = ChangeLogPath;
         if (logPath is null || !System.IO.File.Exists(logPath)) return [];
 
         try
         {
             var raw = await System.IO.File.ReadAllTextAsync(logPath, ct);
             var log = JsonSerializer.Deserialize<ChangeLogDoc>(raw, JsonOpts) ?? new ChangeLogDoc();
-            var sessionId = log.ActiveSessionId;
+            var sessionId = OwnSession(log);
             var entry = (sessionId is not null
                 ? log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
                 : (IEnumerable<ChangeEntryDoc>)log.Entries)
@@ -810,7 +810,7 @@ public sealed class ContractEngine
 
     private async Task<HashSet<string>> LoadWrittenFilesFromChangeLogAsync(CancellationToken ct)
     {
-        var logPath = _validationConfig?.ChangeLogPath;
+        var logPath = ChangeLogPath;
         if (logPath is null || !File.Exists(logPath))
             return [];
 
@@ -818,7 +818,7 @@ public sealed class ContractEngine
         {
             var raw = await File.ReadAllTextAsync(logPath, ct);
             var log = JsonSerializer.Deserialize<ChangeLogDoc>(raw, JsonOpts) ?? new ChangeLogDoc();
-            var sessionId = log.ActiveSessionId;
+            var sessionId = OwnSession(log);
             var entries = sessionId is not null
                 ? log.Entries.Where(e => string.Equals(e.SessionId, sessionId, StringComparison.Ordinal))
                 : (IEnumerable<ChangeEntryDoc>)log.Entries;
@@ -852,17 +852,24 @@ public sealed class ContractEngine
                         n.NodeType == "FileDelete" ? FileStateRecord.Absent : n.ContentHash)), root));
         }
 
-        var logPath = _validationConfig?.ChangeLogPath;
+        var logPath = ChangeLogPath;
         if (logPath is null || !File.Exists(logPath)) return new([]);
         try
         {
             var log = JsonSerializer.Deserialize<ChangeLog>(await File.ReadAllTextAsync(logPath, ct), JsonOpts) ?? new ChangeLog();
-            return new(CommandEvidence.FromChangeLog(log), new EvidenceFreshness(EvidenceFreshness.FromChangeLog(log), root));
+            var own = string.IsNullOrEmpty(_sessionId) ? null : _sessionId;
+            return new(CommandEvidence.FromChangeLog(log, own), new EvidenceFreshness(EvidenceFreshness.FromChangeLog(log, own), root));
         }
         catch { return new([]); }
     }
 
     private string WorkRoot => _validationConfig?.WorkRoot ?? Directory.GetCurrentDirectory();
+
+    // This run's change log: its own session's file when the path names one.
+    private string? ChangeLogPath => _validationConfig?.ChangeLogPath is { } p ? Expand(p) : null;
+
+    // The engine's own session; the file's stamp only when the engine has none (tests), since another run may have stamped it.
+    private string? OwnSession(ChangeLogDoc log) => string.IsNullOrEmpty(_sessionId) ? log.ActiveSessionId : _sessionId;
 
     // What a passing command depends on: its dependsOn globs, or every file but the team's artifacts and fuseraft's own.
     private VerificationScope ScopeOf(ContractPredicate pred) =>

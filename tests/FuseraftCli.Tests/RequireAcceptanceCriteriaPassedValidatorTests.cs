@@ -409,4 +409,46 @@ public sealed class RequireAcceptanceCriteriaPassedValidatorTests : IDisposable
         Assert.False(result.IsValid);
         Assert.Contains("has \"ERROR\" only in another case", result.ErrorMessage);
     }
+
+    // -- Session ownership (#413) -------------------------------------------------
+
+    // The log was last stamped by another run in the project, which ran and passed the criterion's test. This run
+    // never did: its gate must not pass on that run's evidence.
+    [Fact]
+    public async Task AnotherRunsPassingTest_DoesNotVerifyThisRunsCriterion()
+    {
+        WriteBrief(new
+        {
+            acceptance_criteria = new object[]
+            {
+                new { criterion = "adds", test_command = "sh test.sh", expected_output_contains = "TESTS_PASSED" },
+            },
+        });
+        WriteLog("run-b", ("sh test.sh", true, "TESTS_PASSED"));
+
+        var result = await new RequireAcceptanceCriteriaPassedValidator(_briefPath, _logPath, sessionId: "run-a").ValidateAsync(EmptyHistory());
+
+        Assert.False(result.IsValid);
+        Assert.Contains("not been verified", result.ErrorMessage);
+    }
+
+    [Fact]
+    public async Task ItsOwnPassingTest_VerifiesIt_WhateverTheLogWasLastStampedWith()
+    {
+        WriteBrief(new
+        {
+            acceptance_criteria = new object[]
+            {
+                new { criterion = "adds", test_command = "sh test.sh", expected_output_contains = "TESTS_PASSED" },
+            },
+        });
+        WriteLog("run-a", ("sh test.sh", true, "TESTS_PASSED"));
+        var log = JsonSerializer.Deserialize<System.Text.Json.Nodes.JsonObject>(File.ReadAllText(_logPath))!;
+        log["ActiveSessionId"] = "run-b";
+        File.WriteAllText(_logPath, log.ToJsonString());
+
+        var result = await new RequireAcceptanceCriteriaPassedValidator(_briefPath, _logPath, sessionId: "run-a").ValidateAsync(EmptyHistory());
+
+        Assert.True(result.IsValid, result.ErrorMessage);
+    }
 }

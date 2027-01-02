@@ -103,6 +103,7 @@ export default defineConfig({
 						{ label: 'Variables & Special Strings', link: '/variables/' },
 						{ label: 'Scripting & Automation', link: '/scripting/' },
 						{ label: 'Design', link: '/design/' },
+						{ label: 'Concurrent Team Runs', link: '/concurrency/' },
 					],
 				},
 			],

@@ -27,7 +27,8 @@ namespace fuseraft.Orchestration.Validation;
 /// </summary>
 public sealed class AnyFileWrittenValidator(
     string? shellFallbackPattern = null,
-    string? changeLogPath = null) : IRoutingValidator
+    string? changeLogPath = null,
+    string? sessionId = null) : IRoutingValidator
 {
     private static readonly JsonSerializerOptions JsonOptions =
         new() { PropertyNameCaseInsensitive = true };
@@ -119,7 +120,7 @@ public sealed class AnyFileWrittenValidator(
         // repo (commits are skipped entirely by design) — GitCommits alone would never be
         // satisfiable there, permanently blocking any multi-turn write-then-handoff workflow.
         if (!hasWriteFile && !hasDepShell && !hasGitCommit && changeLogPath is not null)
-            hasGitCommit = await CheckChangeLogForPriorWorkAsync(changeLogPath, cancellationToken);
+            hasGitCommit = await CheckChangeLogForPriorWorkAsync(changeLogPath, sessionId, cancellationToken);
 
         if (!hasWriteFile && !hasDepShell && !hasGitCommit)
         {
@@ -137,7 +138,7 @@ public sealed class AnyFileWrittenValidator(
     // Checks the session-scoped change log for any successful git_commit OR write_file/patch_file.
     // Used as a fallback when the current turn has no write evidence — allows handoff after a
     // write-then-verify(-then-commit) workflow that spans multiple turns.
-    private static async Task<bool> CheckChangeLogForPriorWorkAsync(string logPath, CancellationToken ct)
+    private static async Task<bool> CheckChangeLogForPriorWorkAsync(string logPath, string? sessionId, CancellationToken ct)
     {
         if (!File.Exists(logPath)) return false;
         try
@@ -146,9 +147,8 @@ public sealed class AnyFileWrittenValidator(
             var log  = JsonSerializer.Deserialize<ChangeLog>(json, JsonOptions);
             if (log is null) return false;
 
-            var sessionId = log.ActiveSessionId;
             return log.Entries
-                .Where(e => sessionId is null || e.SessionId == sessionId)
+                .Where(e => CommandEvidence.OfSession(log, e, sessionId))
                 .Any(e => e.GitCommits.Count > 0 || e.FilesWritten.Count > 0);
         }
         catch

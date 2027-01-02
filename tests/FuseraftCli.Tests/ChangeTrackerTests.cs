@@ -565,4 +565,153 @@ public sealed class ChangeTrackerTests : IDisposable
         var log = await ReadLog();
         Assert.Equal("second", log.ActiveSessionId);
     }
+
+    // -------------------------------------------------------------------------
+    // Session ownership (docs/concurrency.md)
+    // -------------------------------------------------------------------------
+
+    private static async Task RecordTurn(ChangeTracker tracker, string file, int turn)
+    {
+        tracker.RecordFileChanges("Developer", [new(file, Deleted: false)]);
+        await tracker.FlushTurnAsync("Developer", turn);
+    }
+
+    private static ChangeLog Read(string path) =>
+        JsonSerializer.Deserialize<ChangeLog>(File.ReadAllText(path), JsonOpts) ?? new ChangeLog();
+
+    // Each session has its own log: a concurrent run in the same project writes another file.
+    [Fact]
+    public async Task APathNamingTheSession_GivesEachSessionItsOwnLog()
+    {
+        var template = Path.Combine(_dir, "{session_id}", "changes.json");
+        var a = new ChangeTracker(template);
+        var b = new ChangeTracker(template);
+        await a.SetSessionIdAsync("a");
+        await b.SetSessionIdAsync("b");
+
+        await RecordTurn(a, "/repo/a.cs", 0);
+        await RecordTurn(b, "/repo/b.cs", 0);
+
+        Assert.Equal(Path.Combine(_dir, "a", "changes.json"), a.LogPath);
+        Assert.Equal(["/repo/a.cs"], Read(a.LogPath!).Entries.SelectMany(e => e.FilesWritten));
+        Assert.Equal(["/repo/b.cs"], Read(b.LogPath!).Entries.SelectMany(e => e.FilesWritten));
+    }
+
+    // Two trackers on one file (as before v1.65.0, or a team that points both at one path) used to lose each other's entries.
+    [Fact]
+    public async Task TwoTrackersOnOneLog_LoseNoEntries()
+    {
+        var a = new ChangeTracker(LogPath);
+        var b = new ChangeTracker(LogPath);
+        await a.SetSessionIdAsync("a");
+        await b.SetSessionIdAsync("b");
+
+        await Task.WhenAll(
+            Task.Run(async () => { for (var i = 0; i < 40; i++) await RecordTurn(a, $"/repo/a{i}.cs", i); }),
+            Task.Run(async () => { for (var i = 0; i < 40; i++) await RecordTurn(b, $"/repo/b{i}.cs", i); }));
+
+        var log = await ReadLog();
+        Assert.Equal(40, log.Entries.Count(e => e.SessionId == "a"));
+        Assert.Equal(40, log.Entries.Count(e => e.SessionId == "b"));
+    }
+
+    // A serve daemon moves one tracker from task to task: the next task starts a log of its own.
+    [Fact]
+    public async Task SetSessionIdAsync_ToAnotherSession_MovesToItsLog()
+    {
+        var template = Path.Combine(_dir, "{session_id}", "changes.json");
+        var tracker = new ChangeTracker(template);
+        await tracker.SetSessionIdAsync("first");
+        await RecordTurn(tracker, "/repo/first.cs", 0);
+
+        await tracker.SetSessionIdAsync("second");
+        await RecordTurn(tracker, "/repo/second.cs", 0);
+
+        Assert.Equal(["/repo/first.cs"], Read(Path.Combine(_dir, "first", "changes.json")).Entries.SelectMany(e => e.FilesWritten));
+        Assert.Equal(["/repo/second.cs"], Read(Path.Combine(_dir, "second", "changes.json")).Entries.SelectMany(e => e.FilesWritten));
+    }
+
+    [Fact]
+    public async Task FlushTurnAsync_BeforeASessionIsBound_SaysSo()
+    {
+        var tracker = new ChangeTracker(Path.Combine(_dir, "{session_id}", "changes.json"));
+        tracker.RecordFileChanges("Developer", [new("/repo/a.cs", Deleted: false)]);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => tracker.FlushTurnAsync("Developer", 0));
+        Assert.Contains("none is bound", ex.Message);
+    }
+
+    // A session begun before v1.65.0 resumes with its own entries from the project-wide log, and no other session's.
+    [Fact]
+    public async Task SetSessionIdAsync_BringsAcrossItsEntriesFromThePreV165Log()
+    {
+        var legacy = Path.Combine(_dir, "legacy-changes.json");
+        await File.WriteAllTextAsync(legacy, JsonSerializer.Serialize(new ChangeLog
+        {
+            Entries =
+            [
+                new ChangeEntry { SessionId = "old", Agent = "Developer", FilesWritten = ["/repo/mine.cs"] },
+                new ChangeEntry { SessionId = "other", Agent = "Developer", FilesWritten = ["/repo/theirs.cs"] },
+            ],
+        }));
+        var tracker = new ChangeTracker(Path.Combine(_dir, "{session_id}", "changes.json")) { LegacyLogPath = legacy };
+
+        await tracker.SetSessionIdAsync("old");
+
+        Assert.Equal(["/repo/mine.cs"], Read(tracker.LogPath!).Entries.SelectMany(e => e.FilesWritten));
+        Assert.Equal(2, Read(legacy).Entries.Count);
+    }
+
+    [Fact]
+    public async Task SetSessionIdAsync_ImportsThePreV165EntriesOnce()
+    {
+        var legacy = Path.Combine(_dir, "legacy-changes.json");
+        await File.WriteAllTextAsync(legacy, JsonSerializer.Serialize(new ChangeLog
+        {
+            Entries = [new ChangeEntry { SessionId = "old", Agent = "Developer", FilesWritten = ["/repo/mine.cs"] }],
+        }));
+        var template = Path.Combine(_dir, "{session_id}", "changes.json");
+
+        await new ChangeTracker(template) { LegacyLogPath = legacy }.SetSessionIdAsync("old");
+        await new ChangeTracker(template) { LegacyLogPath = legacy }.SetSessionIdAsync("old");
+
+        Assert.Single(Read(Path.Combine(_dir, "old", "changes.json")).Entries);
+    }
+
+    // #420: every earlier run's records were read and rewritten on each flush, so a run's cost grew with the project's
+    // history. Now a run reads and writes only its own log: with a thousand earlier sessions beside it (and a
+    // pre-v1.65.0 project log holding all of them), its log is byte for byte what it is in an empty project.
+    [Fact]
+    public async Task ASessionsLog_DoesNotGrowWithEarlierSessions()
+    {
+        async Task<string> RunInProject(string project, int earlier)
+        {
+            var template = Path.Combine(project, "{session_id}", "changes.json");
+            var legacy = Path.Combine(project, "legacy.json");
+            Directory.CreateDirectory(project);
+            var old = new ChangeLog();
+            for (var i = 0; i < earlier; i++)
+            {
+                var entries = Enumerable.Range(0, 5).Select(t => new ChangeEntry { SessionId = $"old{i}", Agent = "Developer", TurnIndex = t, FilesWritten = [$"/repo/f{i}_{t}.cs"] }).ToList();
+                Directory.CreateDirectory(Path.Combine(project, $"old{i}"));
+                File.WriteAllText(Path.Combine(project, $"old{i}", "changes.json"), JsonSerializer.Serialize(new ChangeLog { Entries = entries }));
+                old.Entries.AddRange(entries);
+            }
+            File.WriteAllText(legacy, JsonSerializer.Serialize(old));
+
+            var tracker = new ChangeTracker(template) { LegacyLogPath = legacy };
+            await tracker.SetSessionIdAsync("current");
+            for (var t = 0; t < 3; t++) await RecordTurn(tracker, $"/repo/current{t}.cs", t);
+            return tracker.LogPath!;
+        }
+
+        var empty = await RunInProject(Path.Combine(_dir, "empty"), 0);
+        var busy = await RunInProject(Path.Combine(_dir, "busy"), 1_000);
+
+        var (a, b) = (Read(empty), Read(busy));
+        Assert.Equal(3, b.Entries.Count);
+        Assert.All(b.Entries, e => Assert.Equal("current", e.SessionId));
+        Assert.Equal(a.Entries.SelectMany(e => e.FilesWritten), b.Entries.SelectMany(e => e.FilesWritten));
+        Assert.InRange(new FileInfo(busy).Length, new FileInfo(empty).Length - 200, new FileInfo(empty).Length + 200);
+    }
 }

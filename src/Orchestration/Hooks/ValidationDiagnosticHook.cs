@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.AI;
+using fuseraft.Core;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
 
@@ -26,6 +27,7 @@ namespace fuseraft.Orchestration.Hooks;
 public sealed class ValidationDiagnosticHook : IOrchestrationHook
 {
     private readonly string _changeLogPath;
+    private readonly Func<string?>? _session;
     private readonly Action<ChatMessage> _appendMessage;
     private readonly int _consecutiveThreshold;
 
@@ -45,12 +47,15 @@ public sealed class ValidationDiagnosticHook : IOrchestrationHook
     /// first retry uses only the validator's own error message; ground-truth context is
     /// injected starting from the second failure.
     /// </param>
+    /// <param name="session">The session whose activity is reported: only its entries, from its own file when the path names one.</param>
     public ValidationDiagnosticHook(
         string changeLogPath,
         Action<ChatMessage> appendMessage,
-        int consecutiveThreshold = 2)
+        int consecutiveThreshold = 2,
+        Func<string?>? session = null)
     {
         _changeLogPath        = changeLogPath;
+        _session              = session;
         _appendMessage        = appendMessage;
         _consecutiveThreshold = consecutiveThreshold;
     }
@@ -100,18 +105,19 @@ public sealed class ValidationDiagnosticHook : IOrchestrationHook
     // Reads the most recent ChangeEntry from the change log and formats it as plain text.
     private async Task<string?> ReadLatestChangeSummaryAsync(CancellationToken ct)
     {
-        if (!File.Exists(_changeLogPath))
+        var session = _session?.Invoke() is { Length: > 0 } s ? s : null;
+        if (SessionPath.Resolve(_changeLogPath, session) is not { } path || !File.Exists(path))
             return null;
 
         try
         {
-            var json = await File.ReadAllTextAsync(_changeLogPath, ct).ConfigureAwait(false);
+            var json = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
             var log  = JsonSerializer.Deserialize<ChangeLogSnapshot>(json, JsonOpts);
 
-            if (log?.Entries is not { Count: > 0 })
+            // The most recent entry of this session: another run's latest turn is not what this agent did.
+            var entry = log?.Entries?.LastOrDefault(e => session is null || string.Equals(e.SessionId, session, StringComparison.Ordinal));
+            if (entry is null)
                 return null;
-
-            var entry = log.Entries[^1]; // most recent entry
             var parts = new List<string>();
 
             if (entry.FilesWritten?.Count > 0)

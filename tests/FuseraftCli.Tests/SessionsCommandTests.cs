@@ -153,4 +153,40 @@ public sealed class SessionsCommandTests : IDisposable
         Assert.Equal(1, exit);
         Assert.False(File.Exists(file));
     }
+
+    // Cleanup deleting a live run's folder would pull its change log and checkpoint out from under it. A session whose
+    // lease some process holds is skipped by --cleanup, --prune and --delete all, and --delete <id> refuses it.
+    [Fact]
+    public async Task Cleanup_SkipsASessionThatIsRunning()
+    {
+        var home = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+        var root = Path.Combine(_dir, "home");
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, root);
+        try
+        {
+            var project = Path.Combine(_dir, "project");
+            var slug = FuseraftPaths.ProjectSlug(project);
+            foreach (var id in new[] { "aaaa0001", "bbbb0002" })
+                await _store.SaveAsync(new SessionCheckpoint { SessionId = id, Task = "t", ConfigPath = "/gone.yaml", WorkingDirectory = project, IsComplete = true });
+            await Task.Delay(20);
+
+            using (fuseraft.Infrastructure.Storage.SessionLease.Acquire("aaaa0001", slug, "fuseraft run"))
+            {
+                Assert.Equal(0, await RunAsync(new SessionsSettings { Cleanup = true, OlderThan = "0h" }));
+                Assert.Equal(["aaaa0001"], (await _store.ListIndexAsync()).Select(e => e.SessionId));
+
+                await _store.SaveAsync(new SessionCheckpoint { SessionId = "bbbb0002", Task = "t", ConfigPath = "/gone.yaml", WorkingDirectory = project, IsComplete = true });
+                Assert.Equal(0, await RunAsync(new SessionsSettings { Prune = true }));
+                Assert.Equal(0, await RunAsync(new SessionsSettings { Delete = "all" }));
+                Assert.Equal(["aaaa0001"], (await _store.ListIndexAsync()).Select(e => e.SessionId));
+
+                Assert.Equal(1, await RunAsync(new SessionsSettings { Delete = "aaaa0001" }));
+                Assert.NotNull(await _store.LoadAsync("aaaa0001"));
+            }
+
+            Assert.Equal(0, await RunAsync(new SessionsSettings { Cleanup = true, OlderThan = "0h" }));
+            Assert.Empty(await _store.ListIndexAsync());
+        }
+        finally { Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, home); }
+    }
 }

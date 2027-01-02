@@ -207,6 +207,17 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         // before the checkpoint object is constructed (which requires the task string).
         var pendingSessionId = checkpoint?.SessionId ?? Guid.NewGuid().ToString("N")[..8];
 
+        // Only one process drives a session: a second `run --resume` of it (a double-click in the web app, a bot waking
+        // while a person resumes it) is refused before it reads, reconciles or writes anything. See docs/concurrency.md.
+        using var sessionLease = SessionLease.TryAcquire(pendingSessionId, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()), "fuseraft run", out var sessionOwner);
+        if (sessionLease is null)
+        {
+            var refusal = new SessionOwnedException(pendingSessionId, sessionOwner).Message;
+            StderrConsole.MarkupLine($"[red]✗[/] {Markup.Escape(refusal)}");
+            EmitJsonErrorIfNeeded(settings.Json || settings.Bridge, configPath, refusal, 1);
+            return 1;
+        }
+
         // Load spec file (--spec) before building so the content can be injected into
         // every agent's system prompt as the authoritative specification.
         string? specContent = null;

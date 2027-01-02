@@ -61,4 +61,36 @@ public sealed class AuditChainViewerTests : IDisposable
         Assert.False(ok);
         Assert.Contains("modified", failure);
     }
+
+    // Sessions run side by side: the chain a new session linked to keeps growing, so the hash it named is no longer
+    // that chain's last entry. The link still holds.
+    [Fact]
+    public void ALinkToASiblingThatGrewSince_IsFound()
+    {
+        var project = Path.Combine(_dir, "project");
+        var earlier = Path.Combine(project, "earlier", "audit-chain.jsonl");
+        var later   = Path.Combine(project, "later", "audit-chain.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(earlier)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(later)!);
+        AuditChainFile.Append(earlier, "system", "AgentRegistered", "allow");
+        var linked = JsonNode.Parse(File.ReadLines(earlier).Last())!["hash"]!.GetValue<string>();
+        AuditChainFile.Append(later, "system", $"SessionLinked:prev={linked}", "allow");
+        AuditChainFile.Append(earlier, "system", "ToolCallBlocked:x", "allow");
+
+        Assert.Equal(earlier, AuditChainViewer.FindSiblingWithHash(later, linked));
+    }
+
+    [Fact]
+    public void ALinkToAHashNoSiblingHolds_IsNotFound()
+    {
+        var project = Path.Combine(_dir, "project");
+        var earlier = Path.Combine(project, "earlier", "audit-chain.jsonl");
+        var later   = Path.Combine(project, "later", "audit-chain.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(earlier)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(later)!);
+        AuditChainFile.Append(earlier, "system", "AgentRegistered", "allow");
+        AuditChainFile.Append(later, "system", "AgentRegistered", "allow");
+
+        Assert.Null(AuditChainViewer.FindSiblingWithHash(later, new string('0', 64)));
+    }
 }

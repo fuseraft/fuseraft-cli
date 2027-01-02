@@ -70,6 +70,13 @@ public sealed class ContextAssembler
 
     public void SetSessionId(string sessionId) => _sessionId = sessionId;
 
+    // This session's own file when the path names one; null before a session is bound.
+    private string? Own(string? path) => SessionPath.Resolve(path, _sessionId);
+
+    // A record stamped with another session's id, in a file an older release shared between sessions.
+    private bool OtherSession(string? recorded) =>
+        !string.IsNullOrEmpty(_sessionId) && !string.IsNullOrEmpty(recorded) && recorded != _sessionId;
+
     /// <summary>
     /// Returns the current session context summary, or <c>null</c> when the file does not
     /// exist or is empty. Used by orchestrators to auto-inject context for agents that do not
@@ -256,12 +263,12 @@ public sealed class ContextAssembler
 
     private async Task<string?> ResolveExecutionStateAsync(int maxChars, CancellationToken ct)
     {
-        if (_executionStatePath is null || !File.Exists(_executionStatePath)) return null;
+        if (Own(_executionStatePath) is not { } path || !File.Exists(path)) return null;
         try
         {
-            var json  = await File.ReadAllTextAsync(_executionStatePath, ct);
+            var json  = await File.ReadAllTextAsync(path, ct);
             var state = JsonSerializer.Deserialize<ExecutionState>(json, JsonOpts);
-            if (state is null) return null;
+            if (state is null || OtherSession(state.SessionId)) return null;
             return Truncate(FormatExecutionState(state), maxChars);
         }
         catch { return null; }
@@ -318,12 +325,12 @@ public sealed class ContextAssembler
 
     private async Task<string?> ResolveInvestigationLogAsync(int maxChars, CancellationToken ct)
     {
-        if (_investigationLogPath is null || !File.Exists(_investigationLogPath)) return null;
+        if (Own(_investigationLogPath) is not { } path || !File.Exists(path)) return null;
         try
         {
-            var json = await File.ReadAllTextAsync(_investigationLogPath, ct);
+            var json = await File.ReadAllTextAsync(path, ct);
             var log  = JsonSerializer.Deserialize<InvestigationLog>(json, JsonOpts);
-            if (log is null) return null;
+            if (log is null || OtherSession(log.SessionId)) return null;
             return Truncate(FormatInvestigationLog(log), maxChars);
         }
         catch { return null; }
@@ -395,8 +402,8 @@ public sealed class ContextAssembler
 
     private async Task<string?> ResolveChangesRecentAsync(int count, int maxChars, CancellationToken ct)
     {
-        var logPath = _changeLogPath ?? FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalChanges, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()));
-        if (!File.Exists(logPath)) return null;
+        var logPath = Own(_changeLogPath ?? FuseraftPaths.LocalChanges);
+        if (logPath is null || !File.Exists(logPath)) return null;
         try
         {
             var json = await File.ReadAllTextAsync(logPath, ct);
@@ -408,7 +415,7 @@ public sealed class ContextAssembler
                 .Where(e => e.Agent != fuseraft.Orchestration.Tracking.ChangeTracker.StoppedTryAgent)
                 .TakeLast(count)
                 .ToList();
-            if (entries.Count == 0) entries = log.Entries.TakeLast(count).ToList();
+            if (entries.Count == 0) return null;
 
             return Truncate(FormatChangeEntries(entries), maxChars);
         }

@@ -108,12 +108,16 @@ internal sealed class CommandEvidence
             ? PassedBefore(key) ? $"passed earlier, but its last run didn't exit 0 (it exited {code})" : $"ran but didn't exit 0 (it exited {code})"
         : PassedBefore(key) ? "passed earlier, but its last run didn't exit 0 (it never finished: denied or timed out)" : "ran but didn't exit 0 (it never finished: denied or timed out)";
 
-    /// <summary>This session's runs in a change log, in the order saved.</summary>
-    public static IEnumerable<CommandExecution> FromChangeLog(ChangeLog log) =>
+    /// <summary>Session <paramref name="sessionId"/>'s runs in a change log, in the order saved. The caller names its own session: the file's last-stamped one may be another run's.</summary>
+    public static IEnumerable<CommandExecution> FromChangeLog(ChangeLog log, string? sessionId) =>
         log.Entries
-            .Where(e => log.ActiveSessionId is null || string.Equals(e.SessionId, log.ActiveSessionId, StringComparison.Ordinal))
+            .Where(e => OfSession(log, e, sessionId))
             .SelectMany(e => e.CommandsRun
                 .Where(c => !string.IsNullOrWhiteSpace(c.Command))
                 .Select(c => new CommandExecution(c.Command, c.ExitCode ?? (c.Succeeded ? 0 : null), c.Output, Started: false, c.Seq, c.Inputs))
                 .Concat((e.CommandsStarted ?? []).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => new CommandExecution(c, null, null, Started: true))));
+
+    /// <summary>True for an entry of <paramref name="sessionId"/>; with no session named, of the session the file was last stamped with (tests and old callers).</summary>
+    internal static bool OfSession(ChangeLog log, ChangeEntry entry, string? sessionId) =>
+        (sessionId ?? log.ActiveSessionId) is not { Length: > 0 } sid || string.Equals(entry.SessionId, sid, StringComparison.Ordinal);
 }

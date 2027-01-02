@@ -922,7 +922,7 @@ public sealed class ReplCommand(ILoggerFactory loggerFactory) : AsyncCommand<Rep
                 toolsByCategory[category] = PluginRegistry.GetFunctionsFromObject(plugin).ToList();
                 if (enabled.Contains(category)) activePlugins.Add(plugin);
             }
-            AddArtifactPlugin("Changes", new ChangesPlugin(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalChanges, slug)));
+            AddArtifactPlugin("Changes", ChangesPlugin.ForProject(slug));
             AddArtifactPlugin("Chatroom", new ChatroomPlugin("repl", FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalChatroom, sessionId, slug)));
             AddArtifactPlugin("SessionContext", new SessionContextPlugin(FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalSessionContext, sessionId, slug)));
             AddArtifactPlugin("Scratchpad", new ScratchpadPlugin("repl", FuseraftPaths.ExpandSessionPaths(FuseraftPaths.LocalSessionScratchpad, sessionId, slug)));
