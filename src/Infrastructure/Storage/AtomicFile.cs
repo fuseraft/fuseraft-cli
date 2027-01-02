@@ -112,7 +112,7 @@ public static class AtomicFile
         return $"{full}.{Guid.NewGuid():N}.tmp";
     }
 
-    // A reader holding the target open without FileShare.Delete (Windows) refuses the move for a moment: try again.
+    // On Windows any open handle on the target (FileShare.Delete or not) refuses the move for as long as it's open: try again.
     private static async Task ReplaceAsync(string temp, string path, bool ownerOnly, CancellationToken ct)
     {
         if (ownerOnly && !OperatingSystem.IsWindows())

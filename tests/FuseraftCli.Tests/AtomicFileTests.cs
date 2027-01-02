@@ -100,8 +100,7 @@ public sealed class AtomicFileTests : IDisposable
     public void Quarantine_OfAMissingFile_ReturnsNull() =>
         Assert.Null(AtomicFile.Quarantine(FilePath, null, "test"));
 
-    // Windows won't replace a file a reader holds open without FileShare.Delete, as File.ReadAllText opens it; POSIX
-    // replaces it under the reader. Either way a replace waits out a short read, and a reader that never lets go
+    // Windows won't replace a file any reader holds open; POSIX replaces it under the reader. Either way a replace waits out a short read, and a reader that never lets go
     // leaves the old text whole, never a part of either or a temp file beside it.
     [Fact]
     public async Task WriteAllTextAsync_WhileAReaderHoldsTheFile_WaitsItOut_OrKeepsTheOldTextWhole()

@@ -228,7 +228,7 @@ public sealed class JsonSessionStoreTests : IDisposable
                 Messages   = [new AgentMessage { AgentName = "A", Content = $"msg {i}", Role = "assistant", TurnIndex = i }]
             };
             try { await _store.SaveAsync(checkpoint); return true; }
-            catch (IOException) { return false; }  // contention is expected
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }  // Windows reports contention as access denied
         });
 
         var results = await Task.WhenAll(tasks);

@@ -39,27 +39,10 @@ public sealed class JsonSessionStore(ILogger<JsonSessionStore> logger, string? s
 
         checkpoint.LastUpdatedAt = DateTime.UtcNow;
 
-        // Written beside the checkpoint and moved over it, so a save stopped part way leaves the last one whole.
-        var temp = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                await JsonSerializer.SerializeAsync(stream, checkpoint, JsonOptions, cancellationToken);
-                await stream.FlushAsync(cancellationToken);
-            }
-
-            // Restrict session files to owner-only on Unix (0600) to prevent other users
-            // on multi-user systems from reading potentially sensitive session content.
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            File.Move(temp, path, overwrite: true);
-        }
-        catch
-        {
-            try { File.Delete(temp); } catch { /* best-effort */ }
-            throw;
-        }
+        // Replaced whole, so a save stopped part way leaves the last one; owner-only on Unix, as it holds the
+        // conversation. Through AtomicFile, which waits out a reader: on Windows one (`fuseraft sessions`, an editor)
+        // holding the checkpoint open refuses the replace, and the live run's save failed.
+        await AtomicFile.WriteAllTextAsync(path, JsonSerializer.Serialize(checkpoint, JsonOptions), cancellationToken, ownerOnly: true);
 
         await UpdateIndexAsync(checkpoint, cancellationToken);
 

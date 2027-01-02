@@ -71,7 +71,8 @@ public sealed class JsonFileStoreTests : IDisposable
         Assert.Empty((await Store().LoadAsync()).Items);
 
     // A save writes a new file and moves it over the old one: a reader part way through the old file still reads all
-    // of it, never a truncated or half-new one.
+    // of it, never a truncated or half-new one. Windows refuses to replace a file any handle holds open (even one
+    // shared for delete), so there a save that outlasts its wait fails instead, and the file stays the old one.
     [Fact]
     public async Task Save_ReplacesTheFile_SoAReaderPartWayThroughKeepsAWholeCopy()
     {
@@ -82,11 +83,20 @@ public sealed class JsonFileStoreTests : IDisposable
         using var reader = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var head = new byte[16];
         Assert.Equal(16, reader.Read(head));
-        await store.SaveAsync(new Doc { Items = [-1] });
+        var failure = await Record.ExceptionAsync(() => store.SaveAsync(new Doc { Items = [-1] }));
         using var rest = new StreamReader(reader);
         var old = System.Text.Encoding.UTF8.GetString(head) + rest.ReadToEnd();
 
         Assert.Equal(before.Items, JsonSerializer.Deserialize<Doc>(old)!.Items);
-        Assert.Equal([-1], (await store.LoadAsync()).Items);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString() ?? "the save replaced a file a reader held open");
+            Assert.Equal(before.Items, (await store.LoadAsync()).Items);
+        }
+        else
+        {
+            Assert.Null(failure);
+            Assert.Equal([-1], (await store.LoadAsync()).Items);
+        }
     }
 }
