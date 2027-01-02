@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,9 +23,22 @@ namespace fuseraft.Infrastructure.Plugins;
 /// </summary>
 public sealed class CodeExecutionPlugin
 {
+    internal const string CodeRunLabel = "fuseraft.code-run";
+
+    private readonly IContainerCli _cli;
+    private readonly ContainerOwners? _owners;
+    private readonly Lock _gate = new();
+    private Task<ContainerRuntime>? _runtime;
+
+    public CodeExecutionPlugin() : this(new ProcessContainerCli()) { }
+
+    internal CodeExecutionPlugin(IContainerCli cli, ContainerOwners? owners = null) => (_cli, _owners) = (cli, owners);
+
+    private ContainerOwners Owners => _owners ?? ContainerOwners.Default;
+
     // Language catalogue
 
-    private sealed record DockerLanguage(
+    internal sealed record DockerLanguage(
         string Image,
         string Extension,
         string Command,
@@ -37,6 +51,8 @@ public sealed class CodeExecutionPlugin
     // to prompt, even though `docker info`/check_docker reports the daemon as available. The
     // fully-qualified form resolves identically on both, so it works everywhere real Docker does
     // plus everywhere only podman does.
+    internal static DockerLanguage Language(string name) => Languages[name];
+
     private static readonly IReadOnlyDictionary<string, DockerLanguage> Languages =
         new Dictionary<string, DockerLanguage>(StringComparer.OrdinalIgnoreCase)
         {
@@ -52,7 +68,10 @@ public sealed class CodeExecutionPlugin
         };
 
     // Docker resource limits applied to every container.
-    private const string DockerLimits = "--network none --memory 256m --cpus 0.5";
+    private static readonly string[] DockerLimits = ["--network", "none", "--memory", "256m", "--cpus", "0.5"];
+
+    // How long past the call's own timeout the code may run in the container if the client that should stop it is lost.
+    private const int InnerLimitGraceSeconds = 10;
 
     // Sentinel used to separate accumulated (suppressed) output from new output.
     private const string Separator = "___FUSERAFT_REPL_SEP___";
@@ -96,12 +115,13 @@ public sealed class CodeExecutionPlugin
     public async Task<string> SandboxRunAsync(
         [Description("Language: python, node, bash, go, rust.")] string language,
         [Description("Code to execute.")] string code,
-        [Description("Timeout in seconds.")] int timeoutSeconds = 30)
+        [Description("Timeout in seconds.")] int timeoutSeconds = 30,
+        CancellationToken cancellationToken = default)
     {
         if (!Languages.TryGetValue(language, out var lang))
             return UnsupportedLanguage(language);
 
-        return await RunInContainerAsync(lang, code, timeoutSeconds);
+        return await RunInContainerAsync(lang, code, timeoutSeconds, cancellationToken);
     }
 
     // repl_start
@@ -142,7 +162,8 @@ public sealed class CodeExecutionPlugin
     public async Task<string> ReplExecAsync(
         [Description("Session ID.")] string sessionId,
         [Description("Code to execute.")] string code,
-        [Description("Timeout in seconds.")] int timeoutSeconds = 30)
+        [Description("Timeout in seconds.")] int timeoutSeconds = 30,
+        CancellationToken cancellationToken = default)
     {
         Dictionary<string, ReplSession> sessions;
         ReplSession? session;
@@ -167,7 +188,7 @@ public sealed class CodeExecutionPlugin
             return PluginResult.Error($"Unknown language '{session.Language}' in session.");
 
         var script = BuildReplScript(session.Language, session.AccumulatedCode, code);
-        var result = await RunInContainerAsync(lang, script, timeoutSeconds);
+        var result = await RunInContainerAsync(lang, script, timeoutSeconds, cancellationToken);
 
         // Extract only the output produced after the separator.
         var output = ExtractNewOutput(result);
@@ -246,13 +267,38 @@ public sealed class CodeExecutionPlugin
 
     // Execution helpers
 
-    private static async Task<string> RunInContainerAsync(DockerLanguage lang, string code, int timeoutSeconds)
+    // Picked once; a crashed fuseraft's code_run containers are reaped as the first call starts, under #424's ownership rule.
+    private async Task<ContainerRuntime> RuntimeAsync()
     {
+        Task<ContainerRuntime> runtime;
+        lock (_gate)
+        {
+            if (_runtime is { IsFaulted: true } or { IsCanceled: true }) _runtime = null;
+            runtime = _runtime ??= StartRuntimeAsync();
+        }
+        return await runtime;
+    }
+
+    private async Task<ContainerRuntime> StartRuntimeAsync()
+    {
+        var runtime = await ContainerRuntime.PickAsync(_cli, "docker");
+        await runtime.ReapAsync(CodeRunLabel, Owners);
+        return runtime;
+    }
+
+    private async Task<string> RunInContainerAsync(DockerLanguage lang, string code, int timeoutSeconds, CancellationToken cancellationToken)
+    {
+        ContainerRuntime runtime;
+        try { runtime = await RuntimeAsync(); }
+        catch (ContainerSandboxException ex) { return PluginResult.Fail(ex.Message); }
+
+        var owners = Owners;
+        var name = $"fuseraft-code-{Guid.NewGuid():N}";
         var tempFile = FuseraftPaths.NewTempFile("exec", lang.Extension);
 
         try
         {
-            await File.WriteAllTextAsync(tempFile, code);
+            await File.WriteAllTextAsync(tempFile, code, cancellationToken);
 
             // Normalise path separators for the Docker -v flag.
             var hostPath = tempFile.Replace('\\', '/');
@@ -265,15 +311,55 @@ public sealed class CodeExecutionPlugin
             // on an SELinux-enforcing host (the default on Fedora/RHEL — this project's own dev
             // machine included) otherwise blocks the mount outright with a bare "Permission
             // denied", not something CheckDockerAsync's up-front check would catch either.
-            var args = $"run --rm {DockerLimits} -v \"{hostPath}:{containerPath}:ro,Z\" {lang.Image} {lang.Command}";
-            var result = await ProcessHelper.RunAsync("docker", args, timeoutSeconds: timeoutSeconds);
+            var args = RunArgs(name, owners.Label, $"{hostPath}:{containerPath}:ro,Z", lang, timeoutSeconds);
 
-            return FormatResult(result);
+            owners.Started(name);
+            ProcessResult result;
+            try
+            {
+                result = await runtime.RunAsync(args, timeoutSeconds, cancellationToken: cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                await StopAsync(runtime, name, owners);
+                throw;
+            }
+            var stop = await StopAsync(runtime, name, owners);
+            var timedOut = result.ExitCode == -1 && result.Stderr.Contains(PluginResult.Timeout(""), StringComparison.Ordinal);
+
+            var text = FormatResult(result);
+            if (stop is { } failure) return text + "\n" + failure;
+            return timedOut ? text + $"\nThe call timed out, and its container {name} was stopped and removed." : text;
         }
         finally
         {
             try { File.Delete(tempFile); } catch { /* best effort */ }
         }
+    }
+
+    internal static List<string> RunArgs(string name, string ownerLabel, string mount, DockerLanguage lang, int timeoutSeconds)
+    {
+        // --init: busybox's timeout execs the code, and as PID 1 the code would ignore the kill.
+        List<string> args = ["run", "--rm", "--init", "--name", name,
+            "--label", $"{CodeRunLabel}=1", "--label", $"{ContainerRuntime.OwnerLabel}={ownerLabel}",
+            .. DockerLimits, "-v", mount, lang.Image];
+        // A backstop: the container stops itself if the client that should stop it is lost.
+        if (timeoutSeconds > 0) args.AddRange(["timeout", "-s", "KILL", (timeoutSeconds + InnerLimitGraceSeconds).ToString(CultureInfo.InvariantCulture)]);
+        args.AddRange(["sh", "-c", lang.Command]);
+        return args;
+    }
+
+    // The container is the runtime's, not the client's: killing the client on a timeout or cancel leaves it running, so
+    // it's removed by name once the client returns, whatever happened. A failed removal is reported, and the owner keeps
+    // its registration, so a later fuseraft reaps it.
+    private static async Task<string?> StopAsync(ContainerRuntime runtime, string name, ContainerOwners owners)
+    {
+        ProcessResult removal;
+        try { removal = await runtime.RemoveAsync(name, owners); }
+        catch (Exception ex) { removal = new ProcessResult("", ex.Message, -1); }
+        return ContainerRuntime.Gone(removal) ? null :
+            $"fuseraft couldn't remove the container {name}, which may still be running: {ContainerRuntime.Tail(removal.Stderr)} " +
+            $"Remove it with `{runtime.Program} rm -f {name}`.";
     }
 
     private static string FormatResult(ProcessResult result)

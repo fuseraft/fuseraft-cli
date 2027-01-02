@@ -430,7 +430,8 @@ For the highest isolation, use the `CodeExecution` plugin's `sandbox_run` instea
 - `--network none` — no network access
 - `--memory 256m` — memory capped
 - `--cpus 0.5` — CPU capped
-- Container is removed after execution
+- Container is removed after execution, including when the call times out or is cancelled: fuseraft removes it by name, since stopping the `docker` client doesn't stop the container
+- The code can't run more than 10 seconds past the call's timeout, even if fuseraft loses track of it
 
 ```yaml
 tools: [CodeExecution]

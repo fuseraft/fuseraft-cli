@@ -323,6 +323,8 @@ Sandboxed code execution via Docker containers. Each run gets a fresh, isolated 
 
 **Container resource limits:** `--network none`, `--memory 256m`, `--cpus 0.5`
 
+**Lifecycle.** Each call's container has a name of its own and is labelled as fuseraft's with the owner that started it, the same way as [the shell container](shell-container.md#lifecycle-and-failures). When the call ends, finishes, times out or is cancelled, fuseraft removes the container by name. On a timeout the agent is told its container was stopped. If the runtime won't remove it, the agent is told that too, with the command to remove it. The container also stops itself 10 seconds after the call's timeout, in case nothing is left to stop it. A fuseraft that crashed mid-call leaves its container behind. The first `sandbox_run` or `repl_exec` call of the next fuseraft removes it only if it can prove a dead fuseraft of this machine started it. *Changed in v1.65.0*: earlier releases left a timed-out call's container running.
+
 **Docker images used:**
 
 | Language | Image |
