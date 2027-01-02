@@ -37,8 +37,9 @@ internal sealed class ContainerRuntime
         return new ContainerRuntime(cli, program, podman);
     }
 
-    public Task<ProcessResult> RunAsync(IReadOnlyList<string> args, int timeoutSeconds, IReadOnlyDictionary<string, string>? environment = null) =>
-        _cli.RunAsync(Program, args, timeoutSeconds, environment);
+    public Task<ProcessResult> RunAsync(IReadOnlyList<string> args, int timeoutSeconds, IReadOnlyDictionary<string, string>? environment = null,
+        CancellationToken cancellationToken = default) =>
+        _cli.RunAsync(Program, args, timeoutSeconds, environment, cancellationToken);
 
     /// <summary>What makes files the container creates belong to the user, not to root or a subordinate ID.</summary>
     public async Task<IReadOnlyList<string>> UserArgsAsync()
