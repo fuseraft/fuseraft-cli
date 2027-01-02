@@ -89,6 +89,25 @@ A file that genuinely fails to parse is **never silently replaced**. It's moved 
 - **Resume.** `fuseraft run --resume` reads the session again once it holds the lease, and goes on from that. Its owner may have saved more turns or finished between the first read and the lease; a session that finished meanwhile isn't run again.
 - **Artifacts in a `serve` build.** Paths that name `{session_id}` (an artifact, the test report) are resolved for each task's session when its run starts: the test-report gate reads that session's report, and the artifact write guard checks that session's files.
 
+### Processes in a `serve` daemon
+
+A `serve` daemon builds its team once and runs every task through that build. What a task starts ends with the task, whether it succeeded, failed, hit its turn limit or stopped on an error, and before its result is reported. The programs that stay are the ones worth keeping warm, and the daemon owns them. Added in v1.65.0.
+
+| What | Owned by | Starts | Ends | Across tasks |
+|------|----------|--------|------|--------------|
+| MCP servers (`mcpServers`) | the daemon | when it starts | when it stops | One set for every task, on purpose. A server that keeps state between calls keeps it between tasks too. |
+| ACP agents (`acpAgent`) | the run | the agent's first turn | when the task ends; a run restarted after compaction stops the last one first | One per task, never inherited |
+| Shell commands (`shell_run`, `shell_run_script`) | the call | each call | when it returns; a timeout kills the command and its children | Per call |
+| Background jobs (`shell_run_background`) | the session | the call | `shell_kill_job`, or when the task ends (with their children) | Never inherited |
+| Variables set with `shell_set_env` | the session | the call | when the task ends | Reach only the session's shell commands: not fuseraft itself, MCP servers, ACP agents or the next task |
+| The session temp folder | the session | first use | when the task ends (deleted) | A new folder per task |
+| The shell container (`sandbox.shell`) | the daemon | its first command | when it stops; a daemon that starts removes containers a stopped one left | One container, on purpose. Its temp folder is emptied per task; files written elsewhere in it stay. |
+| Code execution (`code_run`) | the call | each call (a `--rm` container) | when it returns | Per call. Its REPL sessions are code saved for the project and replayed, not running processes. |
+
+An A2A call is its own session and releases the same way, before it answers. ACP agents aren't hosted over A2A.
+
+**Stopping a daemon.** `SIGTERM` or Ctrl+C stops the running task, then everything in the table: ACP agents get their input closed and, after three seconds, are killed with their children; background jobs and a running command are killed with their children, including ones that ignore `SIGTERM`; MCP servers and the container stop. A daemon killed with `SIGKILL`, or one that crashes, runs none of that. An MCP server or ACP agent that reads its input exits when the input closes, but shell commands and background jobs run detached from the daemon and keep running, as does an agent that stops reading. Stop a daemon with `SIGTERM`; after a crash, look for the commands its last task was running.
+
 ## Audit chains
 
 Each session's governance audit chain is its own hash chain. When a session starts, its first entry links to another session's chain by naming that session and the hash of an entry in it. `fuseraft log audit --verify` confirms that the named session's chain **contains** that entry. It doesn't require the entry to still be the chain's last one. So the link verifies whether the other session was still running when the link was made, or was resumed later. A hash that isn't in any sibling chain is still reported.
@@ -132,5 +151,6 @@ Records written before v1.65.0 are in the project-level `~/.fuseraft/state/<proj
 - **Filesystems.** The session lease and the stores' read-modify-write lock are operating-system file locks on `owner.lock` and `<file>.lock`: share modes on Windows, `flock` on Linux and macOS. They are released when the holding process exits, however it exits, so a killed owner never needs cleaning up; `owner.json` only says who held the lease last and decides nothing, so a reused process id can't keep a session. Supported: `~/.fuseraft` on a local disk, used by processes on one machine. Not supported: a `~/.fuseraft` shared between machines. On NFS, `flock` works only where the server's lock manager does (and never with `nolock`); on SMB from Linux or macOS, locks may be local to each client. On those, two hosts could both believe they own a session.
 - **Windows.** A file can't be replaced while any process has it open, even one that shares it for deletion. A store write, a checkpoint save included, waits out a short read (about a second) and otherwise fails, leaving the previous file whole. Something holding a session's files open for longer (a file indexer, an editor with a lock) makes that session's saves fail.
 - **Mixed versions.** A release before v1.65.0 takes no lease and writes the project-level files. Don't run one on a session a newer release is driving.
-- **Serve and ACP agents.** A `serve` daemon stops the ACP agent processes of its tasks only when it exits, so a long-running daemon with ACP agents keeps one set per task. A `serve` build doesn't yet adapt its context policy or reuse cached requests for compaction, as `fuseraft run` does.
+- **Serve and compaction.** A `serve` build doesn't yet adapt its context policy or reuse cached requests for compaction, as `fuseraft run` does.
+- **Serve and shared servers.** A `serve` daemon's MCP servers and shell container serve every task. fuseraft keeps a task's records and processes apart, but not what a server or the container holds.
 - Agents of concurrent runs still share the project's working tree. fuseraft keeps their records, gates and context apart, but it doesn't stop two runs from editing the same source file. Use a sandbox path per run, or git worktrees (`fuseraft repl --worktree`, bot worktrees), when runs must not touch each other's files.

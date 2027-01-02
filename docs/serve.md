@@ -140,6 +140,12 @@ Read the full trust-model writeup, including why the MCP endpoint has no authent
 
 ---
 
+## What a task leaves behind
+
+Nothing that runs. A task's ACP agents, background jobs, temp folder and `shell_set_env` variables end with it, before its result is reported, and the next task starts without them. MCP servers and the shell container stay up for every task, on purpose. [Concurrency — processes in a `serve` daemon](concurrency.md#processes-in-a-serve-daemon) lists each one, who owns it and when it ends, and what stopping or killing the daemon does.
+
+---
+
 ## Queue position
 
 Since only one task runs at a time, dispatching while another is in flight just queues it. `dispatch_task`, `get_status`, and the attach socket's `queued` acknowledgement all report a `position` — how many tasks are ahead of yours (the running one, plus anything queued earlier). `0` means yours runs next.

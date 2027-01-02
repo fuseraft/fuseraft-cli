@@ -213,6 +213,48 @@ public sealed class AgentOrchestratorTests : IDisposable
         Assert.Contains(commands, c => c.Agent == "Frontend" && c.Command.Contains("frontend-ran"));
     }
 
+    // Each run starts its own ACP agent programs. A compaction restart, a second `fuseraft run` in one build or a `serve`
+    // daemon's next task kept the last run's running too, one more each time; the next run stops them first.
+    [Fact]
+    public async Task StreamAsync_StopsTheLastRunsAcpAgents_BeforeStartingItsOwn()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var marker = $"acp-{Guid.NewGuid():N}";
+        var stub = Path.Combine(_dir, "acp-agent.py");
+        File.WriteAllText(stub, ServeHostProcessLifecycleTests.AcpStub);
+        await using var llm = new ScriptedLlmServer(_ => ScriptedLlmServer.Turn.Say("?"));
+        var orchestrator = Build(llm, $$"""
+            team: Remote
+            agents:
+              Coder:
+                instructions: Code.
+                acpAgent:
+                  command: python3
+                  args: ["{{stub}}", "{{marker}}", "ok", "{{_dir}}", "sleep 1"]
+                  sandbox: none
+            flow:
+              start: Coder
+              steps:
+                Coder:
+                  - to: end
+                    name: approve
+            """);
+        try
+        {
+            await foreach (var _ in orchestrator.StreamAsync("First.")) { }
+            Assert.Single(ProcFs.Matching(marker));
+
+            await foreach (var _ in orchestrator.StreamAsync("Second.")) { }
+
+            Assert.Single(ProcFs.Matching(marker));
+        }
+        finally
+        {
+            foreach (var pid in ProcFs.Matching(marker))
+                try { System.Diagnostics.Process.GetProcessById(pid).Kill(); } catch { }
+        }
+    }
+
     // A writer's bad overwrite of a gated artifact is refused in its own turn, not found at the next agent's gate. A
     // per-session artifact too: a serve build's path keeps {session_id} until the task's session is bound.
     [Theory]

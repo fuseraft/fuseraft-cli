@@ -45,6 +45,15 @@ public sealed record OrchestratorBuildResult(
 {
     /// <summary>Builds the config's agents outside the orchestrator, e.g. for <c>fuseraft serve --a2a</c>.</summary>
     public AgentFactory? AgentFactory { get; init; }
+
+    /// <summary>Releases what the session just run owns and the build would otherwise keep: its ACP agent programs and the shell's background jobs, temp folder and variables.</summary>
+    public async Task EndSessionAsync()
+    {
+        if (AgentFactory is { } agents) await agents.StopAgentsAsync();
+        EndShellSession?.Invoke();
+    }
+
+    internal Action? EndShellSession { get; init; }
 }
 
 /// <summary>Run-wide switches shared by <c>ValidateAndSelectStrategy</c> and <c>CreateOrchestrator</c>.</summary>
@@ -195,6 +204,7 @@ public static class OrchestratorBuilder
             })
         {
             AgentFactory = agentFactory,
+            EndShellSession = pluginRegistry.TryGet("Shell", out var shell) && shell is fuseraft.Infrastructure.Plugins.ShellPlugin shellPlugin ? shellPlugin.EndSession : null,
         };
     }
 

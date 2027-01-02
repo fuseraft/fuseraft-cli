@@ -478,6 +478,13 @@ public sealed class ServeHost(
         return true;
     }
 
+    // What a task's agents started is the task's, however it ended: the next task mustn't inherit it.
+    private async Task EndSessionAsync(OrchestratorBuildResult built, string sessionId)
+    {
+        try { await built.EndSessionAsync(); }
+        catch (Exception ex) { _logger.LogWarning(ex, "Could not release session {SessionId}'s processes", sessionId); }
+    }
+
     private async Task<SessionCheckpoint> StartSessionAsync(
         ServeTaskRequest request, ObjectiveManager objectiveManager, CancellationToken cancellationToken)
     {
@@ -560,6 +567,8 @@ public sealed class ServeHost(
             built.Orchestrator.AgentStarting      -= OnAgentStarting;
             built.Orchestrator.ToolCalling        -= OnToolCalling;
             built.Orchestrator.TokenBudgetWarning -= OnTokenBudgetWarning;
+            // Before its result is reported, so a caller that dispatches again on it finds the last task's processes gone.
+            await EndSessionAsync(built, request.SessionId);
         }
 
         // Stopped by the daemon shutting down, not finished: the journal still has it as running,
@@ -680,7 +689,7 @@ public sealed class ServeHost(
             }
             approvalService.BroadcastEvent(new { type = "a2a_call", agent, sessionId });
             AnsiConsole.MarkupLine($"[dim]  A2A call → {Markup.Escape(agent)} ({sessionId})[/]");
-            return new GateRelease(_runGate, lease);
+            return new GateRelease(_runGate, lease, built.EndSessionAsync);
         }
         catch
         {
@@ -689,18 +698,19 @@ public sealed class ServeHost(
         }
     }
 
-    private sealed class GateRelease(SemaphoreSlim gate, IDisposable? lease = null) : IAsyncDisposable
+    private sealed class GateRelease(SemaphoreSlim gate, IDisposable? lease = null, Func<Task>? endSession = null) : IAsyncDisposable
     {
         private int _released;
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _released, 1) == 0)
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            try { if (endSession is not null) await endSession(); }
+            finally
             {
                 lease?.Dispose();
                 gate.Release();
             }
-            return ValueTask.CompletedTask;
         }
     }
 
