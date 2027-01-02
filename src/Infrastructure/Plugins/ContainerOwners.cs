@@ -131,12 +131,14 @@ internal sealed partial class ContainerOwners : IDisposable
         Retire(Path.Combine(_root, SelfId), lockStream);
     }
 
-    // The record goes first, so a reaper that finds the folder without it leaves it; the lock is released last.
+    // The record goes first, so a reaper that finds the folder without it leaves it. Windows won't delete the lock file
+    // while it's open, so that happens once it's released: without the record, nothing can claim it meanwhile.
     private static void Retire(string folder, FileStream lockStream)
     {
         try { File.Delete(Path.Combine(folder, "owner.json")); } catch (Exception) { }
         try { File.Delete(Path.Combine(folder, "owner.lock")); } catch (Exception) { }
         lockStream.Dispose();
+        try { File.Delete(Path.Combine(folder, "owner.lock")); } catch (Exception) { }
         try { Directory.Delete(folder); } catch (Exception) { }
     }
 
