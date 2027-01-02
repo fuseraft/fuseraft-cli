@@ -85,11 +85,22 @@ A file that genuinely fails to parse is **never silently replaced**. It's moved 
 - **Stop, crash or kill.** The lease goes with the process. Evidence and checkpoints are written atomically, so the next owner finds the last complete state.
 - **`fuseraft serve`.** Each dispatched task and each A2A call is its own session. Before the task runs, the daemon takes that session's lease and moves every session-scoped component to the task's session: the change log, evidence graph, intent log, events, execution state, investigation log, a new audit chain, the recon artifact writers, the read cache and tool-result store, agent instructions that name `{session_id}`, the build's file ledger (cleared) and the orchestrator's per-session caches (tool-result tombstones, context anchors). Session paths stay templates (`{session_id}`) until a task binds them, and nothing is written before one does. Nothing falls back to a shared `default` session.
 - **`fuseraft eval`.** Each case is its own session, with its own build, lease and file ledger.
-- **Cleanup.** `fuseraft sessions --cleanup`, `--prune` and `--delete all` skip a session whose lease is held, and `--delete <id>` of one refuses, so cleanup can't remove a live run.
+- **Cleanup.** `fuseraft sessions --cleanup`, `--prune` and `--delete` take a session's lease while they delete it, as a run does, and skip a session whose lease another process holds (`--delete <id>` refuses). So cleanup can't remove a live run, and a resume can't start on a session part way through its deletion.
+- **Resume.** `fuseraft run --resume` reads the session again once it holds the lease, and goes on from that. Its owner may have saved more turns or finished between the first read and the lease; a session that finished meanwhile isn't run again.
+- **Artifacts in a `serve` build.** Paths that name `{session_id}` (an artifact, the test report) are resolved for each task's session when its run starts: the test-report gate reads that session's report, and the artifact write guard checks that session's files.
 
 ## Audit chains
 
 Each session's governance audit chain is its own hash chain. When a session starts, its first entry links to another session's chain by naming that session and the hash of an entry in it. `fuseraft log audit --verify` confirms that the named session's chain **contains** that entry. It doesn't require the entry to still be the chain's last one. So the link verifies whether the other session was still running when the link was made, or was resumed later. A hash that isn't in any sibling chain is still reported.
+
+Entries are appended to a session's chain one at a time, in the order they were hashed, however many threads (parallel branches, governance events, reasoning hooks) log at once. A resume continues the same file: its first entry names the hash of the last entry before it. If a process died part way through writing a line, the resume moves the partial line to `audit-chain.jsonl.torn-<time>` and records a `TornWriteSetAside` entry naming its size and SHA-256, so the chain verifies and the fragment is kept.
+
+Which chain a new session links to is the one most recently written in the project. With sessions running at once that is whichever wrote last, so it isn't deterministic; it is verifiable, because the link names the hash it follows. A fixed order would need a project-wide record every session start writes to, which is the shared state the rest of this design removes.
+
+What the chain doesn't prove:
+
+- There is no anchor outside the machine. Someone who can write `~/.fuseraft` can rewrite a whole chain consistently, or cut entries off its end, and it still verifies.
+- A link to a session that was deleted (by `--cleanup`, say) can't be confirmed. `--verify` reports it as unconfirmed, not as a failure.
 
 ## Retention
 
@@ -99,7 +110,7 @@ Removing old sessions is up to you. `fuseraft sessions --cleanup --older-than <a
 
 ## Invariants
 
-These are checked by tests, several of them across real processes (`ConcurrentSessionsTests`):
+These are checked by tests, several of them across real processes (`ConcurrentSessionsTests`, and `ServeHostSessionRebindTests`, which runs two tasks through one `fuseraft serve`):
 
 1. Two sessions in one project can't see or change each other's evidence, change records, intents, execution state or audit entries.
 2. One session's passing command never satisfies another session's gate, and never hides a session's own evidence.
@@ -118,6 +129,8 @@ Records written before v1.65.0 are in the project-level `~/.fuseraft/state/<proj
 
 ## Limitations
 
-- The session lease uses the operating system's file locks. On network file systems that don't support them reliably (some NFS setups), two hosts could both believe they own a session. Keep `~/.fuseraft` on a local disk.
-- The orchestrator's per-session caches (tool-result tombstones, context anchors) are reset when a `serve` daemon moves to another session. No automated test reaches that reset yet: it needs a full scripted run through one build.
+- **Filesystems.** The session lease and the stores' read-modify-write lock are operating-system file locks on `owner.lock` and `<file>.lock`: share modes on Windows, `flock` on Linux and macOS. They are released when the holding process exits, however it exits, so a killed owner never needs cleaning up; `owner.json` only says who held the lease last and decides nothing, so a reused process id can't keep a session. Supported: `~/.fuseraft` on a local disk, used by processes on one machine. Not supported: a `~/.fuseraft` shared between machines. On NFS, `flock` works only where the server's lock manager does (and never with `nolock`); on SMB from Linux or macOS, locks may be local to each client. On those, two hosts could both believe they own a session.
+- **Windows.** A file can't be replaced while another process has it open without `FileShare.Delete`. A store write waits out a short read (about a second) and otherwise fails, leaving the previous file whole.
+- **Mixed versions.** A release before v1.65.0 takes no lease and writes the project-level files. Don't run one on a session a newer release is driving.
+- **Serve and ACP agents.** A `serve` daemon stops the ACP agent processes of its tasks only when it exits, so a long-running daemon with ACP agents keeps one set per task. A `serve` build doesn't yet adapt its context policy or reuse cached requests for compaction, as `fuseraft run` does.
 - Agents of concurrent runs still share the project's working tree. fuseraft keeps their records, gates and context apart, but it doesn't stop two runs from editing the same source file. Use a sandbox path per run, or git worktrees (`fuseraft repl --worktree`, bot worktrees), when runs must not touch each other's files.

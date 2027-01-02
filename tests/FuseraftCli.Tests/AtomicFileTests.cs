@@ -99,4 +99,41 @@ public sealed class AtomicFileTests : IDisposable
     [Fact]
     public void Quarantine_OfAMissingFile_ReturnsNull() =>
         Assert.Null(AtomicFile.Quarantine(FilePath, null, "test"));
+
+    // Windows won't replace a file a reader holds open without FileShare.Delete, as File.ReadAllText opens it; POSIX
+    // replaces it under the reader. Either way a replace waits out a short read, and a reader that never lets go
+    // leaves the old text whole, never a part of either or a temp file beside it.
+    [Fact]
+    public async Task WriteAllTextAsync_WhileAReaderHoldsTheFile_WaitsItOut_OrKeepsTheOldTextWhole()
+    {
+        await AtomicFile.WriteAllTextAsync(FilePath, "old");
+
+        var reader = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var writing = AtomicFile.WriteAllTextAsync(FilePath, "new");
+        await Task.Delay(50);
+        reader.Dispose();
+        await writing;
+        Assert.Equal("new", await File.ReadAllTextAsync(FilePath));
+
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var failure = await Record.ExceptionAsync(() => AtomicFile.WriteAllTextAsync(FilePath, "newer"));
+            Assert.True(failure is null or IOException or UnauthorizedAccessException, failure?.ToString());
+            Assert.Equal(failure is null ? "newer" : "new", await File.ReadAllTextAsync(FilePath));
+        }
+        Assert.Equal(["store.json"], Directory.GetFiles(_dir).Select(Path.GetFileName));
+    }
+
+    // Another process's lock is an open handle on the lock file; so is another store's in this process.
+    [Fact]
+    public async Task LockAsync_IsExclusiveAcrossHandles_AndFreedWhenItsHolderCloses()
+    {
+        var held = await AtomicFile.LockAsync(FilePath);
+        var waiting = AtomicFile.LockAsync(FilePath, TimeSpan.FromSeconds(30));
+        await Task.Delay(100);
+        Assert.False(waiting.IsCompleted);
+
+        held.Dispose();
+        (await waiting).Dispose();
+    }
 }

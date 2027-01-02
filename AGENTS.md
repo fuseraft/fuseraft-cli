@@ -115,7 +115,7 @@ Many team runs share a project at once (`docs/concurrency.md`). Keep them apart:
 - Each team build owns its `FileLedger`; each agent and branch is its own observer. `FileLedger.Shared` is the REPL's.
 - State shared across a project (file versions, the session index, code REPL sessions) is shared on purpose; add to it only with the reason in `docs/concurrency.md`.
 
-`ConcurrentSessionsTests` runs real `fuseraft` processes side by side; keep it passing.
+`ConcurrentSessionsTests` runs real `fuseraft` processes side by side, and `ServeHostSessionRebindTests` runs two tasks through one `fuseraft serve` and checks the second inherits nothing of the first; keep them passing. A component a `serve` build creates once and that reads a `{session_id}` path resolves it when a session is bound, not when it's built.
 
 ---
 
