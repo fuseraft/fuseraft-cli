@@ -1,3 +1,4 @@
+using System.Text.Json;
 using fuseraft.Core.Models;
 using fuseraft.Infrastructure;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -87,7 +88,8 @@ public sealed class JsonSessionStoreTests : IDisposable
         var loaded = await _store.LoadAsync("a5001001");
         Assert.NotNull(loaded);
         Assert.DoesNotContain(loaded!.Messages, m => m.Content == "late");
-        Assert.Equal(["a5001001.json", "index.json"], Directory.GetFiles(_tempDir).Select(Path.GetFileName).Order());
+        // index.json.lock stays: it's how processes take turns updating the index, not a leftover.
+        Assert.Equal(["a5001001.json", "index.json", "index.json.lock"], Directory.GetFiles(_tempDir).Select(Path.GetFileName).Order());
     }
 
     [Fact]
@@ -256,6 +258,43 @@ public sealed class JsonSessionStoreTests : IDisposable
     }
 
     // Helpers
+
+    // An index that won't parse used to read as empty and be written back so: every other session vanished from the
+    // list. It's a cache of the checkpoints, so it's rebuilt from them, and the unreadable file is kept aside.
+    [Fact]
+    public async Task ACorruptIndex_IsRebuiltFromTheCheckpoints_NotEmptied()
+    {
+        await _store.SaveAsync(MakeCheckpoint("a1000001"));
+        await _store.SaveAsync(MakeCheckpoint("a1000002"));
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "index.json"), "{ \"a1000001\": ");
+
+        await _store.SaveAsync(MakeCheckpoint("a1000003"));
+
+        Assert.Equal(["a1000001", "a1000002", "a1000003"], (await _store.ListIndexAsync()).Select(e => e.SessionId).Order());
+        Assert.Single(Directory.GetFiles(_tempDir, "index.json.corrupt-*"));
+    }
+
+    [Fact]
+    public async Task ListIndexAsync_OnACorruptIndex_ListsEverySavedSession()
+    {
+        await _store.SaveAsync(MakeCheckpoint("a1000001"));
+        await File.WriteAllTextAsync(Path.Combine(_tempDir, "index.json"), "not json");
+
+        Assert.Equal(["a1000001"], (await _store.ListIndexAsync()).Select(e => e.SessionId));
+    }
+
+    // Two processes saving different sessions at once: each one's entry survives.
+    [Fact]
+    public async Task ConcurrentSavesFromTwoStores_KeepEveryIndexEntry()
+    {
+        var other = new JsonSessionStore(NullLogger<JsonSessionStore>.Instance, _tempDir);
+        await Task.WhenAll(
+            Task.Run(async () => { for (var i = 0; i < 20; i++) await _store.SaveAsync(MakeCheckpoint($"b{i:D7}")); }),
+            Task.Run(async () => { for (var i = 0; i < 20; i++) await other.SaveAsync(MakeCheckpoint($"c{i:D7}")); }));
+
+        var index = JsonSerializer.Deserialize<Dictionary<string, object>>(await File.ReadAllTextAsync(Path.Combine(_tempDir, "index.json")))!;
+        Assert.Equal(40, index.Count);
+    }
 
     private static SessionCheckpoint MakeCheckpoint(string id) => new()
     {

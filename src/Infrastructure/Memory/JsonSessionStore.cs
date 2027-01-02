@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using fuseraft.Core;
 using fuseraft.Core.Interfaces;
 using fuseraft.Core.Models;
+using fuseraft.Infrastructure.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace fuseraft.Infrastructure.Memory;
@@ -93,21 +94,8 @@ public sealed class JsonSessionStore(ILogger<JsonSessionStore> logger, string? s
         var path = FilePath(sessionId);
         if (File.Exists(path)) File.Delete(path);
 
-        var indexPath = IndexPath();
-        if (File.Exists(indexPath))
-        {
-            await _indexLock.WaitAsync(cancellationToken);
-            try
-            {
-                var entries = await ReadIndexAsync(indexPath, cancellationToken);
-                if (entries.Remove(sessionId))
-                    await WriteIndexAsync(indexPath, entries, cancellationToken);
-            }
-            finally
-            {
-                _indexLock.Release();
-            }
-        }
+        if (File.Exists(IndexPath()))
+            await ChangeIndexAsync(entries => entries.Remove(sessionId), cancellationToken);
     }
 
     public async Task<IReadOnlyList<SessionCheckpoint>> ListAsync(CancellationToken cancellationToken = default)
@@ -142,23 +130,17 @@ public sealed class JsonSessionStore(ILogger<JsonSessionStore> logger, string? s
         EnsureDir();
         var indexPath = IndexPath();
 
-        if (!File.Exists(indexPath))
-        {
-            // No index yet — build it from the checkpoint files and persist it.
-            var all = await ListAsync(cancellationToken);
-            if (all.Count > 0)
-            {
-                var built = all.ToDictionary(c => c.SessionId, ToIndexEntry);
-                await WriteIndexAsync(indexPath, built, cancellationToken);
-                return built.Values.OrderByDescending(e => e.LastUpdatedAt).ToList();
-            }
-            return [];
-        }
+        if (await ReadIndexAsync(indexPath, cancellationToken) is { } entries)
+            return entries.Values.OrderByDescending(e => e.LastUpdatedAt).ToList();
 
-        var entries = await ReadIndexAsync(indexPath, cancellationToken);
-        return entries.Values
-            .OrderByDescending(e => e.LastUpdatedAt)
-            .ToList();
+        // No index yet, or one that doesn't parse: build it from the checkpoint files and save it.
+        var built = new Dictionary<string, SessionIndexEntry>();
+        await ChangeIndexAsync(current =>
+        {
+            built = current;
+            return current.Count > 0;
+        }, cancellationToken);
+        return built.Values.OrderByDescending(e => e.LastUpdatedAt).ToList();
     }
 
     // ── index helpers ──────────────────────────────────────────────────────────
@@ -167,13 +149,21 @@ public sealed class JsonSessionStore(ILogger<JsonSessionStore> logger, string? s
 
     private async Task UpdateIndexAsync(SessionCheckpoint checkpoint, CancellationToken ct)
     {
+        await ChangeIndexAsync(entries => { entries[checkpoint.SessionId] = ToIndexEntry(checkpoint); return true; }, ct);
+    }
+
+    // The index is shared by every process that saves a session: each change holds its lock across processes and is
+    // written whole. An index that won't parse is a cache of the checkpoints, so it's rebuilt from them, never emptied.
+    private async Task ChangeIndexAsync(Func<Dictionary<string, SessionIndexEntry>, bool> change, CancellationToken ct)
+    {
         var indexPath = IndexPath();
         await _indexLock.WaitAsync(ct);
         try
         {
-            var entries = await ReadIndexAsync(indexPath, ct);
-            entries[checkpoint.SessionId] = ToIndexEntry(checkpoint);
-            await WriteIndexAsync(indexPath, entries, ct);
+            using var crossProcess = await AtomicFile.LockAsync(indexPath, ct: ct);
+            var entries = await ReadIndexAsync(indexPath, ct) ?? await RebuildIndexAsync(indexPath, ct);
+            if (change(entries))
+                await WriteIndexAsync(indexPath, entries, ct);
         }
         finally
         {
@@ -181,28 +171,37 @@ public sealed class JsonSessionStore(ILogger<JsonSessionStore> logger, string? s
         }
     }
 
-    private static async Task<Dictionary<string, SessionIndexEntry>> ReadIndexAsync(string path, CancellationToken ct)
+    private async Task<Dictionary<string, SessionIndexEntry>> RebuildIndexAsync(string indexPath, CancellationToken ct)
     {
-        if (!File.Exists(path)) return new();
+        if (File.Exists(indexPath))
+            AtomicFile.Quarantine(indexPath, logger, "Session index");
+        return (await ListAsync(ct)).ToDictionary(c => c.SessionId, ToIndexEntry);
+    }
+
+    // Null when there's no index, or one that doesn't parse: either way it's built from the checkpoints.
+    private static async Task<Dictionary<string, SessionIndexEntry>?> ReadIndexAsync(string path, CancellationToken ct)
+    {
+        if (!File.Exists(path)) return null;
         try
         {
             var json = await File.ReadAllTextAsync(path, ct);
             return JsonSerializer.Deserialize<Dictionary<string, SessionIndexEntry>>(json, JsonOptions) ?? new();
         }
-        catch
+        catch (FileNotFoundException)
         {
-            return new();
+            return null;
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
-    private static async Task WriteIndexAsync(
+    private static Task WriteIndexAsync(
         string path,
         Dictionary<string, SessionIndexEntry> entries,
-        CancellationToken ct)
-    {
-        var json = JsonSerializer.Serialize(entries, JsonOptions);
-        await File.WriteAllTextAsync(path, json, ct);
-    }
+        CancellationToken ct) =>
+        AtomicFile.WriteAllTextAsync(path, JsonSerializer.Serialize(entries, JsonOptions), ct);
 
     private static SessionIndexEntry ToIndexEntry(SessionCheckpoint c) => new()
     {
