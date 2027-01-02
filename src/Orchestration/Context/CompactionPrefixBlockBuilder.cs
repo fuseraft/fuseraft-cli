@@ -1,3 +1,4 @@
+using fuseraft.Core;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -37,9 +38,15 @@ internal sealed class CompactionPrefixBlockBuilder(
     /// graph, active objectives, reasoning excerpts, and exploration history follow in that
     /// order, each combined with a divider only when both sides are non-empty.
     /// </summary>
+    // The session being compacted; each path naming {session_id} is read as that session's own file.
+    private string? _session;
+
+    private string? At(string? path) => SessionPath.Resolve(path, _session);
+
     public async Task<string> BuildAsync(
         int firstTurn, int lastTurn, string sessionId, CancellationToken cancellationToken)
     {
+        _session = sessionId;
         var reasoningExcerpts = await ReadReasoningForRangeAsync(firstTurn, lastTurn);
         var reasoningBlock    = BuildReasoningBlock(reasoningExcerpts);
         var symbolBlock       = await BuildSymbolGraphBlockAsync(cancellationToken);
@@ -59,13 +66,13 @@ internal sealed class CompactionPrefixBlockBuilder(
     private async Task<IReadOnlyList<(int Turn, string Agent, string Text)>> ReadReasoningForRangeAsync(
         int firstTurn, int lastTurn)
     {
-        if (!config.IncludeReasoning || eventsLogPath is null) return [];
+        if (!config.IncludeReasoning || At(eventsLogPath) is null) return [];
 
         var results = new List<(int, string, string)>();
         try
         {
-            if (!File.Exists(eventsLogPath)) return [];
-            foreach (var line in await File.ReadAllLinesAsync(eventsLogPath))
+            if (!File.Exists(At(eventsLogPath)!)) return [];
+            foreach (var line in await File.ReadAllLinesAsync(At(eventsLogPath)!))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try
@@ -74,6 +81,7 @@ internal sealed class CompactionPrefixBlockBuilder(
                     var root = doc.RootElement;
                     if (!root.TryGetProperty("event_type", out var et) || et.GetString() != EventTypes.Reasoning) continue;
                     if (!root.TryGetProperty("turn", out var turnEl) || !turnEl.TryGetInt32(out var turn)) continue;
+                    if (root.TryGetProperty("session", out var ses) && _session is { Length: > 0 } && ses.GetString() != _session) continue;
                     if (turn < firstTurn || turn > lastTurn) continue;
                     var text  = root.TryGetProperty("payload", out var payload)
                         && payload.TryGetProperty("text", out var textEl)
@@ -125,10 +133,10 @@ internal sealed class CompactionPrefixBlockBuilder(
 
     private async Task<string> BuildBriefBlockAsync(CancellationToken ct)
     {
-        if (briefPath is null || !File.Exists(briefPath)) return string.Empty;
+        if (At(briefPath) is null || !File.Exists(At(briefPath)!)) return string.Empty;
         try
         {
-            var json = await File.ReadAllTextAsync(briefPath, ct);
+            var json = await File.ReadAllTextAsync(At(briefPath)!, ct);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
@@ -231,17 +239,16 @@ internal sealed class CompactionPrefixBlockBuilder(
     // Reads all unique file paths written across every change-log entry for the active session.
     private async Task<IReadOnlyList<string>> LoadAllChangedFilesAsync(CancellationToken ct)
     {
-        if (changeLogPath is null || !File.Exists(changeLogPath)) return [];
+        if (At(changeLogPath) is null || !File.Exists(At(changeLogPath)!)) return [];
 
         try
         {
-            var json = await File.ReadAllTextAsync(changeLogPath, ct);
+            var json = await File.ReadAllTextAsync(At(changeLogPath)!, ct);
             var log  = JsonSerializer.Deserialize<ChangeLog>(json, ChangeLogJsonOpts);
             if (log is null) return [];
 
-            var sessionId = log.ActiveSessionId;
             return log.Entries
-                .Where(e => sessionId is null || e.SessionId == sessionId)
+                .Where(e => fuseraft.Orchestration.Validation.CommandEvidence.OfSession(log, e, _session))
                 .SelectMany(e => e.FilesWritten)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -249,7 +256,7 @@ internal sealed class CompactionPrefixBlockBuilder(
         catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Compaction: failed to read change log for symbol graph at '{Path}'.", changeLogPath);
+                "Compaction: failed to read change log for symbol graph at '{Path}'.", At(changeLogPath));
             return [];
         }
     }
@@ -264,7 +271,7 @@ internal sealed class CompactionPrefixBlockBuilder(
     private async Task<string> BuildExplorationBlockAsync(string sessionId, CancellationToken ct)
     {
         if (!config.IncludeExploration) return string.Empty;
-        if (eventsLogPath is null || sessionId is not { Length: > 0 }) return string.Empty;
+        if (At(eventsLogPath) is null || sessionId is not { Length: > 0 }) return string.Empty;
 
         var (fileReads, fileGreps) = await ParseToolCallEventsAsync(sessionId);
         var fileSizes              = ReadFileSizesFromCache();
@@ -290,8 +297,8 @@ internal sealed class CompactionPrefixBlockBuilder(
         var greps = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            if (!File.Exists(eventsLogPath)) return (reads, greps);
-            foreach (var line in await File.ReadAllLinesAsync(eventsLogPath!))
+            if (!File.Exists(At(eventsLogPath)!)) return (reads, greps);
+            foreach (var line in await File.ReadAllLinesAsync(At(eventsLogPath)!))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 try
@@ -345,10 +352,10 @@ internal sealed class CompactionPrefixBlockBuilder(
     // Reads file-size metadata from read_cache.json so the exploration block can annotate large files.
     private Dictionary<string, long> ReadFileSizesFromCache()
     {
-        if (readCachePath is null || !File.Exists(readCachePath)) return [];
+        if (At(readCachePath) is null || !File.Exists(At(readCachePath)!)) return [];
         try
         {
-            using var doc  = JsonDocument.Parse(File.ReadAllText(readCachePath));
+            using var doc  = JsonDocument.Parse(File.ReadAllText(At(readCachePath)!));
             var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
             foreach (var prop in doc.RootElement.EnumerateObject())
                 if (prop.Value.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var bytes))

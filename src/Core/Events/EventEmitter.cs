@@ -45,6 +45,9 @@ public sealed class EventEmitter : IDisposable
         _logger = logger;
     }
 
+    /// <summary>The events file: the bound session's own when the path names one; null while no session is bound.</summary>
+    public string? Path => SessionPath.Resolve(_path, _sessionId);
+
     /// <summary>Stamps every subsequent event with this turn index when <c>turn</c> is not explicitly passed to <see cref="EmitAsync"/>.</summary>
     public void SetTurn(int turn) => _currentTurn = turn;
 
@@ -95,14 +98,18 @@ public sealed class EventEmitter : IDisposable
         await _lock.WaitAsync().ConfigureAwait(false);
         try
         {
-            var dir = Path.GetDirectoryName(_path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            await File.AppendAllTextAsync(_path, line).ConfigureAwait(false);
+            // Before any session is bound (a serve daemon starting) a per-session path has nowhere to go yet.
+            if (Path is { } path)
+            {
+                var dir = System.IO.Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                await File.AppendAllTextAsync(path, line).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {
             // Best-effort — event file I/O must not disrupt the session.
-            _logger?.LogWarning(ex, "Failed to write event '{EventType}' to {Path}", eventType, _path);
+            _logger?.LogWarning(ex, "Failed to write event '{EventType}' to {Path}", eventType, Path);
         }
         finally { _lock.Release(); }
 

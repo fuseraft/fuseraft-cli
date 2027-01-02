@@ -153,4 +153,95 @@ public sealed class SessionsCommandTests : IDisposable
         Assert.Equal(1, exit);
         Assert.False(File.Exists(file));
     }
+
+    // Cleanup deleting a live run's folder would pull its change log and checkpoint out from under it. A session whose
+    // lease some process holds is skipped by --cleanup, --prune and --delete all, and --delete <id> refuses it.
+    [Fact]
+    public async Task Cleanup_SkipsASessionThatIsRunning()
+    {
+        var home = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+        var root = Path.Combine(_dir, "home");
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, root);
+        try
+        {
+            var project = Path.Combine(_dir, "project");
+            var slug = FuseraftPaths.ProjectSlug(project);
+            foreach (var id in new[] { "aaaa0001", "bbbb0002" })
+                await _store.SaveAsync(new SessionCheckpoint { SessionId = id, Task = "t", ConfigPath = "/gone.yaml", WorkingDirectory = project, IsComplete = true });
+            await Task.Delay(20);
+
+            using (fuseraft.Infrastructure.Storage.SessionLease.Acquire("aaaa0001", slug, "fuseraft run"))
+            {
+                Assert.Equal(0, await RunAsync(new SessionsSettings { Cleanup = true, OlderThan = "0h" }));
+                Assert.Equal(["aaaa0001"], (await _store.ListIndexAsync()).Select(e => e.SessionId));
+
+                await _store.SaveAsync(new SessionCheckpoint { SessionId = "bbbb0002", Task = "t", ConfigPath = "/gone.yaml", WorkingDirectory = project, IsComplete = true });
+                Assert.Equal(0, await RunAsync(new SessionsSettings { Prune = true }));
+                Assert.Equal(0, await RunAsync(new SessionsSettings { Delete = "all" }));
+                Assert.Equal(["aaaa0001"], (await _store.ListIndexAsync()).Select(e => e.SessionId));
+
+                Assert.Equal(1, await RunAsync(new SessionsSettings { Delete = "aaaa0001" }));
+                Assert.NotNull(await _store.LoadAsync("aaaa0001"));
+            }
+
+            Assert.Equal(0, await RunAsync(new SessionsSettings { Cleanup = true, OlderThan = "0h" }));
+            Assert.Empty(await _store.ListIndexAsync());
+        }
+        finally { Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, home); }
+    }
+
+    // A resume starting the moment a cleanup has checked the session isn't running: checking and then deleting let it
+    // take the session and run on while its checkpoint and records were deleted. Deleting holds the session.
+    [Fact]
+    public async Task Delete_HoldsTheSession_SoAResumeCantStartWhileItsDeleted()
+    {
+        var home = Environment.GetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar);
+        var root = Path.Combine(_dir, "home");
+        Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, root);
+        try
+        {
+            var project = Path.Combine(_dir, "project");
+            var slug = FuseraftPaths.ProjectSlug(project);
+            var folder = Path.Combine(FuseraftPaths.GlobalProjectSessions(slug), "cccc0003");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "changes.json"), "{}");
+            var racing = new ResumesWhileDeleting(_store, slug);
+            foreach (var settings in new[]
+            {
+                new SessionsSettings { Delete = "cccc0003" },
+                new SessionsSettings { Delete = "all" },
+                new SessionsSettings { Prune = true },
+                new SessionsSettings { Cleanup = true, OlderThan = "0h" },
+            })
+            {
+                await _store.SaveAsync(new SessionCheckpoint { SessionId = "cccc0003", Task = "t", ConfigPath = "/gone.yaml", WorkingDirectory = project, IsComplete = true });
+                await Task.Delay(20);
+                Assert.Equal(0, await new SessionsCommand(racing).ExecuteAsync(null!, settings, CancellationToken.None));
+                Assert.Null(await _store.LoadAsync("cccc0003"));
+            }
+            Assert.Equal(4, racing.Deletes);
+            Assert.Equal(0, racing.ResumesStarted);
+            Assert.False(Directory.Exists(folder), "cleanup left the session's folder behind");
+        }
+        finally { Environment.SetEnvironmentVariable(FuseraftPaths.HomeOverrideEnvVar, home); }
+    }
+
+    // A resume tries to take the session as each delete begins.
+    private sealed class ResumesWhileDeleting(JsonSessionStore inner, string slug) : fuseraft.Core.Interfaces.ISessionStore
+    {
+        public int Deletes, ResumesStarted;
+
+        public Task DeleteAsync(string sessionId, CancellationToken cancellationToken = default)
+        {
+            Deletes++;
+            using (var resume = fuseraft.Infrastructure.Storage.SessionLease.TryAcquire(sessionId, slug, "fuseraft run", out _))
+                if (resume is not null) ResumesStarted++;
+            return inner.DeleteAsync(sessionId, cancellationToken);
+        }
+
+        public Task SaveAsync(SessionCheckpoint checkpoint, CancellationToken cancellationToken = default) => inner.SaveAsync(checkpoint, cancellationToken);
+        public Task<SessionCheckpoint?> LoadAsync(string sessionId, CancellationToken cancellationToken = default) => inner.LoadAsync(sessionId, cancellationToken);
+        public Task<IReadOnlyList<SessionCheckpoint>> ListAsync(CancellationToken cancellationToken = default) => inner.ListAsync(cancellationToken);
+        public Task<IReadOnlyList<SessionIndexEntry>> ListIndexAsync(CancellationToken cancellationToken = default) => inner.ListIndexAsync(cancellationToken);
+    }
 }

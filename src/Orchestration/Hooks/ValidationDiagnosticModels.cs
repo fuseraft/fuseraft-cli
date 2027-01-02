@@ -10,6 +10,7 @@ internal sealed class ChangeLogSnapshot
 
 internal sealed class ChangeEntrySnapshot
 {
+    public string?       SessionId    { get; init; }
     public string?       Agent        { get; init; }
     public int           TurnIndex    { get; init; }
     public List<string>? FilesWritten { get; init; }

@@ -20,17 +20,36 @@ public sealed record FileChange(string Path, bool Deleted)
 /// What the agent has seen of each file through the file tools, so a change it didn't make through them (a shell command,
 /// an editor, another process) is reported before it acts on an out-of-date copy, and a full rewrite from that copy is
 /// refused until it reads the file again.
+/// <para>
+/// Each team run builds its own ledger; the REPL uses <see cref="Shared"/>. Within a run, each agent and parallel branch
+/// is its own observer (<see cref="ObserveAs"/>): one agent reading or writing a file never freshens another's copy.
+/// </para>
 /// </summary>
 public sealed class FileLedger
 {
-    /// <summary>The process's ledger: one REPL session or orchestration run per process, cleared when it starts over.</summary>
+    /// <summary>The REPL's ledger: one conversation per process, cleared when it starts over. Team runs build their own.</summary>
     public static FileLedger Shared { get; } = new();
+
+    // Who is looking: set around each tool call of a team run's agent, so it flows into the tools that call.
+    private static readonly AsyncLocal<string?> CurrentObserver = new();
+
+    /// <summary>Makes the calls that follow, in this async flow, see files as <paramref name="observer"/> (an agent, in a branch).</summary>
+    public static void ObserveAs(string? observer) => CurrentObserver.Value = observer;
+
+    /// <summary>Keeps a view per observer: a team run's ledger, whose agents and branches work side by side. The REPL's has one agent.</summary>
+    public bool SeparateObservers { get; init; }
+
+    private string Observer => SeparateObservers ? CurrentObserver.Value ?? "" : "";
+
+    private string Key(string path) => Observer + "\0" + path;
 
     private const int  MaxHashBytes     = 4 * 1024 * 1024;
     private static readonly TimeSpan RecentWrite = TimeSpan.FromSeconds(2);
 
     private sealed class Entry
     {
+        public string   Path = "";
+        public string   Observer = "";
         public long     Size;
         public DateTime WriteUtc;
         public string?  Hash;
@@ -85,16 +104,18 @@ public sealed class FileLedger
         var info = new FileInfo(path);
         if (!info.Exists) { Forget(path); return; }
         var entry = Capture(info);
+        entry.Path = path;
+        entry.Observer = Observer;
         lock (_lock)
         {
             entry.LastUse = ++_clock;
-            _entries[path] = entry;
+            _entries[Key(path)] = entry;
             while (_entries.Count > TrackedFiles)
                 _entries.Remove(_entries.MinBy(e => e.Value.LastUse).Key);
         }
     }
 
-    public void Forget(string path) { lock (_lock) _entries.Remove(path); }
+    public void Forget(string path) { lock (_lock) _entries.Remove(Key(path)); }
 
     /// <summary>Drops everything: the conversation that saw these files is gone.</summary>
     public void Clear()
@@ -111,25 +132,30 @@ public sealed class FileLedger
     {
         Entry? entry;
         lock (_lock)
-            if (!_entries.TryGetValue(path, out entry)) return false;
+            if (!_entries.TryGetValue(Key(path), out entry)) return false;
         if (entry.Stale) return true;
         var info = new FileInfo(path);
         return !info.Exists || Differs(entry, info);
     }
 
-    /// <summary>Every seen file that has changed since it was last seen or swept; each is marked stale and reported once.</summary>
+    /// <summary>
+    /// Every file the current observer has seen that has changed since it last saw or swept it; each is marked stale and
+    /// reported once. Other observers' copies are checked when they next act.
+    /// </summary>
     public IReadOnlyList<FileChange> Sweep()
     {
+        var observer = Observer;
         List<KeyValuePair<string, Entry>> entries;
-        lock (_lock) entries = [.. _entries];
+        lock (_lock) entries = [.. _entries.Where(e => e.Value.Observer == observer)];
 
         var changes = new List<FileChange>();
-        foreach (var (path, entry) in entries)
+        foreach (var (key, entry) in entries)
         {
+            var path = entry.Path;
             var info = new FileInfo(path);
             if (!info.Exists)
             {
-                lock (_lock) _entries.Remove(path);
+                lock (_lock) _entries.Remove(key);
                 changes.Add(new FileChange(path, Deleted: true) { Hashed = true, Before = entry.Hash?.ToLowerInvariant(), After = "absent" });
                 continue;
             }
@@ -140,11 +166,13 @@ public sealed class FileLedger
             }
 
             var now = Capture(info);
+            now.Path = path;
+            now.Observer = observer;
             lock (_lock)
             {
                 now.Stale   = true;
                 now.LastUse = entry.LastUse;
-                _entries[path] = now;
+                _entries[key] = now;
             }
             changes.Add(new FileChange(path, Deleted: false) { Hashed = true, Before = entry.Hash?.ToLowerInvariant(), After = now.Hash?.ToLowerInvariant() });
         }

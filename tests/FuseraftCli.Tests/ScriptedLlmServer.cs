@@ -17,6 +17,12 @@ internal sealed class ScriptedLlmServer : IAsyncDisposable
     {
         public static Turn Say(string text) => new(text, []);
         public static Turn Call(string name, object args) => new(null, [(name, JsonSerializer.Serialize(args))]);
+
+        /// <summary>A tool call with a fixed id, as providers that number calls per conversation send.</summary>
+        public static Turn CallAs(string id, string name, object args) => Call(name, args) with { Id = id };
+
+        /// <summary>The first call's id; random when null.</summary>
+        public string? Id { get; init; }
     }
 
     /// <summary>A parsed request: the system prompt and the messages after it.</summary>
@@ -99,7 +105,7 @@ internal sealed class ScriptedLlmServer : IAsyncDisposable
             calls.Add(new JsonObject
             {
                 ["index"] = i,
-                ["id"] = $"call_{Guid.NewGuid():N}",
+                ["id"] = i == 0 && turn.Id is { } id ? id : $"call_{Guid.NewGuid():N}",
                 ["type"] = "function",
                 ["function"] = new JsonObject { ["name"] = name, ["arguments"] = args },
             }.Also(_ => i++));

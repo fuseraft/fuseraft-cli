@@ -70,4 +70,89 @@ public sealed class EvidenceStoreTests
             File.Delete(path);
         }
     }
+
+    // A path naming the session gives each session its own graph: a serve daemon moving to the next task moves files.
+    [Fact]
+    public async Task APathNamingTheSession_GivesEachSessionItsOwnGraph()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"fuseraft_es_{Guid.NewGuid():N}");
+        try
+        {
+            var store = new EvidenceStore(Path.Combine(dir, "{session_id}", "evidence.json"));
+            await store.SetSessionIdAsync("one");
+            await store.RecordAsync([new EvidenceNode { NodeType = "FileWrite", Path = "/repo/one.cs", SessionId = "one" }]);
+            await store.SetSessionIdAsync("two");
+            await store.RecordAsync([new EvidenceNode { NodeType = "FileWrite", Path = "/repo/two.cs", SessionId = "two" }]);
+
+            Assert.Equal(Path.Combine(dir, "two", "evidence.json"), store.GraphPath);
+            Assert.DoesNotContain("two.cs", File.ReadAllText(Path.Combine(dir, "one", "evidence.json")));
+            Assert.DoesNotContain("one.cs", File.ReadAllText(Path.Combine(dir, "two", "evidence.json")));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task SetSessionIdAsync_BringsAcrossItsNodesFromThePreV165Graph()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"fuseraft_es_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var legacy = Path.Combine(dir, "legacy.json");
+            File.WriteAllText(legacy, System.Text.Json.JsonSerializer.Serialize(new EvidenceGraph
+            {
+                Nodes =
+                [
+                    new EvidenceNode { Id = "m", NodeType = "FileWrite", Path = "/repo/mine.cs", SessionId = "old" },
+                    new EvidenceNode { Id = "t", NodeType = "FileWrite", Path = "/repo/theirs.cs", SessionId = "other" },
+                ],
+                Edges = [new EvidenceEdge { From = "m", To = "t" }],
+            }));
+            var store = new EvidenceStore(Path.Combine(dir, "{session_id}", "evidence.json")) { LegacyGraphPath = legacy };
+
+            await store.SetSessionIdAsync("old");
+
+            var graph = System.Text.Json.JsonSerializer.Deserialize<EvidenceGraph>(File.ReadAllText(store.GraphPath!))!;
+            Assert.Equal(["/repo/mine.cs"], graph.Nodes.Select(n => n.Path));
+            Assert.Empty(graph.Edges);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    // As for the change log: an old graph unreadable at one resume comes across at a later one, ordered before every
+    // node the resumed run recorded, and only once.
+    [Fact]
+    public async Task SetSessionIdAsync_BringsAcrossTheOldGraphLater_WhenItWasUnreadable()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"fuseraft_es_{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var legacy = Path.Combine(dir, "legacy.json");
+            var template = Path.Combine(dir, "{session_id}", "evidence.json");
+            File.WriteAllText(legacy, "{\"nodes\": [ {\"id\": \"m");
+            var first = new EvidenceStore(template) { LegacyGraphPath = legacy };
+            await first.SetSessionIdAsync("old");
+            await first.RecordAsync([new EvidenceNode { Id = "n", NodeType = "FileWrite", Path = "/repo/new.cs", SessionId = "old", Seq = 1 }]);
+
+            File.WriteAllText(legacy, System.Text.Json.JsonSerializer.Serialize(new EvidenceGraph
+            {
+                Nodes = [new EvidenceNode { Id = "t", NodeType = "CommandRun", Command = "sh test.sh", SessionId = "old", Seq = 9 }],
+            }));
+            await new EvidenceStore(template) { LegacyGraphPath = legacy }.SetSessionIdAsync("old");
+            await new EvidenceStore(template) { LegacyGraphPath = legacy }.SetSessionIdAsync("old");
+
+            var graph = System.Text.Json.JsonSerializer.Deserialize<EvidenceGraph>(File.ReadAllText(Path.Combine(dir, "old", "evidence.json")))!;
+            Assert.Equal(["t", "n"], graph.Nodes.Select(n => n.Id));
+            Assert.True(graph.Nodes[0].Seq < graph.Nodes[1].Seq);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task QueriesBeforeASessionIsBound_FindNothing()
+    {
+        var store = new EvidenceStore(Path.Combine(Path.GetTempPath(), $"fuseraft_es_{Guid.NewGuid():N}", "{session_id}", "evidence.json"));
+        Assert.Empty(await store.GetWrittenFilePathsAsync());
+    }
 }

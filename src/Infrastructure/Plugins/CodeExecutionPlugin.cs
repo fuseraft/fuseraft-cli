@@ -113,7 +113,7 @@ public sealed class CodeExecutionPlugin
         if (!Languages.TryGetValue(language, out var lang) || !lang.SupportsRepl)
             return PluginResult.Error($"REPL sessions are only supported for python and node. Use sandbox_run for '{language}'.");
 
-        await _sessionLock.WaitAsync();
+        var held0 = await LockSessionsAsync();
         try
         {
             var sessions = await LoadSessionsAsync();
@@ -132,7 +132,7 @@ public sealed class CodeExecutionPlugin
         }
         finally
         {
-            _sessionLock.Release();
+            held0.Dispose();
         }
     }
 
@@ -147,7 +147,7 @@ public sealed class CodeExecutionPlugin
         Dictionary<string, ReplSession> sessions;
         ReplSession? session;
 
-        await _sessionLock.WaitAsync();
+        var held1 = await LockSessionsAsync();
         try
         {
             sessions = await LoadSessionsAsync();
@@ -160,7 +160,7 @@ public sealed class CodeExecutionPlugin
         }
         finally
         {
-            _sessionLock.Release();
+            held1.Dispose();
         }
 
         if (!Languages.TryGetValue(session.Language, out var lang))
@@ -172,7 +172,7 @@ public sealed class CodeExecutionPlugin
         // Extract only the output produced after the separator.
         var output = ExtractNewOutput(result);
 
-        await _sessionLock.WaitAsync();
+        var held2 = await LockSessionsAsync();
         try
         {
             // Re-read to avoid overwriting concurrent changes, then update this session.
@@ -188,7 +188,7 @@ public sealed class CodeExecutionPlugin
         }
         finally
         {
-            _sessionLock.Release();
+            held2.Dispose();
         }
 
         return output;
@@ -200,7 +200,7 @@ public sealed class CodeExecutionPlugin
     public async Task<string> ReplResetAsync(
         [Description("Session ID to reset.")] string sessionId)
     {
-        await _sessionLock.WaitAsync();
+        var held3 = await LockSessionsAsync();
         try
         {
             var sessions = await LoadSessionsAsync();
@@ -214,7 +214,7 @@ public sealed class CodeExecutionPlugin
         }
         finally
         {
-            _sessionLock.Release();
+            held3.Dispose();
         }
 
         return PluginResult.Ok($"Session '{sessionId}' reset. Accumulated code cleared.");
@@ -226,7 +226,7 @@ public sealed class CodeExecutionPlugin
     public async Task<string> ReplStopAsync(
         [Description("Session ID to stop.")] string sessionId)
     {
-        await _sessionLock.WaitAsync();
+        var held4 = await LockSessionsAsync();
         try
         {
             var sessions = await LoadSessionsAsync();
@@ -238,7 +238,7 @@ public sealed class CodeExecutionPlugin
         }
         finally
         {
-            _sessionLock.Release();
+            held4.Dispose();
         }
 
         return PluginResult.Ok($"Session '{sessionId}' stopped and removed.");
@@ -377,6 +377,33 @@ public sealed class CodeExecutionPlugin
 
     // Session persistence
 
+    // This process's lock, then the file's, which every process respects; disposing releases both.
+    private static async Task<IDisposable> LockSessionsAsync()
+    {
+        await _sessionLock.WaitAsync();
+        try
+        {
+            return new SessionsLock(await AtomicFile.LockAsync(SessionFile));
+        }
+        catch
+        {
+            _sessionLock.Release();
+            throw;
+        }
+    }
+
+    private sealed class SessionsLock(IDisposable file) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) != 0) return;
+            file.Dispose();
+            _sessionLock.Release();
+        }
+    }
+
     private static async Task<Dictionary<string, ReplSession>> LoadSessionsAsync()
     {
         var path = SessionFile;
@@ -389,19 +416,17 @@ public sealed class CodeExecutionPlugin
             return JsonSerializer.Deserialize<Dictionary<string, ReplSession>>(json, JsonOptions)
                    ?? new Dictionary<string, ReplSession>();
         }
-        catch
+        catch (JsonException)
         {
+            // Every caller holds the lock and saves after: moved aside, so that save can't write over what it held.
+            AtomicFile.Quarantine(path, null, "Code REPL sessions");
             return new Dictionary<string, ReplSession>();
         }
     }
 
-    private static async Task SaveSessionsAsync(Dictionary<string, ReplSession> sessions)
-    {
-        var json = JsonSerializer.Serialize(sessions, JsonOptions);
-        var path = SessionFile;
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, json);
-    }
+    // Every session in the project shares the file, from any process: callers hold its lock, and it's written whole.
+    private static Task SaveSessionsAsync(Dictionary<string, ReplSession> sessions) =>
+        AtomicFile.WriteAllTextAsync(SessionFile, JsonSerializer.Serialize(sessions, JsonOptions));
 
     // Helpers
 

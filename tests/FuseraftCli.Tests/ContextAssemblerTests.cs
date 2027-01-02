@@ -136,4 +136,38 @@ public sealed class ContextAssemblerTests
         Assert.Equal(["Transition 'Tester' → 'end' blocked: PENDING_FOR_TESTER"],
             (await new ContextAssembler().AssembleForAgentAsync("Tester", "Fix the parser.", [], after)).Messages.Skip(1).Select(m => m.Text));
     }
+
+    // #414: with nothing of its own recorded, changes_recent used to fall back to the log's last entries, whoever made them.
+    [Fact]
+    public async Task ChangesRecent_NeverShowsAnotherSessionsEntries()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"fuseraft_ca_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var log = Path.Combine(dir, "changes.json");
+            File.WriteAllText(log, System.Text.Json.JsonSerializer.Serialize(new ChangeLog
+            {
+                Entries = [new ChangeEntry { SessionId = "theirs", Agent = "Developer", FilesWritten = ["src/theirs.cs"] }],
+            }));
+            var assembler = new ContextAssembler(changeLogPath: log);
+            assembler.SetSessionId("mine");
+
+            var none = await assembler.ResolveAsync("Reviewer", [new ContextSource { Source = "changes_recent" }]);
+            Assert.True(none is null || !none.Contains("src/theirs.cs"), none);
+
+            File.WriteAllText(log, System.Text.Json.JsonSerializer.Serialize(new ChangeLog
+            {
+                Entries =
+                [
+                    new ChangeEntry { SessionId = "mine", Agent = "Developer", FilesWritten = ["src/mine.cs"] },
+                    new ChangeEntry { SessionId = "theirs", Agent = "Developer", FilesWritten = ["src/theirs.cs"] },
+                ],
+            }));
+            var text = await assembler.ResolveAsync("Reviewer", [new ContextSource { Source = "changes_recent" }]);
+            Assert.Contains("src/mine.cs", text);
+            Assert.DoesNotContain("src/theirs.cs", text);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 }

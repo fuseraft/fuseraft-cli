@@ -122,4 +122,27 @@ public sealed class ArtifactWriteGuardTests : IDisposable
         Assert.Equal("ok", withoutNotes);
         Assert.Contains("without items", withoutItems);
     }
+
+    // A serve build is made before any task has a session, so a per-session artifact's path keeps {session_id}. The guard
+    // watched that literal path, which never exists, and let every bad overwrite through; each task's session is bound.
+    [Fact]
+    public async Task APerSessionArtifact_IsGuardedInTheSessionBoundToTheBuild()
+    {
+        var template = Path.Combine(_dir, "{session_id}", "brief.json");
+        var guard = ArtifactWriteGuard.For(
+            [new ContractConfig { Name = "dev", Requires = [new ContractPredicate { Type = "FilesWritten", Source = template, Field = "files_to_change" }] }],
+            defaultBriefPath: null)!;
+        foreach (var session in new[] { "aaaa0001", "bbbb0002" })
+        {
+            var brief = Path.Combine(_dir, session, "brief.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(brief)!);
+            File.WriteAllText(brief, GoodBrief);
+            guard.SetSessionId(session);
+
+            var result = await Run(guard, "write_file", () => File.WriteAllText(brief, """{"blocking_issues":[]}"""));
+
+            Assert.Equal(GoodBrief, File.ReadAllText(brief));
+            Assert.Contains("previous version is kept", result);
+        }
+    }
 }

@@ -14,6 +14,9 @@ internal sealed class TurnContextAnchors(int maxKeptChars = TurnContextAnchors.D
 
     private readonly Dictionary<string, List<(ChatMessage After, List<ChatMessage> Tail)>> _byAgent = new(StringComparer.Ordinal);
 
+    /// <summary>Forgets every agent's tails, for a run that moves to another session.</summary>
+    public void Clear() => _byAgent.Clear();
+
     /// <summary>
     /// Returns <paramref name="context"/> with <paramref name="agent"/>'s earlier tails back where it saw them, and
     /// remembers this turn's tail: the messages after the last one that came from <paramref name="history"/>.

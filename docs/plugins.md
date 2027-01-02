@@ -414,7 +414,7 @@ Each entry shows the agent name, turn index, timestamp, files written/deleted, c
 
 ## Investigation
 
-Durable investigation memory: records hypotheses, rejected paths, and confirmed root causes so future agents never re-run the same dead-end investigation. All writes go to `~/.fuseraft/state/{project_slug}/investigation-log.json`. The log survives compaction and is injected into every agent's context via the `investigation_log` context source.
+Durable investigation memory: records hypotheses, rejected paths, and confirmed root causes so future agents never re-run the same dead-end investigation. All writes go to the session's own `~/.fuseraft/sessions/{project_slug}/{session_id}/investigation-log.json`. The log survives compaction and is injected into every agent's context via the `investigation_log` context source.
 
 **Availability:** Available to any team agent that lists it. Used by the `brownfield` init template.
 

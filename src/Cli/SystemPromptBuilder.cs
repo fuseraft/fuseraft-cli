@@ -328,7 +328,7 @@ internal static class SystemPromptBuilder
         OrchestrationConfig config,
         string? sessionId)
     {
-        var sid = sessionId ?? "default";
+        var sid = sessionId ?? "{session_id}";   // a serve daemon: each run puts its own session in (AgentOrchestrator)
         foreach (var name in pluginNames)
         {
             if (name.Equals("Changes", StringComparison.OrdinalIgnoreCase))

@@ -258,7 +258,9 @@ public static class OrchestratorConfigLoader
     /// </summary>
     private static OrchestrationConfig ExpandLogPaths(OrchestrationConfig config, string projectSlug)
     {
-        string E(string s) => FuseraftPaths.ExpandSessionPaths(s, "default", projectSlug);
+        // No session yet (a serve daemon): keep {session_id}, so each component resolves its own session's file when one is
+        // bound. A shared "default" file is what let one task's gates read another's evidence (docs/concurrency.md).
+        string E(string s) => FuseraftPaths.ExpandSessionPaths(s, "{session_id}", projectSlug);
 
         return config with
         {

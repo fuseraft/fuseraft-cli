@@ -5,13 +5,9 @@ using fuseraft.Core;
 namespace fuseraft.Infrastructure.Storage;
 
 /// <summary>
-/// Generic "load JSON from disk, reset to empty on corruption, read-modify-write under a
-/// lock" helper. Extracted because the exact same shape — file-exists check, try/catch/log-
-/// warning/reset-to-new(), directory-create-then-write, and a <see cref="SemaphoreSlim"/>
-/// guarding read-modify-write — was independently hand-written in five places:
-/// <c>ChangeTracker</c> (twice, internally), <c>IntentLog</c>, <c>FileVersionStore</c>, and
-/// <c>EvidenceStore</c>. Behavior is preserved exactly (including the corrupt-file-resets-to-
-/// empty-with-a-Warning-log contract); this only removes the duplication.
+/// A JSON document on disk read and updated as a whole: <c>ChangeTracker</c>, <c>IntentLog</c>, <c>EvidenceStore</c>
+/// and <c>FileVersionStore</c>. Saves are atomic (<see cref="AtomicFile"/>); an update holds a lock every process
+/// respects; a file that won't parse is moved aside before anything is written over it. See docs/concurrency.md.
 /// </summary>
 internal sealed class JsonFileStore<T>(
     string path,
@@ -22,45 +18,34 @@ internal sealed class JsonFileStore<T>(
     private readonly string path = FuseraftPaths.ExpandTilde(path);
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    /// <summary>Loads and deserializes without acquiring the lock. Callers that need a
-    /// consistent read under concurrent writers should use <see cref="ReadAsync{TResult}"/>
-    /// or <see cref="WithLockAsync{TResult}"/> instead.</summary>
+    /// <summary>The file this store reads and writes.</summary>
+    public string Path => path;
+
+    /// <summary>
+    /// The saved document, or an empty one when there's none. A file that won't parse reads as empty with a warning
+    /// and is left where it is: only an update moves it aside, so a reader never changes the disk.
+    /// </summary>
     public async Task<T> LoadAsync(CancellationToken ct = default)
     {
-        if (!File.Exists(path)) return new T();
-        try
-        {
-            var raw = await File.ReadAllTextAsync(path, ct);
-            return JsonSerializer.Deserialize<T>(raw, jsonOpts) ?? new T();
-        }
-        catch (Exception ex)
-        {
-            logger?.LogWarning(ex, "{Store}: failed to load '{Path}' — reset to empty.", storeName, path);
-            return new T();
-        }
+        var (value, _) = await TryLoadAsync(ct).ConfigureAwait(false);
+        return value;
     }
 
-    public async Task SaveAsync(T value, CancellationToken ct = default)
-    {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (dir is not null) Directory.CreateDirectory(dir);
-        await File.WriteAllTextAsync(path, JsonSerializer.Serialize(value, jsonOpts), ct);
-    }
+    public Task SaveAsync(T value, CancellationToken ct = default) =>
+        AtomicFile.WriteAllTextAsync(path, JsonSerializer.Serialize(value, jsonOpts), ct);
 
-    /// <summary>Read-only access under the same lock writers use, so a read never observes a
-    /// half-written file. Does not write anything back.</summary>
+    /// <summary>Read-only access under this process's lock. A save is atomic, so no reader in any process sees half of one.</summary>
     public async Task<TResult> ReadAsync<TResult>(Func<T, TResult> read, CancellationToken ct = default)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var current = await LoadAsync(ct).ConfigureAwait(false);
-            return read(current);
+            return read(await LoadAsync(ct).ConfigureAwait(false));
         }
         finally { _lock.Release(); }
     }
 
-    /// <summary>Load → mutate → save under one lock acquisition.</summary>
+    /// <summary>Load → mutate → save, holding the store's lock in this process and across processes.</summary>
     public async Task<TResult> WithLockAsync<TResult>(
         Func<T, Task<(T Updated, TResult Result)>> mutate,
         CancellationToken ct = default)
@@ -68,11 +53,36 @@ internal sealed class JsonFileStore<T>(
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var current = await LoadAsync(ct).ConfigureAwait(false);
+            using var crossProcess = await AtomicFile.LockAsync(path, ct: ct).ConfigureAwait(false);
+            var (current, corrupt) = await TryLoadAsync(ct).ConfigureAwait(false);
+            if (corrupt is not null)
+                AtomicFile.Quarantine(path, logger, storeName, corrupt);
             var (updated, result) = await mutate(current).ConfigureAwait(false);
             await SaveAsync(updated, ct).ConfigureAwait(false);
             return result;
         }
         finally { _lock.Release(); }
+    }
+
+    private async Task<(T Value, Exception? Corrupt)> TryLoadAsync(CancellationToken ct)
+    {
+        string raw;
+        try
+        {
+            if (!File.Exists(path)) return (new T(), null);
+            raw = await File.ReadAllTextAsync(path, ct).ConfigureAwait(false);
+        }
+        catch (FileNotFoundException) { return (new T(), null); }
+        catch (DirectoryNotFoundException) { return (new T(), null); }
+
+        try
+        {
+            return (JsonSerializer.Deserialize<T>(raw, jsonOpts) ?? new T(), null);
+        }
+        catch (JsonException ex)
+        {
+            logger?.LogWarning(ex, "{Store}: '{Path}' doesn't parse; reading it as empty.", storeName, path);
+            return (new T(), ex);
+        }
     }
 }

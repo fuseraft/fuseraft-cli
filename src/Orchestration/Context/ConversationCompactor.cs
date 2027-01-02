@@ -502,15 +502,46 @@ public sealed class ConversationCompactor(
         };
     }
 
+    // Past this the oldest entries are left out: the summary call has the tool trace, and an unbounded log could overflow it.
+    internal const int MaxChangeLogChars = 40_000;
+
+    private static readonly JsonSerializerOptions ChangeLogReadOpts = new() { PropertyNameCaseInsensitive = true };
+    private static readonly JsonSerializerOptions ChangeLogWriteOpts = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    // This session's entries only, newest kept when there are too many: never another run's, which a summary would
+    // otherwise present to the agent as its own authoritative history.
     private string? ReadChangeLog()
     {
-        if (changeLogPath is null) return null;
-        try { return File.ReadAllText(changeLogPath); }
-        catch (Exception ex)
+        var path = SessionPath.Resolve(changeLogPath, _sessionId);
+        if (path is null || !File.Exists(path)) return null;
+        try
+        {
+            var log = JsonSerializer.Deserialize<ChangeLog>(File.ReadAllText(path), ChangeLogReadOpts);
+            if (log is null) return null;
+            var own = _sessionId is { Length: > 0 } ? _sessionId : null;
+            var entries = log.Entries.Where(e => fuseraft.Orchestration.Validation.CommandEvidence.OfSession(log, e, own)).ToList();
+            var kept = new List<string>();
+            var total = 0;
+            for (var i = entries.Count - 1; i >= 0; i--)
+            {
+                var text = JsonSerializer.Serialize(entries[i], ChangeLogWriteOpts);
+                if (kept.Count > 0 && total + text.Length > MaxChangeLogChars) break;
+                kept.Add(text);
+                total += text.Length;
+            }
+            kept.Reverse();
+            var omitted = entries.Count - kept.Count;
+            return (omitted > 0 ? $"({omitted} earlier entries left out)\n" : "") + "[\n" + string.Join(",\n", kept) + "\n]";
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             logger.LogWarning(ex,
                 "Compaction: failed to read change log at '{Path}' — summary will proceed without it.",
-                changeLogPath);
+                path);
             return null;
         }
     }

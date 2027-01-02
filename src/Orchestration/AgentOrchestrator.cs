@@ -148,11 +148,24 @@ public sealed class AgentOrchestrator(
     /// </summary>
     public void SetSessionId(string sessionId)
     {
+        // Tombstones and anchors are keyed by call id and message: another session's must never be applied to this one's.
+        if (!string.Equals(_sessionId, sessionId, StringComparison.Ordinal))
+        {
+            _toolResultEvictions.Clear();
+            _turnAnchors.Clear();
+            _lastTurnEvidence = null;
+        }
         _sessionId = sessionId;
         agentFactory.SetSessionId(sessionId);
         contextAssembler?.SetSessionId(sessionId);
         contextPipeline?.SetSessionId(sessionId);
     }
+
+    // A daemon built before any session keeps {session_id} in instructions; each run names its own session's files.
+    private string ForThisSession(string instructions) =>
+        string.IsNullOrEmpty(_sessionId) || !instructions.Contains("{session_id}", StringComparison.Ordinal)
+            ? instructions
+            : FuseraftPaths.ExpandTextTokens(instructions, _sessionId, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()));
 
     // Names the session on every request the next agent call makes, its subagents' included, so a gateway keeps the
     // session on the server that holds its prompt cache (see SessionAffinityHandler). Set per call: an async
@@ -253,7 +266,7 @@ public sealed class AgentOrchestrator(
             && eventEmitter is not null && config.ChangeTracking is { } ctCfg)
         {
             eventEmitter.RegisterHook(
-                new ValidationDiagnosticHook(ctCfg.Path, msg => _activeSession?.History.Add(msg)));
+                new ValidationDiagnosticHook(ctCfg.Path, msg => _activeSession?.History.Add(msg), session: () => _sessionId));
         }
 
         // Give the state machine the shared history so it can inject corrections when a gate
@@ -366,7 +379,7 @@ public sealed class AgentOrchestrator(
         // them, but they are not forwarded. Manual prepend is the only path that reaches the model.
         var agentInstructions = config.Agents
             .Where(a => !string.IsNullOrWhiteSpace(a.Instructions))
-            .ToDictionary(a => a.Name, a => a.Instructions, StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(a => a.Name, a => ForThisSession(a.Instructions), StringComparer.OrdinalIgnoreCase);
 
         // Build a lookup of agent name → full agent config for per-agent options (e.g. ContextWindow).
         var agentConfigs = config.Agents

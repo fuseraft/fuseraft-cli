@@ -92,7 +92,7 @@ A validator failure injects a `ChatRole.User` correction message and re-invokes 
 
 ## Change tracking invariant
 
-`ChangeTracker` wraps every agent and records `write_file`, `patch_file`, `copy_file`, `move_file`, `delete_file`, `delete_directory`, `shell_run`, `shell_run_script`, `shell_run_background`, `git_commit` calls to a JSONL log (`.fuseraft/changes.json` by default). `copy_file` and `move_file` destinations are recorded in `FilesWritten`; `move_file` sources and `delete_directory` paths are recorded in `FilesDeleted`.
+`ChangeTracker` wraps every agent and records `write_file`, `patch_file`, `copy_file`, `move_file`, `delete_file`, `delete_directory`, `shell_run`, `shell_run_script`, `shell_run_background`, `git_commit` calls to its session's change log (`~/.fuseraft/sessions/{project_slug}/{session_id}/changes.json`). `copy_file` and `move_file` destinations are recorded in `FilesWritten`; `move_file` sources and `delete_directory` paths are recorded in `FilesDeleted`.
 
 Files a tool changed without naming them (a `sed` run through `shell_run`, say) reach it through `FileLedger`: the tool-calling setup checks the files the agent has seen around every call, and `FlushTurnAsync` adds the ones that changed during a call to `FilesWritten`/`FilesDeleted`. Only files the agent has read or written are tracked. The function invoker that sweeps runs outside `ChangeTracker`'s middleware, so it notes changes after the call returns, tied to its call id (and with the hashes it took); ones found before a call are noted as `Outside` and recorded as `changed_outside`, which counts for freshness but never as written.
 
@@ -101,6 +101,21 @@ Declared dependencies (`dependsOn`, a brief's `depends_on`) don't rely on the le
 Gate checks (`FilesWritten`, `CommandSucceeded`, `TestReport`, `AcceptanceCriteriaPassed`, …) read this log and the evidence graph; the history-based validators use it as a fallback when the history scan finds no matching tool result.
 
 **All tools that modify external state (files, shell, git) must be wrapped by `ChangeTracker`.** A tool that bypasses `ChangeTracker` will silently break validators — they will see no evidence of the tool's actions and block routes that should pass. New tools that write files, run commands, or commit to git are invalid unless `ChangeTracker` records them.
+
+---
+
+## Session ownership invariant
+
+Many team runs share a project at once (`docs/concurrency.md`). Keep them apart:
+
+- A session's records (change log, evidence, intents, events, audit chain, execution state, investigation log) live in its own folder. A component that writes one takes a path naming `{session_id}` and resolves it when its session is bound (`SessionPath`), so a `serve` build moves from task to task. Never fall back to a shared `default` session.
+- A reader names its own session. Never choose records by a file's `ActiveSessionId`: it's whichever run bound the file last.
+- Persist through `JsonFileStore` or `AtomicFile`: whole-file atomic replace, a cross-process lock for read-modify-write, and a file that won't parse moved aside, never emptied.
+- One process drives a session: the one holding its `SessionLease`. Take it before reading, reconciling or writing the session.
+- Each team build owns its `FileLedger`; each agent and branch is its own observer. `FileLedger.Shared` is the REPL's.
+- State shared across a project (file versions, the session index, code REPL sessions) is shared on purpose; add to it only with the reason in `docs/concurrency.md`.
+
+`ConcurrentSessionsTests` runs real `fuseraft` processes side by side, and `ServeHostSessionRebindTests` runs two tasks through one `fuseraft serve` and checks the second inherits nothing of the first; keep them passing. A component a `serve` build creates once and that reads a `{session_id}` path resolves it when a session is bound, not when it's built.
 
 ---
 

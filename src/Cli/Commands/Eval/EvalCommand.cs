@@ -212,6 +212,7 @@ public sealed class EvalCommand(ILoggerFactory loggerFactory, PluginRegistry plu
             }
 
             var sessionId = Guid.NewGuid().ToString("N")[..8];
+            using var sessionLease = SessionLease.Acquire(sessionId, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()), "fuseraft eval");
             AnsiConsole.Markup($"  {Markup.Escape(evalCase.Id.PadRight(42))}");
 
             // Per-case timeout: cancel this case independently of the suite-level token.

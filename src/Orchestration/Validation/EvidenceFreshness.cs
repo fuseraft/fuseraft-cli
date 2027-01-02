@@ -136,10 +136,10 @@ internal sealed class EvidenceFreshness
         return changed;
     }
 
-    /// <summary>This session's file changes in a change log.</summary>
-    public static IEnumerable<FileChangeEvent> FromChangeLog(ChangeLog log) =>
+    /// <summary>Session <paramref name="sessionId"/>'s file changes in a change log.</summary>
+    public static IEnumerable<FileChangeEvent> FromChangeLog(ChangeLog log, string? sessionId) =>
         log.Entries
-            .Where(e => log.ActiveSessionId is null || string.Equals(e.SessionId, log.ActiveSessionId, StringComparison.Ordinal))
+            .Where(e => CommandEvidence.OfSession(log, e, sessionId))
             .SelectMany(e => e.FileStates ?? [])
             .Select(f => new FileChangeEvent(f.Path, f.Seq, f.Before, f.After));
 

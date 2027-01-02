@@ -169,13 +169,12 @@ public static class FuseraftPaths
     public const string LocalAuditLog             = "~/.fuseraft/logs/{project_slug}/audit-chain.jsonl";
     public const string LocalAppLog               = "~/.fuseraft/logs/{project_slug}/app.log";
 
-    // state/ — cross-session mutable runtime state
+    // state/ — runtime state the project's sessions share on purpose (see docs/concurrency.md)
     public const string LocalState                = "~/.fuseraft/state/{project_slug}";
-    public const string LocalChanges              = "~/.fuseraft/state/{project_slug}/changes.json";
-    public const string LocalEvidence             = "~/.fuseraft/state/{project_slug}/evidence.json";
     public const string LocalFileVersions         = "~/.fuseraft/state/{project_slug}/file_versions.json";
-    public const string LocalExecutionState       = "~/.fuseraft/state/{project_slug}/execution-state.json";
-    public const string LocalInvestigationLog     = "~/.fuseraft/state/{project_slug}/investigation-log.json";
+    // Where releases before v1.65.0 kept every session's change log and evidence graph; read only to resume those sessions.
+    public const string LegacyChanges             = "~/.fuseraft/state/{project_slug}/changes.json";
+    public const string LegacyEvidence            = "~/.fuseraft/state/{project_slug}/evidence.json";
     public const string LocalFileSummaries        = "~/.fuseraft/state/{project_slug}/summaries";
     public const string LocalCodeReplSessions     = "~/.fuseraft/state/{project_slug}/code-repl-sessions.json";
 
@@ -239,6 +238,13 @@ public static class FuseraftPaths
     // the session's already-resolved events path.
     public const string LocalAuditChainLog        = "~/.fuseraft/sessions/{project_slug}/{session_id}/audit-chain.jsonl";
     public const string LocalIntents              = "~/.fuseraft/sessions/{project_slug}/{session_id}/intents.json";
+    // A session's evidence and execution records: written only by the process that owns the session.
+    public const string LocalChanges              = "~/.fuseraft/sessions/{project_slug}/{session_id}/changes.json";
+    public const string LocalEvidence             = "~/.fuseraft/sessions/{project_slug}/{session_id}/evidence.json";
+    public const string LocalExecutionState       = "~/.fuseraft/sessions/{project_slug}/{session_id}/execution-state.json";
+    public const string LocalInvestigationLog     = "~/.fuseraft/sessions/{project_slug}/{session_id}/investigation-log.json";
+    public const string LocalSessionOwnerLock     = "~/.fuseraft/sessions/{project_slug}/{session_id}/owner.lock";
+    public const string LocalSessionOwner         = "~/.fuseraft/sessions/{project_slug}/{session_id}/owner.json";
     public const string LocalSessionContext       = "~/.fuseraft/sessions/{project_slug}/{session_id}/context_summary.md";
     public const string LocalSessionReadCache     = "~/.fuseraft/sessions/{project_slug}/{session_id}/read_cache.json";
     public const string LocalSessionToolArtifacts = "~/.fuseraft/sessions/{project_slug}/{session_id}/tool-results";

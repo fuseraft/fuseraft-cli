@@ -213,11 +213,16 @@ public sealed class AgentOrchestratorTests : IDisposable
         Assert.Contains(commands, c => c.Agent == "Frontend" && c.Command.Contains("frontend-ran"));
     }
 
-    // A writer's bad overwrite of a gated artifact is refused in its own turn, not found at the next agent's gate.
-    [Fact]
-    public async Task StreamAsync_OverwritingAGatedArtifactWithoutItsFields_IsRefusedInTheWritersTurn()
+    // A writer's bad overwrite of a gated artifact is refused in its own turn, not found at the next agent's gate. A
+    // per-session artifact too: a serve build's path keeps {session_id} until the task's session is bound.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StreamAsync_OverwritingAGatedArtifactWithoutItsFields_IsRefusedInTheWritersTurn(bool perSession)
     {
-        var brief = Path.Combine(_dir, "brief.json");
+        var artifactPath = perSession ? Path.Combine(_dir, "{session_id}", "brief.json") : Path.Combine(_dir, "brief.json");
+        var brief = perSession ? Path.Combine(_dir, "abcd1234", "brief.json") : artifactPath;
+        Directory.CreateDirectory(Path.GetDirectoryName(brief)!);
         const string good = """{"files_to_change":[]}""";
         string? refusal = null;
         await using var llm = new ScriptedLlmServer(req =>
@@ -236,7 +241,7 @@ public sealed class AgentOrchestratorTests : IDisposable
             team: Planned
             artifacts:
               brief:
-                path: {brief}
+                path: {artifactPath}
             agents:
               Planner:
                 tools: [FileSystem]
@@ -249,6 +254,7 @@ public sealed class AgentOrchestratorTests : IDisposable
                     requires:
                       - filesWritten: brief.files_to_change
             """);
+        if (perSession) orchestrator.SetSessionId("abcd1234");
 
         await foreach (var _ in orchestrator.StreamAsync("Plan it.")) { }
 

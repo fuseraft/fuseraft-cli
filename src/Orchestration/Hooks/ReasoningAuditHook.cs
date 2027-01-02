@@ -17,8 +17,17 @@ namespace fuseraft.Orchestration.Hooks;
 /// exposing potentially sensitive model thinking in the compliance record.
 /// </para>
 /// </summary>
-public sealed class ReasoningAuditHook(AuditLogger auditLogger, Action<AuditEntry>? onEntryLogged = null) : IOrchestrationHook
+public sealed class ReasoningAuditHook(Func<string, string, string, AuditEntry> append) : IOrchestrationHook
 {
+    /// <summary>Logs every entry to one chain.</summary>
+    public ReasoningAuditHook(AuditLogger auditLogger, Action<AuditEntry>? onEntryLogged = null)
+        : this((agent, action, decision) =>
+        {
+            var entry = auditLogger.Log(agent, action, decision);
+            onEntryLogged?.Invoke(entry);
+            return entry;
+        }) { }
+
     public Task OnEventAsync(OrchestrationEvent evt, CancellationToken cancellationToken = default)
     {
         if (!string.Equals(evt.EventType, EventTypes.Reasoning, StringComparison.OrdinalIgnoreCase))
@@ -30,8 +39,7 @@ public sealed class ReasoningAuditHook(AuditLogger auditLogger, Action<AuditEntr
 
         var hash    = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
         var agentId = evt.Agent ?? "unknown";
-        var entry   = auditLogger.Log(agentId, $"ReasoningEmitted:{hash[..16]}", "allow");
-        onEntryLogged?.Invoke(entry);
+        append(agentId, $"ReasoningEmitted:{hash[..16]}", "allow");
 
         return Task.CompletedTask;
     }

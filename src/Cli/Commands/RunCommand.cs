@@ -167,6 +167,7 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
 
         // Resolve session to resume (if requested)
         SessionCheckpoint? checkpoint = null;
+        var resumeStore = activeStore;
 
         if (settings.Resume is not null)
         {
@@ -181,7 +182,10 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
             // sessions created before a CheckpointPath was configured can still be resumed.
             checkpoint = await ResolveCheckpointAsync(settings.Resume, activeStore);
             if (checkpoint is null && !ReferenceEquals(activeStore, sessionStore))
+            {
                 checkpoint = await ResolveCheckpointAsync(settings.Resume, sessionStore);
+                resumeStore = sessionStore;
+            }
             if (checkpoint is null)
             {
                 // ResolveCheckpointAsync already printed the specific reason (not found /
@@ -206,6 +210,29 @@ public sealed class RunCommand(ILoggerFactory loggerFactory, PluginRegistry plug
         // Pre-generate session ID so the startup header can show a stable value even
         // before the checkpoint object is constructed (which requires the task string).
         var pendingSessionId = checkpoint?.SessionId ?? Guid.NewGuid().ToString("N")[..8];
+
+        // Only one process drives a session: a second `run --resume` of it (a double-click in the web app, a bot waking
+        // while a person resumes it) is refused before it reads, reconciles or writes anything. See docs/concurrency.md.
+        using var sessionLease = SessionLease.TryAcquire(pendingSessionId, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()), "fuseraft run", out var sessionOwner);
+        if (sessionLease is null)
+        {
+            var refusal = new SessionOwnedException(pendingSessionId, sessionOwner).Message;
+            StderrConsole.MarkupLine($"[red]✗[/] {Markup.Escape(refusal)}");
+            EmitJsonErrorIfNeeded(settings.Json || settings.Bridge, configPath, refusal, 1);
+            return 1;
+        }
+
+        // What was read above came before the lease: its owner may have saved more, or finished, since. Resume from what
+        // the session is now that this process holds it.
+        if (checkpoint is not null)
+        {
+            checkpoint = await ResolveCheckpointAsync(checkpoint.SessionId, resumeStore);
+            if (checkpoint is null)
+            {
+                EmitJsonErrorIfNeeded(settings.Json || settings.Bridge, configPath, $"Could not resolve session to resume: {pendingSessionId}", 1);
+                return 1;
+            }
+        }
 
         // Load spec file (--spec) before building so the content can be injected into
         // every agent's system prompt as the authoritative specification.

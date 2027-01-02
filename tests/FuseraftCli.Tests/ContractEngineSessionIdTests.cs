@@ -267,4 +267,23 @@ public sealed class ContractEngineSessionIdTests : IDisposable
             Name = "C",
             Requires = [new ContractPredicate { Type = "FileExists", Path = path }]
         };
+
+    // A serve build has no session when it's built, so the report path keeps {session_id} until a task binds one.
+    [Fact]
+    public async Task TestReport_WithSessionId_ReadsTheSessionsReport()
+    {
+        const string sessionId = "abc123";
+        var sessionDir = Path.Combine(_dir, sessionId);
+        Directory.CreateDirectory(sessionDir);
+        await File.WriteAllTextAsync(Path.Combine(sessionDir, "test-results.json"),
+            JsonSerializer.Serialize(new { results = new[] { new { criterion = "c", status = "PASS", command = "sh test.sh" } } }));
+        var contract = new ContractConfig { Name = "C", Requires = [new ContractPredicate { Type = "TestReport", NoFailures = true }] };
+        var engine = new ContractEngine([contract],
+            new fuseraft.Core.Models.Config.ValidationConfig { TestReportPath = Path.Combine(_dir, "{session_id}", "test-results.json") },
+            sessionId: sessionId);
+
+        var (ok, error) = await engine.EvaluateAsync("C");
+
+        Assert.True(ok, error);
+    }
 }

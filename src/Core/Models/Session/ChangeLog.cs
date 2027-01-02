@@ -19,6 +19,9 @@ public record ChangeLog
     /// commands from satisfying the cross-reference check.
     /// </summary>
     public string? ActiveSessionId { get; init; }
+
+    /// <summary>True once this session's entries in the pre-v1.65.0 project-wide log were read and brought across.</summary>
+    public bool LegacyImported { get; init; }
 }
 
 /// <summary>

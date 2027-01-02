@@ -15,7 +15,8 @@ public sealed class RequireAcceptanceCriteriaPassedValidator(
     string briefPath,
     string? changeLogPath = null,
     IReadOnlyList<string>? artifactPaths = null,
-    string? workRoot = null) : IRoutingValidator
+    string? workRoot = null,
+    string? sessionId = null) : IRoutingValidator
 {
     private static readonly JsonSerializerOptions JsonOpts =
         new() { PropertyNameCaseInsensitive = true };
@@ -52,7 +53,7 @@ public sealed class RequireAcceptanceCriteriaPassedValidator(
         // 4. This session's saved runs: a stop drops what it lost, and a parallel batch adds its saved branches.
         var workFolder = workRoot ?? Directory.GetCurrentDirectory();
         var log = changeLogPath is not null ? await LoadLogAsync(changeLogPath, cancellationToken) : new ChangeLog();
-        var evidence = new CommandEvidence(CommandEvidence.FromChangeLog(log), new EvidenceFreshness(EvidenceFreshness.FromChangeLog(log), workFolder));
+        var evidence = new CommandEvidence(CommandEvidence.FromChangeLog(log, sessionId), new EvidenceFreshness(EvidenceFreshness.FromChangeLog(log, sessionId), workFolder));
         VerificationScope ScopeOf(TestableCriterion c) =>
             VerificationScope.For(c.DependsOn, artifactPaths ?? [.. new[] { briefPath, changeLogPath }.OfType<string>()], workFolder);
 

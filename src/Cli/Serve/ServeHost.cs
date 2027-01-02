@@ -389,6 +389,10 @@ public sealed class ServeHost(
         var record = queue.TryGet(request.SessionId)!;
         queue.Start(record);
 
+        // The session is this daemon's for the task: a `fuseraft run --resume` of it elsewhere is refused, and so is
+        // this task while one runs. Taken before anything of the session is read or reconciled.
+        using var lease = SessionLease.Acquire(request.SessionId, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()), "fuseraft serve");
+
         SessionCheckpoint checkpoint;
         if (request.Resume)
         {
@@ -664,10 +668,19 @@ public sealed class ServeHost(
         try
         {
             var sessionId = "a2a-" + Guid.NewGuid().ToString("N")[..8];
-            await BindSessionAsync(built, sessionId, cancellationToken);
+            var lease = SessionLease.Acquire(sessionId, FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory()), "fuseraft serve (A2A call)");
+            try
+            {
+                await BindSessionAsync(built, sessionId, cancellationToken);
+            }
+            catch
+            {
+                lease.Dispose();
+                throw;
+            }
             approvalService.BroadcastEvent(new { type = "a2a_call", agent, sessionId });
             AnsiConsole.MarkupLine($"[dim]  A2A call → {Markup.Escape(agent)} ({sessionId})[/]");
-            return new GateRelease(_runGate);
+            return new GateRelease(_runGate, lease);
         }
         catch
         {
@@ -676,13 +689,17 @@ public sealed class ServeHost(
         }
     }
 
-    private sealed class GateRelease(SemaphoreSlim gate) : IAsyncDisposable
+    private sealed class GateRelease(SemaphoreSlim gate, IDisposable? lease = null) : IAsyncDisposable
     {
         private int _released;
 
         public ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _released, 1) == 0) gate.Release();
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                lease?.Dispose();
+                gate.Release();
+            }
             return ValueTask.CompletedTask;
         }
     }

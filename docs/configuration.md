@@ -933,11 +933,13 @@ These are always on and have fixed locations; there is nothing to configure.
 
 | Record | Location | Used by |
 |--------|----------|---------|
-| Change log | `~/.fuseraft/state/{project_slug}/changes.json` | Gates, the `Changes` plugin, compaction summaries. Every file write, shell command and git commit, per turn. |
+| Change log | `~/.fuseraft/sessions/{project_slug}/{session_id}/changes.json` | Gates, the `Changes` plugin, compaction summaries. Every file write, shell command and git commit, per turn. |
 | Intent log | `~/.fuseraft/sessions/{project_slug}/{session_id}/intents.json` | Resume and `intent` compaction. Each tracked operation before it runs, then `APPLIED` or `FAILED`. |
-| Evidence graph | `~/.fuseraft/state/{project_slug}/evidence.json` | Gates and `lossless` compaction. Typed nodes (`FileWrite`, `FileDelete`, `CommandRun`, `CommandStarted`, `GitCommit`, `SymbolDefinition`, `SymbolReference`, and `FileChangedByStoppedTry` for a file a stopped try left changed) linked by `produced_by`, `verified_by` and `depends_on` edges. |
+| Evidence graph | `~/.fuseraft/sessions/{project_slug}/{session_id}/evidence.json` | Gates and `lossless` compaction. Typed nodes (`FileWrite`, `FileDelete`, `CommandRun`, `CommandStarted`, `GitCommit`, `SymbolDefinition`, `SymbolReference`, and `FileChangedByStoppedTry` for a file a stopped try left changed) linked by `produced_by`, `verified_by` and `depends_on` edges. |
 | Event stream | `~/.fuseraft/sessions/{project_slug}/{session_id}/events.jsonl` | Diagnostics, telemetry, `fuseraft sessions`. One JSON object per line. |
 | App log | `~/.fuseraft/logs/{project_slug}/app.log` | Warnings and errors, with secrets masked. |
+
+*Changed in v1.65.0:* the change log and evidence graph moved from `~/.fuseraft/state/{project_slug}/` into each session's folder, so runs in one project at the same time keep their records apart. See [Concurrent team runs](concurrency.md).
 
 Each event line looks like:
 

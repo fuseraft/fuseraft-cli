@@ -113,7 +113,7 @@ public sealed class PluginRegistry : IDisposable
         Register("Scratchpad", () => new ScratchpadPlugin("agent", FuseraftPaths.GlobalScratchpad));
         var slug = FuseraftPaths.ProjectSlug(Directory.GetCurrentDirectory());
         Register("Chatroom",   () => new ChatroomPlugin("agent", FuseraftPaths.ExpandSessionId(FuseraftPaths.LocalChatroom, "default")));
-        Register("Changes",    () => new ChangesPlugin(FuseraftPaths.ExpandProjectPaths(FuseraftPaths.LocalChanges, slug)));
+        Register("Changes",    () => ChangesPlugin.ForProject(slug));
 
         // Subagent stub — AgentFactory replaces this with a real instance that has a
         // live IChatClient and sandboxed FileSystem + Search tools for the subagent loop.

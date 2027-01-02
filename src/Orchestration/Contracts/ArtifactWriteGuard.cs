@@ -13,20 +13,41 @@ namespace fuseraft.Orchestration.Contracts;
 // only at a later agent's gate, which that agent couldn't fix: it doesn't own the artifact.
 public sealed class ArtifactWriteGuard
 {
-    private readonly Dictionary<string, SortedSet<string>> _required;
+    private readonly Dictionary<string, SortedSet<string>> _byTemplate;
+    private volatile Dictionary<string, SortedSet<string>> _required;
     private readonly SemaphoreSlim _writes = new(1, 1);
 
-    private ArtifactWriteGuard(Dictionary<string, SortedSet<string>> required) => _required = required;
+    private ArtifactWriteGuard(Dictionary<string, SortedSet<string>> byTemplate)
+    {
+        _byTemplate = byTemplate;
+        _required = Resolve(byTemplate, null);
+    }
+
+    /// <summary>Guards the artifacts of <paramref name="sessionId"/>: a serve build's paths keep <c>{session_id}</c> until a task binds one.</summary>
+    public void SetSessionId(string sessionId) => _required = Resolve(_byTemplate, sessionId);
+
+    // Paths naming a session are left out until one is bound.
+    private static Dictionary<string, SortedSet<string>> Resolve(Dictionary<string, SortedSet<string>> byTemplate, string? sessionId)
+    {
+        var resolved = new Dictionary<string, SortedSet<string>>(PathComparer);
+        foreach (var (template, fields) in byTemplate)
+        {
+            if (sessionId is null && template.Contains("{session_id}", StringComparison.Ordinal)) continue;
+            var full = Path.GetFullPath(sessionId is null ? template : fuseraft.Core.FuseraftPaths.ExpandSessionId(template, sessionId));
+            if (!resolved.TryGetValue(full, out var all)) resolved[full] = all = new(StringComparer.Ordinal);
+            all.UnionWith(fields);
+        }
+        return resolved;
+    }
 
     /// <summary>Builds a guard for the fields <paramref name="contracts"/> read; null when no gate reads a field.</summary>
     public static ArtifactWriteGuard? For(IEnumerable<ContractConfig>? contracts, string? defaultBriefPath)
     {
-        var required = new Dictionary<string, SortedSet<string>>(PathComparer);
+        var required = new Dictionary<string, SortedSet<string>>(StringComparer.Ordinal);
         void Need(string? path, string? field)
         {
             if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(field)) return;
-            var full = Path.GetFullPath(path);
-            if (!required.TryGetValue(full, out var fields)) required[full] = fields = new(StringComparer.Ordinal);
+            if (!required.TryGetValue(path, out var fields)) required[path] = fields = new(StringComparer.Ordinal);
             fields.Add(field);
         }
 
@@ -65,11 +86,12 @@ public sealed class ArtifactWriteGuard
         await _writes.WaitAsync(ct);
         try
         {
-            var before = _required.Keys.ToDictionary(p => p, Read, PathComparer);
+            var required = _required;
+            var before = required.Keys.ToDictionary(p => p, Read, PathComparer);
             var result = await next(context, ct);
 
             var problems = new List<string>();
-            foreach (var (path, fields) in _required)
+            foreach (var (path, fields) in required)
             {
                 var after = Read(path);
                 if (after is null || after == before[path]) continue;

@@ -52,7 +52,8 @@ jobs:
           find tests/FuseraftCli.Tests/TestResults -name '*.dmp' -delete
 
   # Bots lock files, run git and gh, and decide which shell commands may run unasked by how cmd.exe, PowerShell and
-  # sh read them, so their tests run where those differ.
+  # sh read them, so their tests run where those differ. Session stores and leases lock and replace files, which
+  # Windows does differently (a file open without FileShare.Delete can't be replaced), so theirs run here too.
   bots:
     name: Bot tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -74,7 +75,7 @@ jobs:
           dotnet-version: '10.0.x'
 
       - name: Test
-        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --filter "FullyQualifiedName~Bot|FullyQualifiedName~ProcessResultOutput|FullyQualifiedName~KeychainStore"
+        run: dotnet test tests/FuseraftCli.Tests/FuseraftCli.Tests.csproj --nologo --filter "FullyQualifiedName~Bot|FullyQualifiedName~ProcessResultOutput|FullyQualifiedName~KeychainStore|FullyQualifiedName~AtomicFileTests|FullyQualifiedName~SessionLeaseTests|FullyQualifiedName~JsonFileStoreTests|FullyQualifiedName~JsonSessionStoreTests|FullyQualifiedName~SessionsCommandTests"
 
   # A software factory end to end: the real binary, a scripted model, two work items through parallel lanes and review.
   e2e:

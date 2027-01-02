@@ -450,7 +450,7 @@ agents:
       1. Call changes_read_latest to see what file writes, shell commands, and exit codes
          were recorded this session.
 
-      2. Read ~/.fuseraft/state/{project_slug}/execution-state.json with read_file. Check:
+      2. Read ~/.fuseraft/sessions/{project_slug}/{session_id}/execution-state.json with read_file. Check:
          - ActiveFailures: any build/compiler errors currently present.
          - SignificantChanges: files written or patched this session.
 

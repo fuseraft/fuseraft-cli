@@ -6,7 +6,7 @@ namespace FuseraftCli.Tests;
 public sealed class FileLedgerTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "fuseraft_ledger_" + Guid.NewGuid().ToString("N")[..8]);
-    private readonly FileLedger _ledger = new();
+    private readonly FileLedger _ledger = new() { SeparateObservers = true };
 
     public FileLedgerTests() => Directory.CreateDirectory(_dir);
     public void Dispose() => Directory.Delete(_dir, recursive: true);
@@ -157,5 +157,82 @@ public sealed class FileLedgerTests : IDisposable
         Assert.Equal([new FileChange("b.txt", true)], _ledger.TakeToolChanges("branch-2"));
         Assert.Equal([new FileChange("main.txt", false)], _ledger.TakeToolChanges());
         Assert.Empty(_ledger.TakeToolChanges("branch-2"));
+    }
+
+    // Each observer (an agent, in a branch) runs in its own async flow, as each agent's tool calls do.
+    private T As<T>(string observer, Func<T> act) => Task.Run(() => { FileLedger.ObserveAs(observer); return act(); }).GetAwaiter().GetResult();
+
+    // #417: X read the file, then Y rewrote it through the file tools. Y's write made Y's copy current, not X's: a full
+    // rewrite from X's copy would undo Y's work, so X's copy is stale until X reads it again.
+    [Fact]
+    public void AnotherObserversWrite_LeavesThisObserversCopyStale()
+    {
+        var path = Path.Combine(_dir, "shared.cs");
+        File.WriteAllText(path, "v1\n");
+        As("Developer/", () => { _ledger.RecordSeen(path); return 0; });
+        As("Reviewer/", () => { File.WriteAllText(path, "v2\n"); _ledger.RecordSeen(path); return 0; });
+
+        Assert.True(As("Developer/", () => _ledger.IsStale(path)));
+        Assert.False(As("Reviewer/", () => _ledger.IsStale(path)));
+
+        As("Developer/", () => { _ledger.RecordSeen(path); return 0; });
+        Assert.False(As("Developer/", () => _ledger.IsStale(path)));
+    }
+
+    [Fact]
+    public void TwoBranchesOfOneAgent_AreSeparateObservers()
+    {
+        var path = Path.Combine(_dir, "shared.cs");
+        File.WriteAllText(path, "v1\n");
+        As("Worker/b#1", () => { _ledger.RecordSeen(path); return 0; });
+        As("Worker/b#2", () => { File.WriteAllText(path, "v2\n"); _ledger.RecordSeen(path); return 0; });
+
+        Assert.True(As("Worker/b#1", () => _ledger.IsStale(path)));
+    }
+
+    // A sweep reports what changed among the files its own observer saw; another's notice is theirs to get.
+    [Fact]
+    public void Sweep_ReportsOnlyTheCurrentObserversFiles()
+    {
+        var mine = Path.Combine(_dir, "mine.cs");
+        var theirs = Path.Combine(_dir, "theirs.cs");
+        File.WriteAllText(mine, "a\n");
+        File.WriteAllText(theirs, "a\n");
+        As("Developer/", () => { _ledger.RecordSeen(mine); return 0; });
+        As("Reviewer/", () => { _ledger.RecordSeen(theirs); return 0; });
+        File.WriteAllText(mine, "b\n");
+        File.WriteAllText(theirs, "b\n");
+
+        Assert.Equal([mine], As("Developer/", () => _ledger.Sweep()).Select(c => c.Path));
+        Assert.Equal([theirs], As("Reviewer/", () => _ledger.Sweep()).Select(c => c.Path));
+    }
+
+    // The REPL's ledger has one agent, and it sweeps between turns outside any tool call: that sweep must still see
+    // what the agent's tool calls saw.
+    [Fact]
+    public void WithoutSeparateObservers_ASweepOutsideAToolCallSeesTheAgentsFiles()
+    {
+        var repl = new FileLedger();
+        var path = Path.Combine(_dir, "a.txt");
+        File.WriteAllText(path, "one\n");
+        As("Assistant/", () => { repl.RecordSeen(path); return 0; });
+        File.WriteAllText(path, "one\ntwo\n");
+
+        Assert.Equal([path], repl.Sweep().Select(c => c.Path));
+    }
+
+    // Two runs in one process (eval cases, serve tasks) each build a ledger: what one saw never reaches the other.
+    [Fact]
+    public void TwoLedgers_ShareNothing()
+    {
+        var path = Seen("a.txt", "one\n");
+        var other = new FileLedger { CollectToolChanges = true };
+        _ledger.CollectToolChanges = true;
+        _ledger.NoteToolChanges([new(path, Deleted: false)]);
+        File.WriteAllText(path, "two\n");
+
+        Assert.Empty(other.TakeToolChanges());
+        Assert.False(other.IsStale(path));
+        Assert.Empty(other.Sweep());
     }
 }

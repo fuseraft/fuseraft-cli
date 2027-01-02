@@ -477,7 +477,7 @@ internal sealed class AgentMiddlewareBuilder(
             {
                 c.MaximumIterationsPerRequest = maxIterations;
                 c.AllowConcurrentInvocation   = allowConcurrentInvocation;
-                c.FunctionInvoker = ClearSkillPlaceholders(CutOffCallGuard(ledger is null ? functionInvoker : ChangeReportingInvoker(functionInvoker, ledger), outputLimit));
+                c.FunctionInvoker = ClearSkillPlaceholders(CutOffCallGuard(ledger is null ? functionInvoker : ChangeReportingInvoker(functionInvoker, ledger, config.Name), outputLimit));
             })
             .Build();
 
@@ -568,9 +568,13 @@ internal sealed class AgentMiddlewareBuilder(
     /// file the agent has open, or a formatter, an editor or another process, is reported where the agent will read it.
     /// </summary>
     internal static Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>> ChangeReportingInvoker(
-        Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>>? next, FileLedger ledger) =>
+        Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>>? next, FileLedger ledger, string? agent = null) =>
         async (context, cancellationToken) =>
         {
+            // Each agent, in each parallel branch, keeps its own view of the files: another's read or write of a file
+            // doesn't make this one's copy current.
+            if (agent is not null && ledger.SeparateObservers)
+                FileLedger.ObserveAs($"{agent}/{ledger.ToolChangeScope?.Invoke()}");
             // A subagent's tools run inside the parent's call, whose own check reports what the subagent changed.
             var report  = ReadScope.Current is null;
             var outside = report ? ledger.Sweep() : [];
